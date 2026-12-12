@@ -7,6 +7,7 @@ plugins {
 android {
     namespace = "shree.office"
     compileSdk = 34
+    ndkVersion = "26.1.10909125"
 
     defaultConfig {
         applicationId = "shree.office"
