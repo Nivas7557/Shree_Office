@@ -190,36 +190,145 @@ fun ThumbZoneRibbon(
                                 val nextHl = (settings.highlightColorIndex + 1) % AppConfig.HIGHLIGHT_COLORS.size
                                 onSettingsChange(settings.copy(highlightColorIndex = nextHl))
                             }
-                          modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (isSelected) GlossyTheme.ElectricCyan.copy(alpha = 0.18f) else Color.Transparent)
-                            .border(1.dp, if (isSelected) GlossyTheme.ElectricCyan else Color.Transparent, CircleShape)
-                            .clickable {
-                              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                              if (selectedTab == tab) isExpanded = !isExpanded
-                              else {
-                                selectedTab = tab
-                                isExpanded = true
-                              }
+                        }
+                    }
+
+                    RibbonTab.INSERT -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RibbonChip(text = "Table", icon = Icons.Default.TableChart) {
+                                onOpenTableDialog()
                             }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                          verticalAlignment = Alignment.CenterVertically
-                          ) {
-                            Icon(
-                              tab.icon,
-                              null,
-                              tint = if (isSelected) GlossyTheme.ElectricCyan else Color.White.copy(0.65f),
-                              modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                              tab.title,
-                              color = if (isSelected) GlossyTheme.ElectricCyan else Color.White.copy(0.75f),
-                              fontSize = 12.sp,
-                              fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                          }
+                            RibbonChip(text = "Date", icon = Icons.Default.CalendarToday) {
+                                val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+                                onInsertSnippet(dateStr)
+                            }
+                            RibbonChip(text = "Time", icon = Icons.Default.Schedule) {
+                                val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
+                                onInsertSnippet(timeStr)
+                            }
+                            RibbonChip(text = "Divider", icon = Icons.Default.HorizontalRule) {
+                                onInsertSnippet(AppConfig.DIVIDER_SNIPPET)
+                            }
+                            RibbonChip(text = "Page Break", icon = Icons.Default.InsertPageBreak) {
+                                onInsertSnippet(AppConfig.PAGE_BREAK_SNIPPET)
+                            }
+                            RibbonChip(text = "Quote", icon = Icons.Default.FormatQuote) {
+                                onInsertSnippet(AppConfig.QUOTE_SNIPPET)
+                            }
+                            RibbonChip(text = "Link", icon = Icons.Default.Link) {
+                                onInsertSnippet(AppConfig.LINK_SNIPPET)
+                            }
+                            RibbonChip(text = "Comment", icon = Icons.Default.AddComment) {
+                                onInsertSnippet(AppConfig.COMMENT_SNIPPET)
+                            }
+                        }
+                    }
+
+                    RibbonTab.LAYOUT -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val activeMargin = AppConfig.MARGIN_PRESETS[settings.marginIndex].first
+                            RibbonChip(text = "Margin: $activeMargin", icon = Icons.Default.Padding) {
+                                val nextIdx = (settings.marginIndex + 1) % AppConfig.MARGIN_PRESETS.size
+                                onSettingsChange(settings.copy(marginIndex = nextIdx))
+                            }
+                            val activeSpacing = AppConfig.LINE_SPACING_PRESETS[settings.lineSpacingIndex].first
+                            RibbonChip(text = "Spacing: $activeSpacing", icon = Icons.Default.FormatLineSpacing) {
+                                val nextIdx = (settings.lineSpacingIndex + 1) % AppConfig.LINE_SPACING_PRESETS.size
+                                onSettingsChange(settings.copy(lineSpacingIndex = nextIdx))
+                            }
+                            RibbonChip(
+                                text = if (settings.isDarkPaper) "Paper: Dark" else "Paper: Light",
+                                icon = if (settings.isDarkPaper) Icons.Default.DarkMode else Icons.Default.LightMode
+                            ) {
+                                onSettingsChange(settings.copy(isDarkPaper = !settings.isDarkPaper))
+                            }
+                        }
+                    }
+
+                    RibbonTab.REVIEW -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RibbonChip(text = "Find & Replace", icon = Icons.Default.FindReplace) {
+                                onOpenFindDialog()
+                            }
+                            RibbonChip(text = "Read Aloud", icon = Icons.AutoMirrored.Filled.VolumeUp) {
+                                onReadAloud()
+                            }
+                            RibbonChip(text = "UPPER") {
+                                onCaseTransform(1)
+                            }
+                            RibbonChip(text = "lower") {
+                                onCaseTransform(2)
+                            }
+                            RibbonChip(text = "Title Case") {
+                                onCaseTransform(3)
+                            }
                         }
                     }
                 }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Bottom Thumb Tab Selector
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RibbonTab.entries.forEach { tab ->
+                val isSelected = selectedTab == tab
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (isSelected) GlossyTheme.ElectricCyan.copy(alpha = 0.18f) else Color.Transparent)
+                        .border(1.dp, if (isSelected) GlossyTheme.ElectricCyan else Color.Transparent, CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (selectedTab == tab) isExpanded = !isExpanded
+                            else {
+                                selectedTab = tab
+                                isExpanded = true
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        tab.icon,
+                        null,
+                        tint = if (isSelected) GlossyTheme.ElectricCyan else Color.White.copy(0.65f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        tab.title,
+                        color = if (isSelected) GlossyTheme.ElectricCyan else Color.White.copy(0.75f),
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
 }

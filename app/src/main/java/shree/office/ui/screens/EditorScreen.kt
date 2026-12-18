@@ -224,7 +224,6 @@ fun EditorScreen(
                 Toast.makeText(context, if (formatPainterActive) "Format Copied" else "Format Painter Off", Toast.LENGTH_SHORT).show()
             },
             onInsertSnippet = { insertAtCursor(it) },
-(it) },
             onCaseTransform = { mode -> updateWithHistory(NativeEngine.transformCase(tfv.text, mode)) },
             onOpenTableDialog = { showTableDialog = true },
             onOpenFindDialog = { showFindDialog = true },

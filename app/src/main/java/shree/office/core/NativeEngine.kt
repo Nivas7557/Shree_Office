@@ -1,11 +1,56 @@
 package shree.office.core
 
+import java.util.Locale
+
 object NativeEngine {
-    init {
-        System.loadLibrary("omnioffice_engine")
+    fun analyzeText(text: String): IntArray {
+        var chars = 0
+        var words = 0
+        var lines = 1
+        var inWord = false
+
+        var i = 0
+        while (i < text.length) {
+            val codePoint = text.codePointAt(i)
+            chars++
+            if (codePoint == '\n'.code) {
+                lines++
+            }
+            if (Character.isWhitespace(codePoint)) {
+                inWord = false
+            } else if (!inWord) {
+                inWord = true
+                words++
+            }
+            i += Character.charCount(codePoint)
+        }
+        return intArrayOf(words, chars, lines)
     }
 
-    external fun analyzeText(text: String): IntArray
-    external fun transformCase(text: String, mode: Int): String
-    external fun fastReplaceAll(text: String, find: String, replace: String): String
+    fun transformCase(text: String, mode: Int): String = when (mode) {
+        1 -> text.uppercase(Locale.getDefault())
+        2 -> text.lowercase(Locale.getDefault())
+        3 -> buildString(text.length) {
+            var capNext = true
+            for (ch in text) {
+                when {
+                    ch.isWhitespace() -> {
+                        append(ch)
+                        capNext = true
+                    }
+                    capNext -> {
+                        append(ch.uppercaseChar())
+                        capNext = false
+                    }
+                    else -> {
+                        append(ch.lowercaseChar())
+                    }
+                }
+            }
+        }
+        else -> text
+    }
+
+    fun fastReplaceAll(text: String, find: String, replace: String): String =
+        if (find.isEmpty()) text else text.replace(find, replace)
 }
