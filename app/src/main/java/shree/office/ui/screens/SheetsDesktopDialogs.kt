@@ -243,7 +243,10 @@ fun SheetPasteSpecialDialog(
         "ALL" to "Paste All (Value + Formula + Style)",
         "VALUES" to "Values Only (Evaluated Result)",
         "FORMULAS" to "Formulas Only (Keep Target Style)",
-        "FORMAT" to "Formatting Only (Colors, Bold, Borders)"
+        "FORMAT" to "Formatting Only (Colors, Bold, Borders)",
+        "VALUES_FORMAT" to "Values & Formatting",
+        "NO_BORDERS" to "All Except Borders",
+        "TRANSPOSE" to "Transpose (Rows ↔ Columns)"
     )
     AlertDialog(
         onDismissRequest = onDismiss,

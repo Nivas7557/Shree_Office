@@ -517,6 +517,7 @@ class MainActivity : ComponentActivity() {
                         onToggleExcelProBatch = { ids, en -> vm.toggleExcelProToolsBatch(ids, en) },
                         onSelectAllExcelPro = { vm.selectAllExcelPro() },
                         onResetExcelToEssential = { vm.resetExcelToEssential() },
+                        onToggleExcelKeyboardBtn = { vm.toggleExcelFormulaKeyboardBtn() },
                         onDismiss = { showRibbonSettings = false }
                     )
                 }

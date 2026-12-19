@@ -48,7 +48,8 @@ data class RibbonTabSpec(
 @Serializable
 data class SuiteRibbonConfig(
     val mode: WorkspaceRibbonMode = WorkspaceRibbonMode.ESSENTIAL,
-    val enabledProToolIds: Set<String> = emptySet()
+    val enabledProToolIds: Set<String> = emptySet(),
+    val showFormulaKeyboardBtn: Boolean = true
 ) {
     fun isToolActive(tool: RibbonToolSpec): Boolean = when (mode) {
         WorkspaceRibbonMode.ESSENTIAL -> tool.isEssential
@@ -321,8 +322,7 @@ object RibbonRegistry {
                         ess("w_lay_size", "Size", "Layout", "Page Setup"),
                         pro("w_lay_columns", "Columns", "Layout", "Page Setup"),
                         pro("w_lay_breaks", "Section Breaks", "Layout", "Page Setup"),
-                        pro("w_lay_line_numbers", "Line Numbers", "Layout", "Page Setup"),
-                        pro("w_lay_hyphenation", "Hyphenation", "Layout", "Page Setup")
+                        pro("w_lay_line_numbers", "Line Numbers", "Layout", "Page Setup")
                     )
                 ),
                 RibbonGroupSpec(
@@ -333,14 +333,11 @@ object RibbonRegistry {
                 ),
                 RibbonGroupSpec(
                     "Layout", "Arrange", listOf(
-                        ess("w_lay_wrap_text", "Wrap Text", "Layout", "Arrange"),
                         pro("w_lay_position", "Position", "Layout", "Arrange"),
                         pro("w_lay_bring_fwd", "Bring Forward", "Layout", "Arrange"),
                         pro("w_lay_send_bwd", "Send Backward", "Layout", "Arrange"),
                         pro("w_lay_sel_pane", "Selection Pane", "Layout", "Arrange"),
-                        pro("w_lay_align", "Align", "Layout", "Arrange"),
-                        pro("w_lay_group", "Group", "Layout", "Arrange"),
-                        pro("w_lay_rotate", "Rotate", "Layout", "Arrange")
+                        pro("w_lay_align", "Align", "Layout", "Arrange")
                     )
                 )
             )
@@ -371,32 +368,6 @@ object RibbonRegistry {
                     "References", "Index", listOf(
                         pro("w_ref_mark_entry", "Mark Entry", "References", "Index"),
                         pro("w_ref_insert_index", "Insert Index", "References", "Index")
-                    )
-                )
-            )
-        ),
-        RibbonTabSpec(
-            name = "Mailings",
-            isProOnlyTab = true,
-            groups = listOf(
-                RibbonGroupSpec(
-                    "Mailings", "Create", listOf(
-                        pro("w_mail_envelopes", "Envelopes", "Mailings", "Create"),
-                        pro("w_mail_labels", "Labels", "Mailings", "Create")
-                    )
-                ),
-                RibbonGroupSpec(
-                    "Mailings", "Start Mail Merge", listOf(
-                        pro("w_mail_start", "Start Mail Merge", "Mailings", "Start Mail Merge"),
-                        pro("w_mail_recipients", "Select Recipients", "Mailings", "Start Mail Merge"),
-                        pro("w_mail_edit_list", "Edit Recipient List", "Mailings", "Start Mail Merge")
-                    )
-                ),
-                RibbonGroupSpec(
-                    "Mailings", "Write & Finish", listOf(
-                        pro("w_mail_field", "Insert Merge Field", "Mailings", "Write & Finish"),
-                        pro("w_mail_preview", "Preview Results", "Mailings", "Write & Finish"),
-                        pro("w_mail_finish", "Finish & Merge", "Mailings", "Write & Finish")
                     )
                 )
             )
@@ -437,7 +408,6 @@ object RibbonRegistry {
                 RibbonGroupSpec(
                     "Review", "Compare & Protect", listOf(
                         pro("w_rev_compare", "Compare", "Review", "Compare & Protect"),
-                        pro("w_rev_combine", "Combine", "Review", "Compare & Protect"),
                         pro("w_rev_restrict", "Restrict Editing", "Review", "Compare & Protect")
                     )
                 )
@@ -451,14 +421,8 @@ object RibbonRegistry {
                     "View", "Views", listOf(
                         ess("w_view_print", "Print Layout", "View", "Views"),
                         ess("w_view_read", "Read Mode", "View", "Views"),
-                        pro("w_view_web", "Web Layout", "View", "Views"),
                         pro("w_view_outline", "Outline", "View", "Views"),
                         pro("w_view_draft", "Draft", "View", "Views")
-                    )
-                ),
-                RibbonGroupSpec(
-                    "View", "Page Movement", listOf(
-                        pro("w_view_side_to_side", "Side-to-Side", "View", "Page Movement")
                     )
                 ),
                 RibbonGroupSpec(
@@ -471,14 +435,6 @@ object RibbonRegistry {
                 RibbonGroupSpec(
                     "View", "Zoom", listOf(
                         ess("w_view_zoom", "Zoom", "View", "Zoom")
-                    )
-                ),
-                RibbonGroupSpec(
-                    "View", "Window & Macros", listOf(
-                        pro("w_view_new_win", "New Window", "View", "Window & Macros"),
-                        pro("w_view_arrange_all", "Arrange All", "View", "Window & Macros"),
-                        pro("w_view_split", "Split", "View", "Window & Macros"),
-                        pro("w_view_macros", "Macros", "View", "Window & Macros")
                     )
                 )
             )
@@ -549,6 +505,7 @@ object RibbonRegistry {
                 RibbonGroupSpec(
                     "Home", "Number", listOf(
                         ess("x_home_num_fmt", "Format Dropdown", "Home", "Number"),
+                        ess("x_home_pct", "Percent Style (%)", "Home", "Number"),
                         ess("x_home_inc_dec", "Inc/Dec Decimal", "Home", "Number"),
                         pro("x_home_accounting", "Accounting Format", "Home", "Number"),
                         pro("x_home_comma", "Comma Style", "Home", "Number")
@@ -592,13 +549,10 @@ object RibbonRegistry {
                     )
                 ),
                 RibbonGroupSpec(
-                    "Insert", "Illustrations", listOf(
-                        pro("x_ins_pictures", "Pictures", "Insert", "Illustrations"),
-                        pro("x_ins_shapes", "Shapes", "Insert", "Illustrations"),
-                        pro("x_ins_icons", "Icons", "Insert", "Illustrations"),
-                        pro("x_ins_3d", "3D Models", "Insert", "Illustrations"),
-                        pro("x_ins_smartart", "SmartArt", "Insert", "Illustrations"),
-                        pro("x_ins_screenshot", "Screenshot", "Insert", "Illustrations")
+                    "Insert", "Elements", listOf(
+                        ess("x_ins_checkbox", "Checkbox", "Insert", "Elements"),
+                        pro("x_ins_pictures", "Pictures", "Insert", "Elements"),
+                        pro("x_ins_icons", "Icons / Emoji", "Insert", "Elements")
                     )
                 ),
                 RibbonGroupSpec(
@@ -631,9 +585,8 @@ object RibbonRegistry {
                 ),
                 RibbonGroupSpec(
                     "Insert", "Text & Symbols", listOf(
-                        pro("x_ins_textbox", "Text Box", "Insert", "Text & Symbols"),
+                        pro("x_ins_textbox", "Note / Text Box", "Insert", "Text & Symbols"),
                         pro("x_ins_hdr_ftr", "Header & Footer", "Insert", "Text & Symbols"),
-                        pro("x_ins_wordart", "WordArt", "Insert", "Text & Symbols"),
                         pro("x_ins_equation", "Equation", "Insert", "Text & Symbols"),
                         pro("x_ins_symbol", "Symbol", "Insert", "Text & Symbols")
                     )
@@ -728,12 +681,9 @@ object RibbonRegistry {
             isProOnlyTab = false,
             groups = listOf(
                 RibbonGroupSpec(
-                    "Data", "Get & Transform", listOf(
-                        pro("x_data_pq_file", "From File", "Data", "Get & Transform"),
-                        pro("x_data_pq_web", "From Web", "Data", "Get & Transform"),
-                        pro("x_data_pq_db", "From Database", "Data", "Get & Transform"),
-                        pro("x_data_refresh", "Refresh All", "Data", "Get & Transform"),
-                        pro("x_data_queries", "Queries & Conn.", "Data", "Get & Transform")
+                    "Data", "Import & Calc", listOf(
+                        pro("x_data_pq_file", "From CSV/XLSX", "Data", "Import & Calc"),
+                        pro("x_data_refresh", "Refresh All", "Data", "Import & Calc")
                     )
                 ),
                 RibbonGroupSpec(
@@ -749,9 +699,11 @@ object RibbonRegistry {
                         ess("x_data_dedup", "Remove Duplicates", "Data", "Data Tools"),
                         ess("x_data_t2c", "Text to Columns", "Data", "Data Tools"),
                         pro("x_data_flash", "Flash Fill", "Data", "Data Tools"),
+                        pro("x_data_trim", "Trim Whitespace", "Data", "Data Tools"),
+                        pro("x_data_col_stats", "Column Stats", "Data", "Data Tools"),
                         pro("x_data_validate", "Data Validation", "Data", "Data Tools"),
-                        pro("x_data_consolidate", "Consolidate", "Data", "Data Tools"),
-                        pro("x_data_relations", "Relationships", "Data", "Data Tools")
+                        pro("x_data_consolidate", "Pivot Wizard", "Data", "Data Tools"),
+                        pro("x_data_relations", "Named Ranges", "Data", "Data Tools")
                     )
                 ),
                 RibbonGroupSpec(
@@ -828,13 +780,8 @@ object RibbonRegistry {
                     )
                 ),
                 RibbonGroupSpec(
-                    "View", "Window & Macros", listOf(
-                        ess("x_view_freeze", "Freeze Panes", "View", "Window & Macros"),
-                        pro("x_view_new_win", "New Window", "View", "Window & Macros"),
-                        pro("x_view_arrange_all", "Arrange All", "View", "Window & Macros"),
-                        pro("x_view_split", "Split", "View", "Window & Macros"),
-                        pro("x_view_hide_win", "Hide/Unhide Win", "View", "Window & Macros"),
-                        pro("x_view_macros", "Record/View Macros", "View", "Window & Macros")
+                    "View", "Freeze Panes", listOf(
+                        ess("x_view_freeze", "Freeze Panes", "View", "Freeze Panes")
                     )
                 )
             )

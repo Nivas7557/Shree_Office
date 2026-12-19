@@ -53,6 +53,7 @@ fun RibbonSettingsModal(
     onToggleExcelProBatch: (Collection<String>, Boolean) -> Unit,
     onSelectAllExcelPro: () -> Unit,
     onResetExcelToEssential: () -> Unit,
+    onToggleExcelKeyboardBtn: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -249,6 +250,41 @@ fun RibbonSettingsModal(
                                 maxLines = 1
                             )
                         }
+                    }
+                }
+
+                // Excel-only ergonomic toggle: Keyboard icon button inside Formula Bar (OK tick always shows while editing)
+                if (!isWord) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceVariant.copy(alpha = 0.45f))
+                            .clickable(onClick = onToggleExcelKeyboardBtn)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("settings_excel_keyboard_btn_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Formula Bar Keyboard Button",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "Shows ⌨ icon to open keyboard on single-tap (OK ✓ always appears when editing)",
+                                fontSize = 10.sp,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = excelConfig.showFormulaKeyboardBtn,
+                            onCheckedChange = { onToggleExcelKeyboardBtn() },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = OfficeTokens.SheetGreen),
+                            modifier = Modifier.testTag("settings_excel_keyboard_btn_switch")
+                        )
                     }
                 }
 

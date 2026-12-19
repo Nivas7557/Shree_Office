@@ -407,7 +407,6 @@ fun buildWordRibbonGroups(
                 )
                 if (has("w_lay_breaks")) add(RibbonAction("Sec Break", Icons.Default.InsertPageBreak) { cb.onInsertBlock(DocBlock(type = DocBlockType.PAGE_BREAK), "Section break"); cb.onCloseMenu() })
                 if (has("w_lay_line_numbers")) add(RibbonAction("Line #", Icons.Default.FormatListNumbered, active = doc.pageSetup.showLineNumbers) { cb.onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(showLineNumbers = !it.pageSetup.showLineNumbers)) } })
-                if (has("w_lay_hyphenation")) add(RibbonAction("Hyphen", Icons.Default.HorizontalRule) { cb.onToast("Auto hyphenation toggled") })
             },
             group("Paragraph") {
                 if (has("w_lay_indent")) {
@@ -426,14 +425,11 @@ fun buildWordRibbonGroups(
                 )
             },
             group("Arrange") {
-                if (has("w_lay_wrap_text")) add(RibbonAction("Wrap Txt", Icons.Default.WrapText) { cb.onToast("Wrap Text set to Square flow") })
                 if (has("w_lay_position")) add(RibbonAction("Position", Icons.Default.OpenWith) { cb.onCloseMenu(); cb.onOpenPageSetup() })
                 if (has("w_lay_bring_fwd")) add(RibbonAction("Forward", Icons.Default.FlipToFront) { cb.onMoveBlockOrder(-1) })
                 if (has("w_lay_send_bwd")) add(RibbonAction("Backward", Icons.Default.FlipToBack) { cb.onMoveBlockOrder(1) })
                 if (has("w_lay_sel_pane")) add(RibbonAction("Sel Pane", Icons.Default.Layers) { cb.onCloseMenu(); cb.onOpenOutline() })
                 if (has("w_lay_align")) add(RibbonAction("Align", Icons.Default.AlignHorizontalCenter) { cb.onMutateSelected(null) { it.copy(style = it.style.copy(align = HorizontalAlign.CENTER)) } })
-                if (has("w_lay_group")) add(RibbonAction("Group", Icons.Default.GroupWork) { cb.onToast("Block group updated") })
-                if (has("w_lay_rotate")) add(RibbonAction("Rotate", Icons.Default.RotateRight) { cb.onToast("Rotated selected element") })
             }
         )
 
@@ -461,40 +457,6 @@ fun buildWordRibbonGroups(
             }
         )
 
-        "Mailings" -> listOf(
-            group("Create") {
-                if (has("w_mail_envelopes")) add(RibbonAction("Envelope", Icons.Default.Mail) { cb.onInsertBlock(DocBlock(type = DocBlockType.TEXT_BOX, text = "TO: «Full Name»\n«Street Address»\n«City, State ZIP»", style = TextFormatStyle(paragraphBorder = true)), "Envelope template"); cb.onCloseMenu() })
-                if (has("w_mail_labels")) add(RibbonAction("Labels", Icons.Default.QrCode) { cb.onInsertBlock(DocBlock(type = DocBlockType.TABLE, tableRows = listOf(listOf("«Label 1»", "«Label 2»"), listOf("«Label 3»", "«Label 4»"))), "Mailing labels"); cb.onCloseMenu() })
-            },
-            group("Start Mail Merge") {
-                if (has("w_mail_start")) add(RibbonAction("Merge", Icons.Default.MarkEmailRead) { cb.onInsertBlock(DocBlock(type = DocBlockType.PARAGRAPH, text = "Dear «First Name»,\n\n[Mail Merge letter body]"), "Mail Merge letter"); cb.onCloseMenu() })
-                if (has("w_mail_recipients")) add(RibbonAction("Recip.", Icons.Default.People) { cb.onToast("Ready to attach Excel/CSV recipient list") })
-                if (has("w_mail_edit_list")) add(RibbonAction("Edit List", Icons.Default.ManageAccounts) { cb.onToast("Recipient list editor opened") })
-            },
-            group("Write & Finish") {
-                if (has("w_mail_field")) add(
-                    RibbonAction(
-                        label = "Field",
-                        icon = Icons.Default.Code,
-                        bubbleTitle = "Insert Merge Field",
-                        bubbleOptions = listOf("«Name»", "«Email»", "«Company»", "«Address»", "«Date»").map { tok ->
-                            BubbleOption(tok) { cb.onMutateSelected("Merge field $tok") { it.copy(text = "${it.text} $tok".trim()) } }
-                        }
-                    )
-                )
-                if (has("w_mail_preview")) add(RibbonAction("Preview", Icons.Default.Preview) {
-                    cb.onUpdateDoc(true) { d ->
-                        d.copy(blocks = d.blocks.map { b ->
-                            b.copy(text = b.text.replace("«Name»", "Ravi Kumar").replace("«First Name»", "Ravi").replace("«Full Name»", "Ravi Kumar").replace("«Company»", "Acme Corp"))
-                        })
-                    }
-                    cb.onToast("Previewed merge fields")
-                    cb.onCloseMenu()
-                })
-                if (has("w_mail_finish")) add(RibbonAction("Finish", Icons.Default.Send) { cb.onSaveDoc(); cb.onToast("Mail Merge finalized & saved"); cb.onCloseMenu() })
-            }
-        )
-
         "Review" -> listOf(
             group("Proofing") {
                 if (has("w_rev_spelling")) add(RibbonAction("Spelling", Icons.Default.Spellcheck) { cb.onCloseMenu(); cb.onOpenProofing() })
@@ -519,7 +481,6 @@ fun buildWordRibbonGroups(
             },
             group("Compare & Protect") {
                 if (has("w_rev_compare")) add(RibbonAction("Compare", Icons.Default.Compare) { cb.onCloseMenu(); cb.onOpenTrackChanges() })
-                if (has("w_rev_combine")) add(RibbonAction("Combine", Icons.Default.MergeType) { cb.onToast("Combine revisions from Track Changes") })
                 if (has("w_rev_restrict")) add(RibbonAction(if (doc.isReadOnly) "Unlock" else "Restrict", Icons.Default.Lock, active = doc.isReadOnly, accent = OfficeTokens.FolderAmber) { cb.onToggleRestrict(); cb.onCloseMenu() })
             }
         )
@@ -528,12 +489,8 @@ fun buildWordRibbonGroups(
             group("Views") {
                 if (has("w_view_print")) add(RibbonAction("Print Lay", Icons.Default.Description, active = !st.readingMode && !st.focusMode) { if (st.readingMode) cb.onToggleReadMode(); if (st.focusMode) cb.onToggleFocusMode() })
                 if (has("w_view_read")) add(RibbonAction("Read", Icons.Default.MenuBook, active = st.readingMode) { cb.onToggleReadMode(); cb.onCloseMenu() })
-                if (has("w_view_web")) add(RibbonAction("Web Lay", Icons.Default.Web) { cb.onSetZoom(1.15f); cb.onToast("Web layout width active") })
                 if (has("w_view_outline")) add(RibbonAction("Outline", Icons.Default.Toc) { cb.onCloseMenu(); cb.onOpenOutline() })
                 if (has("w_view_draft")) add(RibbonAction("Draft", Icons.Default.Article) { cb.onToggleFocusMode(); cb.onCloseMenu() })
-            },
-            group("Page Movement") {
-                if (has("w_view_side_to_side")) add(RibbonAction("Side-Side", Icons.Default.ViewCarousel) { cb.onToast("Side-to-side paging enabled") })
             },
             group("Show") {
                 if (has("w_view_ruler")) add(RibbonAction("Ruler", Icons.Default.Straighten, active = st.showRuler) { cb.onToggleRuler() })
@@ -552,12 +509,6 @@ fun buildWordRibbonGroups(
                         }
                     )
                 )
-            },
-            group("Window & Macros") {
-                if (has("w_view_new_win")) add(RibbonAction("New Win", Icons.Default.OpenInNew) { cb.onToast("Use + Tab in Window Switcher") })
-                if (has("w_view_arrange_all")) add(RibbonAction("Arrange", Icons.Default.Dashboard) { cb.onToast("Tabs arranged cleanly") })
-                if (has("w_view_split")) add(RibbonAction("Split", Icons.Default.VerticalSplit) { cb.onToast("Split view ready") })
-                if (has("w_view_macros")) add(RibbonAction("Macros", Icons.Default.Terminal) { cb.onSmartTypography(); cb.onToast("Smart Macro executed") })
             }
         )
 

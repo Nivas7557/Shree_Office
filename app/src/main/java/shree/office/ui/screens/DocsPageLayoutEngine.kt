@@ -39,24 +39,25 @@ fun computeDocPageMetrics(setup: PageSetup): DocPageMetrics {
     val spec = PrintPaperSize.entries.firstOrNull {
         it.name.equals(setup.paperSize, ignoreCase = true)
     } ?: PrintPaperSize.A4
-    val rawPtW = (if (setup.isLandscape) spec.heightPt else spec.widthPt).toFloat()
-    val rawPtH = (if (setup.isLandscape) spec.widthPt else spec.heightPt).toFloat()
+    val rawPtW = setup.customPageWidthPt ?: (if (setup.isLandscape) spec.heightPt else spec.widthPt).toFloat()
+    val rawPtH = setup.customPageHeightPt ?: (if (setup.isLandscape) spec.widthPt else spec.heightPt).toFloat()
 
     // Scale points to logical dp so A4 Portrait is 464dp x 657dp (crisp fixed-width desktop wrap)
     val ptToDp = 0.78f
     val pageW = (rawPtW * ptToDp).coerceIn(340f, 780f)
     val pageH = pageW * (rawPtH / rawPtW)
 
-    // Authentic proportional Word margins (Narrow ~0.5", Normal ~0.85", Wide ~1.25")
-    val marginDp = when (setup.margin) {
+    // Authentic proportional Word margins (or exact imported DOCX margins!)
+    val defaultMarginDp = when (setup.margin) {
         PageMarginPreset.NARROW -> 22f
-        PageMarginPreset.NORMAL -> 38f
+        PageMarginPreset.NORMAL -> 36f
         PageMarginPreset.WIDE -> 56f
     }
-    val topDp = (marginDp * 0.9f).coerceAtLeast(18f)
-    val bottomDp = (marginDp * 0.9f).coerceAtLeast(18f)
-    val headerDp = if (setup.headerText.isNotBlank()) 22f else 0f
-    val footerDp = if (setup.footerText.isNotBlank() || setup.showPageNumbers) 24f else 12f
+    val mH = ((setup.customMarginLeftDp ?: defaultMarginDp) + (setup.customMarginRightDp ?: defaultMarginDp)) / 2f
+    val topDp = (setup.customMarginTopDp ?: (defaultMarginDp * 0.85f)).coerceAtLeast(12f)
+    val bottomDp = (setup.customMarginBottomDp ?: (defaultMarginDp * 0.85f)).coerceAtLeast(12f)
+    val headerDp = if (setup.headerText.isNotBlank()) 18f else 0f
+    val footerDp = if (setup.footerText.isNotBlank() || setup.showPageNumbers) 18f else 8f
 
     val mmW = (rawPtW * 25.4f / 72f).toInt()
     val mmH = (rawPtH * 25.4f / 72f).toInt()
@@ -65,7 +66,7 @@ fun computeDocPageMetrics(setup: PageSetup): DocPageMetrics {
         paperMmLabel = "${mmW}×${mmH}mm",
         pageWidthDp = pageW,
         pageHeightDp = pageH,
-        marginHorizontalDp = marginDp,
+        marginHorizontalDp = mH.coerceIn(12f, 80f),
         marginTopDp = topDp,
         marginBottomDp = bottomDp,
         headerZoneDp = headerDp,
@@ -75,60 +76,62 @@ fun computeDocPageMetrics(setup: PageSetup): DocPageMetrics {
 
 // Estimates a single block's rendered height in dp matching DocBlockRenderer typography, spacing, and wrapping
 fun estimateDocBlockHeightDp(block: DocBlock, columnWidthDp: Float): Float {
+    val spaceBefore = block.style.spaceBeforeDp.coerceAtLeast(0f)
     val spaceAfter = block.style.spaceAfterDp.toFloat().coerceAtLeast(0f)
     return when (block.type) {
         DocBlockType.PAGE_BREAK -> 0f
-        DocBlockType.DIVIDER -> 17f + spaceAfter
-        DocBlockType.IMAGE -> 238f + spaceAfter
+        DocBlockType.DIVIDER -> 16f + spaceBefore + spaceAfter
+        DocBlockType.IMAGE -> 238f + spaceBefore + spaceAfter
         DocBlockType.TABLE -> {
             val cols = (block.tableRows.firstOrNull()?.size ?: 1).coerceAtLeast(1)
-            val cellInnerW = ((columnWidthDp - 16f) / cols - 16f).coerceAtLeast(42f)
-            val charsPerCellLine = (cellInnerW / 6.7f).coerceAtLeast(5f)
+            val cellInnerW = ((columnWidthDp - 12f) / cols - 12f).coerceAtLeast(42f)
+            val charsPerCellLine = (cellInnerW / 6.2f).coerceAtLeast(5f)
             val rowsHeight = block.tableRows.sumOf { row ->
                 val maxLines = row.maxOfOrNull { cell ->
                     estimateWrappedLines(cell, charsPerCellLine)
                 } ?: 1
-                (maxLines * 16.5f + 11f).toDouble()
+                (maxLines * 15f + 9f).toDouble()
             }.toFloat()
-            rowsHeight + 4f + spaceAfter
+            rowsHeight + 4f + spaceBefore + spaceAfter
         }
         else -> {
             val baseSize = when (block.type) {
-                DocBlockType.TITLE -> block.style.fontSizeSp.coerceAtLeast(22f)
-                DocBlockType.HEADING_1 -> block.style.fontSizeSp.coerceAtLeast(19f)
-                DocBlockType.HEADING_2 -> block.style.fontSizeSp.coerceAtLeast(16.5f)
-                DocBlockType.HEADING_3 -> block.style.fontSizeSp.coerceAtLeast(15f)
-                DocBlockType.FOOTNOTE -> block.style.fontSizeSp.coerceAtMost(12.5f)
+                DocBlockType.TITLE -> block.style.fontSizeSp.coerceAtLeast(20f)
+                DocBlockType.HEADING_1 -> block.style.fontSizeSp.coerceAtLeast(17f)
+                DocBlockType.HEADING_2 -> block.style.fontSizeSp.coerceAtLeast(14.5f)
+                DocBlockType.HEADING_3 -> block.style.fontSizeSp.coerceAtLeast(13f)
+                DocBlockType.FOOTNOTE -> block.style.fontSizeSp.coerceAtMost(12f)
                 else -> block.style.fontSizeSp
             }
             val effectiveFontSp = if (block.style.superscript || block.style.subscript) baseSize * 0.78f else baseSize
-            val lineHeightDp = effectiveFontSp * block.style.lineSpacing.coerceAtLeast(1.05f)
+            val lineHeightDp = effectiveFontSp * block.style.lineSpacing.coerceIn(1.0f, 2.5f)
             val isBoxed = block.style.paragraphShadingHex.isNotBlank() || block.type in listOf(
                 DocBlockType.CALLOUT, DocBlockType.TEXT_BOX, DocBlockType.CITATION,
                 DocBlockType.QUOTE, DocBlockType.TOC, DocBlockType.FOOTNOTE,
                 DocBlockType.EQUATION, DocBlockType.CODE_BLOCK, DocBlockType.SIGNATURE
             )
             val prefixW = when (block.type) {
-                DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST -> 24f
+                DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST -> 20f
                 DocBlockType.QUOTE -> 12f
                 DocBlockType.EQUATION -> 18f
                 else -> 0f
             }
-            val indentW = block.style.indentLevel * 16f + block.style.firstLineIndentDp
-            val boxPadH = if (isBoxed) 20f else 4f
-            val boxPadV = if (isBoxed) 16f else 4f
+            val indentW = block.style.indentLevel * 16f + block.style.leftIndentDp + block.style.rightIndentDp + block.style.firstLineIndentDp
+            val boxPadH = if (isBoxed) 18f else 2f
+            val boxPadV = if (isBoxed) 12f else 0f
             val innerTextW = (columnWidthDp - prefixW - indentW - boxPadH).coerceAtLeast(80f)
-            val avgCharW = effectiveFontSp * 0.52f + block.style.letterSpacingSp.coerceAtLeast(0f)
+            val avgCharW = effectiveFontSp * 0.49f + block.style.letterSpacingSp.coerceAtLeast(0f)
             val charsPerLine = (innerTextW / avgCharW).coerceAtLeast(8f)
-            val lines = if (block.text.isEmpty()) 1 else estimateWrappedLines(block.text, charsPerLine)
-            val linkExtra = if (!block.hyperlinkUrl.isNullOrBlank()) 30f else 0f
+            val visualText = block.text.replace("\t", "      ")
+            val lines = if (visualText.isEmpty()) 1 else estimateWrappedLines(visualText, charsPerLine)
+            val linkExtra = if (!block.hyperlinkUrl.isNullOrBlank()) 28f else 0f
             val headingTopPad = when (block.type) {
-                DocBlockType.HEADING_1 -> 8f
-                DocBlockType.HEADING_2 -> 6f
-                DocBlockType.HEADING_3 -> 4f
+                DocBlockType.HEADING_1 -> 6f
+                DocBlockType.HEADING_2 -> 4f
+                DocBlockType.HEADING_3 -> 3f
                 else -> 0f
             }
-            lines * lineHeightDp + boxPadV + linkExtra + headingTopPad + spaceAfter
+            lines * lineHeightDp + boxPadV + linkExtra + headingTopPad + spaceBefore + spaceAfter
         }
     }
 }
@@ -193,14 +196,14 @@ fun paginateDocBlocks(
         } else {
             metrics.usableWidthDp
         }
-        val rowH = row.maxOfOrNull { estimateDocBlockHeightDp(it.second, colW) } ?: 18f
+        val rowH = row.maxOfOrNull { estimateDocBlockHeightDp(it.second, colW) } ?: 14f
         if (currentRows.isNotEmpty() && usedH + rowH > maxBodyH) {
             pages.add(currentRows.toList() to false)
             currentRows.clear()
             usedH = 0f
         }
         currentRows.add(row)
-        usedH += rowH + 2f
+        usedH += rowH
     }
 
     if (currentRows.isNotEmpty() || pages.isEmpty()) {

@@ -22,6 +22,9 @@ import shree.office.model.InkPoint
 import shree.office.model.InkStroke
 import shree.office.ui.theme.OfficeTokens
 
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.unit.sp
+
 // Builds an AnnotatedString applying character-range inline rich text spans on top of a block's base style
 fun buildInlineAnnotatedString(text: String, spans: List<InlineSpan>): AnnotatedString {
     if (spans.isEmpty() || text.isEmpty()) return AnnotatedString(text)
@@ -36,6 +39,13 @@ fun buildInlineAnnotatedString(text: String, spans: List<InlineSpan>): Annotated
         }
         val fg = sp.textColorHex?.takeIf { it.isNotBlank() }?.let { OfficeTokens.parseHexColor(it, Color.Unspecified) } ?: Color.Unspecified
         val bg = sp.highlightColorHex?.takeIf { it.isNotBlank() }?.let { OfficeTokens.parseHexColor(it, Color.Unspecified) } ?: Color.Unspecified
+        val fontSize = sp.fontSizeSp?.takeIf { it in 6f..72f }?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified
+        val fontFamily = sp.fontFamily?.takeIf { it.isNotBlank() }?.let { OfficeTokens.resolveFontFamily(it) }
+        val shift = when {
+            sp.superscript == true -> BaselineShift.Superscript
+            sp.subscript == true -> BaselineShift.Subscript
+            else -> null
+        }
         builder.addStyle(
             SpanStyle(
                 fontWeight = when (sp.bold) { true -> FontWeight.Bold; false -> FontWeight.Normal; null -> null },
@@ -46,7 +56,10 @@ fun buildInlineAnnotatedString(text: String, spans: List<InlineSpan>): Annotated
                     else -> null
                 },
                 color = fg,
-                background = bg
+                background = bg,
+                fontSize = fontSize,
+                fontFamily = fontFamily,
+                baselineShift = shift
             ),
             start = s,
             end = e

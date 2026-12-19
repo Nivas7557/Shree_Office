@@ -87,7 +87,7 @@ private data class DocFindMatch(
     val ordinalInTarget: Int
 )
 
-// Hardware-friendly VisualTransformation that composes inline rich text spans AND live Regex highlights inside BasicTextField
+// Hardware-friendly VisualTransformation that composes inline rich text spans, Word tab stops AND live Regex highlights inside BasicTextField
 private class SearchHighlightVisualTransformation(
     private val compiled: CompiledPattern,
     private val activeRange: IntRange?,
@@ -97,28 +97,71 @@ private class SearchHighlightVisualTransformation(
     private val inlineSpans: List<InlineSpan> = emptyList()
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        if (text.text.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
+        val raw = text.text
+        if (raw.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
+        val hasTabs = '\t' in raw
         val hasInline = inlineSpans.isNotEmpty()
         val hasSearch = compiled is CompiledPattern.Valid
-        if (!hasInline && !hasSearch) return TransformedText(text, OffsetMapping.Identity)
+        if (!hasInline && !hasSearch && !hasTabs) return TransformedText(text, OffsetMapping.Identity)
 
-        val base = if (hasInline) buildInlineAnnotatedString(text.text, inlineSpans) else text
-        if (!hasSearch) return TransformedText(base, OffsetMapping.Identity)
+        val base = if (hasInline) buildInlineAnnotatedString(raw, inlineSpans) else text
+        val withSearch = if (!hasSearch) base else {
+            val searchStyled = SearchEngine.buildHighlightedString(
+                text = raw,
+                compiled = compiled,
+                highlightBg = highlightBg,
+                highlightInk = highlightInk,
+                activeRange = activeRange,
+                activeBg = activeBg
+            )
+            AnnotatedString.Builder(base).apply {
+                searchStyled.spanStyles.forEach { rangeStyle ->
+                    addStyle(rangeStyle.item, rangeStyle.start, rangeStyle.end)
+                }
+            }.toAnnotatedString()
+        }
+        if (!hasTabs) return TransformedText(withSearch, OffsetMapping.Identity)
 
-        val searchStyled = SearchEngine.buildHighlightedString(
-            text = text.text,
-            compiled = compiled,
-            highlightBg = highlightBg,
-            highlightInk = highlightInk,
-            activeRange = activeRange,
-            activeBg = activeBg
-        )
-        val merged = AnnotatedString.Builder(base).apply {
-            searchStyled.spanStyles.forEach { rangeStyle ->
-                addStyle(rangeStyle.item, rangeStyle.start, rangeStyle.end)
+        // Expand '\t' to 6 spaces visually for crisp MS Word indentation without mutating stored DOCX text
+        val tabExpansion = "      "
+        val tabDelta = tabExpansion.length - 1
+        val outBuilder = AnnotatedString.Builder()
+        var origCursor = 0
+        val outOffsets = IntArray(raw.length + 1)
+        var outCursor = 0
+        for (i in raw.indices) {
+            outOffsets[i] = outCursor
+            val ch = raw[i]
+            if (ch == '\t') {
+                outBuilder.append(tabExpansion)
+                outCursor += tabExpansion.length
+            } else {
+                outBuilder.append(ch)
+                outCursor += 1
             }
-        }.toAnnotatedString()
-        return TransformedText(merged, OffsetMapping.Identity)
+            origCursor++
+        }
+        outOffsets[raw.length] = outCursor
+        withSearch.spanStyles.forEach { rs ->
+            val ns = outOffsets[rs.start.coerceIn(0, raw.length)]
+            val ne = outOffsets[rs.end.coerceIn(0, raw.length)]
+            if (ns < ne) outBuilder.addStyle(rs.item, ns, ne)
+        }
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int =
+                outOffsets[offset.coerceIn(0, raw.length)]
+            override fun transformedToOriginal(offset: Int): Int {
+                val target = offset.coerceIn(0, outCursor)
+                var lo = 0
+                var hi = raw.length
+                while (lo < hi) {
+                    val mid = (lo + hi + 1) / 2
+                    if (outOffsets[mid] <= target) lo = mid else hi = mid - 1
+                }
+                return lo
+            }
+        }
+        return TransformedText(outBuilder.toAnnotatedString(), mapping)
     }
 }
 
@@ -806,62 +849,26 @@ fun DocsEditorScreen(
             onRedo = onRedo,
             hideFloatingStatusBar = true,
             hideBottomDockWhenImeVisible = true,
-            bottomAccessoryBar = if (!focusMode && !drawModeActive) {
+            bottomAccessoryBar = if (!focusMode && !drawModeActive && !effectiveReadOnly && activeBlock != null) {
                 {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // Zero-overlap Desktop MS Word bottom status bar (never collides with page content or tables!)
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                            modifier = Modifier.fillMaxWidth().testTag("docs_status_bar")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 1.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Page $currentVisiblePage of $totalPages  •  ${docStats.first} words  •  ${pageMetrics.paperLabel}",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    EditorResetZoomChip(
-                                        zoomScale = zoomScale,
-                                        accentColor = OfficeTokens.DocBlue,
-                                        onReset = { zoomScale = 1f }
-                                    )
-                                    EditorViewModeButton(
-                                        icon = Icons.Default.Description,
-                                        contentDescription = "Print Layout",
-                                        active = !isPageBreakView,
-                                        accentColor = OfficeTokens.DocBlue,
-                                        testTag = "docs_normal_view_btn",
-                                        onClick = { isPageBreakView = false }
-                                    )
-                                    EditorViewModeButton(
-                                        icon = Icons.Default.AutoAwesomeMosaic,
-                                        contentDescription = "Page Break View",
-                                        active = isPageBreakView,
-                                        accentColor = OfficeTokens.DocBlue,
-                                        testTag = "docs_page_break_view_btn",
-                                        onClick = { isPageBreakView = !isPageBreakView }
-                                    )
-                                }
-                            }
-                        }
-                        if (!effectiveReadOnly && activeBlock != null) {
-                            DocRichTextToolbar(
+                    DocRichTextToolbar(
                                 activeBlock = activeBlock,
                                 accentColor = OfficeTokens.DocBlue,
                         onToggleBold = { applyInlineOrBlockFormat(bold = true) },
                         onToggleItalic = { applyInlineOrBlockFormat(italic = true) },
                         onToggleUnderline = { applyInlineOrBlockFormat(underline = true) },
+                        onDecreaseFontSize = {
+                            mutateSelectedBlock(recordUndo = true) { b ->
+                                val nextSz = (b.style.fontSizeSp - 1f).coerceIn(8f, 48f)
+                                b.copy(style = b.style.copy(fontSizeSp = nextSz))
+                            }
+                        },
+                        onIncreaseFontSize = {
+                            mutateSelectedBlock(recordUndo = true) { b ->
+                                val nextSz = (b.style.fontSizeSp + 1f).coerceIn(8f, 48f)
+                                b.copy(style = b.style.copy(fontSizeSp = nextSz))
+                            }
+                        },
                         onToggleBulletList = {
                             mutateSelectedBlock(recordUndo = true) { b ->
                                 b.copy(type = if (b.type == DocBlockType.BULLET) DocBlockType.PARAGRAPH else DocBlockType.BULLET)
@@ -914,9 +921,7 @@ fun DocsEditorScreen(
                                 b.copy(type = DocBlockType.PARAGRAPH, style = TextFormatStyle(), inlineSpans = emptyList())
                             }
                         }
-                            )
-                        }
-                    }
+                    )
                 }
             } else null,
             mainCanvas = {
@@ -973,16 +978,16 @@ fun DocsEditorScreen(
                         }
                         .background(deskBg)
                 ) {
-                    val viewportWPx = with(density) { (maxWidth - 20.dp).toPx().coerceAtLeast(100f) }
+                    val viewportWPx = with(density) { (maxWidth - 8.dp).toPx().coerceAtLeast(100f) }
                     val logicalWPx = with(density) { logicalPageWidthDp.dp.roundToPx().coerceAtLeast(200) }
                     val pageHPx = with(density) { logicalPageHeightDp.dp.roundToPx().coerceAtLeast(260) }
-                    val fitScale = (viewportWPx / logicalWPx.toFloat()).coerceIn(0.45f, 1.35f)
+                    val fitScale = (viewportWPx / logicalWPx.toFloat()).coerceIn(0.45f, 1.45f)
                     val effectiveScale = (fitScale * zoomScale).coerceIn(0.35f, 3.2f)
                     val scaledW = logicalWPx * effectiveScale
                     val padStartDp = if (scaledW < viewportWPx) {
-                        ((viewportWPx - scaledW) / 2f / density.density + 10f).dp
+                        ((viewportWPx - scaledW) / 2f / density.density + 4f).dp
                     } else {
-                        10.dp
+                        4.dp
                     }
                     val pageMarkAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, paperInk.luminance() > 0.5f)
 
@@ -991,7 +996,7 @@ fun DocsEditorScreen(
                             .fillMaxSize()
                             .verticalScroll(docVScroll)
                             .horizontalScroll(docHScroll)
-                            .padding(start = padStartDp, end = 10.dp, top = 12.dp, bottom = 36.dp)
+                            .padding(start = padStartDp, end = 4.dp, top = 8.dp, bottom = 36.dp)
                     ) {
                         // Uniform GPU-scaled page stack: every physical sheet keeps EXACT fixed width & height
                         Box(
@@ -1146,7 +1151,7 @@ fun DocsEditorScreen(
                                                     top = (pageMetrics.marginTopDp + pageMetrics.headerZoneDp).dp,
                                                     bottom = (pageMetrics.marginBottomDp + pageMetrics.footerZoneDp).dp
                                                 ),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            verticalArrangement = Arrangement.spacedBy(0.dp)
                                         ) {
                                             page.rows.forEach { rowPairs ->
                                                 key(rowPairs.first().second.id) {
@@ -1887,9 +1892,10 @@ private fun DocBlockRenderer(
     onMoveDown: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val indentDp = (block.style.indentLevel * 16).dp
-    val highlightTransform = remember(findCompiled, activeFindRange, paperInk, block.inlineSpans) {
-        if (findCompiled is CompiledPattern.Valid || block.inlineSpans.isNotEmpty()) {
+    val indentDp = (block.style.indentLevel * 16).dp + block.style.leftIndentDp.dp
+    val rightIndentDp = block.style.rightIndentDp.dp
+    val highlightTransform = remember(findCompiled, activeFindRange, paperInk, block.inlineSpans, block.text) {
+        if (findCompiled is CompiledPattern.Valid || block.inlineSpans.isNotEmpty() || '\t' in block.text) {
             SearchHighlightVisualTransformation(
                 compiled = findCompiled,
                 activeRange = activeFindRange,
@@ -1903,11 +1909,11 @@ private fun DocBlockRenderer(
         }
     }
     val headingTopPad = when (block.type) {
-        DocBlockType.HEADING_1 -> 8.dp
-        DocBlockType.HEADING_2 -> 6.dp
-        DocBlockType.HEADING_3 -> 4.dp
+        DocBlockType.HEADING_1 -> 6.dp
+        DocBlockType.HEADING_2 -> 4.dp
+        DocBlockType.HEADING_3 -> 3.dp
         else -> 0.dp
-    }
+    } + block.style.spaceBeforeDp.dp
 
     Row(
         modifier = Modifier
@@ -1934,14 +1940,13 @@ private fun DocBlockRenderer(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(start = indentDp)
+                .padding(start = indentDp, end = rightIndentDp)
                 .then(
                     if (block.style.paragraphBorder) {
                         Modifier.border(0.75.dp, paperInk.copy(alpha = 0.35f), RoundedCornerShape(2.dp))
                     } else Modifier
                 )
                 .clickable(enabled = !readingMode, onClick = onSelect)
-                .padding(vertical = 1.dp)
         ) {
 
             when (block.type) {
@@ -2026,11 +2031,11 @@ private fun DocBlockRenderer(
                     val resolvedColor = OfficeTokens.parseHexColor(block.style.textColorHex, paperInk)
                     val highlightBg = OfficeTokens.parseHexColor(block.style.highlightColorHex, Color.Transparent)
                     val baseSize = when (block.type) {
-                        DocBlockType.TITLE -> block.style.fontSizeSp.coerceAtLeast(22f)
-                        DocBlockType.HEADING_1 -> block.style.fontSizeSp.coerceAtLeast(19f)
-                        DocBlockType.HEADING_2 -> block.style.fontSizeSp.coerceAtLeast(16.5f)
-                        DocBlockType.HEADING_3 -> block.style.fontSizeSp.coerceAtLeast(15f)
-                        DocBlockType.FOOTNOTE -> block.style.fontSizeSp.coerceAtMost(12.5f)
+                        DocBlockType.TITLE -> block.style.fontSizeSp.coerceAtLeast(20f)
+                        DocBlockType.HEADING_1 -> block.style.fontSizeSp.coerceAtLeast(17f)
+                        DocBlockType.HEADING_2 -> block.style.fontSizeSp.coerceAtLeast(14.5f)
+                        DocBlockType.HEADING_3 -> block.style.fontSizeSp.coerceAtLeast(13f)
+                        DocBlockType.FOOTNOTE -> block.style.fontSizeSp.coerceAtMost(12f)
                         else -> block.style.fontSizeSp
                     }
                     val fontSize = if (block.style.superscript || block.style.subscript) baseSize * 0.78f else baseSize
@@ -2058,13 +2063,13 @@ private fun DocBlockRenderer(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(if (isBoxedType) 6.dp else 0.dp))
                             .background(containerBg)
                             .padding(
-                                start = (if (isBoxedType) 10 else 2) .dp + block.style.firstLineIndentDp.dp,
-                                end = if (isBoxedType) 10.dp else 2.dp,
-                                top = if (isBoxedType) 8.dp else 2.dp,
-                                bottom = if (isBoxedType) 8.dp else 2.dp
+                                start = (if (isBoxedType) 9 else 1).dp + block.style.firstLineIndentDp.dp,
+                                end = if (isBoxedType) 9.dp else 1.dp,
+                                top = if (isBoxedType) 6.dp else 0.dp,
+                                bottom = if (isBoxedType) 6.dp else 0.dp
                             ),
                         verticalAlignment = Alignment.Top
                     ) {

@@ -127,6 +127,9 @@ data class TextFormatStyle(
     val lineSpacing: Float = 1.4f,
     val letterSpacingSp: Float = 0f,
     val firstLineIndentDp: Int = 0,
+    val leftIndentDp: Float = 0f,
+    val rightIndentDp: Float = 0f,
+    val spaceBeforeDp: Float = 0f,
     val spaceAfterDp: Int = 6,
     val indentLevel: Int = 0
 )
@@ -141,7 +144,11 @@ data class InlineSpan(
     val underline: Boolean? = null,
     val strikethrough: Boolean? = null,
     val textColorHex: String? = null,
-    val highlightColorHex: String? = null
+    val highlightColorHex: String? = null,
+    val fontSizeSp: Float? = null,
+    val fontFamily: String? = null,
+    val superscript: Boolean? = null,
+    val subscript: Boolean? = null
 )
 
 // Freehand ink stroke captured on the Word Draw canvas (coordinates normalized in page width / height space)
@@ -222,7 +229,13 @@ data class PageSetup(
     val footerText: String = "",
     val showPageNumbers: Boolean = true,
     val showPageBorder: Boolean = false,
-    val watermarkText: String = ""
+    val watermarkText: String = "",
+    val customMarginTopDp: Float? = null,
+    val customMarginBottomDp: Float? = null,
+    val customMarginLeftDp: Float? = null,
+    val customMarginRightDp: Float? = null,
+    val customPageWidthPt: Float? = null,
+    val customPageHeightPt: Float? = null
 )
 
 // Root serializable container for a Shree Docs file (.omnidoc)
@@ -367,6 +380,16 @@ data class SheetPageSetup(
     val footerText: String = ""
 )
 
+// Multi-condition Excel/Sheets Advanced Filter rule attached to a worksheet
+@Serializable
+data class AdvancedFilterRule(
+    val id: String = newUid("af"),
+    val colIndex: Int = 0,
+    val operator: String = "CONTAINS", // CONTAINS, EQUALS, NOT_EQUALS, STARTS_WITH, GREATER_THAN, LESS_THAN, NOT_EMPTY, DUPLICATES
+    val value: String = "",
+    val logic: String = "AND" // "AND" or "OR" combining with the previous rule
+)
+
 // A single worksheet tab inside a multi-sheet workbook
 @Serializable
 data class Worksheet(
@@ -388,6 +411,7 @@ data class Worksheet(
     val conditionalRules: List<ConditionalRule> = emptyList(),
     val filterCol: Int? = null,
     val filterQuery: String = "",
+    val advancedFilters: List<AdvancedFilterRule> = emptyList(),
     val slicerCols: List<Int> = emptyList(),
     val slicerSelectedValues: Map<Int, Set<String>> = emptyMap(),
     val charts: List<SheetChart> = emptyList(),
@@ -402,7 +426,8 @@ data class SheetWorkbook(
     val sheets: List<Worksheet> = listOf(Worksheet(name = "Sheet1")),
     val activeSheetIndex: Int = 0,
     val namedRanges: Map<String, String> = emptyMap(), // e.g. "TAXRATE" -> "B2" or "SALES" -> "B2:B10"
-    val manualCalc: Boolean = false
+    val manualCalc: Boolean = false,
+    val isProtected: Boolean = false
 )
 
 // ============================================================================

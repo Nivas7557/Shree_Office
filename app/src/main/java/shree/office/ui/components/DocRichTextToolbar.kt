@@ -41,6 +41,8 @@ fun DocRichTextToolbar(
     onToggleBold: () -> Unit,
     onToggleItalic: () -> Unit,
     onToggleUnderline: () -> Unit,
+    onDecreaseFontSize: () -> Unit = {},
+    onIncreaseFontSize: () -> Unit = {},
     onToggleBulletList: () -> Unit,
     onToggleNumberedList: () -> Unit,
     onToggleChecklist: () -> Unit,
@@ -71,7 +73,7 @@ fun DocRichTextToolbar(
     }
 
     val dividerColor = colors.outline.copy(alpha = if (crystal.isDark) 0.28f else 0.20f)
-    val barBg = crystal.dockBg.copy(alpha = if (crystal.isDark) 0.84f else 0.88f)
+    val barBg = crystal.dockBg.copy(alpha = if (crystal.isDark) 0.88f else 0.92f)
     val rimColor = Color.White.copy(alpha = if (crystal.isDark) 0.14f else 0.65f)
 
     Box(
@@ -115,6 +117,31 @@ fun DocRichTextToolbar(
                 testTag = "docs_rtf_underline_btn",
                 onClick = onToggleUnderline
             )
+
+            // Quick Font Size Controls (A- / current size / A+) right beside B, I, U
+            RichFormatTextButton(
+                label = "A-",
+                contentDescription = "Decrease Font Size",
+                enabled = style.fontSizeSp > 8f,
+                accent = accent,
+                testTag = "docs_rtf_font_dec_btn",
+                onClick = onDecreaseFontSize
+            )
+            androidx.compose.material3.Text(
+                text = "${style.fontSizeSp.toInt()}",
+                color = colors.onSurface.copy(alpha = 0.85f),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 1.dp)
+            )
+            RichFormatTextButton(
+                label = "A+",
+                contentDescription = "Increase Font Size",
+                enabled = style.fontSizeSp < 48f,
+                accent = accent,
+                testTag = "docs_rtf_font_inc_btn",
+                onClick = onIncreaseFontSize
+            )
+
             RichFormatToggleButton(
                 icon = Icons.AutoMirrored.Filled.FormatListBulleted,
                 contentDescription = "Bullet List",
@@ -271,5 +298,33 @@ private fun RichFormatToggleButton(
                     .background(colorDot)
             )
         }
+    }
+}
+
+@Composable
+private fun RichFormatTextButton(
+    label: String,
+    contentDescription: String,
+    enabled: Boolean,
+    accent: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val ink = if (enabled) colors.onSurface.copy(alpha = 0.90f) else colors.onSurfaceVariant.copy(alpha = 0.30f)
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(width = 34.dp, height = 34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClickLabel = contentDescription, onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.material3.Text(
+            text = label,
+            color = if (enabled) accent else ink,
+            style = MaterialTheme.typography.labelLarge
+        )
     }
 }

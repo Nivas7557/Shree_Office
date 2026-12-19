@@ -240,6 +240,13 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(excelRibbonConfig = next) }
     }
 
+    fun toggleExcelFormulaKeyboardBtn() {
+        val cur = _uiState.value.excelRibbonConfig
+        val next = cur.copy(showFormulaKeyboardBtn = !cur.showFormulaKeyboardBtn)
+        repository.setExcelRibbonConfig(next)
+        _uiState.update { it.copy(excelRibbonConfig = next) }
+    }
+
     // Toggles smart debounced background auto-save and persists preference
     fun toggleAutoSave() {
         val next = !_uiState.value.autoSaveEnabled
