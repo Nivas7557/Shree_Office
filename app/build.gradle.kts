@@ -13,8 +13,8 @@ android {
         applicationId = "shree.office"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("appVersionName") as? String) ?: "0.0.1"
     }
 
     signingConfigs {

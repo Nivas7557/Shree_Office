@@ -12,6 +12,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
@@ -29,15 +31,20 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.engine.EvalValue
+import shree.office.engine.FormulaCatalog
 import shree.office.engine.FormulaEngine
 import shree.office.engine.SpreadsheetUtils
 import shree.office.model.*
@@ -88,7 +95,9 @@ fun SheetsEditorScreen(
     } else activeKey
     val activeCell = sheet.cells[activeKey] ?: SheetCell()
 
-    var formulaDraft by remember(activeKey, activeCell.rawValue) { mutableStateOf(activeCell.rawValue) }
+    val focusManager = LocalFocusManager.current
+    // Isolated draft holder so typing characters recomposes ONLY the bottom Formula Bar, never the spreadsheet grid
+    val formulaState = remember(activeKey, activeCell.rawValue) { FormulaDraftState(activeCell.rawValue) }
     var ribbonTabIndex by remember { mutableIntStateOf(0) }
     var rollupMenuOpen by remember { mutableStateOf(false) }
     var showFormulasMode by remember { mutableStateOf(false) }
@@ -278,7 +287,7 @@ fun SheetsEditorScreen(
                 next[destKey] = (next[destKey] ?: SheetCell()).copy(rawValue = formula)
                 ws.copy(cells = next)
             }
-            selectedRow = sumRow; selectedCol = minSelCol; rangeSelecting = false; formulaDraft = formula
+            selectedRow = sumRow; selectedCol = minSelCol; rangeSelecting = false; formulaState.set(formula)
             return
         }
         var topRow = selectedRow - 1
@@ -291,7 +300,7 @@ fun SheetsEditorScreen(
         val formula = if (selectedRow > 0) {
             "=SUM(${SpreadsheetUtils.toCellKey(startRow, selectedCol)}:${SpreadsheetUtils.toCellKey(selectedRow - 1, selectedCol)})"
         } else "=SUM(A1:A5)"
-        formulaDraft = formula
+        formulaState.set(formula)
         commitFormula(formula)
     }
 
@@ -451,11 +460,11 @@ fun SheetsEditorScreen(
         }
     }
 
+    // Compact 4-tab MS Excel ribbon (Formulas live right on the keyboard-attached fx bar & live autocomplete)
     val excelTabs = remember {
         listOf(
             "Home" to Icons.Default.FormatShapes,
             "Insert" to Icons.Default.AddBox,
-            "Formulas" to Icons.Default.Functions,
             "Data" to Icons.Default.FilterList,
             "View" to Icons.Default.Visibility
         )
@@ -479,74 +488,50 @@ fun SheetsEditorScreen(
             onExtraAction = { showChartDialog = true }
         )
 
-        // Excel Formula Bar (Cell/Range Ref + Range Select Toggle + fx Picker + Monospace Formula Input + Check)
+        // Top Multi-Sheet Tab Bar placed directly under header (Sheet1, Sheet2, + Add Sheet)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.surfaceVariant)
-                .border(0.5.dp, colors.outline.copy(alpha = 0.5f))
-                .padding(horizontal = 6.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .background(colors.surfaceVariant.copy(alpha = 0.78f))
+                .border(0.5.dp, colors.outline.copy(alpha = 0.45f))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (rangeSelecting) OfficeTokens.AccentCyan.copy(alpha = 0.24f) else OfficeTokens.SheetGreen.copy(alpha = 0.18f))
-                    .clickable {
-                        if (activeCell.validation?.type == "LIST" && activeCell.validation.allowedValues.isNotEmpty()) {
-                            showValidationPicker = true
-                        } else {
-                            rangeSelecting = !rangeSelecting
-                            rangeEndRow = selectedRow; rangeEndCol = selectedCol
-                            Toast.makeText(context, if (rangeSelecting) "Range mode ON: tap end cell" else "Single cell mode", Toast.LENGTH_SHORT).show()
-                        }
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                workbook.sheets.forEachIndexed { idx, ws ->
+                    val isSelected = idx == activeSheetIdx
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSelected) OfficeTokens.SheetGreen.copy(alpha = 0.22f) else colors.surface)
+                            .border(1.dp, if (isSelected) OfficeTokens.SheetGreen else colors.outline.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                            .clickable {
+                                if (isSelected) showRenameSheetDialog = true
+                                else onUpdateWorkbook(false) { it.copy(activeSheetIndex = idx) }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(ws.name, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, color = if (isSelected) OfficeTokens.SheetGreen else colors.onSurface)
                     }
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = rangeLabel + if (activeCell.validation?.type == "LIST") " ▾" else "",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    fontFamily = JetBrainsMonoFamily,
-                    color = if (rangeSelecting) OfficeTokens.AccentCyan else OfficeTokens.SheetGreen
-                )
+                }
             }
-
-            IconButton(onClick = { showFxPicker = true }, modifier = Modifier.testTag("sheets_fx_button")) {
-                Text("fx", fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic, color = OfficeTokens.SheetGreen, fontSize = 15.sp)
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.surface)
-                    .border(1.dp, colors.outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 7.dp)
-            ) {
-                BasicTextField(
-                    value = formulaDraft,
-                    onValueChange = { formulaDraft = it },
-                    readOnly = sheet.isProtected,
-                    singleLine = true,
-                    cursorBrush = SolidColor(OfficeTokens.SheetGreen),
-                    textStyle = TextStyle(color = colors.onSurface, fontFamily = JetBrainsMonoFamily, fontSize = 12.5.sp),
-                    decorationBox = { inner ->
-                        if (formulaDraft.isEmpty()) Text("Value or =FORMULA(...)", color = colors.onSurfaceVariant.copy(alpha = 0.5f), fontSize = 11.5.sp)
-                        inner()
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("sheets_formula_input")
-                )
-            }
-
-            IconButton(onClick = { commitFormula(formulaDraft) }, modifier = Modifier.testTag("sheets_commit_formula_btn")) {
-                Icon(Icons.Default.Check, contentDescription = "Apply Formula", tint = OfficeTokens.SheetGreen)
-            }
+            IconButton(
+                onClick = {
+                    onUpdateWorkbook(true) { wb ->
+                        wb.copy(sheets = wb.sheets + Worksheet(name = "Sheet${wb.sheets.size + 1}"), activeSheetIndex = wb.sheets.size)
+                    }
+                },
+                modifier = Modifier.testTag("sheets_add_sheet_btn")
+            ) { Icon(Icons.Default.Add, contentDescription = "Add Worksheet", tint = OfficeTokens.SheetGreen) }
         }
 
-        // Inline banner for Cell Note / Dropdown Validation / Range Mode
+        // Inline banner for Cell Note / Dropdown Validation / Protected Sheet
         if (activeCell.note.isNotBlank() || activeCell.validation?.type == "LIST" || sheet.isProtected) {
             Row(
                 modifier = Modifier
@@ -580,7 +565,7 @@ fun SheetsEditorScreen(
             }
         }
 
-        // Full-height spreadsheet pane + WPS Window Switcher + Dynamic 4-to-8 Col MS Excel Roll-Up Ribbons
+        // Full-height spreadsheet pane + Floating Bottom-Right Undo/Redo + Keyboard-Attached Formula Bar + Roll-Up Ribbons
         OverlayThumbRibbonHost(
             modifier = Modifier.weight(1f),
             tabs = excelTabs,
@@ -595,6 +580,35 @@ fun SheetsEditorScreen(
             onQuickCreateTab = onQuickCreateTab,
             onSelectTab = { idx -> ribbonTabIndex = idx; rollupMenuOpen = true },
             onDismissMenu = { rollupMenuOpen = false },
+            canUndo = tab.undoStack.isNotEmpty(),
+            canRedo = tab.redoStack.isNotEmpty(),
+            onUndo = onUndo,
+            onRedo = onRedo,
+            hideBottomDockWhenImeVisible = true,
+            bottomAccessoryBar = {
+                // Scoped composable reading formulaState — zero grid recompositions while typing!
+                SheetsFormulaBarDock(
+                    formulaState = formulaState,
+                    rangeLabel = rangeLabel,
+                    rangeSelecting = rangeSelecting,
+                    hasListValidation = activeCell.validation?.type == "LIST" && activeCell.validation.allowedValues.isNotEmpty(),
+                    isProtected = sheet.isProtected,
+                    onTapCellRefChip = {
+                        if (activeCell.validation?.type == "LIST" && activeCell.validation.allowedValues.isNotEmpty()) {
+                            showValidationPicker = true
+                        } else {
+                            rangeSelecting = !rangeSelecting
+                            rangeEndRow = selectedRow; rangeEndCol = selectedCol
+                            Toast.makeText(context, if (rangeSelecting) "Range mode ON: tap end cell" else "Single cell mode", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onOpenFxPicker = { showFxPicker = true },
+                    onCommit = { text ->
+                        commitFormula(text)
+                        focusManager.clearFocus()
+                    }
+                )
+            },
             mainCanvas = {
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (sheet.filterCol != null && sheet.filterQuery.isNotBlank()) {
@@ -644,24 +658,37 @@ fun SheetsEditorScreen(
                         }
                     }
 
-                    // Cell tap handler supporting Range Selection, Format Painter & auto-commit
+                    // Cell tap handler supporting Formula cell-ref insertion, Range Selection, Format Painter & auto-commit
                     val handleSelectCell: (Int, Int) -> Unit = { nr, nc ->
-                        if (formulaDraft != activeCell.rawValue && !sheet.isProtected) commitFormula(formulaDraft)
-                        if (painterStyle != null && ensureEditable()) {
-                            val pStyle = painterStyle!!
-                            val targetKey = SpreadsheetUtils.toCellKey(nr, nc)
-                            mutateActiveSheet(true) { ws ->
-                                val next = ws.cells.toMutableMap()
-                                next[targetKey] = (next[targetKey] ?: SheetCell()).copy(style = pStyle)
-                                ws.copy(cells = next)
-                            }
-                            painterStyle = null
-                            Toast.makeText(context, "Style painted to $targetKey", Toast.LENGTH_SHORT).show()
-                        }
-                        if (rangeSelecting) {
-                            rangeEndRow = nr; rangeEndCol = nc
+                        val tappedKey = SpreadsheetUtils.toCellKey(nr, nc)
+                        val curText = formulaState.text
+                        val cursorIdx = formulaState.cursor.coerceIn(0, curText.length)
+                        val charBefore = if (cursorIdx > 0) curText[cursorIdx - 1] else ' '
+                        val expectingCellRef = curText.trimStart().startsWith("=") &&
+                            charBefore in charArrayOf('(', ',', ':', '+', '-', '*', '/', '&', '=', '<', '>', '^') &&
+                            tappedKey != activeKey
+
+                        if (expectingCellRef && !sheet.isProtected) {
+                            // Insert tapped cell reference directly into the active formula like Desktop Excel
+                            val nextText = curText.substring(0, cursorIdx) + tappedKey + curText.substring(cursorIdx)
+                            formulaState.set(nextText, cursorIdx + tappedKey.length)
                         } else {
-                            selectedRow = nr; selectedCol = nc; rangeEndRow = nr; rangeEndCol = nc
+                            if (curText != activeCell.rawValue && !sheet.isProtected) commitFormula(curText)
+                            if (painterStyle != null && ensureEditable()) {
+                                val pStyle = painterStyle!!
+                                mutateActiveSheet(true) { ws ->
+                                    val next = ws.cells.toMutableMap()
+                                    next[tappedKey] = (next[tappedKey] ?: SheetCell()).copy(style = pStyle)
+                                    ws.copy(cells = next)
+                                }
+                                painterStyle = null
+                                Toast.makeText(context, "Style painted to $tappedKey", Toast.LENGTH_SHORT).show()
+                            }
+                            if (rangeSelecting) {
+                                rangeEndRow = nr; rangeEndCol = nc
+                            } else {
+                                selectedRow = nr; selectedCol = nc; rangeEndRow = nr; rangeEndCol = nc
+                            }
                         }
                     }
 
@@ -692,45 +719,8 @@ fun SheetsEditorScreen(
                                 onSelectCell = handleSelectCell
                             )
                         }
-                    }
-
-                    // Multi-Sheet Bottom Tab Bar (Sheet1, Sheet2, + Add Sheet)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().background(colors.surfaceVariant.copy(alpha = 0.7f)).padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            workbook.sheets.forEachIndexed { idx, ws ->
-                                val isSelected = idx == activeSheetIdx
-                                Row(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isSelected) OfficeTokens.SheetGreen.copy(alpha = 0.22f) else colors.surface)
-                                        .border(1.dp, if (isSelected) OfficeTokens.SheetGreen else colors.outline.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            if (isSelected) showRenameSheetDialog = true
-                                            else onUpdateWorkbook(false) { it.copy(activeSheetIndex = idx) }
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(ws.name, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, color = if (isSelected) OfficeTokens.SheetGreen else colors.onSurface)
-                                }
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                onUpdateWorkbook(true) { wb ->
-                                    wb.copy(sheets = wb.sheets + Worksheet(name = "Sheet${wb.sheets.size + 1}"), activeSheetIndex = wb.sheets.size)
-                                }
-                            },
-                            modifier = Modifier.testTag("sheets_add_sheet_btn")
-                        ) { Icon(Icons.Default.Add, contentDescription = "Add Worksheet", tint = OfficeTokens.SheetGreen) }
+                        // Bottom breathing space so the last rows never sit behind the floating Undo/Redo capsule
+                        item { Spacer(Modifier.height(64.dp)) }
                     }
                 }
             },
@@ -751,7 +741,7 @@ fun SheetsEditorScreen(
                                 RibbonAction("Cut", Icons.Default.ContentCut) {
                                     if (!ensureEditable()) return@RibbonAction
                                     copiedCell = activeCell; copiedEvaluatedValue = evaluatedMap[activeKey]?.asPlainString().orEmpty()
-                                    formulaDraft = ""; commitFormula("")
+                                    formulaState.set(""); commitFormula("")
                                     rollupMenuOpen = false
                                 },
                                 RibbonAction("Copy", Icons.Default.ContentCopy) {
@@ -767,7 +757,7 @@ fun SheetsEditorScreen(
                                             selectedCellKeys().forEach { k -> next[k] = src }
                                             ws.copy(cells = next)
                                         }
-                                        formulaDraft = src.rawValue
+                                        formulaState.set(src.rawValue)
                                     }
                                     rollupMenuOpen = false
                                 },
@@ -840,15 +830,16 @@ fun SheetsEditorScreen(
                                         selectedCellKeys().forEach { next.remove(it) }
                                         ws.copy(cells = next)
                                     }
-                                    formulaDraft = ""; rollupMenuOpen = false
+                                    formulaState.set(""); rollupMenuOpen = false
                                 }
                             )
                         )
 
-                        SubmenuSectionLabel("Number Format & Quick Cell Styles")
+                        SubmenuSectionLabel("Number Format, AutoSum & Cell Styles")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SheetGreen,
                             items = listOf(
+                                RibbonAction("AutoSum", glyph = "Σ") { performAutoSum(); rollupMenuOpen = false },
                                 RibbonAction(style.numberFormat.label.take(7), glyph = "#") {
                                     val next = NumberFormatType.entries[(style.numberFormat.ordinal + 1) % NumberFormatType.entries.size]
                                     mutateSelectedRangeStyle { it.copy(numberFormat = next) }
@@ -895,33 +886,8 @@ fun SheetsEditorScreen(
                         )
                     }
                     2 -> {
-                        // FORMULAS: 100+ Catalog, AutoSum, Name Manager, Trace Precedents & Dependents, Quick Formulas
-                        SubmenuSectionLabel("Library, Name Manager & Auditing")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.SheetGreen,
-                            items = listOf(
-                                RibbonAction("100+ fx", Icons.Default.Functions) { rollupMenuOpen = false; showFxPicker = true },
-                                RibbonAction("AutoSum", glyph = "Σ") { performAutoSum(); rollupMenuOpen = false },
-                                RibbonAction("Names", Icons.Default.Bookmark) { rollupMenuOpen = false; showNameManagerDialog = true },
-                                RibbonAction("Preced.", Icons.Default.AccountTree, accent = OfficeTokens.AccentCyan, active = tracePrecedents) { tracePrecedents = !tracePrecedents },
-                                RibbonAction("Depend.", Icons.Default.CallMade, accent = OfficeTokens.SlideOrange, active = traceDependents) { traceDependents = !traceDependents },
-                                RibbonAction("Formulas", Icons.Default.Code, active = showFormulasMode) { showFormulasMode = !showFormulasMode },
-                                RibbonAction("AVG", glyph = "μ") { formulaDraft = "=AVERAGE(B2:B6)"; rollupMenuOpen = false },
-                                RibbonAction("IF", glyph = "IF") { formulaDraft = "=IF(A2>100,\"High\",\"Low\")"; rollupMenuOpen = false },
-                                RibbonAction("VLOOKUP", glyph = "VL") { formulaDraft = "=VLOOKUP(\"West\",A2:D5,4,FALSE)"; rollupMenuOpen = false },
-                                RibbonAction("XLOOKUP", glyph = "XL") { formulaDraft = "=XLOOKUP(\"West\",A2:A5,D2:D5,\"N/A\")"; rollupMenuOpen = false },
-                                RibbonAction("IDX/MTC", glyph = "IM") { formulaDraft = "=INDEX(B2:B10,MATCH(\"Key\",A2:A10,0))"; rollupMenuOpen = false },
-                                RibbonAction("SUMIF", glyph = "Σ?") { formulaDraft = "=SUMIF(A2:A10,\">0\",B2:B10)"; rollupMenuOpen = false },
-                                RibbonAction("COUNTIF", glyph = "#?") { formulaDraft = "=COUNTIF(A2:A10,\">0\")"; rollupMenuOpen = false },
-                                RibbonAction("PMT", glyph = "EMI") { formulaDraft = "=ABS(PMT(0.085/12,60,1000000))"; rollupMenuOpen = false },
-                                RibbonAction("IRR", glyph = "IRR") { formulaDraft = "=IRR(B2:B6)"; rollupMenuOpen = false },
-                                RibbonAction("TODAY", Icons.Default.Today) { formulaDraft = "=TODAY()"; commitFormula("=TODAY()"); rollupMenuOpen = false }
-                            )
-                        )
-                    }
-                    3 -> {
-                        // DATA: Sort, AutoFilter, Duplicates, Text-to-Columns, Validation, Goal Seek, Find, Cond Format, Pivot
-                        SubmenuSectionLabel("Sort, Filter, What-If & Rules")
+                        // DATA & AUDITING: Sort, AutoFilter, Duplicates, Text-to-Columns, Validation, Goal Seek, Names, Auditing & Pivot
+                        SubmenuSectionLabel("Sort, Filter, What-If & Formula Auditing")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SheetGreen,
                             items = listOf(
@@ -934,7 +900,11 @@ fun SheetsEditorScreen(
                                 RibbonAction("GoalSeek", Icons.Default.TrackChanges) { rollupMenuOpen = false; showGoalSeekDialog = true },
                                 RibbonAction("Find/Rep", Icons.Default.FindReplace) { rollupMenuOpen = false; showFindDialog = true },
                                 RibbonAction("Cond(${sheet.conditionalRules.size})", Icons.Default.FormatPaint) { rollupMenuOpen = false; showCondFormatDialog = true },
-                                RibbonAction("Pivot", Icons.Default.PivotTableChart) { rollupMenuOpen = false; showPivotDialog = true }
+                                RibbonAction("Pivot", Icons.Default.PivotTableChart) { rollupMenuOpen = false; showPivotDialog = true },
+                                RibbonAction("Names", Icons.Default.Bookmark) { rollupMenuOpen = false; showNameManagerDialog = true },
+                                RibbonAction("Preced.", Icons.Default.AccountTree, accent = OfficeTokens.AccentCyan, active = tracePrecedents) { tracePrecedents = !tracePrecedents },
+                                RibbonAction("Depend.", Icons.Default.CallMade, accent = OfficeTokens.SlideOrange, active = traceDependents) { traceDependents = !traceDependents },
+                                RibbonAction("Formulas", Icons.Default.Code, active = showFormulasMode) { showFormulasMode = !showFormulasMode }
                             )
                         )
                     }
@@ -987,7 +957,7 @@ fun SheetsEditorScreen(
     }
 
     // Sub-dialogs
-    if (showFxPicker) FunctionPickerDialog(onDismiss = { showFxPicker = false }, onInsertFormula = { formulaDraft = it })
+    if (showFxPicker) FunctionPickerDialog(onDismiss = { showFxPicker = false }, onInsertFormula = { formulaState.set(it) })
 
     if (showChartDialog) {
         SheetChartDialog(
@@ -1030,7 +1000,7 @@ fun SheetsEditorScreen(
         SheetValidationPickerDialog(
             cellKey = activeKey, options = activeCell.validation.allowedValues,
             onDismiss = { showValidationPicker = false },
-            onSelect = { chosen -> formulaDraft = chosen; commitFormula(chosen) }
+            onSelect = { chosen -> formulaState.set(chosen); commitFormula(chosen) }
         )
     }
 
@@ -1393,6 +1363,184 @@ private fun SpreadsheetCellBox(
 
         if (!cell?.note.isNullOrBlank()) {
             Box(modifier = Modifier.align(Alignment.TopEnd).size(6.dp).background(OfficeTokens.SlideOrange))
+        }
+    }
+}
+
+// Isolated mutable state holder for Formula Bar typing so keystrokes NEVER recompose the spreadsheet grid
+@Stable
+private class FormulaDraftState(initialText: String) {
+    var text by mutableStateOf(initialText)
+    var cursor by mutableIntStateOf(initialText.length)
+
+    fun set(newText: String, newCursor: Int = newText.length) {
+        text = newText
+        cursor = newCursor.coerceIn(0, newText.length)
+    }
+}
+
+// Keyboard-attached bottom Formula Bar + Live Automatic MS Excel 2021 Autocomplete & Syntax Tooltip
+@Composable
+private fun SheetsFormulaBarDock(
+    formulaState: FormulaDraftState,
+    rangeLabel: String,
+    rangeSelecting: Boolean,
+    hasListValidation: Boolean,
+    isProtected: Boolean,
+    onTapCellRefChip: () -> Unit,
+    onOpenFxPicker: () -> Unit,
+    onCommit: (String) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val draftText = formulaState.text
+    val cursorPos = formulaState.cursor
+    val autoSuggest = remember(draftText, cursorPos) { FormulaCatalog.suggestFunctions(draftText, cursorPos) }
+    val activeSyntaxHint = remember(draftText, cursorPos, autoSuggest) {
+        if (autoSuggest == null) FormulaCatalog.activeFunctionHint(draftText, cursorPos) else null
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // 1) Automatic Live Formula Suggestions Strip directly above Formula Bar while typing `=...`
+        if (autoSuggest != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surface.copy(alpha = 0.97f))
+                    .border(0.5.dp, OfficeTokens.SheetGreen.copy(alpha = 0.45f))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                autoSuggest.suggestions.forEach { fn ->
+                    Column(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(OfficeTokens.SheetGreen.copy(alpha = 0.16f))
+                            .border(1.dp, OfficeTokens.SheetGreen.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                            .clickable {
+                                val before = draftText.substring(0, autoSuggest.tokenStart)
+                                val after = draftText.substring(autoSuggest.tokenEnd)
+                                val inserted = "${fn.name}("
+                                formulaState.set(before + inserted + after, (before + inserted).length)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("formula_suggest_${fn.name}")
+                    ) {
+                        Text(
+                            text = fn.name,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = JetBrainsMonoFamily,
+                            color = OfficeTokens.SheetGreen
+                        )
+                        Text(
+                            text = fn.syntax,
+                            fontSize = 9.5.sp,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        } else if (activeSyntaxHint != null) {
+            // 2) Live Active Formula Syntax Tooltip when cursor is inside e.g. `=SUM(` or `=LET(`
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(OfficeTokens.SheetGreen.copy(alpha = 0.14f))
+                    .border(0.5.dp, OfficeTokens.SheetGreen.copy(alpha = 0.35f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = activeSyntaxHint.syntax,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = OfficeTokens.SheetGreen,
+                    maxLines = 1
+                )
+                Text(
+                    text = "• ${activeSyntaxHint.description}",
+                    fontSize = 10.5.sp,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 3) Bottom Keyboard-Attached Formula Bar (Cell/Range Ref + fx Picker + Monospace Input + Apply)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surfaceVariant)
+                .border(0.5.dp, colors.outline.copy(alpha = 0.5f))
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (rangeSelecting) OfficeTokens.AccentCyan.copy(alpha = 0.24f) else OfficeTokens.SheetGreen.copy(alpha = 0.18f))
+                    .clickable(onClick = onTapCellRefChip)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = rangeLabel + if (hasListValidation) " ▾" else "",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = if (rangeSelecting) OfficeTokens.AccentCyan else OfficeTokens.SheetGreen
+                )
+            }
+
+            IconButton(onClick = onOpenFxPicker, modifier = Modifier.testTag("sheets_fx_button")) {
+                Text("fx", fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic, color = OfficeTokens.SheetGreen, fontSize = 15.sp)
+            }
+
+            val safeCursor = cursorPos.coerceIn(0, draftText.length)
+            val tfValue = TextFieldValue(text = draftText, selection = TextRange(safeCursor))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 7.dp)
+            ) {
+                BasicTextField(
+                    value = tfValue,
+                    onValueChange = { next ->
+                        formulaState.text = next.text
+                        formulaState.cursor = next.selection.end
+                    },
+                    readOnly = isProtected,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onCommit(formulaState.text) }),
+                    cursorBrush = SolidColor(OfficeTokens.SheetGreen),
+                    textStyle = TextStyle(color = colors.onSurface, fontFamily = JetBrainsMonoFamily, fontSize = 12.5.sp),
+                    decorationBox = { inner ->
+                        if (draftText.isEmpty()) Text("Value or =FORMULA(...)", color = colors.onSurfaceVariant.copy(alpha = 0.5f), fontSize = 11.5.sp)
+                        inner()
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("sheets_formula_input")
+                )
+            }
+
+            IconButton(
+                onClick = { onCommit(formulaState.text) },
+                modifier = Modifier.testTag("sheets_commit_formula_btn")
+            ) {
+                Icon(Icons.Default.Check, contentDescription = "Apply Formula", tint = OfficeTokens.SheetGreen)
+            }
         }
     }
 }

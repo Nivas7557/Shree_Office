@@ -236,6 +236,10 @@ fun SlidesEditorScreen(
             onQuickCreateTab = onQuickCreateTab,
             onSelectTab = { idx -> ribbonTabIndex = idx; rollupMenuOpen = true },
             onDismissMenu = { rollupMenuOpen = false },
+            canUndo = tab.undoStack.isNotEmpty(),
+            canRedo = tab.redoStack.isNotEmpty(),
+            onUndo = onUndo,
+            onRedo = onRedo,
             mainCanvas = {
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Interactive Slide Stage

@@ -1,10 +1,15 @@
 package shree.office.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -54,6 +59,10 @@ fun suiteIcon(type: OfficeFileType): ImageVector = when (type) {
     OfficeFileType.SLIDE -> Icons.Default.Slideshow
 }
 
+// Material 3 Emphasized Motion curves for silky-smooth, jitter-free roll-ups & transitions
+private val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+private val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+
 // Memoized glossy translucent surface & specular rim brushes (zero per-frame allocations)
 @Composable
 private fun rememberGlassBrushes(accentColor: Color): Pair<Brush, Brush> {
@@ -75,18 +84,19 @@ private fun rememberGlassBrushes(accentColor: Color): Pair<Brush, Brush> {
     }
 }
 
-// Compact editor top action header (edge-to-edge statusBarsPadding) with Undo/Redo, Save, and Export
+// Compact editor top action header (edge-to-edge statusBarsPadding) with Save, Export, and optional suite action
 @Composable
 fun EditorTopActionBar(
     title: String,
     subtitle: String,
     accentColor: Color,
-    canUndo: Boolean,
-    canRedo: Boolean,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
     onSave: () -> Unit,
     onExport: () -> Unit,
+    showTopUndoRedo: Boolean = false,
     extraActionIcon: ImageVector? = null,
     extraActionDesc: String? = null,
     onExtraAction: (() -> Unit)? = null
@@ -117,21 +127,23 @@ fun EditorTopActionBar(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.testTag("editor_undo_btn")) {
-            Icon(
-                Icons.AutoMirrored.Filled.Undo,
-                contentDescription = "Undo",
-                tint = if (canUndo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.35f),
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.testTag("editor_redo_btn")) {
-            Icon(
-                Icons.AutoMirrored.Filled.Redo,
-                contentDescription = "Redo",
-                tint = if (canRedo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.35f),
-                modifier = Modifier.size(20.dp)
-            )
+        if (showTopUndoRedo) {
+            IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.testTag("editor_top_undo_btn")) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Undo,
+                    contentDescription = "Undo",
+                    tint = if (canUndo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.testTag("editor_top_redo_btn")) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Redo,
+                    contentDescription = "Redo",
+                    tint = if (canRedo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
         if (extraActionIcon != null && onExtraAction != null) {
             IconButton(onClick = onExtraAction, modifier = Modifier.testTag("editor_extra_btn")) {
@@ -186,8 +198,12 @@ fun BoxScope.HomeCreateRollupOverlay(
     // Roll-up card hovering cleanly above the bottom-right `+` button without shifting Home content
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically(tween(160, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(140)),
-        exit = slideOutVertically(tween(130, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(110)),
+        enter = slideInVertically(tween(220, easing = EmphasizedDecelerate)) { it / 3 } +
+            scaleIn(tween(220, easing = EmphasizedDecelerate), initialScale = 0.94f) +
+            fadeIn(tween(180)),
+        exit = slideOutVertically(tween(150, easing = EmphasizedAccelerate)) { it / 3 } +
+            scaleOut(tween(150, easing = EmphasizedAccelerate), targetScale = 0.95f) +
+            fadeOut(tween(120)),
         modifier = Modifier
             .align(Alignment.BottomEnd)
             .padding(end = 16.dp, bottom = 84.dp)
@@ -224,7 +240,7 @@ fun BoxScope.HomeCreateRollupOverlay(
             )
             RollupCreateItem(
                 title = "Excel Workbook",
-                subtitle = ".xlsx • 100+ Formulas",
+                subtitle = ".xlsx • 190+ Excel 2021 Formulas",
                 icon = Icons.Default.TableChart,
                 accent = OfficeTokens.SheetGreen,
                 tag = "rollup_create_excel",
@@ -297,6 +313,7 @@ private fun RollupCreateItem(
 // Hosts the stable editor canvas beneath:
 // 1) WPS-style bottom-left Roll-Up Window Switcher (Active Windows stacked above Home 🏠 at the bottom)
 // 2) Authentic MS Office Ribbon Titles (Home, Insert, Layout/Formulas/Design, etc.) with glossy translucent roll-up submenus
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OverlayThumbRibbonHost(
     modifier: Modifier = Modifier,
@@ -312,12 +329,19 @@ fun OverlayThumbRibbonHost(
     onQuickCreateTab: (OfficeFileType) -> Unit,
     onSelectTab: (Int) -> Unit,
     onDismissMenu: () -> Unit,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    onUndo: (() -> Unit)? = null,
+    onRedo: (() -> Unit)? = null,
+    hideBottomDockWhenImeVisible: Boolean = false,
+    bottomAccessoryBar: (@Composable () -> Unit)? = null,
     mainCanvas: @Composable BoxScope.() -> Unit,
     rollupMenuContent: @Composable ColumnScope.() -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val isDark = colors.background.luminance() < 0.5f
     val (glassSurfaceBrush, glassRimBrush) = rememberGlassBrushes(accentColor)
+    val isImeVisible = WindowInsets.isImeVisible
 
     // Independent toggle for the WPS bottom-left Window Switcher roll-up stack
     var windowSwitcherOpen by remember { mutableStateOf(false) }
@@ -327,6 +351,58 @@ fun OverlayThumbRibbonHost(
         // Stable full-height canvas container — neither Ribbon Roll-Up nor Window Switcher shrinks or reflows the pane
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             mainCanvas()
+
+            // Floating bottom-right glossy Undo / Redo thumb capsule (always reachable on right side)
+            if (onUndo != null && onRedo != null) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !anyOverlayOpen,
+                    enter = fadeIn(tween(140)),
+                    exit = fadeOut(tween(100)),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 10.dp, bottom = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(glassSurfaceBrush)
+                            .border(1.1.dp, glassRimBrush, CircleShape)
+                            .padding(horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = onUndo,
+                            enabled = canUndo,
+                            modifier = Modifier.testTag("editor_undo_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = "Undo",
+                                tint = if (canUndo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.34f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(18.dp)
+                                .background(colors.outline.copy(alpha = 0.35f))
+                        )
+                        IconButton(
+                            onClick = onRedo,
+                            enabled = canRedo,
+                            modifier = Modifier.testTag("editor_redo_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Redo,
+                                contentDescription = "Redo",
+                                tint = if (canRedo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.34f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
 
             // Subtle tap-outside dismiss scrim hovering over the editor canvas
             androidx.compose.animation.AnimatedVisibility(
@@ -352,8 +428,12 @@ fun OverlayThumbRibbonHost(
             // 1) WPS-STYLE BOTTOM-LEFT ROLL-UP WINDOW STACK (Active Windows above, 🏠 Home at bottom-most)
             androidx.compose.animation.AnimatedVisibility(
                 visible = windowSwitcherOpen,
-                enter = slideInVertically(tween(160, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(130)),
-                exit = slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(100)),
+                enter = slideInVertically(tween(220, easing = EmphasizedDecelerate)) { it / 3 } +
+                    scaleIn(tween(220, easing = EmphasizedDecelerate), initialScale = 0.95f) +
+                    fadeIn(tween(170)),
+                exit = slideOutVertically(tween(150, easing = EmphasizedAccelerate)) { it / 3 } +
+                    scaleOut(tween(150, easing = EmphasizedAccelerate), targetScale = 0.96f) +
+                    fadeOut(tween(120)),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 10.dp, end = 24.dp, bottom = 8.dp)
@@ -519,8 +599,12 @@ fun OverlayThumbRibbonHost(
             // 2) FLOATING GLOSSY TRANSLUCENT MS OFFICE ROLL-UP RIBBON PANEL
             androidx.compose.animation.AnimatedVisibility(
                 visible = isMenuOpen,
-                enter = slideInVertically(tween(150, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(120)),
-                exit = slideOutVertically(tween(115, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(95)),
+                enter = slideInVertically(tween(210, easing = EmphasizedDecelerate)) { it / 3 } +
+                    scaleIn(tween(210, easing = EmphasizedDecelerate), initialScale = 0.96f) +
+                    fadeIn(tween(160)),
+                exit = slideOutVertically(tween(145, easing = EmphasizedAccelerate)) { it / 3 } +
+                    scaleOut(tween(145, easing = EmphasizedAccelerate), targetScale = 0.96f) +
+                    fadeOut(tween(115)),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 6.dp, vertical = 6.dp)
@@ -584,121 +668,137 @@ fun OverlayThumbRibbonHost(
             }
         }
 
-        // Fixed Compact Bottom Thumb-Zone Dock:
-        // [Bottom-Left Tab Switcher Icon (with badge)] | [MS Office Ribbon Titles: Home, Insert, Layout/Formulas/Design, ...]
-        Surface(
-            color = colors.surface.copy(alpha = 0.97f),
-            tonalElevation = 8.dp,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        // Bottom IME-aware stack: optional keyboard-attached accessory (Excel Formula Bar + Autocomplete)
+        // plus the Fixed Compact Bottom Thumb-Zone Dock
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(
-                    width = 1.dp,
-                    color = colors.outline.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-                )
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            bottomAccessoryBar?.invoke()
+
+            val showRibbonDock = !(hideBottomDockWhenImeVisible && isImeVisible)
+            AnimatedVisibility(
+                visible = showRibbonDock,
+                enter = expandVertically(tween(200, easing = EmphasizedDecelerate)) + fadeIn(tween(160)),
+                exit = shrinkVertically(tween(150, easing = EmphasizedAccelerate)) + fadeOut(tween(110))
             ) {
-                // Far-Left WPS Window/Tab Switcher Button (rolls up Active Windows + 🏠 Home)
-                Box(
+                // Fixed Compact Bottom Thumb-Zone Dock:
+                // [Bottom-Left Tab Switcher Icon (with badge)] | [MS Office Ribbon Titles: Home, Insert, Layout/Formulas/Design, ...]
+                Surface(
+                    color = colors.surface.copy(alpha = 0.97f),
+                    tonalElevation = 8.dp,
+                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (windowSwitcherOpen) colors.primary.copy(alpha = 0.22f)
-                            else colors.surfaceVariant.copy(alpha = 0.72f)
-                        )
+                        .fillMaxWidth()
                         .border(
                             width = 1.dp,
-                            color = if (windowSwitcherOpen) colors.primary else colors.outline.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(14.dp)
+                            color = colors.outline.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                         )
-                        .clickable {
-                            if (!windowSwitcherOpen) onDismissMenu()
-                            windowSwitcherOpen = !windowSwitcherOpen
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("editor_window_switcher_btn"),
-                    contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.FilterNone,
-                                contentDescription = "Open Windows & Home",
-                                tint = if (windowSwitcherOpen) colors.primary else colors.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "${openTabs.size}",
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (windowSwitcherOpen) colors.primary else accentColor
-                            )
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Tabs",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (windowSwitcherOpen) colors.primary else colors.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                // Subtle vertical hairline separating Window Switcher from MS Office Ribbon titles
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .width(1.dp)
-                        .height(30.dp)
-                        .background(colors.outline.copy(alpha = 0.4f))
-                )
-
-                // Authentic MS Office Desktop Ribbon Titles
-                tabs.forEachIndexed { idx, (title, icon) ->
-                    val active = isMenuOpen && idx == selectedTabIndex
-                    Column(
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent)
-                            .border(
-                                width = 1.dp,
-                                color = if (active) accentColor.copy(alpha = 0.72f) else Color.Transparent,
-                                shape = RoundedCornerShape(13.dp)
-                            )
-                            .clickable {
-                                windowSwitcherOpen = false
-                                if (active) onDismissMenu() else onSelectTab(idx)
-                            }
-                            .padding(vertical = 5.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = title,
-                            tint = if (active) accentColor else colors.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                        // Far-Left WPS Window/Tab Switcher Button (rolls up Active Windows + 🏠 Home)
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (windowSwitcherOpen) colors.primary.copy(alpha = 0.22f)
+                                    else colors.surfaceVariant.copy(alpha = 0.72f)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (windowSwitcherOpen) colors.primary else colors.outline.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    if (!windowSwitcherOpen) onDismissMenu()
+                                    windowSwitcherOpen = !windowSwitcherOpen
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("editor_window_switcher_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.FilterNone,
+                                        contentDescription = "Open Windows & Home",
+                                        tint = if (windowSwitcherOpen) colors.primary else colors.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "${openTabs.size}",
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (windowSwitcherOpen) colors.primary else accentColor
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Tabs",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (windowSwitcherOpen) colors.primary else colors.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        // Subtle vertical hairline separating Window Switcher from MS Office Ribbon titles
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .width(1.dp)
+                                .height(30.dp)
+                                .background(colors.outline.copy(alpha = 0.4f))
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = title,
-                            color = if (active) accentColor else colors.onSurfaceVariant,
-                            fontSize = 9.5.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Clip
-                        )
+
+                        // Authentic MS Office Desktop Ribbon Titles
+                        tabs.forEachIndexed { idx, (title, icon) ->
+                            val active = isMenuOpen && idx == selectedTabIndex
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (active) accentColor.copy(alpha = 0.72f) else Color.Transparent,
+                                        shape = RoundedCornerShape(13.dp)
+                                    )
+                                    .clickable {
+                                        windowSwitcherOpen = false
+                                        if (active) onDismissMenu() else onSelectTab(idx)
+                                    }
+                                    .padding(vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = title,
+                                    tint = if (active) accentColor else colors.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = title,
+                                    color = if (active) accentColor else colors.onSurfaceVariant,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Clip
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -9,8 +9,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -109,13 +117,28 @@ class MainActivity : ComponentActivity() {
 
             ShreeOfficeTheme(darkTheme = state.isDarkTheme) {
                 val activeTab = state.activeTab
+                val navEasing = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f) }
+                // Route key drives smooth AnimatedContent between Home shell and single-mounted Editor windows
+                val routeKey = if (state.isViewingEditor && activeTab != null) "editor_${activeTab.tabId}" else "home_shell"
 
-                if (state.isViewingEditor && activeTab != null) {
-                    // Mount ONLY the currently active editor tree in RAM (keyed by tabId for instant clean switching)
-                    key(activeTab.tabId) {
-                        when (activeTab.type) {
+                AnimatedContent(
+                    targetState = routeKey,
+                    transitionSpec = {
+                        (fadeIn(tween(220, easing = navEasing)) + scaleIn(tween(220, easing = navEasing), initialScale = 0.97f))
+                            .togetherWith(fadeOut(tween(150)))
+                    },
+                    label = "root_navigation_transition"
+                ) { targetRoute ->
+                    // Resolve the exact tab matching targetRoute so outgoing windows never flicker during crossfades
+                    val currentActiveTab = if (targetRoute.startsWith("editor_")) {
+                        val id = targetRoute.removePrefix("editor_")
+                        state.openTabs.find { it.tabId == id } ?: state.activeTab
+                    } else null
+                    if (targetRoute.startsWith("editor_") && currentActiveTab != null) {
+                        // Mount ONLY the currently active editor tree in RAM for zero background lag
+                        when (currentActiveTab.type) {
                             OfficeFileType.DOC -> DocsEditorScreen(
-                                tab = activeTab,
+                                tab = currentActiveTab,
                                 openTabs = state.openTabs,
                                 onGoHome = { vm.showDashboard() },
                                 onSelectOpenTab = { vm.selectTab(it) },
@@ -129,7 +152,7 @@ class MainActivity : ComponentActivity() {
                                 onSpeak = { text -> tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "shree_tts") }
                             )
                             OfficeFileType.SHEET -> SheetsEditorScreen(
-                                tab = activeTab,
+                                tab = currentActiveTab,
                                 openTabs = state.openTabs,
                                 onGoHome = { vm.showDashboard() },
                                 onSelectOpenTab = { vm.selectTab(it) },
@@ -142,7 +165,7 @@ class MainActivity : ComponentActivity() {
                                 onExportClick = { showExportDialog = true }
                             )
                             OfficeFileType.SLIDE -> SlidesEditorScreen(
-                                tab = activeTab,
+                                tab = currentActiveTab,
                                 openTabs = state.openTabs,
                                 onGoHome = { vm.showDashboard() },
                                 onSelectOpenTab = { vm.selectTab(it) },
@@ -155,14 +178,13 @@ class MainActivity : ComponentActivity() {
                                 onExportClick = { showExportDialog = true }
                             )
                         }
-                    }
-                } else {
-                    // Home Shell: Left = Home 🏠, Right = Tools, plus Bottom-Right `+` FAB with Glossy Roll-Up Menu (Word, Excel, PPT)
-                    val fabRotation by animateFloatAsState(
-                        targetValue = if (createRollupOpen) 45f else 0f,
-                        animationSpec = tween(160),
-                        label = "fab_rotation"
-                    )
+                    } else {
+                        // Home Shell: Left = Home 🏠, Right = Tools, plus Bottom-Right `+` FAB with Glossy Roll-Up Menu
+                        val fabRotation by animateFloatAsState(
+                            targetValue = if (createRollupOpen) 45f else 0f,
+                            animationSpec = tween(210, easing = navEasing),
+                            label = "fab_rotation"
+                        )
 
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
@@ -222,47 +244,57 @@ class MainActivity : ComponentActivity() {
                         }
                     ) { innerPadding ->
                         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                            when (state.selectedHomeTab) {
-                                HomeNavTab.HOME -> HomeScreen(
-                                    state = state,
-                                    onSelectSubView = { vm.selectHomeSubView(it) },
-                                    onResumeActiveTab = {
-                                        val targetId = state.activeTabId ?: state.openTabs.lastOrNull()?.tabId
-                                        if (targetId != null) vm.selectTab(targetId)
-                                    },
-                                    onSelectOpenTab = { vm.selectTab(it) },
-                                    onSearchChange = { vm.setSearchQuery(it) },
-                                    onTypeFilterChange = { vm.setTypeFilter(it) },
-                                    onTogglePinnedOnly = { vm.togglePinnedOnly() },
-                                    onSortModeChange = { vm.setSortMode(it) },
-                                    onImportClick = { importLauncher.launch(arrayOf("*/*")) },
-                                    onOpenFile = { vm.openFileEntry(it) },
-                                    onTogglePin = { vm.togglePin(it) },
-                                    onRenameFile = { e, n -> vm.renameEntry(e, n) },
-                                    onDuplicateFile = { vm.duplicateFile(it) },
-                                    onDeleteFile = { vm.deleteEntry(it) },
-                                    onOpenFolder = { vm.openFolder(it) },
-                                    onNavigateUpFolder = { vm.navigateUpFolder() },
-                                    onCreateFolder = { vm.createFolder(it) },
-                                    onMoveFile = { e, f -> vm.moveFile(e, f) }
-                                )
-                                HomeNavTab.TOOLS -> ToolsScreen(
-                                    state = state,
-                                    onToggleTheme = { vm.toggleDarkTheme() },
-                                    onToggleAutoSave = { vm.toggleAutoSave() },
-                                    onSelectDefaultPaper = { vm.setDefaultPaperTheme(it) },
-                                    onImportClick = { importLauncher.launch(arrayOf("*/*")) },
-                                    onOpenFolders = {
-                                        vm.selectHomeSubView(HomeSubView.FILES)
-                                        vm.selectHomeNav(HomeNavTab.HOME)
-                                    },
-                                    onSelectTemplate = { tpl ->
-                                        vm.createAndOpenFile(tpl.title, tpl.type, tpl.id, inCurrentFolder = false)
-                                    },
-                                    onSelectOpenTab = { vm.selectTab(it) },
-                                    onCloseOpenTab = { vm.closeTab(it) },
-                                    onCloseAllTabs = { vm.closeAllTabs() }
-                                )
+                            AnimatedContent(
+                                targetState = state.selectedHomeTab,
+                                transitionSpec = {
+                                    val dir = if (targetState == HomeNavTab.TOOLS) 1 else -1
+                                    (slideInHorizontally(tween(220, easing = navEasing)) { dir * it / 6 } + fadeIn(tween(180)))
+                                        .togetherWith(slideOutHorizontally(tween(160)) { -dir * it / 8 } + fadeOut(tween(130)))
+                                },
+                                label = "home_tab_transition"
+                            ) { navTab ->
+                                when (navTab) {
+                                    HomeNavTab.HOME -> HomeScreen(
+                                        state = state,
+                                        onSelectSubView = { vm.selectHomeSubView(it) },
+                                        onResumeActiveTab = {
+                                            val targetId = state.activeTabId ?: state.openTabs.lastOrNull()?.tabId
+                                            if (targetId != null) vm.selectTab(targetId)
+                                        },
+                                        onSelectOpenTab = { vm.selectTab(it) },
+                                        onSearchChange = { vm.setSearchQuery(it) },
+                                        onTypeFilterChange = { vm.setTypeFilter(it) },
+                                        onTogglePinnedOnly = { vm.togglePinnedOnly() },
+                                        onSortModeChange = { vm.setSortMode(it) },
+                                        onImportClick = { importLauncher.launch(arrayOf("*/*")) },
+                                        onOpenFile = { vm.openFileEntry(it) },
+                                        onTogglePin = { vm.togglePin(it) },
+                                        onRenameFile = { e, n -> vm.renameEntry(e, n) },
+                                        onDuplicateFile = { vm.duplicateFile(it) },
+                                        onDeleteFile = { vm.deleteEntry(it) },
+                                        onOpenFolder = { vm.openFolder(it) },
+                                        onNavigateUpFolder = { vm.navigateUpFolder() },
+                                        onCreateFolder = { vm.createFolder(it) },
+                                        onMoveFile = { e, f -> vm.moveFile(e, f) }
+                                    )
+                                    HomeNavTab.TOOLS -> ToolsScreen(
+                                        state = state,
+                                        onToggleTheme = { vm.toggleDarkTheme() },
+                                        onToggleAutoSave = { vm.toggleAutoSave() },
+                                        onSelectDefaultPaper = { vm.setDefaultPaperTheme(it) },
+                                        onImportClick = { importLauncher.launch(arrayOf("*/*")) },
+                                        onOpenFolders = {
+                                            vm.selectHomeSubView(HomeSubView.FILES)
+                                            vm.selectHomeNav(HomeNavTab.HOME)
+                                        },
+                                        onSelectTemplate = { tpl ->
+                                            vm.createAndOpenFile(tpl.title, tpl.type, tpl.id, inCurrentFolder = false)
+                                        },
+                                        onSelectOpenTab = { vm.selectTab(it) },
+                                        onCloseOpenTab = { vm.closeTab(it) },
+                                        onCloseAllTabs = { vm.closeAllTabs() }
+                                    )
+                                }
                             }
 
                             // Glossy Translucent Roll-Up Menu hovering directly above the bottom-right `+` FAB
@@ -275,6 +307,7 @@ class MainActivity : ComponentActivity() {
                                 onImportFile = { importLauncher.launch(arrayOf("*/*")) }
                             )
                         }
+                    }
                     }
                 }
 

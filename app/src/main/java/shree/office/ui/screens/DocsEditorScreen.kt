@@ -296,6 +296,10 @@ fun DocsEditorScreen(
             onQuickCreateTab = onQuickCreateTab,
             onSelectTab = { idx -> ribbonTabIndex = idx; rollupMenuOpen = true },
             onDismissMenu = { rollupMenuOpen = false },
+            canUndo = tab.undoStack.isNotEmpty(),
+            canRedo = tab.redoStack.isNotEmpty(),
+            onUndo = onUndo,
+            onRedo = onRedo,
             mainCanvas = {
                 Box(
                     modifier = Modifier

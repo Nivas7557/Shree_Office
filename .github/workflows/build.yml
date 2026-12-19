@@ -1,11 +1,9 @@
-# GitHub Actions CI workflow to test and build the full Shree Office Android APK
+# GitHub Actions CI workflow to test, auto-version, and assemble the Shree_Office APK on every push or PR
 name: Build Shree Office APK
 
 on:
   push:
-    branches: [ main, master ]
   pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -17,6 +15,20 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # Compute incremental semantic version from GitHub run number:
+      # Example: 5th build -> 0.0.5, 46th build -> 0.4.6, 123rd build -> 1.2.3
+      - name: Calculate Incremental App Version
+        id: app_version
+        run: |
+          BUILD_NUM="${GITHUB_RUN_NUMBER}"
+          MAJOR=$((BUILD_NUM / 100))
+          MINOR=$(((BUILD_NUM % 100) / 10))
+          PATCH=$((BUILD_NUM % 10))
+          VERSION_NAME="${MAJOR}.${MINOR}.${PATCH}"
+          echo "version_code=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Shree_Office build #${BUILD_NUM} -> v${VERSION_NAME} (versionCode=${BUILD_NUM})"
+
       # Install JDK 17 required by AGP 8.5.2 and Kotlin 2.0.20
       - name: Setup JDK 17
         uses: actions/setup-java@v4
@@ -25,7 +37,6 @@ jobs:
           distribution: 'temurin'
 
       # Configure Android SDK 34 using the runner's preinstalled cmdline-tools
-      # Avoids android-actions/setup-android@v3 requesting the removed legacy 'tools' package
       - name: Setup Android SDK (API 34)
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -60,14 +71,19 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      # Run unit tests (Formula Engine, etc.) and build the minified Release APK
-      - name: Test and Build Release APK
-        run: gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
+      # Run unit tests and assemble the signed, versioned Release APK
+      - name: Test and Assemble Versioned Release APK
+        run: |
+          gradle :app:testDebugUnitTest :app:assembleRelease \
+            -PappVersionCode=${{ steps.app_version.outputs.version_code }} \
+            -PappVersionName=${{ steps.app_version.outputs.version_name }} \
+            --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/Shree_Office-v${{ steps.app_version.outputs.version_name }}.apk"
 
-      # Upload the compiled signed Release APK as a downloadable workflow artifact
+      # Upload the compiled, version-tagged Release APK as a downloadable workflow artifact
       - name: Upload Shree Office Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: ShreeOffice-Release-APK
-          path: app/build/outputs/apk/release/app-release.apk
+          name: Shree_Office-v${{ steps.app_version.outputs.version_name }}-APK
+          path: app/build/outputs/apk/release/Shree_Office-v${{ steps.app_version.outputs.version_name }}.apk
           if-no-files-found: error

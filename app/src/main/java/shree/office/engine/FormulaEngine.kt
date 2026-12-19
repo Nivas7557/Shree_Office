@@ -178,6 +178,8 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
     // Comparison (=,<>,<,<=,>,>=) -> Concat (&) -> Add/Sub (+,-) -> Mul/Div (*,/) -> Power (^) -> Unary/Percent -> Primary
     private inner class Parser(private val tokens: List<Token>, private val currentSheetIdx: Int) {
         private var pos = 0
+        // Scoped variable bindings created by MS Excel 2021 LET(name1, value1, ..., calculation)
+        private val localVars = mutableMapOf<String, EvalValue>()
 
         private fun peek(): Token = tokens.getOrElse(pos) { Token(TokType.EOF, "") }
         private fun consume(): Token = tokens[pos++]
@@ -297,8 +299,9 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
             }
         }
 
-        // Resolves a workbook Named Range (e.g., TAXRATE -> B2) as a scalar value
+        // Resolves a local LET variable or workbook Named Range (e.g., TAXRATE -> B2) as a scalar value
         private fun resolveNamedScalar(name: String): EvalValue {
+            localVars.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.let { return it.value }
             val target = workbook.namedRanges.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
                 ?: return EvalValue.Err("#NAME?")
             return if (target.contains(":")) {
@@ -309,9 +312,34 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
             }
         }
 
-        // Parses a function call argument list, recognizing A1:C10 range arguments and Named Ranges natively
+        // Parses a function call argument list, natively handling Excel 2021 LET(...) bindings & ranges
         private fun parseFunctionCall(fnName: String): EvalValue {
             consume() // '('
+            // MS Excel 2021 LET(name1, val1, [name2, val2, ...], calculation)
+            if (fnName.equals("LET", ignoreCase = true)) {
+                val savedVars = localVars.toMap()
+                var lastResult: EvalValue = EvalValue.Err("#VALUE!")
+                try {
+                    while (peek().type != TokType.RPAREN && peek().type != TokType.EOF) {
+                        // Look ahead: if current token is an identifier followed immediately by ',', it's a binding name
+                        if (peek().type == TokType.IDENT && pos + 1 < tokens.size && tokens[pos + 1].type == TokType.COMMA) {
+                            val varName = consume().text
+                            consume() // ','
+                            val boundVal = parseComparison()
+                            localVars[varName] = boundVal
+                            if (peek().type == TokType.COMMA) consume()
+                        } else {
+                            lastResult = parseComparison()
+                            break
+                        }
+                    }
+                    if (peek().type == TokType.RPAREN) consume()
+                } finally {
+                    localVars.clear()
+                    localVars.putAll(savedVars)
+                }
+                return lastResult
+            }
             val args = mutableListOf<Arg>()
             if (peek().type != TokType.RPAREN) {
                 while (true) {
@@ -1165,8 +1193,56 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
                 val pattern = if (dec > 0) "#,##0." + "0".repeat(dec) else "#,##0"
                 EvalValue.Str(java.text.DecimalFormat(pattern).format(v))
             }
+            "UNIQUE" -> {
+                val items = flattenAll(args)
+                    .filter { it !is EvalValue.Empty && it.asPlainString().isNotBlank() }
+                    .map { it.asPlainString() }
+                    .distinct()
+                EvalValue.Str(items.joinToString(", "))
+            }
+            "COUNTUNIQUE" -> {
+                val count = flattenAll(args)
+                    .filter { it !is EvalValue.Empty && it.asPlainString().isNotBlank() }
+                    .map { it.asPlainString().lowercase(Locale.US) }
+                    .distinct()
+                    .size
+                EvalValue.Num(count.toDouble())
+            }
+            "UNICHAR" -> {
+                val cp = scalarAt(args, 0).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
+                if (cp < 1 || !Character.isValidCodePoint(cp)) EvalValue.Err("#VALUE!")
+                else EvalValue.Str(String(Character.toChars(cp)))
+            }
+            "UNICODE" -> {
+                val s = scalarAt(args, 0).asPlainString()
+                if (s.isEmpty()) EvalValue.Err("#VALUE!")
+                else EvalValue.Num(s.codePointAt(0).toDouble())
+            }
 
-            else -> EvalValue.Err("#NAME?")
+            else -> {
+                val mappedArgs = args.map {
+                    when (it) {
+                        is Arg.Scalar -> FormulaArg.Scalar(it.value)
+                        is Arg.Range -> FormulaArg.Range(it.matrix, it.sheetIndex)
+                    }
+                }
+                FormulaEngine2021.evaluate(
+                    name = name,
+                    args = mappedArgs,
+                    resolveIndirect = { refStr ->
+                        val bangIdx = refStr.lastIndexOf('!')
+                        if (bangIdx >= 0) {
+                            val tIdx = findSheetIndex(refStr.substring(0, bangIdx))
+                            if (tIdx < 0) EvalValue.Err("#REF!") else evaluateCell(tIdx, refStr.substring(bangIdx + 1))
+                        } else {
+                            evaluateCell(sheetIndex, refStr)
+                        }
+                    },
+                    matchesCriterion = ::matchesCriterion,
+                    serialToCalendar = ::serialToCalendar,
+                    calendarToSerial = ::calendarToSerial
+                )
+            }
         }
     }
 

@@ -263,6 +263,170 @@ object FormulaCatalog {
         FormulaFunctionInfo("REPLACE", "Text", "REPLACE(A1,1,3,\"NEW\")", "Replaces part of text by position"),
         FormulaFunctionInfo("CHAR", "Text", "CHAR(65)", "Returns character from ASCII code"),
         FormulaFunctionInfo("CODE", "Text", "CODE(\"A\")", "Returns numeric code for first character"),
-        FormulaFunctionInfo("FIXED", "Text", "FIXED(1234.567,2)", "Formats number as text with fixed decimals")
+        FormulaFunctionInfo("FIXED", "Text", "FIXED(1234.567,2)", "Formats number as text with fixed decimals"),
+        FormulaFunctionInfo("UNIQUE", "Lookup", "UNIQUE(A1:A10)", "Returns distinct unique values from a range"),
+        FormulaFunctionInfo("COUNTUNIQUE", "Stats", "COUNTUNIQUE(A1:A10)", "Counts distinct unique values in a range"),
+        FormulaFunctionInfo("UNICHAR", "Text", "UNICHAR(9733)", "Returns Unicode character for a code point"),
+        FormulaFunctionInfo("UNICODE", "Text", "UNICODE(\"★\")", "Returns Unicode code point of first character"),
+
+        // MS Office 2021 Dynamic Arrays, LET, Lookup & Multi-Criteria
+        FormulaFunctionInfo("LET", "Logical", "LET(x,10,y,x*2,x+y)", "Assigns local names to intermediate calculations"),
+        FormulaFunctionInfo("XMATCH", "Lookup", "XMATCH(\"East\",A2:A10,0)", "Modern Excel 2021 relative position match"),
+        FormulaFunctionInfo("FILTER", "Lookup", "FILTER(A2:A10,B2:B10>50)", "Filters range values by include criteria"),
+        FormulaFunctionInfo("SORT", "Lookup", "SORT(A2:A10,1,1)", "Sorts range values ascending or descending"),
+        FormulaFunctionInfo("SORTBY", "Lookup", "SORTBY(A2:A10,B2:B10,-1)", "Sorts range based on another range"),
+        FormulaFunctionInfo("SEQUENCE", "Math", "SEQUENCE(5,1,1,1)", "Generates a sequence of numbers"),
+        FormulaFunctionInfo("RANDARRAY", "Math", "RANDARRAY(3,1,1,100,TRUE)", "Generates array of random numbers"),
+        FormulaFunctionInfo("LOOKUP", "Lookup", "LOOKUP(85,A2:A6,B2:B6)", "Vector lookup returning matching result"),
+        FormulaFunctionInfo("INDIRECT", "Lookup", "INDIRECT(\"B\"&2)", "Returns reference specified by text string"),
+        FormulaFunctionInfo("ADDRESS", "Lookup", "ADDRESS(2,3)", "Builds cell reference text from row & column"),
+        FormulaFunctionInfo("TRANSPOSE", "Lookup", "TRANSPOSE(A1:C1)", "Transposes rows and columns of a range"),
+        FormulaFunctionInfo("AVERAGEIFS", "Stats", "AVERAGEIFS(C2:C10,A2:A10,\"East\")", "Averages cells meeting multiple criteria"),
+        FormulaFunctionInfo("MAXIFS", "Stats", "MAXIFS(C2:C10,A2:A10,\"East\")", "Maximum value meeting multiple criteria"),
+        FormulaFunctionInfo("MINIFS", "Stats", "MINIFS(C2:C10,A2:A10,\"East\")", "Minimum value meeting multiple criteria"),
+        FormulaFunctionInfo("STDEV.P", "Stats", "STDEV.P(A1:A10)", "Population standard deviation"),
+        FormulaFunctionInfo("VAR.P", "Stats", "VAR.P(A1:A10)", "Population variance"),
+        FormulaFunctionInfo("QUARTILE", "Stats", "QUARTILE(A1:A10,3)", "Returns quartile (0..4) of a dataset"),
+        FormulaFunctionInfo("GEOMEAN", "Stats", "GEOMEAN(A1:A10)", "Geometric mean of positive numbers"),
+        FormulaFunctionInfo("HARMEAN", "Stats", "HARMEAN(A1:A10)", "Harmonic mean of positive numbers"),
+        FormulaFunctionInfo("TRIMMEAN", "Stats", "TRIMMEAN(A1:A10,0.2)", "Mean excluding outlier percentage"),
+        FormulaFunctionInfo("DEVSQ", "Stats", "DEVSQ(A1:A10)", "Sum of squares of deviations from mean"),
+        FormulaFunctionInfo("AVEDEV", "Stats", "AVEDEV(A1:A10)", "Average of absolute deviations from mean"),
+        FormulaFunctionInfo("SLOPE", "Stats", "SLOPE(B2:B10,A2:A10)", "Slope of linear regression line"),
+        FormulaFunctionInfo("INTERCEPT", "Stats", "INTERCEPT(B2:B10,A2:A10)", "Y-intercept of linear regression line"),
+        FormulaFunctionInfo("FORECAST", "Stats", "FORECAST(12,B2:B10,A2:A10)", "Predicts future value via linear regression"),
+        FormulaFunctionInfo("SUBTOTAL", "Math", "SUBTOTAL(9,B2:B10)", "Subtotal calculation (9=SUM, 1=AVG, 4=MAX)"),
+        FormulaFunctionInfo("AGGREGATE", "Math", "AGGREGATE(9,4,B2:B10)", "Aggregate function with error/hidden options"),
+        FormulaFunctionInfo("QUOTIENT", "Math", "QUOTIENT(10,3)", "Integer portion of a division"),
+        FormulaFunctionInfo("PERMUT", "Math", "PERMUT(10,3)", "Number of permutations for k from n"),
+        FormulaFunctionInfo("SQRTPI", "Math", "SQRTPI(2)", "Square root of (number * pi)"),
+        FormulaFunctionInfo("SUMX2MY2", "Math", "SUMX2MY2(A1:A5,B1:B5)", "Sum of difference of squares"),
+        FormulaFunctionInfo("SUMX2PY2", "Math", "SUMX2PY2(A1:A5,B1:B5)", "Sum of sum of squares"),
+        FormulaFunctionInfo("SUMXMY2", "Math", "SUMXMY2(A1:A5,B1:B5)", "Sum of squares of differences"),
+        FormulaFunctionInfo("ASIN", "Math", "ASIN(0.5)", "Arcsine in radians"),
+        FormulaFunctionInfo("ACOS", "Math", "ACOS(0.5)", "Arccosine in radians"),
+        FormulaFunctionInfo("ATAN", "Math", "ATAN(1)", "Arctangent in radians"),
+        FormulaFunctionInfo("ATAN2", "Math", "ATAN2(1,1)", "Arctangent from x and y coordinates"),
+        FormulaFunctionInfo("SINH", "Math", "SINH(1)", "Hyperbolic sine"),
+        FormulaFunctionInfo("COSH", "Math", "COSH(1)", "Hyperbolic cosine"),
+        FormulaFunctionInfo("TANH", "Math", "TANH(1)", "Hyperbolic tangent"),
+        FormulaFunctionInfo("COT", "Math", "COT(0.5)", "Cotangent of an angle"),
+        FormulaFunctionInfo("SEC", "Math", "SEC(0.5)", "Secant of an angle"),
+        FormulaFunctionInfo("CSC", "Math", "CSC(0.5)", "Cosecant of an angle"),
+        FormulaFunctionInfo("BASE", "Math", "BASE(255,16,4)", "Converts number to text in given radix"),
+        FormulaFunctionInfo("DECIMAL", "Math", "DECIMAL(\"FF\",16)", "Converts text in given radix to decimal"),
+        FormulaFunctionInfo("DEC2HEX", "Math", "DEC2HEX(255)", "Converts decimal to hexadecimal"),
+        FormulaFunctionInfo("HEX2DEC", "Math", "HEX2DEC(\"FF\")", "Converts hexadecimal to decimal"),
+        FormulaFunctionInfo("DEC2OCT", "Math", "DEC2OCT(64)", "Converts decimal to octal"),
+        FormulaFunctionInfo("OCT2DEC", "Math", "OCT2DEC(\"100\")", "Converts octal to decimal"),
+        FormulaFunctionInfo("ARABIC", "Math", "ARABIC(\"MMXXVI\")", "Converts Roman numeral to Arabic number"),
+        FormulaFunctionInfo("TEXT", "Text", "TEXT(1234.5,\"#,##0.00\")", "Formats number or date using format string"),
+        FormulaFunctionInfo("CONCATENATE", "Text", "CONCATENATE(A1,\" \",B1)", "Joins several text strings into one"),
+        FormulaFunctionInfo("NUMBERVALUE", "Text", "NUMBERVALUE(\"1,250.50\")", "Converts locale-formatted text to number"),
+        FormulaFunctionInfo("CLEAN", "Text", "CLEAN(A1)", "Removes non-printable characters from text"),
+        FormulaFunctionInfo("DOLLAR", "Text", "DOLLAR(1234.56,2)", "Formats number as US dollar currency text"),
+        FormulaFunctionInfo("T", "Text", "T(A1)", "Returns text if value is text, else empty"),
+        FormulaFunctionInfo("N", "Logical", "N(A1)", "Converts value to a number"),
+        FormulaFunctionInfo("TYPE", "Logical", "TYPE(A1)", "Returns type code (1=Num, 2=Text, 4=Bool, 16=Err)"),
+        FormulaFunctionInfo("ISODD", "Logical", "ISODD(7)", "TRUE if number is odd"),
+        FormulaFunctionInfo("ISEVEN", "Logical", "ISEVEN(8)", "TRUE if number is even"),
+        FormulaFunctionInfo("ISLOGICAL", "Logical", "ISLOGICAL(A1)", "TRUE if value is a boolean"),
+        FormulaFunctionInfo("ISNA", "Logical", "ISNA(A1)", "TRUE if value is #N/A error"),
+        FormulaFunctionInfo("ISNONTEXT", "Logical", "ISNONTEXT(A1)", "TRUE if value is not text"),
+        FormulaFunctionInfo("NA", "Logical", "NA()", "Returns the #N/A error value"),
+        FormulaFunctionInfo("DATEDIF", "Date", "DATEDIF(A2,B2,\"Y\")", "Difference between dates in Y, M, or D"),
+        FormulaFunctionInfo("WORKDAY", "Date", "WORKDAY(TODAY(),10)", "Date after N working weekdays"),
+        FormulaFunctionInfo("WEEKNUM", "Date", "WEEKNUM(TODAY())", "Week number of the year"),
+        FormulaFunctionInfo("ISOWEEKNUM", "Date", "ISOWEEKNUM(TODAY())", "ISO week number of the year"),
+        FormulaFunctionInfo("YEARFRAC", "Date", "YEARFRAC(A2,B2)", "Fraction of year between two dates"),
+        FormulaFunctionInfo("DAYS360", "Date", "DAYS360(A2,B2)", "Days between dates on 360-day year basis"),
+        FormulaFunctionInfo("TIME", "Date", "TIME(14,30,0)", "Constructs Excel time serial fraction"),
+        FormulaFunctionInfo("HOUR", "Date", "HOUR(NOW())", "Extracts hour (0-23) from time serial"),
+        FormulaFunctionInfo("MINUTE", "Date", "MINUTE(NOW())", "Extracts minute (0-59) from time serial"),
+        FormulaFunctionInfo("SECOND", "Date", "SECOND(NOW())", "Extracts second (0-59) from time serial"),
+        FormulaFunctionInfo("DATEVALUE", "Date", "DATEVALUE(\"2026-12-19\")", "Parses date text into Excel serial date"),
+        FormulaFunctionInfo("RATE", "Financial", "RATE(60,-2000,100000)", "Interest rate per period of an annuity"),
+        FormulaFunctionInfo("IPMT", "Financial", "IPMT(0.08/12,1,60,100000)", "Interest portion of a loan payment"),
+        FormulaFunctionInfo("PPMT", "Financial", "PPMT(0.08/12,1,60,100000)", "Principal portion of a loan payment"),
+        FormulaFunctionInfo("EFFECT", "Financial", "EFFECT(0.08,12)", "Effective annual interest rate"),
+        FormulaFunctionInfo("NOMINAL", "Financial", "NOMINAL(0.083,12)", "Nominal annual interest rate"),
+        FormulaFunctionInfo("MIRR", "Financial", "MIRR(B2:B6,0.1,0.12)", "Modified internal rate of return"),
+        FormulaFunctionInfo("DB", "Financial", "DB(100000,10000,5,1)", "Fixed-declining balance depreciation"),
+        FormulaFunctionInfo("DDB", "Financial", "DDB(100000,10000,5,1)", "Double-declining balance depreciation"),
+        FormulaFunctionInfo("SYD", "Financial", "SYD(100000,10000,5,1)", "Sum-of-years digits depreciation"),
+        FormulaFunctionInfo("XNPV", "Financial", "XNPV(0.1,B2:B6,A2:A6)", "Net present value for irregular dates"),
+        FormulaFunctionInfo("XIRR", "Financial", "XIRR(B2:B6,A2:A6)", "Internal rate of return for irregular dates")
     )
+
+    // Represents an active autocomplete suggestion match inside a formula being typed
+    data class AutocompleteResult(
+        val tokenStart: Int,
+        val tokenEnd: Int,
+        val prefix: String,
+        val suggestions: List<FormulaFunctionInfo>
+    )
+
+    // Returns live Excel function autocomplete matches for the identifier token right before cursorPos
+    fun suggestFunctions(formula: String, cursorPos: Int = formula.length): AutocompleteResult? {
+        val safeCursor = cursorPos.coerceIn(0, formula.length)
+        val trimmedStart = formula.trimStart()
+        if (!trimmedStart.startsWith("=")) return null
+
+        // Do not autocomplete when the cursor is inside a double-quoted string literal
+        val beforeCursor = formula.substring(0, safeCursor)
+        val quoteCount = beforeCursor.count { it == '"' }
+        if (quoteCount % 2 != 0) return null
+
+        // Walk backward from cursor across valid Excel function identifier characters (letters, digits, dot)
+        var start = safeCursor
+        while (start > 0 && (beforeCursor[start - 1].isLetterOrDigit() || beforeCursor[start - 1] == '.')) {
+            start--
+        }
+        val token = beforeCursor.substring(start, safeCursor)
+        if (token.isEmpty() || !token.first().isLetter()) return null
+
+        // Verify token starts after `=` or a formula operator/delimiter (not after a letter/digit/cell range)
+        val prevChar = if (start > 0) beforeCursor[start - 1] else ' '
+        val validBoundary = prevChar in charArrayOf('=', '(', ',', ';', '+', '-', '*', '/', '&', '^', '<', '>', ' ')
+        if (!validBoundary) return null
+
+        // Skip plain cell references like A1, B12 when user has finished typing digits (unless matching e.g. LOG10, DEC2BIN)
+        val upper = token.uppercase(Locale.US)
+        val startsWithMatches = FUNCTIONS.filter { it.name.startsWith(upper) }.sortedBy { it.name }
+        val containsMatches = if (upper.length >= 2) {
+            FUNCTIONS.filter { !it.name.startsWith(upper) && it.name.contains(upper) }.sortedBy { it.name }
+        } else emptyList()
+        val combined = (startsWithMatches + containsMatches).take(10)
+        if (combined.isEmpty()) return null
+
+        return AutocompleteResult(
+            tokenStart = start,
+            tokenEnd = safeCursor,
+            prefix = token,
+            suggestions = combined
+        )
+    }
+
+    // Finds the innermost unclosed function call (e.g. `=SUM(A1,` -> SUM) for live syntax tooltip
+    fun activeFunctionHint(formula: String, cursorPos: Int = formula.length): FormulaFunctionInfo? {
+        val safeCursor = cursorPos.coerceIn(0, formula.length)
+        if (!formula.trimStart().startsWith("=")) return null
+        val before = formula.substring(0, safeCursor)
+        var depth = 0
+        for (i in before.lastIndex downTo 0) {
+            when (before[i]) {
+                ')' -> depth++
+                '(' -> {
+                    if (depth == 0) {
+                        var end = i
+                        var start = i
+                        while (start > 0 && (before[start - 1].isLetterOrDigit() || before[start - 1] == '.')) start--
+                        val fnName = before.substring(start, end).uppercase(Locale.US)
+                        return FUNCTIONS.find { it.name.equals(fnName, ignoreCase = true) }
+                    } else depth--
+                }
+            }
+        }
+        return null
+    }
 }
