@@ -84,7 +84,8 @@ fun SheetsEditorScreen(
     onSavePdfToDevice: () -> Unit,
     onRenameTab: (String) -> Unit,
     onExportClick: () -> Unit,
-    onOpenLocalShare: (() -> Unit)? = null
+    onOpenLocalShare: (() -> Unit)? = null,
+    onPrintClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -127,7 +128,12 @@ fun SheetsEditorScreen(
     var traceDependents by remember { mutableStateOf(false) }
     var colWidthScale by remember { mutableFloatStateOf(94f) }
     var rowHeightScale by remember { mutableFloatStateOf(34f) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var isPageBreakView by remember { mutableStateOf(false) }
     var activeSheetBubbleOpen by remember { mutableStateOf(false) }
+
+    val zoomedColWidth = (colWidthScale * zoomScale).coerceIn(52f, 260f)
+    val zoomedRowHeight = (rowHeightScale * zoomScale).coerceIn(22f, 96f)
 
     // Live Regex Find & Replace state for active worksheet
     var showInlineFind by remember { mutableStateOf(false) }
@@ -734,7 +740,7 @@ fun SheetsEditorScreen(
     ) {
         EditorTopActionBar(
             title = tab.fileEntry.title,
-            subtitle = liveStatusSummary,
+            subtitle = if (sheet.isProtected) "🔒 Protected • ${sheet.name}" else "${sheet.name} • Cell $activeKey",
             accentColor = OfficeTokens.SheetGreen,
             canUndo = tab.undoStack.isNotEmpty(),
             canRedo = tab.redoStack.isNotEmpty(),
@@ -966,6 +972,30 @@ fun SheetsEditorScreen(
             canRedo = tab.redoStack.isNotEmpty(),
             onUndo = onUndo,
             onRedo = onRedo,
+            statusBarText = if (isPageBreakView) "Page Break • $liveStatusSummary" else liveStatusSummary,
+            statusTrailingActions = {
+                EditorResetZoomChip(
+                    zoomScale = zoomScale,
+                    accentColor = OfficeTokens.SheetGreen,
+                    onReset = { zoomScale = 1f }
+                )
+                EditorViewModeButton(
+                    icon = Icons.Default.GridOn,
+                    contentDescription = "Grid Normal View",
+                    active = !isPageBreakView,
+                    accentColor = OfficeTokens.SheetGreen,
+                    testTag = "sheets_normal_view_btn",
+                    onClick = { isPageBreakView = false }
+                )
+                EditorViewModeButton(
+                    icon = Icons.Default.AutoAwesomeMosaic,
+                    contentDescription = "Page Break View",
+                    active = isPageBreakView,
+                    accentColor = OfficeTokens.SheetGreen,
+                    testTag = "sheets_page_break_view_btn",
+                    onClick = { isPageBreakView = true }
+                )
+            },
             hideBottomDockWhenImeVisible = true,
             bottomAccessoryBar = {
                 // Scoped composable reading formulaState — zero grid recompositions while typing!
@@ -997,7 +1027,13 @@ fun SheetsEditorScreen(
                 )
             },
             mainCanvas = {
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .twoFingerPinchZoom { factor ->
+                            zoomScale = (zoomScale * factor).coerceIn(0.6f, 2.2f)
+                        }
+                ) {
                     // Live Formula Point-Mode bar: shows origin cell, Range(:) extender, Other Excel picker & Cancel
                     if (formulaState.isFormulaMode) {
                         val originName = workbook.sheets.getOrNull(formulaState.originSheetIdx)?.name ?: sheet.name
@@ -1068,7 +1104,7 @@ fun SheetsEditorScreen(
                             val isCol0Sel = 0 in minSelCol..maxSelCol
                             Box(
                                 modifier = Modifier
-                                    .width(colWidthScale.dp).height(26.dp)
+                                    .width(zoomedColWidth.dp).height(26.dp)
                                     .background(if (isCol0Sel) OfficeTokens.SheetGreen.copy(alpha = 0.24f) else colors.surfaceVariant)
                                     .border(1.dp, OfficeTokens.SheetGreen.copy(alpha = 0.5f))
                                     .clickable { selectedCol = 0; rangeEndCol = 0 },
@@ -1080,11 +1116,15 @@ fun SheetsEditorScreen(
                             for (c in startCol until sheet.colCount) {
                                 if (c in sheet.hiddenCols) continue
                                 val isColSelected = c in minSelCol..maxSelCol
+                                val isPageBreakColEdge = isPageBreakView && (c + 1) % 6 == 0
                                 Box(
                                     modifier = Modifier
-                                        .width(colWidthScale.dp).height(26.dp)
+                                        .width(zoomedColWidth.dp).height(26.dp)
                                         .background(if (isColSelected) OfficeTokens.SheetGreen.copy(alpha = 0.22f) else Color.Transparent)
-                                        .border(0.5.dp, colors.outline.copy(alpha = 0.45f))
+                                        .border(
+                                            width = if (isPageBreakColEdge) 1.5.dp else 0.5.dp,
+                                            color = if (isPageBreakColEdge) OfficeTokens.DocBlue else colors.outline.copy(alpha = 0.45f)
+                                        )
                                         .clickable { selectedCol = c; rangeEndCol = c },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1174,7 +1214,7 @@ fun SheetsEditorScreen(
                             findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
                             selectedRow = selectedRow, selectedCol = selectedCol,
                             minSelRow = minSelRow, maxSelRow = maxSelRow, minSelCol = minSelCol, maxSelCol = maxSelCol,
-                            colWidthDp = colWidthScale, baseRowHeightDp = rowHeightScale,
+                            colWidthDp = zoomedColWidth, baseRowHeightDp = zoomedRowHeight,
                             showFormulas = showFormulasMode, hScroll = hScroll, isFrozen = true,
                             onSelectCell = handleSelectCell,
                             onLongPressCell = handleLongPressCell,
@@ -1189,13 +1229,32 @@ fun SheetsEditorScreen(
                         modifier = Modifier.weight(1f).fillMaxWidth().gpu120HzScrollLayer()
                     ) {
                         items(bodyRowList, key = { it }, contentType = { "grid_row" }) { r ->
+                            if (isPageBreakView && r > 0 && r % 12 == 0) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(OfficeTokens.DocBlue.copy(alpha = 0.14f))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(Modifier.weight(1f).height(1.dp).background(OfficeTokens.DocBlue.copy(alpha = 0.7f)))
+                                    Text(
+                                        text = "Page ${(r / 12) + 1}",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = OfficeTokens.DocBlue
+                                    )
+                                    Box(Modifier.weight(1f).height(1.dp).background(OfficeTokens.DocBlue.copy(alpha = 0.7f)))
+                                }
+                            }
                             SpreadsheetGridRow(
                                 rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
                                 precedentCells = precedentCells, dependentCells = dependentCells,
                                 findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
                                 selectedRow = selectedRow, selectedCol = selectedCol,
                                 minSelRow = minSelRow, maxSelRow = maxSelRow, minSelCol = minSelCol, maxSelCol = maxSelCol,
-                                colWidthDp = colWidthScale, baseRowHeightDp = rowHeightScale,
+                                colWidthDp = zoomedColWidth, baseRowHeightDp = zoomedRowHeight,
                                 showFormulas = showFormulasMode, hScroll = hScroll, isFrozen = false,
                                 onSelectCell = handleSelectCell,
                                 onLongPressCell = handleLongPressCell,
@@ -1204,8 +1263,8 @@ fun SheetsEditorScreen(
                                 onFillHandleDragEnd = ::performFillHandleDrag
                             )
                         }
-                        // Bottom breathing space so the last rows never sit behind the floating Undo/Redo capsule
-                        item(key = "grid_spacer", contentType = "spacer") { Spacer(Modifier.height(64.dp)) }
+                        // Bottom breathing space so the last rows never sit behind the bottom status bar
+                        item(key = "grid_spacer", contentType = "spacer") { Spacer(Modifier.height(68.dp)) }
                     }
                 }
 
@@ -1272,6 +1331,7 @@ fun SheetsEditorScreen(
                             onPropertiesClick = { rollupMenuOpen = false; showDocPropertiesDialog = true },
                             onNewSameType = { rollupMenuOpen = false; onQuickCreateTab(OfficeFileType.SHEET) },
                             onLocalShare = onOpenLocalShare?.let { cb -> { rollupMenuOpen = false; cb() } },
+                            onPrintClick = onPrintClick?.let { cb -> { rollupMenuOpen = false; cb() } },
                             onCloseTab = { rollupMenuOpen = false; onCloseOpenTab(tab.tabId) }
                         )
                     }

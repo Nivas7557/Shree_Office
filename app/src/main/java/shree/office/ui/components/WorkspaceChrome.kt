@@ -324,6 +324,8 @@ fun OverlayThumbRibbonHost(
     canRedo: Boolean = false,
     onUndo: (() -> Unit)? = null,
     onRedo: (() -> Unit)? = null,
+    statusBarText: String? = null,
+    statusTrailingActions: (@Composable RowScope.() -> Unit)? = null,
     hideBottomDockWhenImeVisible: Boolean = false,
     bottomAccessoryBar: (@Composable () -> Unit)? = null,
     mainCanvas: @Composable BoxScope.() -> Unit,
@@ -343,54 +345,111 @@ fun OverlayThumbRibbonHost(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             mainCanvas()
 
-            // Floating bottom-right glossy Undo / Redo thumb capsule with custom spring physics & GPU layer
-            if (onUndo != null && onRedo != null) {
+            val hasUndoRedo = onUndo != null && onRedo != null
+            val hasStatusStrip = !statusBarText.isNullOrBlank() || statusTrailingActions != null || hasUndoRedo
+
+            // Ergonomic L-shaped Bottom Thumb Cluster:
+            // Left: live status text pill | Right (reverse-L): vertical Undo/Redo stacked above horizontal View/Zoom buttons
+            if (hasStatusStrip) {
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = !anyOverlayOpen,
+                    visible = !anyOverlayOpen && !(hideBottomDockWhenImeVisible && isImeVisible),
                     enter = MotionTokens.floatingPillEnter(),
                     exit = MotionTokens.floatingPillExit(),
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 10.dp, bottom = 10.dp)
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
                         .gpuAcceleratedLayer()
                 ) {
                     Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(glassSurfaceBrush)
-                            .border(1.1.dp, glassRimBrush, CircleShape)
-                            .padding(horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        IconButton(
-                            onClick = onUndo,
-                            enabled = canUndo,
-                            modifier = Modifier.testTag("editor_undo_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Undo,
-                                contentDescription = "Undo",
-                                tint = if (canUndo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.34f),
-                                modifier = Modifier.size(19.dp)
-                            )
+                        // Left: compact glassy live status summary (Sum/Avg/Count or Page/Words)
+                        if (!statusBarText.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .padding(end = 8.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(glassSurfaceBrush)
+                                    .border(0.9.dp, glassRimBrush, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = statusBarText,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("editor_bottom_status_text")
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f))
                         }
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(18.dp)
-                                .background(colors.outline.copy(alpha = 0.35f))
-                        )
-                        IconButton(
-                            onClick = onRedo,
-                            enabled = canRedo,
-                            modifier = Modifier.testTag("editor_redo_btn")
+
+                        // Right: reverse-L (┘) cluster — Vertical Undo/Redo stacked above Horizontal View & Reset Zoom row
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Redo,
-                                contentDescription = "Redo",
-                                tint = if (canRedo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.34f),
-                                modifier = Modifier.size(19.dp)
-                            )
+                            if (hasUndoRedo) {
+                                Column(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(glassSurfaceBrush)
+                                        .border(1.dp, glassRimBrush, CircleShape)
+                                        .padding(vertical = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    IconButton(
+                                        onClick = onUndo!!,
+                                        enabled = canUndo,
+                                        modifier = Modifier.testTag("editor_undo_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Undo,
+                                            contentDescription = "Undo",
+                                            tint = if (canUndo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.34f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(18.dp)
+                                            .height(1.dp)
+                                            .background(colors.outline.copy(alpha = 0.35f))
+                                    )
+                                    IconButton(
+                                        onClick = onRedo!!,
+                                        enabled = canRedo,
+                                        modifier = Modifier.testTag("editor_redo_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Redo,
+                                            contentDescription = "Redo",
+                                            tint = if (canRedo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.34f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (statusTrailingActions != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(glassSurfaceBrush)
+                                        .border(1.dp, glassRimBrush, CircleShape)
+                                        .padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                                    content = statusTrailingActions
+                                )
+                            }
                         }
                     }
                 }
@@ -586,31 +645,33 @@ fun OverlayThumbRibbonHost(
                 }
             }
 
-            // 2) FLOATING GLOSSY TRANSLUCENT MS OFFICE ROLL-UP RIBBON PANEL (custom spring + GPU layer)
+            // 2) FLOATING CLEAR CRYSTAL MS OFFICE ROLL-UP RIBBON PANEL (%-based height & width!)
             androidx.compose.animation.AnimatedVisibility(
                 visible = isMenuOpen,
                 enter = MotionTokens.rollupEnter(pivotY = 1f),
                 exit = MotionTokens.rollupExit(pivotY = 1f),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
                     .gpuAcceleratedLayer()
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 680.dp)
-                        .heightIn(max = 380.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(glassSurfaceBrush)
-                        .border(1.2.dp, glassRimBrush, RoundedCornerShape(20.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {}
-                        )
-                        .padding(horizontal = 8.dp, vertical = 8.dp)
-                ) {
+                BoxWithConstraints(contentAlignment = Alignment.BottomCenter) {
+                    val dynamicMaxH = (maxHeight * 0.56f).coerceIn(240.dp, 420.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth(0.98f)
+                            .widthIn(max = 680.dp)
+                            .heightIn(max = dynamicMaxH)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(glassSurfaceBrush)
+                            .border(0.85.dp, glassRimBrush, RoundedCornerShape(22.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            )
+                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                    ) {
                     // Compact glossy header strip showing active MS Office Ribbon title & roll-down button
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -651,6 +712,7 @@ fun OverlayThumbRibbonHost(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         content = rollupMenuContent
                     )
+                }
                 }
             }
         }
@@ -946,24 +1008,25 @@ private fun CompactRibbonGridTile(
     val isHighlighted = action.active || bubbleOpen
     val fgColor = (if (isHighlighted) accent else colors.onSurface).copy(alpha = contentAlpha)
 
+    val crystal = LocalCrystalTheme.current
     Box(modifier = modifier) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .minimumInteractiveComponentSize()
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(11.dp))
                 .background(
                     when {
-                        !action.enabled -> colors.surfaceVariant.copy(alpha = 0.35f)
-                        isHighlighted -> accent.copy(alpha = 0.22f)
-                        else -> colors.surfaceVariant.copy(alpha = 0.65f)
+                        !action.enabled -> Color.Transparent
+                        isHighlighted -> accent.copy(alpha = if (crystal.isDark) 0.24f else 0.16f)
+                        else -> if (crystal.isDark) Color.White.copy(alpha = 0.055f) else Color(0xFF0F172A).copy(alpha = 0.04f)
                     }
                 )
                 .border(
-                    width = if (isHighlighted) 1.2.dp else 0.7.dp,
-                    color = if (isHighlighted) accent else colors.outline.copy(alpha = 0.36f),
-                    shape = RoundedCornerShape(10.dp)
+                    width = if (isHighlighted) 1.dp else 0.55.dp,
+                    color = if (isHighlighted) accent.copy(alpha = 0.72f) else crystal.hairlineBorder,
+                    shape = RoundedCornerShape(11.dp)
                 )
                 .clickable(enabled = action.enabled) {
                     if (hasBubble) bubbleOpen = true else action.onClick()
@@ -1055,19 +1118,20 @@ fun SubmenuTile(
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
     Row(
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(11.dp))
             .background(
-                if (active) accent.copy(alpha = 0.22f)
-                else colors.surfaceVariant.copy(alpha = 0.70f)
+                if (active) accent.copy(alpha = if (crystal.isDark) 0.24f else 0.16f)
+                else crystal.cardBg
             )
             .border(
-                width = 1.dp,
-                color = if (active) accent else colors.outline.copy(alpha = 0.42f),
-                shape = RoundedCornerShape(10.dp)
+                width = if (active) 1.dp else 0.6.dp,
+                color = if (active) accent.copy(alpha = 0.70f) else crystal.hairlineBorder,
+                shape = RoundedCornerShape(11.dp)
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 5.dp),
@@ -1113,13 +1177,14 @@ fun RibbonToggleBtn(
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .size(38.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (active) accent.copy(alpha = 0.24f) else colors.surfaceVariant.copy(alpha = 0.70f))
-            .border(1.dp, if (active) accent else colors.outline.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(11.dp))
+            .background(if (active) accent.copy(alpha = if (crystal.isDark) 0.24f else 0.16f) else crystal.cardBg)
+            .border(if (active) 1.dp else 0.6.dp, if (active) accent.copy(alpha = 0.7f) else crystal.hairlineBorder, RoundedCornerShape(11.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -1200,6 +1265,7 @@ fun FileBackstageRibbonContent(
     onPropertiesClick: () -> Unit,
     onNewSameType: () -> Unit,
     onLocalShare: (() -> Unit)? = null,
+    onPrintClick: (() -> Unit)? = null,
     onCloseTab: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1249,12 +1315,15 @@ fun FileBackstageRibbonContent(
         }
     }
 
-    SubmenuSectionLabel("Save, PDF Convert & Export")
+    SubmenuSectionLabel("Save, Print, PDF Convert & Export")
     SubmenuActionGrid(
         defaultAccent = accentColor,
         items = buildList {
             add(RibbonAction("Save", Icons.Default.Save) { onSave() })
             add(RibbonAction("Save Copy", Icons.Default.FileCopy) { onSaveCopy() })
+            if (onPrintClick != null) {
+                add(RibbonAction("Print", Icons.Default.Print, accent = accentColor) { onPrintClick() })
+            }
             add(RibbonAction("To PDF", Icons.Default.PictureAsPdf, accent = OfficeTokens.DangerRed) { onExportPdfShare() })
             add(RibbonAction("Save PDF", Icons.Default.Download, accent = OfficeTokens.DangerRed) { onSavePdfToDevice() })
             add(RibbonAction(nativeExtLabel.uppercase(), Icons.Default.IosShare) { onExportNative() })
@@ -1341,38 +1410,59 @@ fun BoxScope.PdfExportStatusOverlay(message: String?) {
     }
 }
 
-// Export dialog offering Save-As PDF to device, Share PDF, native OOXML (.docx, .xlsx, .pptx), and CSV
+// Sleek %-based crystal Export / Share floating panel (replaces chunky ElevatedCard AlertDialog)
 @Composable
 fun ExportDocumentDialog(
     type: OfficeFileType,
     title: String,
     onDismiss: () -> Unit,
     onExport: (String) -> Unit,
-    onSavePdfAs: (() -> Unit)? = null
+    onSavePdfAs: (() -> Unit)? = null,
+    onPrintClick: (() -> Unit)? = null
 ) {
-    AlertDialog(
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Export \"$title\"") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Convert to crisp multi-page PDF or Microsoft Office formats:", style = MaterialTheme.typography.bodyMedium)
-                if (onSavePdfAs != null) {
-                    ElevatedCard(
-                        onClick = { onDismiss(); onSavePdfAs() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = OfficeTokens.DangerRed)
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text("Save as PDF (.pdf)", fontWeight = FontWeight.Bold)
-                                Text("Save directly to device storage", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.90f)
+                    .widthIn(max = 440.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(crystal.popoverBg)
+                    .border(0.8.dp, crystal.specularRim, RoundedCornerShape(24.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Print, Export & Share", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = colors.onSurface)
+                        Text(title, fontSize = 12.sp, color = suiteAccentColor(type), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant)
+                    }
+                }
+                if (onPrintClick != null) {
+                    ExportCrystalOptionRow(
+                        label = "Print Preview & Setup",
+                        subtitle = "Margins, scaling, sheets, B&W, N-up & printer",
+                        icon = Icons.Default.Print,
+                        accent = suiteAccentColor(type),
+                        onClick = { onDismiss(); onPrintClick() }
+                    )
+                }
+                if (onSavePdfAs != null) {
+                    ExportCrystalOptionRow(
+                        label = "Save as PDF (.pdf)",
+                        subtitle = "Save directly to device storage",
+                        icon = Icons.Default.PictureAsPdf,
+                        accent = OfficeTokens.DangerRed,
+                        onClick = { onDismiss(); onSavePdfAs() }
+                    )
                 }
                 val options = when (type) {
                     OfficeFileType.DOC -> listOf("PDF" to "Convert & Share PDF (.pdf)", "DOCX" to "Microsoft Word (.docx)")
@@ -1381,29 +1471,56 @@ fun ExportDocumentDialog(
                     OfficeFileType.PDF -> listOf("PDF" to "Share PDF (.pdf)")
                 }
                 options.forEach { (fmt, desc) ->
-                    ElevatedCard(
-                        onClick = { onExport(fmt); onDismiss() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                if (fmt == "PDF") Icons.Default.PictureAsPdf else Icons.Default.IosShare,
-                                contentDescription = null,
-                                tint = if (fmt == "PDF") OfficeTokens.DangerRed else suiteAccentColor(type)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(desc, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                    val accent = if (fmt == "PDF") OfficeTokens.DangerRed else suiteAccentColor(type)
+                    ExportCrystalOptionRow(
+                        label = desc,
+                        subtitle = if (fmt == "PDF") "Multi-page crisp PDF" else "Share compatible $fmt file",
+                        icon = if (fmt == "PDF") Icons.Default.PictureAsPdf else Icons.Default.IosShare,
+                        accent = accent,
+                        onClick = { onExport(fmt); onDismiss() }
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
         }
-    )
+    }
 }
+
+@Composable
+private fun ExportCrystalOptionRow(
+    label: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(16.dp))
+            .background(accent.copy(alpha = 0.11f))
+            .border(0.65.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(accent.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colors.onSurface)
+            Text(subtitle, fontSize = 11.sp, color = colors.onSurfaceVariant)
+        }
+        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+    }
+}
+
 

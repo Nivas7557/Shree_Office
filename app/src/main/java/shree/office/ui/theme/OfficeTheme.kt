@@ -159,31 +159,31 @@ private fun buildCrystalTokens(palette: AppThemePalette, isDark: Boolean): Cryst
         Brush.verticalGradient(listOf(solid, solid))
     }
 
-    // Balanced translucent frosted glass: airy & crystal clear while preserving high contrast ink legibility
-    val cardBg = if (isDark) Color.White.copy(alpha = 0.068f) else Color.White.copy(alpha = 0.78f)
-    val cardElevatedBg = if (isDark) Color(0xFF131B2A).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.88f)
+    // Whisper-light frosted glass: zero heavy box clutter while preserving crisp high-contrast ink legibility
+    val cardBg = if (isDark) Color.White.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.72f)
+    val cardElevatedBg = if (isDark) Color(0xFF141D2E).copy(alpha = 0.80f) else Color.White.copy(alpha = 0.88f)
     // Popovers stay high-opacity frosted crystal so underlying grid/document text never bleeds through
-    val popoverBg = if (isDark) Color(0xFF121A28).copy(alpha = 0.96f) else Color(0xFFFFFFFF).copy(alpha = 0.97f)
-    val dockBg = if (isDark) Color(0xFF0E1522).copy(alpha = 0.86f) else Color.White.copy(alpha = 0.88f)
+    val popoverBg = if (isDark) Color(0xFF111927).copy(alpha = 0.96f) else Color(0xFFFFFFFF).copy(alpha = 0.97f)
+    val dockBg = if (isDark) Color(0xFF0D1422).copy(alpha = 0.82f) else Color.White.copy(alpha = 0.86f)
 
     val hairlineBorder = if (isDark) {
-        Color.White.copy(alpha = 0.14f)
+        Color.White.copy(alpha = 0.10f)
     } else {
-        Color(0xFF0F172A).copy(alpha = 0.09f)
+        Color(0xFF0F172A).copy(alpha = 0.07f)
     }
 
     val specularRim = Brush.linearGradient(
         if (isDark) {
             listOf(
-                Color.White.copy(alpha = 0.24f),
-                accent.copy(alpha = 0.42f),
-                Color.White.copy(alpha = 0.08f)
+                Color.White.copy(alpha = 0.22f),
+                accent.copy(alpha = 0.36f),
+                Color.White.copy(alpha = 0.06f)
             )
         } else {
             listOf(
                 Color.White.copy(alpha = 0.95f),
-                accent.copy(alpha = 0.28f),
-                Color(0xFF0F172A).copy(alpha = 0.06f)
+                accent.copy(alpha = 0.24f),
+                Color(0xFF0F172A).copy(alpha = 0.05f)
             )
         }
     )
@@ -208,7 +208,7 @@ fun Modifier.crystalBackground(): Modifier = composed {
     this.background(crystal.backgroundBrush)
 }
 
-// Renders an airy frosted-crystal surface with a crisp 0.8dp luminous rim (replaces heavy opaque box borders)
+// Renders an airy frosted-crystal surface with a delicate 0.65dp luminous hairline (zero heavy box borders)
 fun Modifier.crystalSurface(
     shape: Shape,
     elevated: Boolean = false,
@@ -217,19 +217,52 @@ fun Modifier.crystalSurface(
     val crystal = LocalCrystalTheme.current
     val fill = when {
         accentTint != null && crystal.isDark -> accentTint.copy(alpha = 0.13f)
-        accentTint != null && !crystal.isDark -> Color.White.copy(alpha = 0.84f)
+        accentTint != null && !crystal.isDark -> accentTint.copy(alpha = 0.09f)
         elevated -> crystal.cardElevatedBg
         else -> crystal.cardBg
     }
     val stroke = if (accentTint != null) {
-        accentTint.copy(alpha = if (crystal.isDark) 0.40f else 0.28f)
+        accentTint.copy(alpha = if (crystal.isDark) 0.30f else 0.24f)
     } else {
         crystal.hairlineBorder
     }
     this
         .clip(shape)
         .background(fill)
-        .border(width = 0.85.dp, color = stroke, shape = shape)
+        .border(width = 0.65.dp, color = stroke, shape = shape)
+}
+
+// Renders a luminous soft-aura crystal tile using a subtle diagonal wash (zero heavy outline boxes)
+fun Modifier.crystalAuraSurface(
+    shape: Shape,
+    accent: Color,
+    selected: Boolean = false
+): Modifier = composed {
+    val crystal = LocalCrystalTheme.current
+    val brush = if (crystal.isDark) {
+        Brush.linearGradient(
+            listOf(
+                accent.copy(alpha = if (selected) 0.26f else 0.14f),
+                Color.White.copy(alpha = if (selected) 0.09f else 0.04f)
+            )
+        )
+    } else {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = if (selected) 0.96f else 0.84f),
+                accent.copy(alpha = if (selected) 0.18f else 0.08f)
+            )
+        )
+    }
+    val strokeColor = if (selected) {
+        accent.copy(alpha = if (crystal.isDark) 0.62f else 0.52f)
+    } else {
+        crystal.hairlineBorder
+    }
+    this
+        .clip(shape)
+        .background(brush)
+        .border(width = if (selected) 1.15.dp else 0.6.dp, color = strokeColor, shape = shape)
 }
 
 // Centralized color & layout design tokens for the Shree Office suite

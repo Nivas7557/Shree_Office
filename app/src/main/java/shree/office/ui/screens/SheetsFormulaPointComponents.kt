@@ -37,6 +37,7 @@ import shree.office.model.SheetWorkbook
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.theme.JetBrainsMonoFamily
+import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
 
 // Isolated mutable state holder for Formula Bar & Dynamic Point-Mode selection across same sheet,
@@ -373,20 +374,21 @@ internal fun BoxScope.FormulaSuggestionsRollupOverlay(
         if (autoSuggest == null) FormulaCatalog.activeFunctionHint(draftText, cursorPos) else null
     }
 
-    // Translucent frosted glass backdrop letting the spreadsheet grid subtly show through while preserving crisp text contrast
-    val glassListBrush = remember(colors.surface, isDark) {
+    val crystal = LocalCrystalTheme.current
+    // Translucent frosted crystal backdrop harmonized with active theme palette while keeping crisp text contrast
+    val glassListBrush = remember(crystal.popoverBg, isDark) {
         Brush.verticalGradient(
             listOf(
-                colors.surface.copy(alpha = if (isDark) 0.74f else 0.80f),
-                colors.surface.copy(alpha = if (isDark) 0.82f else 0.87f)
+                crystal.popoverBg.copy(alpha = if (isDark) 0.80f else 0.86f),
+                crystal.popoverBg.copy(alpha = if (isDark) 0.88f else 0.92f)
             )
         )
     }
     val rimBrush = remember(isDark) {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = if (isDark) 0.28f else 0.72f),
-                OfficeTokens.SheetGreen.copy(alpha = if (isDark) 0.42f else 0.34f)
+                Color.White.copy(alpha = if (isDark) 0.24f else 0.72f),
+                OfficeTokens.SheetGreen.copy(alpha = if (isDark) 0.36f else 0.28f)
             )
         )
     }

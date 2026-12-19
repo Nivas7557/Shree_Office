@@ -1,11 +1,18 @@
 package shree.office.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -15,33 +22,47 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import shree.office.data.OfficeTemplateItem
 import shree.office.data.OfficeTemplates
-import shree.office.engine.AiSettingsStore
 import shree.office.engine.FormulaCatalog
 import shree.office.model.OfficeFileType
 import shree.office.model.PaperTheme
-import shree.office.ui.components.AiEngineSettingsDialog
-import shree.office.ui.components.SubmenuGrid
-import shree.office.ui.components.SubmenuTile
+import shree.office.ui.components.AiEngineInteractivePanel
+import shree.office.ui.components.MotionTokens
+import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.components.suiteAccentColor
 import shree.office.ui.components.suiteIcon
 import shree.office.ui.theme.AppThemePalette
+import shree.office.ui.theme.JetBrainsMonoFamily
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
+import shree.office.ui.theme.crystalAuraSurface
 import shree.office.ui.theme.crystalBackground
 import shree.office.ui.theme.crystalSurface
 import shree.office.viewmodel.OfficeUiState
+import java.util.Locale
 
-// WPS-inspired Tools & Settings hub hosting active RAM window cleanup, office utilities, starter templates, crystal theme palettes, and app settings
+private enum class SettingsHubTab(val label: String, val icon: ImageVector) {
+    THEMES("Themes", Icons.Default.Palette),
+    TOOLS("Tools", Icons.Default.GridView),
+    AI("AI", Icons.Default.AutoAwesome)
+}
+
+// Compact Crystal Settings & Tools hub:
+// - Bottom thumb-zone tab switcher (Themes | Tools | AI) for easy one-handed reach
+// - First row in Themes is a clean Dark Mode ON/OFF toggle (zero giant preview banners)
+// - Slim 4-across palette swatches & compact rows with zero duplicated controls
 @Composable
 fun ToolsScreen(
     state: OfficeUiState,
@@ -59,19 +80,19 @@ fun ToolsScreen(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+
+    var activeTab by remember { mutableStateOf(SettingsHubTab.THEMES) }
+    var paletteCategoryGradient by remember(state.themePalette) { mutableStateOf(state.themePalette.isGradient) }
     var showTemplatesSheet by remember { mutableStateOf(false) }
     var showFormulaRefDialog by remember { mutableStateOf(false) }
-    var showAiSettingsDialog by remember { mutableStateOf(false) }
-    val activeAiLabel = remember(showAiSettingsDialog) { AiSettingsStore.load(context).activeTier.label }
 
-    val totalWorkspaceBytes = remember(state.recentFiles) {
-        state.recentFiles.sumOf { it.sizeBytes }
-    }
+    val totalWorkspaceBytes = remember(state.recentFiles) { state.recentFiles.sumOf { it.sizeBytes } }
     val storageText = remember(totalWorkspaceBytes) {
         when {
             totalWorkspaceBytes < 1024 -> "$totalWorkspaceBytes B"
             totalWorkspaceBytes < 1024 * 1024 -> "${totalWorkspaceBytes / 1024} KB"
-            else -> String.format("%.1f MB", totalWorkspaceBytes / (1024f * 1024f))
+            else -> String.format(Locale.US, "%.1f MB", totalWorkspaceBytes / (1024f * 1024f))
         }
     }
 
@@ -82,360 +103,473 @@ fun ToolsScreen(
             .statusBarsPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
-        val hPad = (maxWidth * 0.04f).coerceIn(12.dp, 28.dp)
+        val hPad = (maxWidth * 0.04f).coerceIn(12.dp, 26.dp)
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxHeight()
-            .fillMaxWidth()
-            .widthIn(max = 720.dp)
-            .padding(horizontal = hPad),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Header
-        item {
-            Column {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth()
+                .widthIn(max = 680.dp)
+                .padding(horizontal = hPad)
+        ) {
+            // Minimal single-line compact header (zero duplicate toggle buttons or bulky pills)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text(
-                    text = "Tools & Settings",
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = when (activeTab) {
+                        SettingsHubTab.THEMES -> "Settings"
+                        SettingsHubTab.TOOLS -> "Tools"
+                        SettingsHubTab.AI -> "AI Studio"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = colors.onBackground
                 )
                 Text(
-                    text = "${state.recentFiles.size} local files ($storageText) • ${state.openTabs.size} active window(s)",
-                    fontSize = 12.sp,
-                    color = colors.onSurfaceVariant
+                    text = "${state.recentFiles.size} files • $storageText • ${if (state.openTabs.isEmpty()) "RAM Clean" else "${state.openTabs.size} open"}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-        }
 
-        // Quick Office Utilities Grid
-        item {
-            Text(
-                text = "OFFICE UTILITIES",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.6.sp,
-                color = colors.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ToolActionCard(
-                    title = "Import File",
-                    subtitle = "DOCX • XLSX • PPTX",
-                    icon = Icons.Default.UploadFile,
-                    accent = OfficeTokens.DocBlue,
-                    modifier = Modifier.weight(1f).testTag("tools_import_card"),
-                    onClick = onImportClick
-                )
-                ToolActionCard(
-                    title = "Templates",
-                    subtitle = "${OfficeTemplates.CATALOG.size} Ready Layouts",
-                    icon = Icons.Default.AutoAwesomeMosaic,
-                    accent = OfficeTokens.SlideOrange,
-                    modifier = Modifier.weight(1f).testTag("tools_templates_card"),
-                    onClick = { showTemplatesSheet = true }
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ToolActionCard(
-                    title = "File Manager",
-                    subtitle = "${state.allFolders.size} Folder(s)",
-                    icon = Icons.Default.FolderOpen,
-                    accent = OfficeTokens.FolderAmber,
-                    modifier = Modifier.weight(1f).testTag("tools_folders_card"),
-                    onClick = onOpenFolders
-                )
-                ToolActionCard(
-                    title = "fx Reference",
-                    subtitle = "${FormulaCatalog.FUNCTIONS.size} Excel Formulas",
-                    icon = Icons.Default.Functions,
-                    accent = OfficeTokens.SheetGreen,
-                    modifier = Modifier.weight(1f).testTag("tools_fx_card"),
-                    onClick = { showFormulaRefDialog = true }
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ToolActionCard(
-                    title = "AI Engine",
-                    subtitle = activeAiLabel,
-                    icon = Icons.Default.AutoAwesome,
-                    accent = OfficeTokens.AccentViolet,
-                    modifier = Modifier.weight(1f).testTag("tools_ai_settings_card"),
-                    onClick = { showAiSettingsDialog = true }
-                )
-                if (onOpenLocalShare != null) {
-                    ToolActionCard(
-                        title = "Wi-Fi P2P Share",
-                        subtitle = "QR • Zero Internet",
-                        icon = Icons.Default.WifiTethering,
-                        accent = OfficeTokens.SheetGreen,
-                        modifier = Modifier.weight(1f).testTag("tools_wifi_share_card"),
-                        onClick = onOpenLocalShare
-                    )
-                }
-            }
-        }
-
-        // Active Windows & RAM Performance Manager
-        item {
-            Column(
+            // Smooth Hardware-Accelerated Main Content
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = {
+                    val forward = targetState.ordinal > initialState.ordinal
+                    MotionTokens.horizontalTabEnter(forward).togetherWith(MotionTokens.horizontalTabExit(forward))
+                },
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .crystalSurface(shape = RoundedCornerShape(20.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    .gpuAcceleratedLayer(),
+                label = "settings_hub_content"
+            ) { currentTab ->
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Memory, contentDescription = null, tint = OfficeTokens.SheetGreen, modifier = Modifier.size(20.dp))
-                        Column {
-                            Text("Active Windows & RAM", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.onSurface)
-                            Text(
-                                text = if (state.openTabs.isEmpty()) "Zero background windows — optimal RAM"
-                                else "${state.openTabs.size} document(s) open in window switcher",
-                                fontSize = 11.sp,
-                                color = colors.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (state.openTabs.isNotEmpty()) {
-                        TextButton(onClick = onCloseAllTabs, modifier = Modifier.testTag("tools_close_all_tabs")) {
-                            Text("Free RAM", color = OfficeTokens.DangerRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                    }
-                }
-
-                if (state.openTabs.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        state.openTabs.forEach { tab ->
-                            val accent = suiteAccentColor(tab.type)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(colors.surfaceVariant.copy(alpha = 0.65f))
-                                    .clickable { onSelectOpenTab(tab.tabId) }
-                                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(suiteIcon(tab.type), contentDescription = tab.type.displayName, tint = accent, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = tab.fileEntry.title,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                    when (currentTab) {
+                        SettingsHubTab.THEMES -> {
+                            // 1) First Row: Simple Dark Mode ON/OFF Toggle
+                            item(key = "dark_mode_row") {
+                                CompactToggleRow(
+                                    icon = if (state.isDarkTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                    iconTint = colors.primary,
+                                    title = "Dark Mode",
+                                    subtitle = if (state.isDarkTheme) "On" else "Off",
+                                    checked = state.isDarkTheme,
+                                    switchTag = "settings_theme_switch",
+                                    onToggle = onToggleTheme
                                 )
-                                if (tab.isDirty) {
-                                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(accent))
-                                    Spacer(Modifier.width(6.dp))
+                            }
+
+                            // 2) Compact Palette Swatch Strip (Solid 4 / Gradient 4)
+                            item(key = "palette_strip") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .crystalSurface(shape = RoundedCornerShape(16.dp))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Color Palette",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.onSurface
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (crystal.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f))
+                                                .padding(2.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            listOf(false to "Solid", true to "Gradient").forEach { (isGrad, label) ->
+                                                val active = paletteCategoryGradient == isGrad
+                                                Box(
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .clip(CircleShape)
+                                                        .background(if (active) colors.primary.copy(alpha = 0.20f) else Color.Transparent)
+                                                        .clickable { paletteCategoryGradient = isGrad }
+                                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (active) colors.primary else colors.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    val displayPalettes = if (paletteCategoryGradient) AppThemePalette.GRADIENTS else AppThemePalette.SOLIDS
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        displayPalettes.forEach { pal ->
+                                            CompactPaletteChip(
+                                                palette = pal,
+                                                selected = state.themePalette == pal,
+                                                isDark = state.isDarkTheme,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { onSelectThemePalette(pal) }
+                                            )
+                                        }
+                                    }
                                 }
-                                IconButton(onClick = { onCloseOpenTab(tab.tabId) }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Close ${tab.fileEntry.title}", modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                            }
+
+                            // 3) Compact Default Word Paper Picker (slim horizontal chips)
+                            item(key = "paper_strip") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .crystalSurface(shape = RoundedCornerShape(16.dp))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Default Word Paper",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.onSurface
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        PaperTheme.entries.forEach { preset ->
+                                            val selected = state.defaultPaperTheme == preset
+                                            val pageBg = when (preset) {
+                                                PaperTheme.CRISP -> OfficeTokens.PaperCrisp
+                                                PaperTheme.SEPIA -> OfficeTokens.PaperSepia
+                                                PaperTheme.SLATE -> OfficeTokens.PaperSlate
+                                                PaperTheme.DARK -> OfficeTokens.PaperDark
+                                            }
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (selected) OfficeTokens.DocBlue.copy(alpha = 0.16f) else Color.Transparent)
+                                                    .border(
+                                                        width = if (selected) 1.2.dp else 0.7.dp,
+                                                        color = if (selected) OfficeTokens.DocBlue else crystal.hairlineBorder,
+                                                        shape = RoundedCornerShape(12.dp)
+                                                    )
+                                                    .clickable { onSelectDefaultPaper(preset) }
+                                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(18.dp)
+                                                        .clip(CircleShape)
+                                                        .background(pageBg)
+                                                        .border(1.dp, colors.outline.copy(alpha = 0.35f), CircleShape)
+                                                )
+                                                Text(
+                                                    text = preset.label,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) OfficeTokens.DocBlue else colors.onSurface,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
+                            }
+
+                            // 4) Compact Auto-Save Toggle Row
+                            item(key = "autosave_row") {
+                                CompactToggleRow(
+                                    icon = Icons.Default.SaveAs,
+                                    iconTint = OfficeTokens.SheetGreen,
+                                    title = "Smart Auto-Save",
+                                    subtitle = "Background save while editing",
+                                    checked = state.autoSaveEnabled,
+                                    switchTag = "settings_autosave_switch",
+                                    onToggle = onToggleAutoSave
+                                )
+                            }
+                        }
+
+                        SettingsHubTab.TOOLS -> {
+                            // Compact Active Windows / RAM Bar
+                            item(key = "ram_strip") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .crystalSurface(shape = RoundedCornerShape(16.dp))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Icon(Icons.Default.Memory, contentDescription = null, tint = OfficeTokens.SheetGreen, modifier = Modifier.size(18.dp))
+                                            Column {
+                                                Text("Active Windows", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colors.onSurface)
+                                                Text(
+                                                    if (state.openTabs.isEmpty()) "Zero background RAM used"
+                                                    else "${state.openTabs.size} tab(s) open",
+                                                    fontSize = 10.5.sp,
+                                                    color = colors.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        if (state.openTabs.isNotEmpty()) {
+                                            Text(
+                                                text = "Free RAM",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = OfficeTokens.DangerRed,
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(CircleShape)
+                                                    .background(OfficeTokens.DangerRed.copy(alpha = 0.14f))
+                                                    .clickable(onClick = onCloseAllTabs)
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                    .testTag("tools_close_all_tabs")
+                                            )
+                                        }
+                                    }
+
+                                    if (state.openTabs.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            state.openTabs.forEach { tab ->
+                                                val accent = suiteAccentColor(tab.type)
+                                                Row(
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .clip(CircleShape)
+                                                        .background(accent.copy(alpha = 0.12f))
+                                                        .border(0.6.dp, accent.copy(alpha = 0.35f), CircleShape)
+                                                        .clickable { onSelectOpenTab(tab.tabId) }
+                                                        .padding(start = 10.dp, end = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(suiteIcon(tab.type), contentDescription = tab.type.displayName, tint = accent, modifier = Modifier.size(14.dp))
+                                                    Spacer(Modifier.width(5.dp))
+                                                    Text(
+                                                        text = tab.fileEntry.title,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = colors.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.widthIn(max = 110.dp)
+                                                    )
+                                                    IconButton(onClick = { onCloseOpenTab(tab.tabId) }) {
+                                                        Icon(Icons.Default.Close, contentDescription = "Close ${tab.fileEntry.title}", tint = colors.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Slim Non-Duplicated Suite Tool Rows (no repeated AI Studio button)
+                            item(key = "tools_list") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .crystalSurface(shape = RoundedCornerShape(16.dp))
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    CompactToolRow(
+                                        title = "Import File",
+                                        subtitle = "DOCX • XLSX • PPTX • PDF",
+                                        icon = Icons.Default.UploadFile,
+                                        accent = OfficeTokens.DocBlue,
+                                        testTag = "tools_import_card",
+                                        onClick = onImportClick
+                                    )
+                                    HorizontalDivider(color = crystal.hairlineBorder, modifier = Modifier.padding(horizontal = 14.dp))
+                                    CompactToolRow(
+                                        title = "Templates",
+                                        subtitle = "${OfficeTemplates.CATALOG.size} starter layouts",
+                                        icon = Icons.Default.AutoAwesomeMosaic,
+                                        accent = OfficeTokens.SlideOrange,
+                                        testTag = "tools_templates_card",
+                                        onClick = { showTemplatesSheet = true }
+                                    )
+                                    HorizontalDivider(color = crystal.hairlineBorder, modifier = Modifier.padding(horizontal = 14.dp))
+                                    CompactToolRow(
+                                        title = "File Manager",
+                                        subtitle = "${state.allFolders.size} folder(s)",
+                                        icon = Icons.Default.FolderOpen,
+                                        accent = OfficeTokens.FolderAmber,
+                                        testTag = "tools_folders_card",
+                                        onClick = onOpenFolders
+                                    )
+                                    HorizontalDivider(color = crystal.hairlineBorder, modifier = Modifier.padding(horizontal = 14.dp))
+                                    CompactToolRow(
+                                        title = "Formula Reference",
+                                        subtitle = "${FormulaCatalog.FUNCTIONS.size} Excel functions",
+                                        icon = Icons.Default.Functions,
+                                        accent = OfficeTokens.SheetGreen,
+                                        testTag = "tools_fx_card",
+                                        onClick = { showFormulaRefDialog = true }
+                                    )
+                                    if (onOpenLocalShare != null) {
+                                        HorizontalDivider(color = crystal.hairlineBorder, modifier = Modifier.padding(horizontal = 14.dp))
+                                        CompactToolRow(
+                                            title = "Wi-Fi Share",
+                                            subtitle = "QR code • offline transfer",
+                                            icon = Icons.Default.WifiTethering,
+                                            accent = OfficeTokens.SheetGreen,
+                                            testTag = "tools_wifi_share_card",
+                                            onClick = onOpenLocalShare
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsHubTab.AI -> {
+                            item(key = "ai_inline_panel") {
+                                AiEngineInteractivePanel()
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Settings Section
-        item {
-            Text(
-                text = "SETTINGS & PREFERENCES",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.6.sp,
-                color = colors.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            Column(
+            // Bottom Thumb-Zone Pill Switcher (Themes | Tools | AI) — easy single-thumb reach
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .crystalSurface(shape = RoundedCornerShape(20.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(bottom = 10.dp, top = 4.dp)
+                    .crystalSurface(shape = CircleShape)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Dark / Light Theme toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                SettingsHubTab.entries.forEach { tab ->
+                    val selected = activeTab == tab
+                    val bg by animateColorAsState(
+                        targetValue = if (selected) {
+                            if (crystal.isDark) colors.primary.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.96f)
+                        } else Color.Transparent,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        label = "hub_bottom_tab_bg"
+                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(bg)
+                            .border(
+                                width = if (selected) 0.8.dp else 0.dp,
+                                color = if (selected) colors.primary.copy(alpha = 0.45f) else Color.Transparent,
+                                shape = CircleShape
+                            )
+                            .clickable { activeTab = tab }
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                            .testTag("settings_tab_${tab.name.lowercase()}"),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Icon(
-                            if (state.isDarkTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
-                            contentDescription = null,
-                            tint = colors.primary
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = if (selected) colors.primary else colors.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
                         )
-                        Column {
-                            Text("Dark Crystal Mode", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.onSurface)
-                            Text("Switch between deep crystal dark or clear daylight", fontSize = 11.sp, color = colors.onSurfaceVariant)
-                        }
-                    }
-                    Switch(
-                        checked = state.isDarkTheme,
-                        onCheckedChange = { onToggleTheme() },
-                        modifier = Modifier.testTag("settings_theme_switch")
-                    )
-                }
-
-                HorizontalDivider(color = LocalCrystalTheme.current.hairlineBorder)
-
-                // Theme Palettes: 4 Solid + 4 Gradient with guaranteed crisp readable contrast
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Default.Palette, contentDescription = null, tint = colors.primary)
-                        Column {
-                            Text("Theme Palettes", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.onSurface)
-                            Text("Clear crystal themes • high-contrast readable text", fontSize = 11.sp, color = colors.onSurfaceVariant)
-                        }
-                    }
-
-                    Text(
-                        text = "SOLID (4)",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.7.sp,
-                        color = colors.onSurfaceVariant
-                    )
-                    PaletteSwatchRow(
-                        palettes = AppThemePalette.SOLIDS,
-                        selected = state.themePalette,
-                        isDark = state.isDarkTheme,
-                        onSelect = onSelectThemePalette
-                    )
-
-                    Text(
-                        text = "GRADIENT (4)",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.7.sp,
-                        color = colors.onSurfaceVariant
-                    )
-                    PaletteSwatchRow(
-                        palettes = AppThemePalette.GRADIENTS,
-                        selected = state.themePalette,
-                        isDark = state.isDarkTheme,
-                        onSelect = onSelectThemePalette
-                    )
-                }
-
-                HorizontalDivider(color = LocalCrystalTheme.current.hairlineBorder)
-
-                // Debounced Smart Auto-Save toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.SaveAs, contentDescription = null, tint = OfficeTokens.SheetGreen)
-                        Column {
-                            Text("Smart Debounced Auto-Save", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.onSurface)
-                            Text("Saves changes in background without typing lag", fontSize = 11.sp, color = colors.onSurfaceVariant)
-                        }
-                    }
-                    Switch(
-                        checked = state.autoSaveEnabled,
-                        onCheckedChange = { onToggleAutoSave() },
-                        modifier = Modifier.testTag("settings_autosave_switch")
-                    )
-                }
-
-                HorizontalDivider(color = colors.outline.copy(alpha = 0.25f))
-
-                // Default Word Paper Theme selector
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Default.Article, contentDescription = null, tint = OfficeTokens.DocBlue)
-                        Column {
-                            Text("Default Word Paper Style", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.onSurface)
-                            Text("Applied automatically to newly created Word docs", fontSize = 11.sp, color = colors.onSurfaceVariant)
-                        }
-                    }
-                    SubmenuGrid {
-                        PaperTheme.entries.forEach { preset ->
-                            SubmenuTile(
-                                label = preset.label,
-                                accent = OfficeTokens.DocBlue,
-                                active = state.defaultPaperTheme == preset
-                            ) { onSelectDefaultPaper(preset) }
-                        }
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = tab.label,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                            maxLines = 1
+                        )
                     }
                 }
             }
         }
-
-        // About Shree Office Suite
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .crystalSurface(shape = RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text("Shree Office Suite", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.onSurface)
-                Text(
-                    text = "Offline-first MS Office compatible Word (.docx), Excel (.xlsx / CSV), PowerPoint (.pptx), and native PDF viewer with clear crystal themes.",
-                    fontSize = 12.sp,
-                    color = colors.onSurfaceVariant
-                )
-            }
-        }
-    }
     }
 
-    // Templates Gallery Modal Dialog
+    // Crystal Templates Gallery Modal (%-based)
     if (showTemplatesSheet) {
         var selectedSuite by remember { mutableStateOf<OfficeFileType?>(null) }
         val filteredTemplates = remember(selectedSuite) {
             if (selectedSuite == null) OfficeTemplates.CATALOG else OfficeTemplates.CATALOG.filter { it.type == selectedSuite }
         }
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showTemplatesSheet = false },
-            title = { Text("Starter Templates") },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SubmenuGrid {
-                        SubmenuTile("All", active = selectedSuite == null) { selectedSuite = null }
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .widthIn(max = 520.dp)
+                        .heightIn(max = maxHeight * 0.78f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(crystal.popoverBg)
+                        .border(0.8.dp, crystal.specularRim, RoundedCornerShape(22.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Starter Templates", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.onSurface, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { showTemplatesSheet = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChipPill("All", selectedSuite == null, colors.primary) { selectedSuite = null }
                         OfficeFileType.entries.filter { it != OfficeFileType.PDF }.forEach { suite ->
-                            SubmenuTile(suite.shortBadge, accent = suiteAccentColor(suite), active = selectedSuite == suite) {
+                            FilterChipPill(suite.shortBadge, selectedSuite == suite, suiteAccentColor(suite)) {
                                 selectedSuite = if (selectedSuite == suite) null else suite
                             }
                         }
                     }
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         items(filteredTemplates, key = { it.id }) { tpl ->
                             val accent = suiteAccentColor(tpl.type)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(colors.surfaceVariant)
-                                    .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                    .crystalAuraSurface(shape = RoundedCornerShape(14.dp), accent = accent)
                                     .clickable {
                                         showTemplatesSheet = false
                                         onSelectTemplate(tpl)
@@ -443,22 +577,30 @@ fun ToolsScreen(
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(suiteIcon(tpl.type), contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(accent.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(suiteIcon(tpl.type), contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                                }
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(tpl.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    Text(tpl.subtitle, fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 2)
+                                    Text(tpl.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colors.onSurface)
+                                    Text(tpl.subtitle, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
+                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { showTemplatesSheet = false }) { Text("Close") } }
-        )
+            }
+        }
     }
 
-    // Quick Excel Formula Reference Dialog
+    // Crystal Excel Formula Reference Modal (%-based)
     if (showFormulaRefDialog) {
         var query by remember { mutableStateOf("") }
         val filtered = remember(query) {
@@ -469,150 +611,218 @@ fun ToolsScreen(
                     it.description.contains(query, ignoreCase = true)
             }
         }
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showFormulaRefDialog = false },
-            title = { Text("Excel Formula Reference (${FormulaCatalog.FUNCTIONS.size})") },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .widthIn(max = 520.dp)
+                        .heightIn(max = maxHeight * 0.78f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(crystal.popoverBg)
+                        .border(0.8.dp, crystal.specularRim, RoundedCornerShape(22.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Formula Catalog (${FormulaCatalog.FUNCTIONS.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = colors.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { showFormulaRefDialog = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant)
+                        }
+                    }
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = { Text("Search SUM, VLOOKUP, PMT...") },
+                        placeholder = { Text("Search SUM, XLOOKUP, UNIQUE, PMT...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = crystal.cardBg,
+                            unfocusedContainerColor = crystal.cardBg,
+                            focusedBorderColor = OfficeTokens.SheetGreen,
+                            unfocusedBorderColor = crystal.hairlineBorder
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         items(filtered, key = { it.name }) { fn ->
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.surfaceVariant)
-                                    .padding(8.dp)
+                                    .crystalSurface(shape = RoundedCornerShape(12.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Text("${fn.name}  •  ${fn.category}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = OfficeTokens.SheetGreen)
-                                Text(fn.syntax, fontSize = 11.sp, color = colors.onSurface)
-                                Text(fn.description, fontSize = 11.sp, color = colors.onSurfaceVariant)
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text(fn.name, fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = OfficeTokens.SheetGreen)
+                                    Text(fn.category, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
+                                }
+                                Text(fn.syntax, fontSize = 10.5.sp, fontFamily = JetBrainsMonoFamily, color = colors.onSurface)
+                                Text(fn.description, fontSize = 10.5.sp, color = colors.onSurfaceVariant)
                             }
                         }
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { showFormulaRefDialog = false }) { Text("Close") } }
-        )
-    }
-
-    if (showAiSettingsDialog) {
-        AiEngineSettingsDialog(onDismiss = { showAiSettingsDialog = false })
-    }
-}
-
-// Equal-width responsive row of 4 live crystal palette swatches with checkmark ring & crisp label
-@Composable
-private fun PaletteSwatchRow(
-    palettes: List<AppThemePalette>,
-    selected: AppThemePalette,
-    isDark: Boolean,
-    onSelect: (AppThemePalette) -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        palettes.forEach { palette ->
-            val isSelected = palette == selected
-            val accent = if (isDark) palette.accentDark else palette.accentLight
-            val swatchBrush = if (palette.isGradient) {
-                androidx.compose.ui.graphics.Brush.linearGradient(
-                    if (isDark) palette.previewColorsDark else palette.previewColorsLight
-                )
-            } else {
-                val base = if (isDark) palette.previewColorsDark.first() else palette.previewColorsLight.first()
-                androidx.compose.ui.graphics.Brush.linearGradient(listOf(base, accent.copy(alpha = 0.85f)))
-            }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isSelected) accent.copy(alpha = 0.16f) else Color.Transparent)
-                    .border(
-                        width = if (isSelected) 1.5.dp else 0.8.dp,
-                        color = if (isSelected) accent else LocalCrystalTheme.current.hairlineBorder,
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                    .clickable { onSelect(palette) }
-                    .padding(horizontal = 4.dp, vertical = 8.dp)
-                    .testTag("palette_${palette.name.lowercase()}"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(swatchBrush)
-                        .border(1.5.dp, if (isSelected) accent else Color.White.copy(alpha = 0.45f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isSelected) {
-                        Icon(
-                            Icons.Default.Check,
-                            contentDescription = "Selected ${palette.label}",
-                            tint = if (isDark) Color.White else accent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(accent)
-                        )
-                    }
-                }
-                Text(
-                    text = palette.label,
-                    fontSize = 10.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isSelected) accent else colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
     }
 }
 
-// Tactile clear-crystal utility tile used on the Tools screen
 @Composable
-private fun ToolActionCard(
+private fun CompactToggleRow(
+    icon: ImageVector,
+    iconTint: Color,
     title: String,
     subtitle: String,
-    icon: ImageVector,
-    accent: Color,
+    checked: Boolean,
+    switchTag: String,
+    onToggle: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .crystalSurface(shape = RoundedCornerShape(16.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = colors.onSurface)
+            Text(subtitle, fontSize = 10.5.sp, color = colors.onSurfaceVariant)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            modifier = Modifier.testTag(switchTag)
+        )
+    }
+}
+
+// Slim compact palette swatch chip (4 across on phone — replaces big bloated 2x2 cards)
+@Composable
+private fun CompactPaletteChip(
+    palette: AppThemePalette,
+    selected: Boolean,
+    isDark: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val accent = if (isDark) palette.accentDark else palette.accentLight
+    val swatchBrush = if (palette.isGradient) {
+        Brush.linearGradient(listOf(accent, if (isDark) palette.previewColorsDark.last() else palette.previewColorsLight.last()))
+    } else {
+        Brush.linearGradient(listOf(accent, accent))
+    }
+
     Column(
         modifier = modifier
-            .crystalSurface(shape = RoundedCornerShape(18.dp), accentTint = accent)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
+            .border(
+                width = if (selected) 1.3.dp else 0.7.dp,
+                color = if (selected) accent else LocalCrystalTheme.current.hairlineBorder,
+                shape = RoundedCornerShape(12.dp)
+            )
             .clickable(onClick = onClick)
-            .padding(14.dp)
+            .padding(vertical = 8.dp, horizontal = 4.dp)
+            .testTag("palette_${palette.name.lowercase()}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(swatchBrush)
+                .border(1.2.dp, Color.White.copy(alpha = 0.55f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) {
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = "Selected ${palette.label}",
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+        Text(
+            text = palette.label.substringBefore(" "),
+            fontSize = 10.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) accent else colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun CompactToolRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(18.dp))
         }
-        Spacer(Modifier.height(10.dp))
-        Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.onSurface, maxLines = 1)
-        Text(subtitle, fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = colors.onSurface, maxLines = 1)
+            Text(subtitle, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
     }
+}
+
+@Composable
+private fun FilterChipPill(label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
+    Text(
+        text = label,
+        fontSize = 11.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .crystalAuraSurface(shape = CircleShape, accent = accent, selected = selected)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    )
 }

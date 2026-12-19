@@ -56,7 +56,8 @@ fun PdfViewerScreen(
     tab: OpenTab,
     onGoHome: () -> Unit,
     onSharePdf: () -> Unit,
-    onSavePdfCopy: () -> Unit
+    onSavePdfCopy: () -> Unit,
+    onPrintClick: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
@@ -175,6 +176,11 @@ fun PdfViewerScreen(
                         contentDescription = "Toggle night reading mode",
                         tint = if (invertForNight) colors.primary else colors.onSurface
                     )
+                }
+                if (onPrintClick != null) {
+                    IconButton(onClick = onPrintClick, modifier = Modifier.testTag("pdf_print_btn")) {
+                        Icon(Icons.Default.Print, contentDescription = "Print PDF", tint = colors.onSurface)
+                    }
                 }
                 IconButton(onClick = onSavePdfCopy, modifier = Modifier.testTag("pdf_save_copy_btn")) {
                     Icon(Icons.Default.Download, contentDescription = "Save PDF copy", tint = colors.onSurface)

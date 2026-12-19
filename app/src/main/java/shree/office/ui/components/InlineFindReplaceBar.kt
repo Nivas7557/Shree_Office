@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.ui.theme.JetBrainsMonoFamily
+import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
 
 // Compact, non-blocking, hardware-accelerated Regex Find & Replace Bar shared across Word, Excel & Slides.
@@ -50,6 +51,7 @@ fun InlineFindReplaceBar(
     val colors = MaterialTheme.colorScheme
     var showReplaceRow by remember { mutableStateOf(true) }
 
+    val crystal = LocalCrystalTheme.current
     AnimatedVisibility(
         visible = visible,
         enter = MotionTokens.dockEnter(),
@@ -59,8 +61,8 @@ fun InlineFindReplaceBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.surfaceVariant.copy(alpha = 0.94f))
-                .border(0.75.dp, accentColor.copy(alpha = 0.45f))
+                .background(crystal.popoverBg)
+                .border(0.6.dp, accentColor.copy(alpha = 0.28f))
                 .padding(horizontal = 8.dp, vertical = 5.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -85,14 +87,14 @@ fun InlineFindReplaceBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.surface)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(crystal.cardBg)
                         .border(
-                            1.dp,
-                            if (regexError != null) OfficeTokens.DangerRed else accentColor.copy(alpha = 0.55f),
-                            RoundedCornerShape(8.dp)
+                            0.7.dp,
+                            if (regexError != null) OfficeTokens.DangerRed else accentColor.copy(alpha = 0.36f),
+                            RoundedCornerShape(10.dp)
                         )
-                        .padding(horizontal = 8.dp, vertical = 7.dp)
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
                 ) {
                     BasicTextField(
                         value = findQuery,
@@ -167,10 +169,10 @@ fun InlineFindReplaceBar(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.surface)
-                            .border(1.dp, colors.outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 7.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(crystal.cardBg)
+                            .border(0.7.dp, crystal.hairlineBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
                     ) {
                         BasicTextField(
                             value = replaceQuery,

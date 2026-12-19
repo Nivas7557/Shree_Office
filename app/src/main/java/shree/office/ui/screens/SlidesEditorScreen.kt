@@ -62,7 +62,8 @@ fun SlidesEditorScreen(
     onSavePdfToDevice: () -> Unit,
     onRenameTab: (String) -> Unit,
     onExportClick: () -> Unit,
-    onOpenLocalShare: (() -> Unit)? = null
+    onOpenLocalShare: (() -> Unit)? = null,
+    onPrintClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val deck = tab.slideDeck ?: OfficeTemplates.createSlideDeck("ppt_blank")
@@ -572,6 +573,7 @@ fun SlidesEditorScreen(
                             onPropertiesClick = { rollupMenuOpen = false; showDocPropertiesDialog = true },
                             onNewSameType = { rollupMenuOpen = false; onQuickCreateTab(OfficeFileType.SLIDE) },
                             onLocalShare = onOpenLocalShare?.let { cb -> { rollupMenuOpen = false; cb() } },
+                            onPrintClick = onPrintClick?.let { cb -> { rollupMenuOpen = false; cb() } },
                             onCloseTab = { rollupMenuOpen = false; onCloseOpenTab(tab.tabId) }
                         )
                     }

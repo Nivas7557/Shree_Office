@@ -117,7 +117,8 @@ fun DocsEditorScreen(
     onExportClick: () -> Unit,
     onSpeak: (String) -> Unit,
     onOpenLocalShare: (() -> Unit)? = null,
-    onGenerateSlidesDeck: ((title: String, blocks: List<DocBlock>) -> Unit)? = null
+    onGenerateSlidesDeck: ((title: String, blocks: List<DocBlock>) -> Unit)? = null,
+    onPrintClick: (() -> Unit)? = null
 ) {
     val doc = tab.docDocument ?: DocDocument()
     val context = LocalContext.current
@@ -134,6 +135,7 @@ fun DocsEditorScreen(
 
     // View modes (MS Word 2021 View ribbon)
     var zoomScale by remember { mutableFloatStateOf(1f) }
+    var isPageBreakView by remember { mutableStateOf(false) }
     var showRuler by remember { mutableStateOf(false) }
     var showFormattingMarks by remember { mutableStateOf(false) }
     var readingMode by remember { mutableStateOf(false) }
@@ -535,10 +537,38 @@ fun DocsEditorScreen(
             canRedo = tab.redoStack.isNotEmpty(),
             onUndo = onUndo,
             onRedo = onRedo,
+            statusBarText = "${if (isPageBreakView) "Page Break • " else ""}P1 • ${docStats.first} words • ${doc.blocks.size} blk",
+            statusTrailingActions = {
+                EditorResetZoomChip(
+                    zoomScale = zoomScale,
+                    accentColor = OfficeTokens.DocBlue,
+                    onReset = { zoomScale = 1f }
+                )
+                EditorViewModeButton(
+                    icon = Icons.Default.Description,
+                    contentDescription = "Normal View",
+                    active = !isPageBreakView,
+                    accentColor = OfficeTokens.DocBlue,
+                    testTag = "docs_normal_view_btn",
+                    onClick = { isPageBreakView = false }
+                )
+                EditorViewModeButton(
+                    icon = Icons.Default.AutoAwesomeMosaic,
+                    contentDescription = "Page Break View",
+                    active = isPageBreakView,
+                    accentColor = OfficeTokens.DocBlue,
+                    testTag = "docs_page_break_view_btn",
+                    onClick = { isPageBreakView = true }
+                )
+            },
+            hideBottomDockWhenImeVisible = true,
             mainCanvas = {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .twoFingerPinchZoom { factor ->
+                            zoomScale = (zoomScale * factor).coerceIn(0.6f, 2.2f)
+                        }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(paperBg)
@@ -597,7 +627,12 @@ fun DocsEditorScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().gpu120HzScrollLayer(),
-                        contentPadding = PaddingValues(doc.pageSetup.margin.dpValue.dp),
+                        contentPadding = PaddingValues(
+                            start = doc.pageSetup.margin.dpValue.dp,
+                            end = doc.pageSetup.margin.dpValue.dp,
+                            top = doc.pageSetup.margin.dpValue.dp,
+                            bottom = doc.pageSetup.margin.dpValue.dp + 68.dp
+                        ),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (doc.pageSetup.headerText.isNotBlank()) {
@@ -615,7 +650,25 @@ fun DocsEditorScreen(
                             items = visualRows,
                             key = { _, row -> row.first().second.id },
                             contentType = { _, row -> row.first().second.type }
-                        ) { _, rowPairs ->
+                        ) { rowIdx, rowPairs ->
+                            if (isPageBreakView && rowIdx > 0 && rowIdx % 8 == 0) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(Modifier.weight(1f).height(1.dp).background(OfficeTokens.DocBlue.copy(alpha = 0.55f)))
+                                    Text(
+                                        text = "Page ${(rowIdx / 8) + 1}",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = OfficeTokens.DocBlue
+                                    )
+                                    Box(Modifier.weight(1f).height(1.dp).background(OfficeTokens.DocBlue.copy(alpha = 0.55f)))
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -824,6 +877,7 @@ fun DocsEditorScreen(
                             onPropertiesClick = { rollupMenuOpen = false; showDocPropertiesDialog = true },
                             onNewSameType = { rollupMenuOpen = false; onQuickCreateTab(OfficeFileType.DOC) },
                             onLocalShare = onOpenLocalShare?.let { cb -> { rollupMenuOpen = false; cb() } },
+                            onPrintClick = onPrintClick?.let { cb -> { rollupMenuOpen = false; cb() } },
                             onCloseTab = { rollupMenuOpen = false; onCloseOpenTab(tab.tabId) }
                         )
                     }

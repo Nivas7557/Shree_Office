@@ -46,6 +46,7 @@ import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.screens.DocsEditorScreen
 import shree.office.ui.screens.HomeScreen
 import shree.office.ui.screens.PdfViewerScreen
+import shree.office.ui.screens.PrintStudioDialog
 import shree.office.ui.screens.SheetsEditorScreen
 import shree.office.ui.screens.SlidesEditorScreen
 import shree.office.ui.screens.ToolsScreen
@@ -140,6 +141,7 @@ class MainActivity : ComponentActivity() {
 
             var createRollupOpen by remember { mutableStateOf(false) }
             var showExportDialog by remember { mutableStateOf(false) }
+            var showPrintStudio by remember { mutableStateOf(false) }
             var showLocalShareDialog by remember { mutableStateOf(false) }
 
             // Helper: creates and immediately opens a blank Word, Excel, or PowerPoint file
@@ -214,7 +216,8 @@ class MainActivity : ComponentActivity() {
                                 onGenerateSlidesDeck = { title, blocks ->
                                     val deck = AiCopilotEngine.convertDocBlocksToSlideDeck(title, blocks)
                                     vm.createAndOpenSlideDeck("${title}_Slides", deck)
-                                }
+                                },
+                                onPrintClick = { showPrintStudio = true }
                             )
                             OfficeFileType.SHEET -> SheetsEditorScreen(
                                 tab = currentActiveTab,
@@ -232,7 +235,8 @@ class MainActivity : ComponentActivity() {
                                 onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
                                 onRenameTab = { newName -> vm.renameActiveTab(newName) },
                                 onExportClick = { showExportDialog = true },
-                                onOpenLocalShare = { showLocalShareDialog = true }
+                                onOpenLocalShare = { showLocalShareDialog = true },
+                                onPrintClick = { showPrintStudio = true }
                             )
                             OfficeFileType.SLIDE -> SlidesEditorScreen(
                                 tab = currentActiveTab,
@@ -250,13 +254,15 @@ class MainActivity : ComponentActivity() {
                                 onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
                                 onRenameTab = { newName -> vm.renameActiveTab(newName) },
                                 onExportClick = { showExportDialog = true },
-                                onOpenLocalShare = { showLocalShareDialog = true }
+                                onOpenLocalShare = { showLocalShareDialog = true },
+                                onPrintClick = { showPrintStudio = true }
                             )
                             OfficeFileType.PDF -> PdfViewerScreen(
                                 tab = currentActiveTab,
                                 onGoHome = { vm.showDashboard() },
                                 onSharePdf = { vm.exportActiveTab("PDF") },
-                                onSavePdfCopy = { launchSavePdfAs(currentActiveTab.fileEntry) }
+                                onSavePdfCopy = { launchSavePdfAs(currentActiveTab.fileEntry) },
+                                onPrintClick = { showPrintStudio = true }
                             )
                         }
                     } else {
@@ -420,7 +426,17 @@ class MainActivity : ComponentActivity() {
                         title = activeTab.fileEntry.title,
                         onDismiss = { showExportDialog = false },
                         onExport = { fmt -> vm.exportActiveTab(fmt) },
-                        onSavePdfAs = { launchSavePdfAs(activeTab.fileEntry) }
+                        onSavePdfAs = { launchSavePdfAs(activeTab.fileEntry) },
+                        onPrintClick = { showPrintStudio = true }
+                    )
+                }
+
+                // Full-screen tabbed Print Studio (Left: Print Setup | Right: Live Print Preview) for Excel, Word, PPT & PDF
+                if (showPrintStudio && activeTab != null) {
+                    PrintStudioDialog(
+                        tab = activeTab,
+                        onSavePdfToDevice = { launchSavePdfAs(activeTab.fileEntry) },
+                        onDismiss = { showPrintStudio = false }
                     )
                 }
 
