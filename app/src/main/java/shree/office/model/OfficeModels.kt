@@ -36,14 +36,22 @@ enum class OfficeFileType(
         nativeExt = "omnippt",
         ooxmlExt = "pptx",
         ooxmlMime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    ),
+    PDF(
+        displayName = "PDF Document",
+        shortBadge = "PDF",
+        nativeExt = "pdf",
+        ooxmlExt = "pdf",
+        ooxmlMime = "application/pdf"
     );
 
     companion object {
-        // Detects OfficeFileType from any native or OOXML file extension
+        // Detects OfficeFileType from any native, PDF, or OOXML file extension
         fun fromExtension(ext: String): OfficeFileType? = when (ext.lowercase()) {
-            "omnidoc", "docx", "doc", "txt", "md", "omni" -> DOC
-            "omnixl", "xlsx", "xls", "csv" -> SHEET
+            "omnidoc", "docx", "doc", "txt", "md", "rtf", "omni" -> DOC
+            "omnixl", "xlsx", "xls", "csv", "tsv" -> SHEET
             "omnippt", "pptx", "ppt" -> SLIDE
+            "pdf" -> PDF
             else -> null
         }
     }

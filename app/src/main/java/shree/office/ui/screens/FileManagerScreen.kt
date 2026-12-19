@@ -21,6 +21,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.model.FileEntry
+import shree.office.ui.theme.crystalBackground
+import shree.office.ui.theme.crystalSurface
 import shree.office.viewmodel.OfficeUiState
 
 // Dedicated hierarchical local File Manager supporting folders, breadcrumbs, move, rename, duplicate, and SAF import
@@ -63,13 +65,20 @@ fun FileManagerScreen(
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.background)
-            .let { if (!embeddedInHome) it.statusBarsPadding() else it }
-            .padding(horizontal = 16.dp)
+            .let { if (!embeddedInHome) it.crystalBackground().statusBarsPadding() else it },
+        contentAlignment = Alignment.TopCenter
     ) {
+        val hPad = (maxWidth * 0.04f).coerceIn(12.dp, 28.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth()
+                .widthIn(max = 720.dp)
+                .padding(horizontal = hPad)
+        ) {
         // File Manager Header
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = if (embeddedInHome) 2.dp else 10.dp, bottom = 4.dp),
@@ -111,8 +120,10 @@ fun FileManagerScreen(
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (idx == breadcrumbs.lastIndex) colors.primaryContainer else colors.surfaceVariant)
+                        .crystalSurface(
+                            shape = RoundedCornerShape(10.dp),
+                            accentTint = if (idx == breadcrumbs.lastIndex) colors.primary else null
+                        )
                         .clickable { onOpenFolder(path) }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -161,6 +172,7 @@ fun FileManagerScreen(
                 }
             }
         }
+    }
     }
 
     // Create Folder Dialog

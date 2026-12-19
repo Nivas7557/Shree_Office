@@ -39,7 +39,10 @@ import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.components.suiteAccentColor
 import shree.office.ui.components.suiteIcon
 import shree.office.ui.theme.JetBrainsMonoFamily
+import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
+import shree.office.ui.theme.crystalBackground
+import shree.office.ui.theme.crystalSurface
 import shree.office.viewmodel.FileSortMode
 import shree.office.viewmodel.HomeSubView
 import shree.office.viewmodel.OfficeUiState
@@ -97,17 +100,28 @@ fun HomeScreen(
         }
     }
 
-    Column(
+    val crystal = LocalCrystalTheme.current
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding()
+            .crystalBackground()
+            .statusBarsPadding(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        val hPad = (maxWidth * 0.04f).coerceIn(12.dp, 28.dp)
+
+    Column(
+        modifier = Modifier
+            .fillMaxHeight()
+            .fillMaxWidth()
+            .widthIn(max = 720.dp)
     ) {
         // Brand Header + Active Windows quick-return pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = hPad, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -119,8 +133,9 @@ fun HomeScreen(
                     color = colors.onBackground
                 )
                 Text(
-                    text = "Word • Excel • PowerPoint",
+                    text = "Word • Excel • PowerPoint • PDF",
                     fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                     color = colors.primary
                 )
             }
@@ -129,9 +144,7 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .background(colors.primary.copy(alpha = 0.16f))
-                            .border(1.dp, colors.primary.copy(alpha = 0.5f), CircleShape)
+                            .crystalSurface(shape = CircleShape, accentTint = colors.primary)
                             .clickable(onClick = onResumeActiveTab)
                             .padding(horizontal = 12.dp, vertical = 7.dp)
                             .testTag("home_resume_windows_pill"),
@@ -148,19 +161,18 @@ fun HomeScreen(
                     }
                 }
                 IconButton(onClick = onImportClick, modifier = Modifier.testTag("home_import_btn")) {
-                    Icon(Icons.Default.UploadFile, contentDescription = "Import Office File", tint = colors.onBackground)
+                    Icon(Icons.Default.UploadFile, contentDescription = "Import Office or PDF File", tint = colors.onBackground)
                 }
             }
         }
 
-        // Compact Recent | Folders Segmented Switcher inside Home
+        // Compact crystal Recent | Folders Segmented Switcher inside Home
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = hPad)
                 .padding(bottom = 8.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(colors.surfaceVariant.copy(alpha = 0.7f))
+                .crystalSurface(shape = RoundedCornerShape(16.dp))
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -170,8 +182,17 @@ fun HomeScreen(
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(if (selected) colors.surface else colors.surface.copy(alpha = 0f))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (selected) {
+                                if (crystal.isDark) colors.primary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.94f)
+                            } else Color.Transparent
+                        )
+                        .border(
+                            width = if (selected) 0.85.dp else 0.dp,
+                            color = if (selected) colors.primary.copy(alpha = 0.45f) else Color.Transparent,
+                            shape = RoundedCornerShape(12.dp)
+                        )
                         .clickable { onSelectSubView(sub) }
                         .padding(vertical = 8.dp)
                         .testTag("home_sub_${sub.name.lowercase()}"),
@@ -226,7 +247,7 @@ fun HomeScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = hPad),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -321,7 +342,13 @@ fun HomeScreen(
                             },
                             isError = state.globalSearchError != null,
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = crystal.cardElevatedBg,
+                                unfocusedContainerColor = crystal.cardBg,
+                                focusedBorderColor = colors.primary.copy(alpha = 0.70f),
+                                unfocusedBorderColor = crystal.hairlineBorder
+                            ),
                             modifier = Modifier.fillMaxWidth().testTag("home_search_field")
                         )
                         if (state.globalSearchError != null) {
@@ -524,6 +551,7 @@ fun HomeScreen(
             }
         }
     }
+    }
 
     // Rename Dialog
     if (renameTarget != null) {
@@ -580,9 +608,7 @@ fun OfficeFileRowCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.outline.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .crystalSurface(shape = RoundedCornerShape(18.dp))
             .clickable(onClick = onOpen)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -623,7 +649,7 @@ fun OfficeFileRowCard(
             )
         }
         // Quick 1-tap Convert to PDF button directly on Word, Excel & PowerPoint file cards
-        if (!entry.isFolder && onExportPdfShare != null) {
+        if (!entry.isFolder && entry.type != OfficeFileType.PDF && onExportPdfShare != null) {
             IconButton(
                 onClick = onExportPdfShare,
                 modifier = Modifier.testTag("file_quick_pdf_${entry.title}")

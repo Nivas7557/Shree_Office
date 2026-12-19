@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
+import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
 
 // Returns the signature brand color for a given office suite file type
@@ -42,6 +43,7 @@ fun suiteAccentColor(type: OfficeFileType): Color = when (type) {
     OfficeFileType.DOC -> OfficeTokens.DocBlue
     OfficeFileType.SHEET -> OfficeTokens.SheetGreen
     OfficeFileType.SLIDE -> OfficeTokens.SlideOrange
+    OfficeFileType.PDF -> OfficeTokens.DangerRed
 }
 
 // Returns the primary Material Symbol icon for a given office suite file type
@@ -49,23 +51,26 @@ fun suiteIcon(type: OfficeFileType): ImageVector = when (type) {
     OfficeFileType.DOC -> Icons.Default.Description
     OfficeFileType.SHEET -> Icons.Default.TableChart
     OfficeFileType.SLIDE -> Icons.Default.Slideshow
+    OfficeFileType.PDF -> Icons.Default.PictureAsPdf
 }
 
-// Memoized glossy translucent surface & specular rim brushes (zero per-frame allocations)
+// Memoized clear crystal surface & luminous rim brushes tied to the active palette (zero per-frame allocations)
 @Composable
 private fun rememberGlassBrushes(accentColor: Color): Pair<Brush, Brush> {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    return remember(isDark, accentColor) {
-        val surface = if (isDark) {
-            Brush.verticalGradient(listOf(Color(0xE0172136), Color(0xD80D1422)))
+    val crystal = LocalCrystalTheme.current
+    return remember(crystal.isDark, crystal.popoverBg, accentColor) {
+        val topTint = crystal.popoverBg
+        val bottomTint = if (crystal.isDark) {
+            crystal.popoverBg.copy(alpha = 0.94f)
         } else {
-            Brush.verticalGradient(listOf(Color(0xF0FFFFFF), Color(0xE2F1F5F9)))
+            Color(0xFFF6F9FC).copy(alpha = 0.96f)
         }
+        val surface = Brush.verticalGradient(listOf(topTint, bottomTint))
         val rim = Brush.linearGradient(
             listOf(
-                Color.White.copy(alpha = if (isDark) 0.34f else 0.92f),
-                accentColor.copy(alpha = 0.62f),
-                Color.White.copy(alpha = if (isDark) 0.12f else 0.45f)
+                Color.White.copy(alpha = if (crystal.isDark) 0.28f else 0.96f),
+                accentColor.copy(alpha = if (crystal.isDark) 0.50f else 0.36f),
+                Color.White.copy(alpha = if (crystal.isDark) 0.10f else 0.45f)
             )
         )
         surface to rim
@@ -195,10 +200,11 @@ fun BoxScope.HomeCreateRollupOverlay(
     ) {
         Column(
             modifier = Modifier
-                .width(232.dp)
+                .fillMaxWidth(0.72f)
+                .widthIn(min = 216.dp, max = 320.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(glassSurface)
-                .border(1.2.dp, glassRim, RoundedCornerShape(22.dp))
+                .border(0.9.dp, glassRim, RoundedCornerShape(22.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -423,11 +429,12 @@ fun OverlayThumbRibbonHost(
             ) {
                 Column(
                     modifier = Modifier
-                        .widthIn(min = 248.dp, max = 310.dp)
-                        .heightIn(max = 370.dp)
+                        .fillMaxWidth(0.78f)
+                        .widthIn(min = 236.dp, max = 340.dp)
+                        .heightIn(max = 380.dp)
                         .clip(RoundedCornerShape(22.dp))
                         .background(glassSurfaceBrush)
-                        .border(1.2.dp, glassRimBrush, RoundedCornerShape(22.dp))
+                        .border(0.9.dp, glassRimBrush, RoundedCornerShape(22.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -666,16 +673,17 @@ fun OverlayThumbRibbonHost(
             ) {
                 // Fixed Compact Bottom Thumb-Zone Dock:
                 // [Bottom-Left Tab Switcher Icon (with badge)] | [MS Office Ribbon Titles: Home, Insert, Layout/Formulas/Design, ...]
+                val crystalDock = LocalCrystalTheme.current
                 Surface(
-                    color = colors.surface.copy(alpha = 0.97f),
-                    tonalElevation = 8.dp,
-                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                    color = crystalDock.dockBg,
+                    tonalElevation = 0.dp,
+                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(
-                            width = 1.dp,
-                            color = colors.outline.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                            width = 0.85.dp,
+                            color = crystalDock.hairlineBorder,
+                            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
                         )
                 ) {
                     Row(
@@ -1370,6 +1378,7 @@ fun ExportDocumentDialog(
                     OfficeFileType.DOC -> listOf("PDF" to "Convert & Share PDF (.pdf)", "DOCX" to "Microsoft Word (.docx)")
                     OfficeFileType.SHEET -> listOf("PDF" to "Convert & Share PDF (.pdf)", "XLSX" to "Microsoft Excel (.xlsx)", "CSV" to "Comma Separated (.csv)")
                     OfficeFileType.SLIDE -> listOf("PDF" to "Convert & Share Slides PDF (.pdf)", "PPTX" to "Microsoft PowerPoint (.pptx)")
+                    OfficeFileType.PDF -> listOf("PDF" to "Share PDF (.pdf)")
                 }
                 options.forEach { (fmt, desc) ->
                     ElevatedCard(

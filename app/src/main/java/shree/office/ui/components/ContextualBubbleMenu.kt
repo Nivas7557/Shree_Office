@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import shree.office.ui.theme.LocalCrystalTheme
 
 // Declarative option item inside a crisp desktop-grade contextual popover
 data class BubbleOption(
@@ -129,11 +130,12 @@ fun ContextualBubbleMenu(
         DynamicBubblePositionProvider(direction, marginPx) { isAbove -> placedAbove = isAbove }
     }
 
-    // Crisp opaque elevated card surface so underlying grid/ribbon labels NEVER bleed through
-    val cardBg = if (isDark) Color(0xFA141B29) else Color(0xFCFFFFFF)
-    val tileBg = if (isDark) Color(0xFF1F2A3E) else Color(0xFFF1F5F9)
-    val rimColor = if (isDark) accentColor.copy(alpha = 0.65f) else accentColor.copy(alpha = 0.48f)
-    val shape = RoundedCornerShape(14.dp)
+    val crystal = LocalCrystalTheme.current
+    // Crisp high-opacity frosted crystal surface matching active theme palette so underlying text never bleeds through
+    val cardBg = crystal.popoverBg
+    val tileBg = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.05f)
+    val rimColor = if (isDark) accentColor.copy(alpha = 0.55f) else accentColor.copy(alpha = 0.42f)
+    val shape = RoundedCornerShape(16.dp)
 
     Popup(
         popupPositionProvider = provider,

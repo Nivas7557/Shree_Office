@@ -36,6 +36,13 @@ class OfficeRepository(private val context: Context) {
         prefs.edit().putBoolean("seeded_v2", true).apply()
     }
 
+    // Persists and retrieves user Dark/Light mode and Theme Palette choices
+    fun getIsDarkTheme(): Boolean = prefs.getBoolean("is_dark_theme", true)
+    fun setIsDarkTheme(dark: Boolean) { prefs.edit().putBoolean("is_dark_theme", dark).apply() }
+
+    fun getThemePaletteId(): String = prefs.getString("theme_palette_id", "AURORA_MIST") ?: "AURORA_MIST"
+    fun setThemePaletteId(id: String) { prefs.edit().putString("theme_palette_id", id).apply() }
+
     // Returns the set of pinned file absolute paths stored in SharedPreferences
     fun getPinnedPaths(): Set<String> =
         prefs.getStringSet("pinned_paths", emptySet()) ?: emptySet()
@@ -150,6 +157,7 @@ class OfficeRepository(private val context: Context) {
             OfficeFileType.DOC -> saveDoc(candidate, OfficeTemplates.createDoc(templateId))
             OfficeFileType.SHEET -> saveSheet(candidate, OfficeTemplates.createSheet(templateId))
             OfficeFileType.SLIDE -> saveSlideDeck(candidate, OfficeTemplates.createSlideDeck(templateId))
+            OfficeFileType.PDF -> candidate.createNewFile()
         }
         return toFileEntry(candidate, relativeFolder)
     }
@@ -276,41 +284,77 @@ class OfficeRepository(private val context: Context) {
     // IMPORT VIA ANDROID SAF (ZERO BROAD STORAGE PERMISSIONS) & EXPORT/SHARE
     // ========================================================================
 
-    // Imports an external .docx, .xlsx, .pptx, .csv, or .txt URI into the local Shree Office workspace
+    // Imports an external .pdf, .docx, .xlsx, .pptx, .csv, .tsv, .rtf, or .txt URI into the local Shree Office workspace
     fun importFromUri(uri: Uri, targetRelativeFolder: String = ""): FileEntry? {
-        val displayName = queryDisplayName(uri) ?: "Imported_${System.currentTimeMillis() % 1000}"
-        val ext = displayName.substringAfterLast('.', "").lowercase()
-        val baseTitle = displayName.substringBeforeLast('.')
+        val rawName = queryDisplayName(uri) ?: "Imported_${System.currentTimeMillis() % 1000}"
+        val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+        var ext = rawName.substringAfterLast('.', "").lowercase()
+        if (ext.isBlank() || OfficeFileType.fromExtension(ext) == null) {
+            ext = when {
+                mime.contains("pdf") -> "pdf"
+                mime.contains("spreadsheetml") || mime.contains("ms-excel") || mime.contains("x-excel") -> "xlsx"
+                mime.contains("csv") || mime.contains("comma-separated") -> "csv"
+                mime.contains("tab-separated") -> "tsv"
+                mime.contains("wordprocessingml") || mime.contains("msword") -> "docx"
+                mime.contains("presentationml") || mime.contains("ms-powerpoint") -> "pptx"
+                mime.contains("text/") -> "txt"
+                else -> ext
+            }
+        }
+        val baseTitle = sanitizeName(rawName.substringBeforeLast('.')).ifBlank { "Imported_${System.currentTimeMillis() % 1000}" }
         val stream = context.contentResolver.openInputStream(uri) ?: return null
 
         stream.use { input ->
             return when (ext) {
-                "docx" -> {
-                    val doc = OoxmlEngine.importDocx(input)
+                "pdf" -> {
+                    val dir = resolveFolder(targetRelativeFolder)
+                    var candidate = File(dir, "$baseTitle.pdf")
+                    var suffix = 1
+                    while (candidate.exists()) {
+                        candidate = File(dir, "${baseTitle}_$suffix.pdf")
+                        suffix++
+                    }
+                    candidate.outputStream().use { out -> input.copyTo(out) }
+                    toFileEntry(candidate, targetRelativeFolder)
+                }
+                "docx", "doc" -> {
+                    val doc = try {
+                        OoxmlEngine.importDocx(input)
+                    } catch (_: Exception) {
+                        DocDocument(blocks = listOf(DocBlock(text = "Imported file: $rawName")))
+                    }
                     val entry = createFile(baseTitle, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
                     saveDoc(File(entry.path), doc)
                     entry
                 }
-                "xlsx" -> {
-                    val wb = OoxmlEngine.importXlsx(input)
+                "xlsx", "xls" -> {
+                    val wb = try {
+                        OoxmlEngine.importXlsx(input)
+                    } catch (_: Exception) {
+                        SheetWorkbook()
+                    }
                     val entry = createFile(baseTitle, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
                     saveSheet(File(entry.path), wb)
                     entry
                 }
-                "csv" -> {
+                "csv", "tsv" -> {
                     val wb = OoxmlEngine.importCsv(input, baseTitle)
                     val entry = createFile(baseTitle, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
                     saveSheet(File(entry.path), wb)
                     entry
                 }
-                "pptx" -> {
-                    val deck = OoxmlEngine.importPptx(input)
+                "pptx", "ppt" -> {
+                    val deck = try {
+                        OoxmlEngine.importPptx(input)
+                    } catch (_: Exception) {
+                        OfficeTemplates.createSlideDeck("ppt_blank")
+                    }
                     val entry = createFile(baseTitle, OfficeFileType.SLIDE, relativeFolder = targetRelativeFolder)
                     saveSlideDeck(File(entry.path), deck)
                     entry
                 }
                 else -> {
-                    // Fallback: import plain text / markdown as a Shree Doc
+                    // Fallback: import plain text / markdown / rtf as a Shree Doc
                     val txt = input.bufferedReader().readText()
                     val doc = DocDocument(blocks = txt.lines().map { DocBlock(text = it) }.ifEmpty { listOf(DocBlock()) })
                     val entry = createFile(baseTitle, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
@@ -338,11 +382,12 @@ class OfficeRepository(private val context: Context) {
             "PPTX" -> File(exportDir, "$title.pptx").also {
                 OoxmlEngine.exportPptx(tab.slideDeck ?: SlideDeck(), it)
             } to OfficeFileType.SLIDE.ooxmlMime
-            "PDF" -> File(exportDir, "$title.pdf").also {
+            "PDF" -> File(exportDir, "$title.pdf").also { outFile ->
                 when (tab.type) {
-                    OfficeFileType.DOC -> OoxmlEngine.exportDocPdf(tab.docDocument ?: DocDocument(), it)
-                    OfficeFileType.SHEET -> OoxmlEngine.exportSheetPdf(tab.sheetWorkbook ?: SheetWorkbook(), it)
-                    OfficeFileType.SLIDE -> OoxmlEngine.exportSlidesPdf(tab.slideDeck ?: SlideDeck(), it)
+                    OfficeFileType.DOC -> OoxmlEngine.exportDocPdf(tab.docDocument ?: DocDocument(), outFile)
+                    OfficeFileType.SHEET -> OoxmlEngine.exportSheetPdf(tab.sheetWorkbook ?: SheetWorkbook(), outFile)
+                    OfficeFileType.SLIDE -> OoxmlEngine.exportSlidesPdf(tab.slideDeck ?: SlideDeck(), outFile)
+                    OfficeFileType.PDF -> File(tab.fileEntry.path).copyTo(outFile, overwrite = true)
                 }
             } to "application/pdf"
             else -> return
@@ -411,6 +456,11 @@ class OfficeRepository(private val context: Context) {
                     val deck = openTab?.slideDeck ?: loadSlideDeck(diskFile)
                     OoxmlEngine.exportSlidesPdf(deck, out)
                 }
+                OfficeFileType.PDF -> {
+                    if (diskFile.exists()) {
+                        diskFile.inputStream().use { input -> input.copyTo(out) }
+                    }
+                }
             }
         }
     }
@@ -470,6 +520,7 @@ class OfficeRepository(private val context: Context) {
                         val deck = tab?.slideDeck ?: loadSlideDeck(diskFile)
                         shree.office.engine.SearchEngine.searchSlideDeck(entry, deck, compiled, maxHits = 3)
                     }
+                    OfficeFileType.PDF -> emptyList()
                 }
             } catch (_: Exception) {
                 emptyList()

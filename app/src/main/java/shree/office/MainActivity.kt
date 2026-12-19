@@ -1,5 +1,7 @@
 package shree.office
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
@@ -12,7 +14,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
@@ -22,7 +26,9 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -39,10 +45,13 @@ import shree.office.ui.components.PdfExportStatusOverlay
 import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.screens.DocsEditorScreen
 import shree.office.ui.screens.HomeScreen
+import shree.office.ui.screens.PdfViewerScreen
 import shree.office.ui.screens.SheetsEditorScreen
 import shree.office.ui.screens.SlidesEditorScreen
 import shree.office.ui.screens.ToolsScreen
+import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.ShreeOfficeTheme
+import shree.office.ui.theme.crystalBackground
 import shree.office.viewmodel.HomeNavTab
 import shree.office.viewmodel.HomeSubView
 import shree.office.viewmodel.OfficeViewModel
@@ -53,10 +62,31 @@ import java.util.Locale
 // - Single-mounted active editor (zero RAM waste for background tabs) with WPS bottom-left roll-up Window Stack & MS Office Ribbons
 class MainActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
+    private val pendingOpenUri = mutableStateOf<Uri?>(null)
+
+    private fun extractIncomingUri(intent: Intent?): Uri? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> intent.data
+            else -> null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractIncomingUri(intent)?.let { uri ->
+            pendingOpenUri.value = uri
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        if (savedInstanceState == null) {
+            pendingOpenUri.value = extractIncomingUri(intent)
+        }
 
         // Initialize system Text-To-Speech engine for Docs Read Aloud support
         tts = TextToSpeech(this) { status ->
@@ -69,6 +99,15 @@ class MainActivity : ComponentActivity() {
             val vm: OfficeViewModel = viewModel()
             val state by vm.uiState.collectAsStateWithLifecycle()
             val context = LocalContext.current
+
+            // Automatically import & open files tapped from Files, WhatsApp, Gmail, or Downloads
+            val incomingUri by pendingOpenUri
+            LaunchedEffect(incomingUri) {
+                incomingUri?.let { uri ->
+                    pendingOpenUri.value = null
+                    vm.handleIncomingIntentUri(uri)
+                }
+            }
 
             // Show transient status notifications (saved, imported, renamed, RAM freed, etc.)
             LaunchedEffect(state.statusBanner) {
@@ -109,6 +148,7 @@ class MainActivity : ComponentActivity() {
                     OfficeFileType.DOC -> "doc_blank"
                     OfficeFileType.SHEET -> "xl_blank"
                     OfficeFileType.SLIDE -> "ppt_blank"
+                    OfficeFileType.PDF -> "doc_blank"
                 }
                 val inFolder = !state.isViewingEditor &&
                     state.selectedHomeTab == HomeNavTab.HOME &&
@@ -131,7 +171,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            ShreeOfficeTheme(darkTheme = state.isDarkTheme) {
+            ShreeOfficeTheme(darkTheme = state.isDarkTheme, palette = state.themePalette) {
                 val activeTab = state.activeTab
                 // Route key drives hardware-accelerated spring transitions between Home shell and single-mounted Editor windows
                 val routeKey = if (state.isViewingEditor && activeTab != null) "editor_${activeTab.tabId}" else "home_shell"
@@ -212,6 +252,12 @@ class MainActivity : ComponentActivity() {
                                 onExportClick = { showExportDialog = true },
                                 onOpenLocalShare = { showLocalShareDialog = true }
                             )
+                            OfficeFileType.PDF -> PdfViewerScreen(
+                                tab = currentActiveTab,
+                                onGoHome = { vm.showDashboard() },
+                                onSharePdf = { vm.exportActiveTab("PDF") },
+                                onSavePdfCopy = { launchSavePdfAs(currentActiveTab.fileEntry) }
+                            )
                         }
                     } else {
                         // Home Shell: Left = Home, Right = Tools, plus Bottom-Right `+` FAB with Spring Glossy Roll-Up Menu
@@ -221,8 +267,10 @@ class MainActivity : ComponentActivity() {
                             label = "fab_rotation"
                         )
 
+                    val crystalChrome = LocalCrystalTheme.current
                     Scaffold(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().crystalBackground(),
+                        containerColor = Color.Transparent,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         floatingActionButton = {
                             FloatingActionButton(
@@ -240,8 +288,16 @@ class MainActivity : ComponentActivity() {
                         },
                         bottomBar = {
                             NavigationBar(
-                                modifier = Modifier.testTag("home_bottom_nav"),
-                                tonalElevation = 6.dp
+                                containerColor = crystalChrome.dockBg,
+                                tonalElevation = 0.dp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                                    .border(
+                                        width = 0.85.dp,
+                                        color = crystalChrome.hairlineBorder,
+                                        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                                    )
+                                    .testTag("home_bottom_nav")
                             ) {
                                 // Left: Home 🏠 (Recent & Folders)
                                 NavigationBarItem(
@@ -320,6 +376,7 @@ class MainActivity : ComponentActivity() {
                                     HomeNavTab.TOOLS -> ToolsScreen(
                                         state = state,
                                         onToggleTheme = { vm.toggleDarkTheme() },
+                                        onSelectThemePalette = { vm.setThemePalette(it) },
                                         onToggleAutoSave = { vm.toggleAutoSave() },
                                         onSelectDefaultPaper = { vm.setDefaultPaperTheme(it) },
                                         onImportClick = { importLauncher.launch(arrayOf("*/*")) },

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import shree.office.data.OfficeRepository
 import shree.office.model.*
+import shree.office.ui.theme.AppThemePalette
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -40,6 +41,7 @@ enum class FileSortMode(val label: String) {
 // Immutable UI state snapshot driving the entire Shree Office workspace
 data class OfficeUiState(
     val isDarkTheme: Boolean = true,
+    val themePalette: AppThemePalette = AppThemePalette.AURORA_MIST,
     val autoSaveEnabled: Boolean = true,
     val defaultPaperTheme: PaperTheme = PaperTheme.CRISP,
     val selectedHomeTab: HomeNavTab = HomeNavTab.HOME,
@@ -88,6 +90,11 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
+        // Restore persisted crystal theme preferences immediately so first frame matches user choice
+        val savedDark = repository.getIsDarkTheme()
+        val savedPalette = AppThemePalette.fromId(repository.getThemePaletteId())
+        _uiState.update { it.copy(isDarkTheme = savedDark, themePalette = savedPalette) }
+
         // Seed starter templates on first launch and load initial file listings
         viewModelScope.launch(Dispatchers.IO) {
             repository.ensureStarterWorkspace()
@@ -116,9 +123,17 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Toggles between Obsidian Dark and Crisp Light workspace UI themes
+    // Toggles between Dark and Light crystal workspace modes and persists preference
     fun toggleDarkTheme() {
-        _uiState.update { it.copy(isDarkTheme = !it.isDarkTheme) }
+        val next = !_uiState.value.isDarkTheme
+        repository.setIsDarkTheme(next)
+        _uiState.update { it.copy(isDarkTheme = next) }
+    }
+
+    // Selects one of the 4 Solid or 4 Gradient crystal theme palettes and persists preference
+    fun setThemePalette(palette: AppThemePalette) {
+        repository.setThemePaletteId(palette.name)
+        _uiState.update { it.copy(themePalette = palette) }
     }
 
     // Toggles smart debounced background auto-save
@@ -273,16 +288,26 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Imports an external file (.docx, .xlsx, .pptx, .csv, .txt) via SAF URI and opens it as a window
+    // Imports an external file (.pdf, .docx, .xlsx, .pptx, .csv, .txt) via SAF URI or system Open With intent and opens it immediately
     fun importExternalFile(uri: Uri) {
+        handleIncomingIntentUri(uri)
+    }
+
+    // Handles an incoming ACTION_VIEW / ACTION_EDIT URI from Android Files, WhatsApp, Gmail, or Downloads
+    fun handleIncomingIntentUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val imported = repository.importFromUri(uri, _uiState.value.currentFolder)
+            val imported = try {
+                repository.importFromUri(uri, _uiState.value.currentFolder)
+            } catch (e: Exception) {
+                _uiState.update { it.copy(statusBanner = "Open failed: ${e.message ?: "Unsupported file"}") }
+                return@launch
+            }
             refreshFilesSync()
             if (imported != null) {
                 openFileEntry(imported)
-                _uiState.update { it.copy(statusBanner = "Imported ${imported.title}") }
+                _uiState.update { it.copy(statusBanner = "Opened ${imported.title}") }
             } else {
-                _uiState.update { it.copy(statusBanner = "Could not import selected file") }
+                _uiState.update { it.copy(statusBanner = "Could not open selected file") }
             }
         }
     }
@@ -367,7 +392,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                             OfficeFileType.SLIDE -> if (hit.targetSlideIndex != null && t.slideDeck != null) {
                                 t.copy(slideDeck = t.slideDeck.copy(activeSlideIndex = hit.targetSlideIndex))
                             } else t
-                            OfficeFileType.DOC -> t
+                            OfficeFileType.DOC, OfficeFileType.PDF -> t
                         }
                     },
                     activeTabId = existing.tabId,
@@ -391,6 +416,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                     val adjusted = if (hit.targetSlideIndex != null) deck.copy(activeSlideIndex = hit.targetSlideIndex) else deck
                     OpenTab(fileEntry = entry, type = type, slideDeck = adjusted)
                 }
+                OfficeFileType.PDF -> OpenTab(fileEntry = entry, type = type)
             }
             _uiState.update { state ->
                 state.copy(
@@ -422,6 +448,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 OfficeFileType.DOC -> OpenTab(fileEntry = entry, type = type, docDocument = repository.loadDoc(f))
                 OfficeFileType.SHEET -> OpenTab(fileEntry = entry, type = type, sheetWorkbook = repository.loadSheet(f))
                 OfficeFileType.SLIDE -> OpenTab(fileEntry = entry, type = type, slideDeck = repository.loadSlideDeck(f))
+                OfficeFileType.PDF -> OpenTab(fileEntry = entry, type = type)
             }
             _uiState.update { state ->
                 state.copy(
@@ -686,6 +713,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                             val prevDeck = previous as? SlideDeck ?: return@map tab
                             tab.copy(slideDeck = prevDeck, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
                         }
+                        OfficeFileType.PDF -> tab
                     }
                 } else tab
             }
@@ -719,6 +747,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                             val nextDeck = nextItem as? SlideDeck ?: return@map tab
                             tab.copy(slideDeck = nextDeck, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
                         }
+                        OfficeFileType.PDF -> tab
                     }
                 } else tab
             }
@@ -762,6 +791,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             OfficeFileType.DOC -> tab.docDocument?.let { repository.saveDoc(file, it) }
             OfficeFileType.SHEET -> tab.sheetWorkbook?.let { repository.saveSheet(file, it) }
             OfficeFileType.SLIDE -> tab.slideDeck?.let { repository.saveSlideDeck(file, it) }
+            OfficeFileType.PDF -> Unit
         }
     }
 }

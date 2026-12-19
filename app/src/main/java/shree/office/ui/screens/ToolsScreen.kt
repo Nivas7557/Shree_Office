@@ -34,14 +34,19 @@ import shree.office.ui.components.SubmenuGrid
 import shree.office.ui.components.SubmenuTile
 import shree.office.ui.components.suiteAccentColor
 import shree.office.ui.components.suiteIcon
+import shree.office.ui.theme.AppThemePalette
+import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
+import shree.office.ui.theme.crystalBackground
+import shree.office.ui.theme.crystalSurface
 import shree.office.viewmodel.OfficeUiState
 
-// WPS-inspired Tools & Settings hub hosting active RAM window cleanup, office utilities, starter templates, and app settings
+// WPS-inspired Tools & Settings hub hosting active RAM window cleanup, office utilities, starter templates, crystal theme palettes, and app settings
 @Composable
 fun ToolsScreen(
     state: OfficeUiState,
     onToggleTheme: () -> Unit,
+    onSelectThemePalette: (AppThemePalette) -> Unit,
     onToggleAutoSave: () -> Unit,
     onSelectDefaultPaper: (PaperTheme) -> Unit,
     onImportClick: () -> Unit,
@@ -70,12 +75,21 @@ fun ToolsScreen(
         }
     }
 
-    LazyColumn(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp),
+            .crystalBackground()
+            .statusBarsPadding(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        val hPad = (maxWidth * 0.04f).coerceIn(12.dp, 28.dp)
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxHeight()
+            .fillMaxWidth()
+            .widthIn(max = 720.dp)
+            .padding(horizontal = hPad),
         contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -180,9 +194,7 @@ fun ToolsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(colors.surface)
-                    .border(1.dp, colors.outline.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .crystalSurface(shape = RoundedCornerShape(20.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -261,11 +273,9 @@ fun ToolsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(colors.surface)
-                    .border(1.dp, colors.outline.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .crystalSurface(shape = RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Dark / Light Theme toggle
                 Row(
@@ -280,8 +290,8 @@ fun ToolsScreen(
                             tint = colors.primary
                         )
                         Column {
-                            Text("Dark Workspace Theme", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.onSurface)
-                            Text("Obsidian glass dark mode or crisp daylight", fontSize = 11.sp, color = colors.onSurfaceVariant)
+                            Text("Dark Crystal Mode", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.onSurface)
+                            Text("Switch between deep crystal dark or clear daylight", fontSize = 11.sp, color = colors.onSurfaceVariant)
                         }
                     }
                     Switch(
@@ -291,7 +301,48 @@ fun ToolsScreen(
                     )
                 }
 
-                HorizontalDivider(color = colors.outline.copy(alpha = 0.25f))
+                HorizontalDivider(color = LocalCrystalTheme.current.hairlineBorder)
+
+                // Theme Palettes: 4 Solid + 4 Gradient with guaranteed crisp readable contrast
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.Palette, contentDescription = null, tint = colors.primary)
+                        Column {
+                            Text("Theme Palettes", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.onSurface)
+                            Text("Clear crystal themes • high-contrast readable text", fontSize = 11.sp, color = colors.onSurfaceVariant)
+                        }
+                    }
+
+                    Text(
+                        text = "SOLID (4)",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp,
+                        color = colors.onSurfaceVariant
+                    )
+                    PaletteSwatchRow(
+                        palettes = AppThemePalette.SOLIDS,
+                        selected = state.themePalette,
+                        isDark = state.isDarkTheme,
+                        onSelect = onSelectThemePalette
+                    )
+
+                    Text(
+                        text = "GRADIENT (4)",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp,
+                        color = colors.onSurfaceVariant
+                    )
+                    PaletteSwatchRow(
+                        palettes = AppThemePalette.GRADIENTS,
+                        selected = state.themePalette,
+                        isDark = state.isDarkTheme,
+                        onSelect = onSelectThemePalette
+                    )
+                }
+
+                HorizontalDivider(color = LocalCrystalTheme.current.hairlineBorder)
 
                 // Debounced Smart Auto-Save toggle
                 Row(
@@ -342,19 +393,19 @@ fun ToolsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surfaceVariant.copy(alpha = 0.5f))
+                    .crystalSurface(shape = RoundedCornerShape(18.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text("Shree Office Suite", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.onSurface)
                 Text(
-                    text = "Offline-first MS Office compatible Word (.docx), Excel (.xlsx / CSV with 75+ formulas), and PowerPoint (.pptx) editor with thumb-zoned glossy roll-up ribbons.",
+                    text = "Offline-first MS Office compatible Word (.docx), Excel (.xlsx / CSV), PowerPoint (.pptx), and native PDF viewer with clear crystal themes.",
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariant
                 )
             }
         }
+    }
     }
 
     // Templates Gallery Modal Dialog
@@ -370,7 +421,7 @@ fun ToolsScreen(
                 Column(modifier = Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SubmenuGrid {
                         SubmenuTile("All", active = selectedSuite == null) { selectedSuite = null }
-                        OfficeFileType.entries.forEach { suite ->
+                        OfficeFileType.entries.filter { it != OfficeFileType.PDF }.forEach { suite ->
                             SubmenuTile(suite.shortBadge, accent = suiteAccentColor(suite), active = selectedSuite == suite) {
                                 selectedSuite = if (selectedSuite == suite) null else suite
                             }
@@ -456,7 +507,85 @@ fun ToolsScreen(
     }
 }
 
-// Tactile utility tile used on the Tools screen
+// Equal-width responsive row of 4 live crystal palette swatches with checkmark ring & crisp label
+@Composable
+private fun PaletteSwatchRow(
+    palettes: List<AppThemePalette>,
+    selected: AppThemePalette,
+    isDark: Boolean,
+    onSelect: (AppThemePalette) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        palettes.forEach { palette ->
+            val isSelected = palette == selected
+            val accent = if (isDark) palette.accentDark else palette.accentLight
+            val swatchBrush = if (palette.isGradient) {
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    if (isDark) palette.previewColorsDark else palette.previewColorsLight
+                )
+            } else {
+                val base = if (isDark) palette.previewColorsDark.first() else palette.previewColorsLight.first()
+                androidx.compose.ui.graphics.Brush.linearGradient(listOf(base, accent.copy(alpha = 0.85f)))
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (isSelected) accent.copy(alpha = 0.16f) else Color.Transparent)
+                    .border(
+                        width = if (isSelected) 1.5.dp else 0.8.dp,
+                        color = if (isSelected) accent else LocalCrystalTheme.current.hairlineBorder,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    .clickable { onSelect(palette) }
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
+                    .testTag("palette_${palette.name.lowercase()}"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(swatchBrush)
+                        .border(1.5.dp, if (isSelected) accent else Color.White.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = "Selected ${palette.label}",
+                            tint = if (isDark) Color.White else accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
+                    }
+                }
+                Text(
+                    text = palette.label,
+                    fontSize = 10.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isSelected) accent else colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+// Tactile clear-crystal utility tile used on the Tools screen
 @Composable
 private fun ToolActionCard(
     title: String,
@@ -469,16 +598,14 @@ private fun ToolActionCard(
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.surface)
-            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .crystalSurface(shape = RoundedCornerShape(18.dp), accentTint = accent)
             .clickable(onClick = onClick)
             .padding(14.dp)
     ) {
         Box(
             modifier = Modifier
                 .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
