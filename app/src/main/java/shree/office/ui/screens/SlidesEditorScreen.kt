@@ -34,9 +34,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.data.OfficeTemplates
+import shree.office.engine.CompiledPattern
+import shree.office.engine.SearchEngine
+import shree.office.engine.SearchOptions
 import shree.office.model.*
 import shree.office.ui.components.*
 import shree.office.ui.theme.OfficeTokens
+
+private data class SlideFindMatch(val slideIdx: Int, val elementId: String?)
 
 // Clean, lightweight MS PowerPoint presentation editor with File Backstage, spring slide transitions,
 // 16:9 & 4:3 stage, Text/WordArt/Charts/Tables/SmartArt/Shapes, Themes, Notes, Sorter & Presenter Mode
@@ -89,6 +94,14 @@ fun SlidesEditorScreen(
     var showDocPropertiesDialog by remember { mutableStateOf(false) }
     var showRenameDeckDialog by remember { mutableStateOf(false) }
     var renameDeckDraft by remember { mutableStateOf("") }
+
+    // Live Regex Find & Replace across all slides in presentation
+    var showInlineFind by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var replaceQuery by remember { mutableStateOf("") }
+    var findUseRegex by remember { mutableStateOf(false) }
+    var findMatchCase by remember { mutableStateOf(false) }
+    var currentFindIdx by remember { mutableIntStateOf(0) }
 
     val selectedElement = currentSlide.elements.find { it.id == selectedElementId }
 
@@ -211,6 +224,30 @@ fun SlidesEditorScreen(
     val colors = MaterialTheme.colorScheme
     val hiddenSuffix = if (currentSlide.isHidden) " • Hidden" else ""
 
+    val findOptions = remember(findQuery, findUseRegex, findMatchCase) {
+        SearchOptions(query = findQuery, useRegex = findUseRegex, matchCase = findMatchCase)
+    }
+    val compiledFind = remember(findOptions, showInlineFind) {
+        if (!showInlineFind) CompiledPattern.Empty else SearchEngine.compile(findOptions)
+    }
+    val slideFindMatches = remember(deck.slides, compiledFind) {
+        if (compiledFind !is CompiledPattern.Valid) emptyList()
+        else buildList {
+            deck.slides.forEachIndexed { sIdx, s ->
+                s.elements.forEach { el ->
+                    if (SearchEngine.findRanges(el.text, compiledFind).isNotEmpty()) {
+                        add(SlideFindMatch(sIdx, el.id))
+                    }
+                }
+                if (s.speakerNotes.isNotBlank() && SearchEngine.findRanges(s.speakerNotes, compiledFind).isNotEmpty()) {
+                    add(SlideFindMatch(sIdx, null))
+                }
+            }
+        }
+    }
+    val safeFindIdx = if (slideFindMatches.isEmpty()) 0 else currentFindIdx.coerceIn(0, slideFindMatches.lastIndex)
+    val activeSlideMatch = slideFindMatches.getOrNull(safeFindIdx)
+
     Column(modifier = Modifier.fillMaxSize().background(colors.background)) {
         // Editor Header with Slideshow Play button
         EditorTopActionBar(
@@ -226,6 +263,75 @@ fun SlidesEditorScreen(
             extraActionIcon = Icons.Default.PlayArrow,
             extraActionDesc = "Play Slideshow",
             onExtraAction = { presentStartIdx = activeIdx; presentAutoPlay = false; isPresenting = true }
+        )
+
+        // Live Non-Blocking Regex Find & Replace Bar across all slides in deck
+        InlineFindReplaceBar(
+            visible = showInlineFind,
+            accentColor = OfficeTokens.SlideOrange,
+            findQuery = findQuery,
+            replaceQuery = replaceQuery,
+            useRegex = findUseRegex,
+            matchCase = findMatchCase,
+            matchCount = slideFindMatches.size,
+            currentMatchIndex = safeFindIdx,
+            regexError = (compiledFind as? CompiledPattern.Invalid)?.message,
+            onFindChange = { findQuery = it; currentFindIdx = 0 },
+            onReplaceChange = { replaceQuery = it },
+            onToggleRegex = { findUseRegex = !findUseRegex; currentFindIdx = 0 },
+            onToggleCase = { findMatchCase = !findMatchCase; currentFindIdx = 0 },
+            onPrevMatch = {
+                if (slideFindMatches.isNotEmpty()) {
+                    val prev = if (safeFindIdx <= 0) slideFindMatches.lastIndex else safeFindIdx - 1
+                    currentFindIdx = prev
+                    val m = slideFindMatches[prev]
+                    onUpdateDeck(false) { it.copy(activeSlideIndex = m.slideIdx) }
+                    selectedElementId = m.elementId
+                }
+            },
+            onNextMatch = {
+                if (slideFindMatches.isNotEmpty()) {
+                    val next = (safeFindIdx + 1) % slideFindMatches.size
+                    currentFindIdx = next
+                    val m = slideFindMatches[next]
+                    onUpdateDeck(false) { it.copy(activeSlideIndex = m.slideIdx) }
+                    selectedElementId = m.elementId
+                }
+            },
+            onReplaceCurrent = {
+                val m = activeSlideMatch ?: return@InlineFindReplaceBar
+                onUpdateDeck(true) { d ->
+                    d.copy(slides = d.slides.mapIndexed { idx, s ->
+                        if (idx != m.slideIdx) s
+                        else if (m.elementId != null) {
+                            s.copy(elements = s.elements.map { el ->
+                                if (el.id != m.elementId) el
+                                else el.copy(text = SearchEngine.replaceAll(el.text, replaceQuery, findOptions).first)
+                            })
+                        } else {
+                            s.copy(speakerNotes = SearchEngine.replaceAll(s.speakerNotes, replaceQuery, findOptions).first)
+                        }
+                    })
+                }
+            },
+            onReplaceAll = {
+                if (slideFindMatches.isEmpty()) return@InlineFindReplaceBar
+                var totalReplaced = 0
+                onUpdateDeck(true) { d ->
+                    d.copy(slides = d.slides.map { s ->
+                        val nextEls = s.elements.map { el ->
+                            val (rep, cnt) = SearchEngine.replaceAll(el.text, replaceQuery, findOptions)
+                            totalReplaced += cnt
+                            if (cnt > 0) el.copy(text = rep) else el
+                        }
+                        val (repNotes, nCnt) = SearchEngine.replaceAll(s.speakerNotes, replaceQuery, findOptions)
+                        totalReplaced += nCnt
+                        s.copy(elements = nextEls, speakerNotes = repNotes)
+                    })
+                }
+                Toast.makeText(context, "Replaced $totalReplaced matches", Toast.LENGTH_SHORT).show()
+            },
+            onClose = { showInlineFind = false }
         )
 
         // Full-height Slide Stage + Filmstrip with WPS Window Switcher & Dynamic 4-to-8 Column Roll-Up Ribbons
@@ -279,6 +385,8 @@ fun SlidesEditorScreen(
                                 footerText = deck.footerText,
                                 showDateFooter = deck.showDateFooter,
                                 showGridGuides = showGridGuides,
+                                findCompiled = compiledFind,
+                                activeFindElementId = if (activeSlideMatch?.slideIdx == slideIdx) activeSlideMatch.elementId else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .alpha(if (slideSnapshot.isHidden) 0.65f else 1f)
@@ -453,12 +561,17 @@ fun SlidesEditorScreen(
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SlideOrange,
                             items = listOf(
-                                RibbonAction(selectedElement?.fontFamily?.take(7) ?: "Font", Icons.Default.FontDownload, enabled = hasSel) {
-                                    mutateSelectedElement { el ->
-                                        val next = fonts[(fonts.indexOf(el.fontFamily) + 1) % fonts.size]
-                                        el.copy(fontFamily = next)
+                                RibbonAction(
+                                    label = selectedElement?.fontFamily?.take(7) ?: "Font",
+                                    icon = Icons.Default.FontDownload,
+                                    enabled = hasSel,
+                                    bubbleTitle = "Slide Font",
+                                    bubbleOptions = fonts.map { f ->
+                                        BubbleOption(f, selected = selectedElement?.fontFamily == f) {
+                                            mutateSelectedElement { it.copy(fontFamily = f) }
+                                        }
                                     }
-                                },
+                                ),
                                 RibbonAction("Bold", Icons.Default.FormatBold, active = selectedElement?.bold == true, enabled = hasSel) {
                                     mutateSelectedElement { it.copy(bold = !it.bold) }
                                 },
@@ -542,16 +655,17 @@ fun SlidesEditorScreen(
                                 RibbonAction("Flip V", Icons.Default.SwapVert, active = selectedElement?.flipV == true, enabled = hasSel) {
                                     mutateSelectedElement { it.copy(flipV = !it.flipV) }
                                 },
-                                RibbonAction("${((selectedElement?.opacity ?: 1f) * 100).toInt()}%", Icons.Default.Opacity, enabled = hasSel) {
-                                    mutateSelectedElement {
-                                        val nextOp = when {
-                                            it.opacity > 0.9f -> 0.75f
-                                            it.opacity > 0.6f -> 0.45f
-                                            else -> 1f
+                                RibbonAction(
+                                    label = "${((selectedElement?.opacity ?: 1f) * 100).toInt()}%",
+                                    icon = Icons.Default.Opacity,
+                                    enabled = hasSel,
+                                    bubbleTitle = "Object Opacity",
+                                    bubbleOptions = listOf(1.0f to "100% Solid", 0.75f to "75% Translucent", 0.50f to "50% Half", 0.25f to "25% Ghost").map { (op, lbl) ->
+                                        BubbleOption(lbl, selected = kotlin.math.abs((selectedElement?.opacity ?: 1f) - op) < 0.08f) {
+                                            mutateSelectedElement { it.copy(opacity = op) }
                                         }
-                                        it.copy(opacity = nextOp)
                                     }
-                                },
+                                ),
                                 RibbonAction("Lock", if (selectedElement?.locked == true) Icons.Default.Lock else Icons.Default.LockOpen, active = selectedElement?.locked == true, enabled = hasSel) {
                                     mutateSelectedElement { it.copy(locked = !it.locked) }
                                 },
@@ -711,12 +825,16 @@ fun SlidesEditorScreen(
                             defaultAccent = OfficeTokens.SlideOrange,
                             items = listOf(
                                 RibbonAction("Bg/Grad", Icons.Default.Gradient) { rollupMenuOpen = false; showSlideBgDialog = true },
-                                RibbonAction("16:9", Icons.Default.Crop169, active = deck.aspectRatio == SlideAspectRatio.WIDE_16_9) {
-                                    onUpdateDeck(true) { it.copy(aspectRatio = SlideAspectRatio.WIDE_16_9) }
-                                },
-                                RibbonAction("4:3", Icons.Default.CropLandscape, active = deck.aspectRatio == SlideAspectRatio.STD_4_3) {
-                                    onUpdateDeck(true) { it.copy(aspectRatio = SlideAspectRatio.STD_4_3) }
-                                },
+                                RibbonAction(
+                                    label = deck.aspectRatio.label,
+                                    icon = Icons.Default.Crop169,
+                                    bubbleTitle = "Slide Aspect Ratio",
+                                    bubbleOptions = SlideAspectRatio.entries.map { ar ->
+                                        BubbleOption(ar.label, selected = deck.aspectRatio == ar) {
+                                            onUpdateDeck(true) { it.copy(aspectRatio = ar) }
+                                        }
+                                    }
+                                ),
                                 RibbonAction("Guides", Icons.Default.GridOn, active = showGridGuides) { showGridGuides = !showGridGuides },
                                 RibbonAction("Slide #", Icons.Default.Numbers, active = currentSlide.showSlideNumber) {
                                     mutateActiveSlide(true) { it.copy(showSlideNumber = !it.showSlideNumber) }
@@ -728,8 +846,8 @@ fun SlidesEditorScreen(
                         )
                     }
                     else -> {
-                        // SHOW & TRANSITIONS ROLL-UP SUBMENU: Clean Slideshow, Sorter, Notes, Find & Slide Transitions
-                        SubmenuSectionLabel("Slideshow, Review & Presenter")
+                        // SHOW & TRANSITIONS ROLL-UP SUBMENU: Clean Slideshow, Sorter, Notes, Live Find & Slide Transition Bubble
+                        SubmenuSectionLabel("Slideshow, Review & Transitions")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SlideOrange,
                             items = listOf(
@@ -746,25 +864,26 @@ fun SlidesEditorScreen(
                                 RibbonAction("Notes", Icons.Default.SpeakerNotes, active = currentSlide.speakerNotes.isNotBlank()) {
                                     rollupMenuOpen = false; showNotesDialog = true
                                 },
-                                RibbonAction("Find/Rep", Icons.Default.FindReplace) { rollupMenuOpen = false; showFindReplaceDialog = true },
-                                RibbonAction(if (currentSlide.isHidden) "Unhide" else "Hide", if (currentSlide.isHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff, active = currentSlide.isHidden) {
-                                    mutateActiveSlide(true) { it.copy(isHidden = !it.isHidden) }
-                                }
-                            )
-                        )
-
-                        SubmenuSectionLabel("Slide Transition")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.SlideOrange,
-                            items = SlideTransition.entries.map { tr ->
-                                RibbonAction(tr.label, Icons.Default.AutoAwesomeMotion, active = currentSlide.transition == tr) {
-                                    mutateActiveSlide(true) { it.copy(transition = tr) }
-                                }
-                            } + listOf(
-                                RibbonAction("All Slides", Icons.Default.DoneAll) {
+                                RibbonAction("Find/Rep", Icons.Default.FindReplace, active = showInlineFind) {
+                                    rollupMenuOpen = false; showInlineFind = true
+                                },
+                                RibbonAction(
+                                    label = currentSlide.transition.label,
+                                    icon = Icons.Default.AutoAwesomeMotion,
+                                    bubbleTitle = "Slide Transition",
+                                    bubbleOptions = SlideTransition.entries.map { tr ->
+                                        BubbleOption(tr.label, selected = currentSlide.transition == tr) {
+                                            mutateActiveSlide(true) { it.copy(transition = tr) }
+                                        }
+                                    }
+                                ),
+                                RibbonAction("Apply All", Icons.Default.DoneAll) {
                                     val chosen = currentSlide.transition
                                     onUpdateDeck(true) { d -> d.copy(slides = d.slides.map { it.copy(transition = chosen) }) }
                                     rollupMenuOpen = false
+                                },
+                                RibbonAction(if (currentSlide.isHidden) "Unhide" else "Hide", if (currentSlide.isHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff, active = currentSlide.isHidden) {
+                                    mutateActiveSlide(true) { it.copy(isHidden = !it.isHidden) }
                                 }
                             )
                         )

@@ -47,7 +47,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import shree.office.engine.CompiledPattern
+import shree.office.engine.SearchEngine
 import shree.office.model.*
+import shree.office.ui.components.gpu120HzScrollLayer
 import shree.office.ui.theme.OfficeTokens
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,6 +75,8 @@ fun SlideSurfaceCanvas(
     showDateFooter: Boolean = false,
     showGridGuides: Boolean = false,
     playEntranceAnimations: Boolean = false,
+    findCompiled: CompiledPattern = CompiledPattern.Empty,
+    activeFindElementId: String? = null,
     modifier: Modifier = Modifier,
     onSelectElement: (String?) -> Unit = {},
     onMoveElement: (elementId: String, newX: Float, newY: Float) -> Unit = { _, _, _ -> },
@@ -103,6 +108,7 @@ fun SlideSurfaceCanvas(
     BoxWithConstraints(
         modifier = modifier
             .aspectRatio(aspectRatio)
+            .gpu120HzScrollLayer()
             .clip(RoundedCornerShape(12.dp))
             .let { mod ->
                 if (bgBrush != null) mod.background(bgBrush) else mod.background(bgStart)
@@ -162,10 +168,17 @@ fun SlideSurfaceCanvas(
                     }
                     .alpha((el.opacity * animAlpha).coerceIn(0f, 1f))
                     .let { m ->
-                        if (isSelected) {
-                            val borderColor = if (el.locked) Color(0xFFFACC15) else OfficeTokens.SlideOrange
-                            m.border(2.dp, borderColor, RoundedCornerShape(6.dp))
-                        } else m
+                        val isActiveFindEl = activeFindElementId != null && el.id == activeFindElementId
+                        val hasFindHit = findCompiled is CompiledPattern.Valid && SearchEngine.findRanges(el.text, findCompiled).isNotEmpty()
+                        when {
+                            isSelected -> {
+                                val borderColor = if (el.locked) Color(0xFFFACC15) else OfficeTokens.SlideOrange
+                                m.border(2.dp, borderColor, RoundedCornerShape(6.dp))
+                            }
+                            isActiveFindEl -> m.border(2.dp, OfficeTokens.FolderAmber, RoundedCornerShape(6.dp))
+                            hasFindHit -> m.border(1.5.dp, OfficeTokens.FolderAmber.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                            else -> m
+                        }
                     }
                     .let { m ->
                         when {
@@ -198,7 +211,7 @@ fun SlideSurfaceCanvas(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                SlideElementContent(el = el, theme = theme, scaleFontFactor = scaleFontFactor)
+                SlideElementContent(el = el, theme = theme, scaleFontFactor = scaleFontFactor, findCompiled = findCompiled)
 
                 // Subtle lock / hyperlink indicator badges when selected in editor mode
                 if (isSelected && (el.locked || el.actionSlideIndex != null)) {
@@ -260,7 +273,8 @@ fun SlideSurfaceCanvas(
 private fun SlideElementContent(
     el: SlideElement,
     theme: SlideThemePreset,
-    scaleFontFactor: Float
+    scaleFontFactor: Float,
+    findCompiled: CompiledPattern = CompiledPattern.Empty
 ) {
     val fill = OfficeTokens.parseHexColor(el.fillColorHex, Color.Transparent)
     val borderCol = OfficeTokens.parseHexColor(el.borderColorHex, Color.Transparent)
@@ -485,24 +499,56 @@ private fun SlideElementContent(
                         TextStyle.Default
                     }
 
-                    Text(
-                        text = el.text,
-                        color = if (el.isWordArt) Color.Unspecified else textCol,
-                        style = wordArtStyle,
-                        fontFamily = OfficeTokens.resolveFontFamily(el.fontFamily),
-                        fontSize = scaledSp,
-                        lineHeight = (el.fontSizeSp * scaleFontFactor * 1.25f).coerceAtLeast(6f).sp,
-                        fontWeight = if (el.bold || el.isWordArt) FontWeight.ExtraBold else FontWeight.Normal,
-                        fontStyle = if (el.italic) FontStyle.Italic else FontStyle.Normal,
-                        textDecoration = combinedDeco,
-                        textAlign = when (el.align) {
-                            HorizontalAlign.CENTER -> TextAlign.Center
-                            HorizontalAlign.RIGHT -> TextAlign.End
-                            else -> TextAlign.Start
-                        },
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
+                    val renderedText = remember(el.text, findCompiled, textCol) {
+                        if (findCompiled is CompiledPattern.Valid) {
+                            SearchEngine.buildHighlightedString(
+                                text = el.text,
+                                compiled = findCompiled,
+                                highlightBg = OfficeTokens.FolderAmber.copy(alpha = 0.52f),
+                                highlightInk = Color(0xFF0F172A)
+                            )
+                        } else null
+                    }
+
+                    if (renderedText != null && !el.isWordArt) {
+                        Text(
+                            text = renderedText,
+                            color = textCol,
+                            style = wordArtStyle,
+                            fontFamily = OfficeTokens.resolveFontFamily(el.fontFamily),
+                            fontSize = scaledSp,
+                            lineHeight = (el.fontSizeSp * scaleFontFactor * 1.25f).coerceAtLeast(6f).sp,
+                            fontWeight = if (el.bold) FontWeight.ExtraBold else FontWeight.Normal,
+                            fontStyle = if (el.italic) FontStyle.Italic else FontStyle.Normal,
+                            textDecoration = combinedDeco,
+                            textAlign = when (el.align) {
+                                HorizontalAlign.CENTER -> TextAlign.Center
+                                HorizontalAlign.RIGHT -> TextAlign.End
+                                else -> TextAlign.Start
+                            },
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    } else {
+                        Text(
+                            text = el.text,
+                            color = if (el.isWordArt) Color.Unspecified else textCol,
+                            style = wordArtStyle,
+                            fontFamily = OfficeTokens.resolveFontFamily(el.fontFamily),
+                            fontSize = scaledSp,
+                            lineHeight = (el.fontSizeSp * scaleFontFactor * 1.25f).coerceAtLeast(6f).sp,
+                            fontWeight = if (el.bold || el.isWordArt) FontWeight.ExtraBold else FontWeight.Normal,
+                            fontStyle = if (el.italic) FontStyle.Italic else FontStyle.Normal,
+                            textDecoration = combinedDeco,
+                            textAlign = when (el.align) {
+                                HorizontalAlign.CENTER -> TextAlign.Center
+                                HorizontalAlign.RIGHT -> TextAlign.End
+                                else -> TextAlign.Start
+                            },
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }

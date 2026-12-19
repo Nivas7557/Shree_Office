@@ -125,3 +125,9 @@ fun Modifier.gpuAcceleratedLayer(offscreen: Boolean = false): Modifier = this.gr
     compositingStrategy = if (offscreen) CompositingStrategy.Offscreen else CompositingStrategy.Auto
     clip = false
 }
+
+// Lightweight 120Hz hardware layer hint for scrolling document pages, spreadsheet rows & slide canvases
+fun Modifier.gpu120HzScrollLayer(): Modifier = this.graphicsLayer {
+    compositingStrategy = CompositingStrategy.ModulateAlpha
+    clip = false
+}

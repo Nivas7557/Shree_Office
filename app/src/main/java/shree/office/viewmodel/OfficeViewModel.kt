@@ -52,6 +52,11 @@ data class OfficeUiState(
     val folderEntries: List<FileEntry> = emptyList(),
     val allFolders: List<String> = listOf(""),
     val searchQuery: String = "",
+    val searchUseRegex: Boolean = false,
+    val searchMatchCase: Boolean = false,
+    val globalSearchHits: List<shree.office.engine.GlobalSearchHit> = emptyList(),
+    val globalSearchError: String? = null,
+    val isGlobalSearching: Boolean = false,
     val typeFilter: OfficeFileType? = null, // null = All types
     val pinnedOnly: Boolean = false,
     val sortMode: FileSortMode = FileSortMode.DATE_DESC,
@@ -73,6 +78,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     // Debounced per-tab save jobs to prevent disk I/O and folder rescans on every keystroke (zero-lag editing)
     private val pendingSaveJobs = ConcurrentHashMap<String, Job>()
+    // Debounced background global content search job across all local files
+    private var globalSearchJob: Job? = null
 
     companion object {
         // Bounded undo stack size keeps RAM usage tight even with multiple open documents
@@ -142,9 +149,49 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         refreshFiles()
     }
 
-    // Updates search text used across Home & File Manager
+    // Updates search text and triggers lightning-fast debounced global search across all local Docs, Sheets & Slides
     fun setSearchQuery(q: String) {
         _uiState.update { it.copy(searchQuery = q) }
+        triggerGlobalSearch()
+    }
+
+    // Toggles Regex (.*) mode for global file search
+    fun toggleSearchRegex() {
+        _uiState.update { it.copy(searchUseRegex = !it.searchUseRegex) }
+        triggerGlobalSearch()
+    }
+
+    // Toggles Case-Sensitive (Aa) mode for global file search
+    fun toggleSearchMatchCase() {
+        _uiState.update { it.copy(searchMatchCase = !it.searchMatchCase) }
+        triggerGlobalSearch()
+    }
+
+    private fun triggerGlobalSearch() {
+        globalSearchJob?.cancel()
+        val snap = _uiState.value
+        val q = snap.searchQuery.trim()
+        if (q.isEmpty()) {
+            _uiState.update { it.copy(globalSearchHits = emptyList(), globalSearchError = null, isGlobalSearching = false) }
+            return
+        }
+        _uiState.update { it.copy(isGlobalSearching = true) }
+        globalSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(110L)
+            val opts = shree.office.engine.SearchOptions(
+                query = q,
+                useRegex = snap.searchUseRegex,
+                matchCase = snap.searchMatchCase
+            )
+            val (hits, err) = repository.searchAllLocalFiles(opts, _uiState.value.openTabs)
+            _uiState.update {
+                it.copy(
+                    globalSearchHits = hits,
+                    globalSearchError = err,
+                    isGlobalSearching = false
+                )
+            }
+        }
     }
 
     // Filters Home recent list by suite type (null = All)
@@ -292,6 +339,58 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     // ========================================================================
     // MULTI-WINDOW DOCUMENT WORKSPACE OPERATIONS (WPS ROLL-UP WINDOW STACK)
     // ========================================================================
+
+    // Opens a GlobalSearchHit and jumps directly to its matched Excel sheet or PowerPoint slide!
+    fun openSearchHit(hit: shree.office.engine.GlobalSearchHit) {
+        val entry = hit.entry
+        flushActiveTabSave()
+        val existing = _uiState.value.openTabs.find { it.fileEntry.path == entry.path }
+        if (existing != null) {
+            _uiState.update { state ->
+                state.copy(
+                    openTabs = state.openTabs.map { t ->
+                        if (t.tabId != existing.tabId) t
+                        else when (t.type) {
+                            OfficeFileType.SHEET -> if (hit.targetSheetIndex != null && t.sheetWorkbook != null) {
+                                t.copy(sheetWorkbook = t.sheetWorkbook.copy(activeSheetIndex = hit.targetSheetIndex))
+                            } else t
+                            OfficeFileType.SLIDE -> if (hit.targetSlideIndex != null && t.slideDeck != null) {
+                                t.copy(slideDeck = t.slideDeck.copy(activeSlideIndex = hit.targetSlideIndex))
+                            } else t
+                            OfficeFileType.DOC -> t
+                        }
+                    },
+                    activeTabId = existing.tabId,
+                    isViewingEditor = true
+                )
+            }
+            return
+        }
+        val type = entry.type ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val f = File(entry.path)
+            val newTab = when (type) {
+                OfficeFileType.DOC -> OpenTab(fileEntry = entry, type = type, docDocument = repository.loadDoc(f))
+                OfficeFileType.SHEET -> {
+                    val wb = repository.loadSheet(f)
+                    val adjusted = if (hit.targetSheetIndex != null) wb.copy(activeSheetIndex = hit.targetSheetIndex) else wb
+                    OpenTab(fileEntry = entry, type = type, sheetWorkbook = adjusted)
+                }
+                OfficeFileType.SLIDE -> {
+                    val deck = repository.loadSlideDeck(f)
+                    val adjusted = if (hit.targetSlideIndex != null) deck.copy(activeSlideIndex = hit.targetSlideIndex) else deck
+                    OpenTab(fileEntry = entry, type = type, slideDeck = adjusted)
+                }
+            }
+            _uiState.update { state ->
+                state.copy(
+                    openTabs = state.openTabs + newTab,
+                    activeTabId = newTab.tabId,
+                    isViewingEditor = true
+                )
+            }
+        }
+    }
 
     // Opens a FileEntry in the active window stack (or activates it if already open)
     fun openFileEntry(entry: FileEntry) {

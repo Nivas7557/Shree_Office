@@ -416,6 +416,51 @@ class OfficeRepository(private val context: Context) {
         return if (parentPath.startsWith(rootPath)) parentPath.removePrefix(rootPath).trim('/') else ""
     }
 
+    // Lightning-fast deep content search across ALL local Word, Excel, and PowerPoint files (using in-memory openTabs when available)
+    fun searchAllLocalFiles(
+        options: shree.office.engine.SearchOptions,
+        openTabs: List<OpenTab>
+    ): Pair<List<shree.office.engine.GlobalSearchHit>, String?> {
+        val compiled = shree.office.engine.SearchEngine.compile(options)
+        if (compiled is shree.office.engine.CompiledPattern.Invalid) {
+            return emptyList<shree.office.engine.GlobalSearchHit>() to compiled.message
+        }
+        if (compiled !is shree.office.engine.CompiledPattern.Valid) {
+            return emptyList<shree.office.engine.GlobalSearchHit>() to null
+        }
+
+        val openByPath = openTabs.associateBy { it.fileEntry.path }
+        val allFiles = listAllRecentFiles()
+        val hits = mutableListOf<shree.office.engine.GlobalSearchHit>()
+
+        for (entry in allFiles) {
+            if (hits.size >= 40) break
+            val type = entry.type ?: continue
+            val tab = openByPath[entry.path]
+            val diskFile = File(entry.path)
+            val fileHits = try {
+                when (type) {
+                    OfficeFileType.DOC -> {
+                        val doc = tab?.docDocument ?: loadDoc(diskFile)
+                        shree.office.engine.SearchEngine.searchDocument(entry, doc, compiled, maxHits = 3)
+                    }
+                    OfficeFileType.SHEET -> {
+                        val wb = tab?.sheetWorkbook ?: loadSheet(diskFile)
+                        shree.office.engine.SearchEngine.searchWorkbook(entry, wb, compiled, maxHits = 4)
+                    }
+                    OfficeFileType.SLIDE -> {
+                        val deck = tab?.slideDeck ?: loadSlideDeck(diskFile)
+                        shree.office.engine.SearchEngine.searchSlideDeck(entry, deck, compiled, maxHits = 3)
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+            hits.addAll(fileHits)
+        }
+        return hits to null
+    }
+
     // Converts a File into a FileEntry DTO
     private fun toFileEntry(file: File, relFolder: String): FileEntry = FileEntry(
         path = file.absolutePath,

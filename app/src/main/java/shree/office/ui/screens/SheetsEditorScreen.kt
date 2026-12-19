@@ -11,6 +11,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -45,9 +46,13 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import shree.office.engine.CompiledPattern
 import shree.office.engine.EvalValue
 import shree.office.engine.FormulaCatalog
 import shree.office.engine.FormulaEngine
+import shree.office.engine.SearchEngine
+import shree.office.engine.SearchOptions
 import shree.office.engine.SpreadsheetUtils
 import shree.office.model.*
 import shree.office.ui.components.*
@@ -81,6 +86,8 @@ fun SheetsEditorScreen(
     val sheet = workbook.sheets.getOrElse(activeSheetIdx) { Worksheet() }
 
     val hScroll = rememberScrollState()
+    val gridListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     // Active anchor cell & optional multi-cell range selection end coordinates
     var selectedRow by remember(tab.tabId, activeSheetIdx) { mutableIntStateOf(0) }
@@ -118,6 +125,15 @@ fun SheetsEditorScreen(
     var traceDependents by remember { mutableStateOf(false) }
     var colWidthScale by remember { mutableFloatStateOf(94f) }
     var rowHeightScale by remember { mutableFloatStateOf(34f) }
+    var activeSheetBubbleOpen by remember { mutableStateOf(false) }
+
+    // Live Regex Find & Replace state for active worksheet
+    var showInlineFind by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var replaceQuery by remember { mutableStateOf("") }
+    var findUseRegex by remember { mutableStateOf(false) }
+    var findMatchCase by remember { mutableStateOf(false) }
+    var currentFindIdx by remember { mutableIntStateOf(0) }
 
     // Clipboard & Format Painter state
     var copiedCell by remember { mutableStateOf<SheetCell?>(null) }
@@ -534,13 +550,40 @@ fun SheetsEditorScreen(
         }
     }
 
-    // Authentic MS Excel ribbon with File Backstage (Formulas live right on the keyboard-attached fx bar & live autocomplete)
+    // Live Regex Find & Highlight computation across all cells in active sheet (raw formula + evaluated display)
+    val findOptions = remember(findQuery, findUseRegex, findMatchCase) {
+        SearchOptions(query = findQuery, useRegex = findUseRegex, matchCase = findMatchCase)
+    }
+    val compiledFind = remember(findOptions, showInlineFind) {
+        if (!showInlineFind) CompiledPattern.Empty else SearchEngine.compile(findOptions)
+    }
+    val sheetFindMatches = remember(sheet.cells, evaluatedMap, compiledFind) {
+        if (compiledFind !is CompiledPattern.Valid) emptyList()
+        else sheet.cells.entries.mapNotNull { (cellKey, cell) ->
+            val evalStr = evaluatedMap[cellKey]?.asPlainString().orEmpty()
+            val hitRaw = SearchEngine.findRanges(cell.rawValue, compiledFind).isNotEmpty()
+            val hitEval = evalStr.isNotEmpty() && SearchEngine.findRanges(evalStr, compiledFind).isNotEmpty()
+            if (hitRaw || hitEval) {
+                val rc = SpreadsheetUtils.parseCellKey(cellKey) ?: (0 to 0)
+                Triple(rc.first, rc.second, cellKey)
+            } else null
+        }.sortedWith(compareBy({ it.first }, { it.second })).map { it.third }
+    }
+    val findMatchedCells = remember(sheetFindMatches) { sheetFindMatches.toSet() }
+    val safeFindIdx = if (sheetFindMatches.isEmpty()) 0 else currentFindIdx.coerceIn(0, sheetFindMatches.lastIndex)
+    val activeFindCellKey = sheetFindMatches.getOrNull(safeFindIdx)
+
+    // Authentic ALL 9 MS Excel Desktop Ribbon Main Tabs (File, Home, Edit, Insert, Layout, Formulas, Data, Review, View)
     val excelTabs = remember {
         listOf(
             "File" to Icons.Default.FolderOpen,
             "Home" to Icons.Default.FormatShapes,
+            "Edit" to Icons.Default.EditNote,
             "Insert" to Icons.Default.AddBox,
+            "Layout" to Icons.Default.DashboardCustomize,
+            "Formulas" to Icons.Default.Functions,
             "Data" to Icons.Default.FilterList,
+            "Review" to Icons.Default.RateReview,
             "View" to Icons.Default.Visibility
         )
     }
@@ -580,47 +623,82 @@ fun SheetsEditorScreen(
                 workbook.sheets.forEachIndexed { idx, ws ->
                     val isSelected = idx == activeSheetIdx
                     val isOriginSheet = formulaState.isFormulaMode && idx == formulaState.originSheetIdx
-                    Row(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                when {
-                                    isSelected -> OfficeTokens.SheetGreen.copy(alpha = 0.22f)
-                                    isOriginSheet -> OfficeTokens.AccentCyan.copy(alpha = 0.16f)
-                                    else -> colors.surface
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    when {
+                                        isSelected -> OfficeTokens.SheetGreen.copy(alpha = 0.22f)
+                                        isOriginSheet -> OfficeTokens.AccentCyan.copy(alpha = 0.16f)
+                                        else -> colors.surface
+                                    }
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = when {
+                                        isSelected -> OfficeTokens.SheetGreen
+                                        isOriginSheet -> OfficeTokens.AccentCyan
+                                        else -> colors.outline.copy(alpha = 0.4f)
+                                    },
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable {
+                                    if (isSelected) {
+                                        if (!formulaState.isFormulaMode) activeSheetBubbleOpen = true
+                                    } else {
+                                        // In Formula Point Mode, switching tabs keeps the formula alive for cross-sheet refs!
+                                        onUpdateWorkbook(false) { it.copy(activeSheetIndex = idx) }
+                                    }
                                 }
-                            )
-                            .border(
-                                width = 1.dp,
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = when {
+                                    isOriginSheet && !isSelected -> "${ws.name} •"
+                                    isSelected && !formulaState.isFormulaMode -> "${ws.name} ▾"
+                                    else -> ws.name
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected || isOriginSheet) FontWeight.Bold else FontWeight.Medium,
                                 color = when {
                                     isSelected -> OfficeTokens.SheetGreen
                                     isOriginSheet -> OfficeTokens.AccentCyan
-                                    else -> colors.outline.copy(alpha = 0.4f)
-                                },
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable {
-                                if (isSelected) {
-                                    if (!formulaState.isFormulaMode) showRenameSheetDialog = true
-                                } else {
-                                    // In Formula Point Mode, switching tabs keeps the formula alive for cross-sheet refs!
-                                    onUpdateWorkbook(false) { it.copy(activeSheetIndex = idx) }
+                                    else -> colors.onSurface
                                 }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isOriginSheet && !isSelected) "${ws.name} •" else ws.name,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected || isOriginSheet) FontWeight.Bold else FontWeight.Medium,
-                            color = when {
-                                isSelected -> OfficeTokens.SheetGreen
-                                isOriginSheet -> OfficeTokens.AccentCyan
-                                else -> colors.onSurface
-                            }
-                        )
+                            )
+                        }
+                        if (isSelected) {
+                            ContextualBubbleMenu(
+                                expanded = activeSheetBubbleOpen,
+                                onDismissRequest = { activeSheetBubbleOpen = false },
+                                title = ws.name,
+                                accentColor = OfficeTokens.SheetGreen,
+                                direction = BubbleDirection.ROLL_DOWN,
+                                options = buildList {
+                                    add(BubbleOption("Rename Sheet", icon = Icons.Default.DriveFileRenameOutline) {
+                                        showRenameSheetDialog = true
+                                    })
+                                    add(BubbleOption("Duplicate Sheet", icon = Icons.Default.ContentCopy) {
+                                        onUpdateWorkbook(true) { wb ->
+                                            wb.copy(sheets = wb.sheets + ws.copy(id = newUid("sh"), name = "${ws.name} (2)"), activeSheetIndex = wb.sheets.size)
+                                        }
+                                    })
+                                    add(BubbleOption(if (ws.isProtected) "Unlock Sheet" else "Protect Sheet", icon = Icons.Default.Lock) {
+                                        mutateActiveSheet(true) { it.copy(isProtected = !it.isProtected) }
+                                    })
+                                    if (workbook.sheets.size > 1) {
+                                        add(BubbleOption("Delete Sheet", icon = Icons.Default.DeleteOutline, accent = OfficeTokens.DangerRed) {
+                                            onUpdateWorkbook(true) { wb ->
+                                                wb.copy(sheets = wb.sheets.filterIndexed { i, _ -> i != activeSheetIdx }, activeSheetIndex = (activeSheetIdx - 1).coerceAtLeast(0))
+                                            }
+                                        })
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -633,6 +711,66 @@ fun SheetsEditorScreen(
                 modifier = Modifier.testTag("sheets_add_sheet_btn")
             ) { Icon(Icons.Default.Add, contentDescription = "Add Worksheet", tint = OfficeTokens.SheetGreen) }
         }
+
+        // Live Non-Blocking Regex Find & Replace Bar with Instant Cell Highlighting
+        InlineFindReplaceBar(
+            visible = showInlineFind,
+            accentColor = OfficeTokens.SheetGreen,
+            findQuery = findQuery,
+            replaceQuery = replaceQuery,
+            useRegex = findUseRegex,
+            matchCase = findMatchCase,
+            matchCount = sheetFindMatches.size,
+            currentMatchIndex = safeFindIdx,
+            regexError = (compiledFind as? CompiledPattern.Invalid)?.message,
+            onFindChange = { findQuery = it; currentFindIdx = 0 },
+            onReplaceChange = { replaceQuery = it },
+            onToggleRegex = { findUseRegex = !findUseRegex; currentFindIdx = 0 },
+            onToggleCase = { findMatchCase = !findMatchCase; currentFindIdx = 0 },
+            onPrevMatch = {
+                if (sheetFindMatches.isNotEmpty()) {
+                    val prev = if (safeFindIdx <= 0) sheetFindMatches.lastIndex else safeFindIdx - 1
+                    currentFindIdx = prev
+                    SpreadsheetUtils.parseCellKey(sheetFindMatches[prev])?.let { (r, c) ->
+                        selectedRow = r; selectedCol = c; rangeEndRow = r; rangeEndCol = c; rangeSelecting = false
+                        scope.launch { gridListState.animateScrollToItem(r.coerceAtLeast(0)) }
+                    }
+                }
+            },
+            onNextMatch = {
+                if (sheetFindMatches.isNotEmpty()) {
+                    val next = (safeFindIdx + 1) % sheetFindMatches.size
+                    currentFindIdx = next
+                    SpreadsheetUtils.parseCellKey(sheetFindMatches[next])?.let { (r, c) ->
+                        selectedRow = r; selectedCol = c; rangeEndRow = r; rangeEndCol = c; rangeSelecting = false
+                        scope.launch { gridListState.animateScrollToItem(r.coerceAtLeast(0)) }
+                    }
+                }
+            },
+            onReplaceCurrent = {
+                if (!ensureEditable()) return@InlineFindReplaceBar
+                val key = activeFindCellKey ?: return@InlineFindReplaceBar
+                mutateActiveSheet(true) { ws ->
+                    val cell = ws.cells[key] ?: return@mutateActiveSheet ws
+                    val (replaced, _) = SearchEngine.replaceAll(cell.rawValue, replaceQuery, findOptions)
+                    ws.copy(cells = ws.cells + (key to cell.copy(rawValue = replaced)))
+                }
+            },
+            onReplaceAll = {
+                if (!ensureEditable() || sheetFindMatches.isEmpty()) return@InlineFindReplaceBar
+                var totalReplaced = 0
+                mutateActiveSheet(true) { ws ->
+                    val nextCells = ws.cells.mapValues { (_, c) ->
+                        val (rep, cnt) = SearchEngine.replaceAll(c.rawValue, replaceQuery, findOptions)
+                        totalReplaced += cnt
+                        if (cnt > 0) c.copy(rawValue = rep) else c
+                    }
+                    ws.copy(cells = nextCells)
+                }
+                Toast.makeText(context, "Replaced $totalReplaced matches", Toast.LENGTH_SHORT).show()
+            },
+            onClose = { showInlineFind = false }
+        )
 
         // Inline banner for Cell Note / Dropdown Validation / Protected Sheet
         if (activeCell.note.isNotBlank() || activeCell.validation?.type == "LIST" || sheet.isProtected) {
@@ -840,6 +978,7 @@ fun SheetsEditorScreen(
                         SpreadsheetGridRow(
                             rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap,
                             precedentCells = precedentCells, dependentCells = dependentCells,
+                            findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
                             selectedRow = selectedRow, selectedCol = selectedCol,
                             minSelRow = minSelRow, maxSelRow = maxSelRow, minSelCol = minSelCol, maxSelCol = maxSelCol,
                             colWidthDp = colWidthScale, baseRowHeightDp = rowHeightScale,
@@ -849,11 +988,15 @@ fun SheetsEditorScreen(
                         )
                     }
 
-                    LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        items(bodyRowList, key = { it }) { r ->
+                    LazyColumn(
+                        state = gridListState,
+                        modifier = Modifier.weight(1f).fillMaxWidth().gpu120HzScrollLayer()
+                    ) {
+                        items(bodyRowList, key = { it }, contentType = { "grid_row" }) { r ->
                             SpreadsheetGridRow(
                                 rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap,
                                 precedentCells = precedentCells, dependentCells = dependentCells,
+                                findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
                                 selectedRow = selectedRow, selectedCol = selectedCol,
                                 minSelRow = minSelRow, maxSelRow = maxSelRow, minSelCol = minSelCol, maxSelCol = maxSelCol,
                                 colWidthDp = colWidthScale, baseRowHeightDp = rowHeightScale,
@@ -863,7 +1006,7 @@ fun SheetsEditorScreen(
                             )
                         }
                         // Bottom breathing space so the last rows never sit behind the floating Undo/Redo capsule
-                        item { Spacer(Modifier.height(64.dp)) }
+                        item(key = "grid_spacer", contentType = "spacer") { Spacer(Modifier.height(64.dp)) }
                     }
                 }
 
@@ -896,11 +1039,139 @@ fun SheetsEditorScreen(
                         )
                     }
                     1 -> {
-                        // HOME: Dynamic 4-to-8 column grid (Clipboard, Fill, Font, Alignment, Borders, Number, Cell Styles)
-                        SubmenuSectionLabel("Clipboard, Range & Fill")
+                        // HOME: Font, Alignment, Borders, Number Format & Quick Styles with Dynamic Contextual Bubbles
+                        SubmenuSectionLabel("Font, Alignment & Borders")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SheetGreen,
                             items = listOf(
+                                RibbonAction(
+                                    label = "${style.fontSizeSp.toInt()}pt",
+                                    glyph = "Aa",
+                                    bubbleTitle = "Cell Font Size",
+                                    bubbleOptions = listOf(10f, 11f, 12f, 14f, 16f, 20f).map { sz ->
+                                        BubbleOption("${sz.toInt()} pt", selected = style.fontSizeSp.toInt() == sz.toInt()) {
+                                            mutateSelectedRangeStyle { it.copy(fontSizeSp = sz) }
+                                        }
+                                    }
+                                ),
+                                RibbonAction("Bold", Icons.Default.FormatBold, active = style.bold) { mutateSelectedRangeStyle { it.copy(bold = !it.bold) } },
+                                RibbonAction("Italic", Icons.Default.FormatItalic, active = style.italic) { mutateSelectedRangeStyle { it.copy(italic = !it.italic) } },
+                                RibbonAction("Under", Icons.Default.FormatUnderlined, active = style.underline) { mutateSelectedRangeStyle { it.copy(underline = !it.underline) } },
+                                RibbonAction("Strike", Icons.Default.FormatStrikethrough, active = style.strikethrough) { mutateSelectedRangeStyle { it.copy(strikethrough = !it.strikethrough) } },
+                                RibbonAction("Colors", Icons.Default.FormatColorFill) { rollupMenuOpen = false; showColorDialog = true },
+                                RibbonAction(
+                                    label = "Bdr",
+                                    icon = Icons.Default.BorderAll,
+                                    active = style.borderStyle != CellBorderStyle.DEFAULT,
+                                    bubbleTitle = "Cell Border Style",
+                                    bubbleOptions = CellBorderStyle.entries.map { b ->
+                                        BubbleOption(b.label, selected = style.borderStyle == b) {
+                                            mutateSelectedRangeStyle { it.copy(borderStyle = b) }
+                                        }
+                                    }
+                                ),
+                                RibbonAction("Left", Icons.AutoMirrored.Filled.FormatAlignLeft, active = style.align == HorizontalAlign.LEFT) { mutateSelectedRangeStyle { it.copy(align = HorizontalAlign.LEFT) } },
+                                RibbonAction("Center", Icons.Default.FormatAlignCenter, active = style.align == HorizontalAlign.CENTER) { mutateSelectedRangeStyle { it.copy(align = HorizontalAlign.CENTER) } },
+                                RibbonAction("Right", Icons.AutoMirrored.Filled.FormatAlignRight, active = style.align == HorizontalAlign.RIGHT) { mutateSelectedRangeStyle { it.copy(align = HorizontalAlign.RIGHT) } },
+                                RibbonAction(
+                                    label = "V:${style.vAlign.label}",
+                                    icon = Icons.Default.VerticalAlignCenter,
+                                    bubbleTitle = "Vertical Alignment",
+                                    bubbleOptions = VerticalAlign.entries.map { va ->
+                                        BubbleOption(va.label, selected = style.vAlign == va) {
+                                            mutateSelectedRangeStyle { it.copy(vAlign = va) }
+                                        }
+                                    }
+                                ),
+                                RibbonAction(
+                                    label = "Rot ${style.textRotationDeg.toInt()}°",
+                                    icon = Icons.Default.TextRotationAngleup,
+                                    active = style.textRotationDeg != 0f,
+                                    bubbleTitle = "Text Orientation",
+                                    bubbleOptions = listOf(0f to "Horizontal 0°", -45f to "Angle Up -45°", -90f to "Vertical -90°").map { (deg, lbl) ->
+                                        BubbleOption(lbl, selected = style.textRotationDeg.toInt() == deg.toInt()) {
+                                            mutateSelectedRangeStyle { it.copy(textRotationDeg = deg) }
+                                        }
+                                    }
+                                ),
+                                RibbonAction("Wrap", Icons.Default.WrapText, active = style.wrapText) { mutateSelectedRangeStyle { it.copy(wrapText = !it.wrapText) } },
+                                RibbonAction(
+                                    label = if (sheet.merges.any { it.startRow == minSelRow && it.startCol == minSelCol }) "Unmerge" else "Merge",
+                                    icon = Icons.Default.MergeType,
+                                    active = sheet.merges.any { it.startRow == minSelRow && it.startCol == minSelCol }
+                                ) {
+                                    if (!ensureEditable()) return@RibbonAction
+                                    val existing = sheet.merges.find { it.startRow == minSelRow && it.startCol == minSelCol }
+                                    val spanCols = (maxSelCol - minSelCol + 1).coerceAtLeast(2)
+                                    mutateActiveSheet(true) { ws ->
+                                        if (existing != null) ws.copy(merges = ws.merges.filterNot { it == existing })
+                                        else ws.copy(merges = ws.merges + CellMerge(minSelRow, minSelCol, 1, spanCols))
+                                    }
+                                }
+                            )
+                        )
+
+                        SubmenuSectionLabel("Number Format, AutoSum & Cell Styles")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SheetGreen,
+                            items = listOf(
+                                RibbonAction("AutoSum", glyph = "Σ") { performAutoSum(); rollupMenuOpen = false },
+                                RibbonAction(
+                                    label = style.numberFormat.label.take(7),
+                                    glyph = "#",
+                                    bubbleTitle = "Number Format",
+                                    bubbleOptions = NumberFormatType.entries.map { fmt ->
+                                        BubbleOption(fmt.label, selected = style.numberFormat == fmt) {
+                                            mutateSelectedRangeStyle {
+                                                it.copy(
+                                                    numberFormat = fmt,
+                                                    align = if (fmt != NumberFormatType.GENERAL) HorizontalAlign.RIGHT else it.align
+                                                )
+                                            }
+                                        }
+                                    }
+                                ),
+                                RibbonAction("INR", glyph = "₹", active = style.numberFormat == NumberFormatType.CURRENCY_INR) {
+                                    mutateSelectedRangeStyle { it.copy(numberFormat = NumberFormatType.CURRENCY_INR, align = HorizontalAlign.RIGHT) }
+                                },
+                                RibbonAction("USD", glyph = "$", active = style.numberFormat == NumberFormatType.CURRENCY_USD) {
+                                    mutateSelectedRangeStyle { it.copy(numberFormat = NumberFormatType.CURRENCY_USD, align = HorizontalAlign.RIGHT) }
+                                },
+                                RibbonAction("Pct", glyph = "%", active = style.numberFormat == NumberFormatType.PERCENT) {
+                                    mutateSelectedRangeStyle { it.copy(numberFormat = NumberFormatType.PERCENT, align = HorizontalAlign.RIGHT) }
+                                },
+                                RibbonAction("Dec +", glyph = ".0+") { mutateSelectedRangeStyle { it.copy(decimals = (it.decimals + 1).coerceAtMost(6)) } },
+                                RibbonAction("Dec -", glyph = ".0-") { mutateSelectedRangeStyle { it.copy(decimals = (it.decimals - 1).coerceAtLeast(0)) } },
+                                RibbonAction(
+                                    label = "Styles",
+                                    icon = Icons.Default.Style,
+                                    bubbleTitle = "Quick Cell Styles",
+                                    bubbleOptions = listOf(
+                                        Triple("Header Banner", "HEADER", Color(0xFF1E3A8A)),
+                                        Triple("Total Row", "TOTAL", Color(0xFF064E3B)),
+                                        Triple("Good / Positive", "GOOD", Color(0xFF16A34A)),
+                                        Triple("Bad / Alert", "BAD", Color(0xFFDC2626)),
+                                        Triple("Input Highlight", "INPUT", Color(0xFFD97706)),
+                                        Triple("Reset to Normal", "RESET", Color.Transparent)
+                                    ).map { (lbl, code, dot) ->
+                                        BubbleOption(lbl, colorDot = dot) { applyQuickCellStyle(code) }
+                                    }
+                                ),
+                                RibbonAction("Cond(${sheet.conditionalRules.size})", Icons.Default.FormatPaint) { rollupMenuOpen = false; showCondFormatDialog = true }
+                            )
+                        )
+                    }
+                    2 -> {
+                        // EDIT: Undo/Redo, Live Regex Find/Replace, Range Select, Clipboard, Paste Special, Fill, Series, Painter, Clear
+                        SubmenuSectionLabel("Edit, Clipboard, Fill & Regex Find/Replace")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SheetGreen,
+                            items = listOf(
+                                RibbonAction("Undo", Icons.Default.Undo) { onUndo() },
+                                RibbonAction("Redo", Icons.Default.Redo) { onRedo() },
+                                RibbonAction("Find/Rep", Icons.Default.FindReplace, active = showInlineFind) {
+                                    rollupMenuOpen = false; showInlineFind = true
+                                },
                                 RibbonAction("Range", Icons.Default.SelectAll, active = rangeSelecting) {
                                     rangeSelecting = !rangeSelecting
                                     rangeEndRow = selectedRow; rangeEndCol = selectedCol
@@ -947,49 +1218,6 @@ fun SheetsEditorScreen(
                                 RibbonAction("Painter", Icons.Default.FormatPaint, active = painterStyle != null) {
                                     painterStyle = if (painterStyle == null) activeCell.style else null
                                     rollupMenuOpen = false
-                                }
-                            )
-                        )
-
-                        SubmenuSectionLabel("Font, Align, Borders & Merge")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.SheetGreen,
-                            items = listOf(
-                                RibbonAction("Bold", Icons.Default.FormatBold, active = style.bold) { mutateSelectedRangeStyle { it.copy(bold = !it.bold) } },
-                                RibbonAction("Italic", Icons.Default.FormatItalic, active = style.italic) { mutateSelectedRangeStyle { it.copy(italic = !it.italic) } },
-                                RibbonAction("Under", Icons.Default.FormatUnderlined, active = style.underline) { mutateSelectedRangeStyle { it.copy(underline = !it.underline) } },
-                                RibbonAction("Strike", Icons.Default.FormatStrikethrough, active = style.strikethrough) { mutateSelectedRangeStyle { it.copy(strikethrough = !it.strikethrough) } },
-                                RibbonAction("Size +", glyph = "A+") { mutateSelectedRangeStyle { it.copy(fontSizeSp = (it.fontSizeSp + 1.5f).coerceAtMost(24f)) } },
-                                RibbonAction("Size -", glyph = "A-") { mutateSelectedRangeStyle { it.copy(fontSizeSp = (it.fontSizeSp - 1.5f).coerceAtLeast(9f)) } },
-                                RibbonAction("Colors", Icons.Default.FormatColorFill) { rollupMenuOpen = false; showColorDialog = true },
-                                RibbonAction("Bdr:${style.borderStyle.label}", Icons.Default.BorderAll, active = style.borderStyle != CellBorderStyle.DEFAULT) {
-                                    val next = CellBorderStyle.entries[(style.borderStyle.ordinal + 1) % CellBorderStyle.entries.size]
-                                    mutateSelectedRangeStyle { it.copy(borderStyle = next) }
-                                },
-                                RibbonAction("Left", Icons.AutoMirrored.Filled.FormatAlignLeft, active = style.align == HorizontalAlign.LEFT) { mutateSelectedRangeStyle { it.copy(align = HorizontalAlign.LEFT) } },
-                                RibbonAction("Center", Icons.Default.FormatAlignCenter, active = style.align == HorizontalAlign.CENTER) { mutateSelectedRangeStyle { it.copy(align = HorizontalAlign.CENTER) } },
-                                RibbonAction("Right", Icons.AutoMirrored.Filled.FormatAlignRight, active = style.align == HorizontalAlign.RIGHT) { mutateSelectedRangeStyle { it.copy(align = HorizontalAlign.RIGHT) } },
-                                RibbonAction("V:${style.vAlign.label}", Icons.Default.VerticalAlignCenter) {
-                                    val next = VerticalAlign.entries[(style.vAlign.ordinal + 1) % VerticalAlign.entries.size]
-                                    mutateSelectedRangeStyle { it.copy(vAlign = next) }
-                                },
-                                RibbonAction("Rot ${style.textRotationDeg.toInt()}°", Icons.Default.TextRotationAngleup, active = style.textRotationDeg != 0f) {
-                                    val next = when (style.textRotationDeg.toInt()) { 0 -> -45f; -45 -> -90f; else -> 0f }
-                                    mutateSelectedRangeStyle { it.copy(textRotationDeg = next) }
-                                },
-                                RibbonAction("Wrap", Icons.Default.WrapText, active = style.wrapText) { mutateSelectedRangeStyle { it.copy(wrapText = !it.wrapText) } },
-                                RibbonAction(
-                                    label = if (sheet.merges.any { it.startRow == minSelRow && it.startCol == minSelCol }) "Unmerge" else "Merge",
-                                    icon = Icons.Default.MergeType,
-                                    active = sheet.merges.any { it.startRow == minSelRow && it.startCol == minSelCol }
-                                ) {
-                                    if (!ensureEditable()) return@RibbonAction
-                                    val existing = sheet.merges.find { it.startRow == minSelRow && it.startCol == minSelCol }
-                                    val spanCols = (maxSelCol - minSelCol + 1).coerceAtLeast(2)
-                                    mutateActiveSheet(true) { ws ->
-                                        if (existing != null) ws.copy(merges = ws.merges.filterNot { it == existing })
-                                        else ws.copy(merges = ws.merges + CellMerge(minSelRow, minSelCol, 1, spanCols))
-                                    }
                                 },
                                 RibbonAction("Clear", Icons.Default.Backspace, accent = OfficeTokens.DangerRed) {
                                     if (!ensureEditable()) return@RibbonAction
@@ -1002,37 +1230,8 @@ fun SheetsEditorScreen(
                                 }
                             )
                         )
-
-                        SubmenuSectionLabel("Number Format, AutoSum & Cell Styles")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.SheetGreen,
-                            items = listOf(
-                                RibbonAction("AutoSum", glyph = "Σ") { performAutoSum(); rollupMenuOpen = false },
-                                RibbonAction(style.numberFormat.label.take(7), glyph = "#") {
-                                    val next = NumberFormatType.entries[(style.numberFormat.ordinal + 1) % NumberFormatType.entries.size]
-                                    mutateSelectedRangeStyle { it.copy(numberFormat = next) }
-                                },
-                                RibbonAction("INR", glyph = "₹", active = style.numberFormat == NumberFormatType.CURRENCY_INR) {
-                                    mutateSelectedRangeStyle { it.copy(numberFormat = NumberFormatType.CURRENCY_INR, align = HorizontalAlign.RIGHT) }
-                                },
-                                RibbonAction("USD", glyph = "$", active = style.numberFormat == NumberFormatType.CURRENCY_USD) {
-                                    mutateSelectedRangeStyle { it.copy(numberFormat = NumberFormatType.CURRENCY_USD, align = HorizontalAlign.RIGHT) }
-                                },
-                                RibbonAction("Pct", glyph = "%", active = style.numberFormat == NumberFormatType.PERCENT) {
-                                    mutateSelectedRangeStyle { it.copy(numberFormat = NumberFormatType.PERCENT, align = HorizontalAlign.RIGHT) }
-                                },
-                                RibbonAction("Dec +", glyph = ".0+") { mutateSelectedRangeStyle { it.copy(decimals = (it.decimals + 1).coerceAtMost(6)) } },
-                                RibbonAction("Dec -", glyph = ".0-") { mutateSelectedRangeStyle { it.copy(decimals = (it.decimals - 1).coerceAtLeast(0)) } },
-                                RibbonAction("Header", colorDot = Color(0xFF1E3A8A)) { applyQuickCellStyle("HEADER") },
-                                RibbonAction("Total", colorDot = Color(0xFF064E3B)) { applyQuickCellStyle("TOTAL") },
-                                RibbonAction("Good", colorDot = Color(0xFF16A34A)) { applyQuickCellStyle("GOOD") },
-                                RibbonAction("Bad", colorDot = Color(0xFFDC2626)) { applyQuickCellStyle("BAD") },
-                                RibbonAction("Input", colorDot = Color(0xFFD97706)) { applyQuickCellStyle("INPUT") },
-                                RibbonAction("Normal", Icons.Default.FormatClear) { applyQuickCellStyle("RESET") }
-                            )
-                        )
                     }
-                    2 -> {
+                    3 -> {
                         // INSERT: Charts, Sparkline, Pivot, Notes, Rows & Columns
                         SubmenuSectionLabel("Charts, Sparklines, Pivot & Cells")
                         SubmenuActionGrid(
@@ -1053,32 +1252,118 @@ fun SheetsEditorScreen(
                             )
                         )
                     }
-                    3 -> {
-                        // DATA & AUDITING: Sort, AutoFilter, Duplicates, Text-to-Columns, Validation, Goal Seek, Names, Auditing & Pivot
-                        SubmenuSectionLabel("Sort, Filter, What-If & Formula Auditing")
+                    4 -> {
+                        // PAGE LAYOUT: Print/PDF Export, Gridlines, Freeze Panes, Dynamic Col Width & Row Height Bubbles, Sheet Styles
+                        SubmenuSectionLabel("Page Setup, Scale, Gridlines & Themes")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SheetGreen,
                             items = listOf(
-                                RibbonAction("Sort A-Z", Icons.Default.ArrowUpward) { sortByActiveColumn(true); rollupMenuOpen = false },
-                                RibbonAction("Sort Z-A", Icons.Default.ArrowDownward) { sortByActiveColumn(false); rollupMenuOpen = false },
+                                RibbonAction("PDF", Icons.Default.PictureAsPdf, accent = OfficeTokens.DangerRed) { rollupMenuOpen = false; onExportFormat("PDF") },
+                                RibbonAction("Save PDF", Icons.Default.DownloadForOffline, accent = OfficeTokens.DocBlue) { rollupMenuOpen = false; onSavePdfToDevice() },
+                                RibbonAction("Grid", Icons.Default.GridOn, active = sheet.showGridlines) {
+                                    mutateActiveSheet(true) { it.copy(showGridlines = !it.showGridlines) }
+                                },
+                                RibbonAction("Frz Row", Icons.Default.PushPin, active = sheet.frozenRows > 0) {
+                                    mutateActiveSheet(true) { it.copy(frozenRows = if (it.frozenRows > 0) 0 else 1) }
+                                },
+                                RibbonAction("Frz Col", Icons.Default.ViewWeek, active = sheet.frozenCols > 0) {
+                                    mutateActiveSheet(true) { it.copy(frozenCols = if (it.frozenCols > 0) 0 else 1) }
+                                },
+                                RibbonAction(
+                                    label = "W:${colWidthScale.toInt()}",
+                                    icon = Icons.Default.WidthNormal,
+                                    bubbleTitle = "Column Width",
+                                    bubbleOptions = listOf(74f to "Compact (74dp)", 94f to "Standard (94dp)", 122f to "Wide (122dp)", 156f to "Extra Wide (156dp)").map { (w, lbl) ->
+                                        BubbleOption(lbl, selected = colWidthScale.toInt() == w.toInt()) { colWidthScale = w }
+                                    }
+                                ),
+                                RibbonAction(
+                                    label = "H:${rowHeightScale.toInt()}",
+                                    icon = Icons.Default.Height,
+                                    bubbleTitle = "Row Height",
+                                    bubbleOptions = listOf(28f to "Compact (28dp)", 34f to "Standard (34dp)", 46f to "Tall (46dp)", 58f to "Extra Tall (58dp)").map { (h, lbl) ->
+                                        BubbleOption(lbl, selected = rowHeightScale.toInt() == h.toInt()) { rowHeightScale = h }
+                                    }
+                                ),
+                                RibbonAction(
+                                    label = "Theme",
+                                    icon = Icons.Default.Palette,
+                                    bubbleTitle = "Quick Range Theme",
+                                    bubbleOptions = listOf(
+                                        Triple("Header Style", "HEADER", Color(0xFF1E3A8A)),
+                                        Triple("Total Style", "TOTAL", Color(0xFF064E3B)),
+                                        Triple("Positive Green", "GOOD", Color(0xFF16A34A)),
+                                        Triple("Clear Style", "RESET", Color.Transparent)
+                                    ).map { (lbl, code, dot) ->
+                                        BubbleOption(lbl, colorDot = dot) { applyQuickCellStyle(code) }
+                                    }
+                                )
+                            )
+                        )
+                    }
+                    5 -> {
+                        // FORMULAS: Authentic MS Excel Formulas Tab (complements the keyboard-attached fx bar!)
+                        SubmenuSectionLabel("Function Library, Defined Names & Auditing")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SheetGreen,
+                            items = listOf(
+                                RibbonAction("AutoSum", glyph = "Σ") { performAutoSum(); rollupMenuOpen = false },
+                                RibbonAction("Insert fx", Icons.Default.Functions) { rollupMenuOpen = false; showFxPicker = true },
+                                RibbonAction("Other XL", Icons.Default.TableView, accent = OfficeTokens.AccentCyan) {
+                                    rollupMenuOpen = false; showExternalRefPicker = true
+                                },
+                                RibbonAction("Names", Icons.Default.Bookmark) { rollupMenuOpen = false; showNameManagerDialog = true },
+                                RibbonAction("Preced.", Icons.Default.AccountTree, accent = OfficeTokens.AccentCyan, active = tracePrecedents) { tracePrecedents = !tracePrecedents },
+                                RibbonAction("Depend.", Icons.Default.CallMade, accent = OfficeTokens.SlideOrange, active = traceDependents) { traceDependents = !traceDependents },
+                                RibbonAction("Show fx", Icons.Default.Code, active = showFormulasMode) { showFormulasMode = !showFormulasMode },
+                                RibbonAction("GoalSeek", Icons.Default.TrackChanges) { rollupMenuOpen = false; showGoalSeekDialog = true }
+                            )
+                        )
+                    }
+                    6 -> {
+                        // DATA: Sort Bubble, AutoFilter, Duplicates, Text-to-Columns, Validation, Cond Format, Pivot, Goal Seek
+                        SubmenuSectionLabel("Sort, Filter, Data Tools & What-If")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SheetGreen,
+                            items = listOf(
+                                RibbonAction(
+                                    label = "Sort",
+                                    icon = Icons.Default.SortByAlpha,
+                                    bubbleTitle = "Sort Active Column",
+                                    bubbleOptions = listOf(
+                                        BubbleOption("Sort A → Z (Ascending)", icon = Icons.Default.ArrowUpward) { sortByActiveColumn(true); rollupMenuOpen = false },
+                                        BubbleOption("Sort Z → A (Descending)", icon = Icons.Default.ArrowDownward) { sortByActiveColumn(false); rollupMenuOpen = false }
+                                    )
+                                ),
                                 RibbonAction("Filter", Icons.Default.FilterAlt, active = sheet.filterCol != null) { rollupMenuOpen = false; showFilterDialog = true },
                                 RibbonAction("No Dups", Icons.Default.CleaningServices) { removeDuplicateRows(); rollupMenuOpen = false },
                                 RibbonAction("Txt→Col", Icons.Default.CallSplit) { splitTextToColumns(); rollupMenuOpen = false },
                                 RibbonAction("Validate", Icons.Default.Rule, active = activeCell.validation != null) { rollupMenuOpen = false; showValidationDialog = true },
                                 RibbonAction("GoalSeek", Icons.Default.TrackChanges) { rollupMenuOpen = false; showGoalSeekDialog = true },
-                                RibbonAction("Find/Rep", Icons.Default.FindReplace) { rollupMenuOpen = false; showFindDialog = true },
                                 RibbonAction("Cond(${sheet.conditionalRules.size})", Icons.Default.FormatPaint) { rollupMenuOpen = false; showCondFormatDialog = true },
-                                RibbonAction("Pivot", Icons.Default.PivotTableChart) { rollupMenuOpen = false; showPivotDialog = true },
-                                RibbonAction("Names", Icons.Default.Bookmark) { rollupMenuOpen = false; showNameManagerDialog = true },
-                                RibbonAction("Preced.", Icons.Default.AccountTree, accent = OfficeTokens.AccentCyan, active = tracePrecedents) { tracePrecedents = !tracePrecedents },
-                                RibbonAction("Depend.", Icons.Default.CallMade, accent = OfficeTokens.SlideOrange, active = traceDependents) { traceDependents = !traceDependents },
-                                RibbonAction("Formulas", Icons.Default.Code, active = showFormulasMode) { showFormulasMode = !showFormulasMode }
+                                RibbonAction("Pivot", Icons.Default.PivotTableChart) { rollupMenuOpen = false; showPivotDialog = true }
+                            )
+                        )
+                    }
+                    7 -> {
+                        // REVIEW: Cell Notes, Data Validation, Protect/Unlock Sheet, Live Regex Find/Replace, Workbook Info
+                        SubmenuSectionLabel("Comments, Protection & Workbook Review")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SheetGreen,
+                            items = listOf(
+                                RibbonAction("Note", Icons.Default.StickyNote2, active = activeCell.note.isNotBlank()) { rollupMenuOpen = false; showNoteDialog = true },
+                                RibbonAction(if (sheet.isProtected) "Unlock" else "Protect", Icons.Default.Lock, accent = OfficeTokens.FolderAmber, active = sheet.isProtected) {
+                                    mutateActiveSheet(true) { it.copy(isProtected = !it.isProtected) }
+                                },
+                                RibbonAction("Validate", Icons.Default.Rule, active = activeCell.validation != null) { rollupMenuOpen = false; showValidationDialog = true },
+                                RibbonAction("Find/Rep", Icons.Default.FindReplace, active = showInlineFind) { rollupMenuOpen = false; showInlineFind = true },
+                                RibbonAction("Stats", Icons.Default.Info) { rollupMenuOpen = false; showDocPropertiesDialog = true }
                             )
                         )
                     }
                     else -> {
-                        // VIEW & PROTECT: Freeze Row/Col, Hide/Unhide Row/Col, Gridlines, Protect Sheet, Col/Row sizing, Duplicate Sheet
-                        SubmenuSectionLabel("Window, Freeze, Hide & Protect")
+                        // VIEW: Freeze Panes, Gridlines, Hide/Show Rows & Cols, Dynamic Col/Row Size Bubbles, Show Formulas, Duplicate Sheet
+                        SubmenuSectionLabel("Window, Freeze, Hide & Sizing")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SheetGreen,
                             items = listOf(
@@ -1091,9 +1376,6 @@ fun SheetsEditorScreen(
                                 RibbonAction("Grid", Icons.Default.GridOn, active = sheet.showGridlines) {
                                     mutateActiveSheet(true) { it.copy(showGridlines = !it.showGridlines) }
                                 },
-                                RibbonAction(if (sheet.isProtected) "Unlock" else "Protect", Icons.Default.Lock, accent = OfficeTokens.FolderAmber, active = sheet.isProtected) {
-                                    mutateActiveSheet(true) { it.copy(isProtected = !it.isProtected) }
-                                },
                                 RibbonAction("Hide R", Icons.Default.VisibilityOff) {
                                     if (selectedRow > 0) mutateActiveSheet(true) { it.copy(hiddenRows = it.hiddenRows + selectedRow) }
                                 },
@@ -1103,12 +1385,22 @@ fun SheetsEditorScreen(
                                 RibbonAction("Show All", Icons.Default.Visibility, active = sheet.hiddenRows.isNotEmpty() || sheet.hiddenCols.isNotEmpty()) {
                                     mutateActiveSheet(true) { it.copy(hiddenRows = emptySet(), hiddenCols = emptySet()) }
                                 },
-                                RibbonAction("W:${colWidthScale.toInt()}", Icons.Default.WidthNormal) {
-                                    colWidthScale = when (colWidthScale) { 78f -> 94f; 94f -> 122f; else -> 78f }
-                                },
-                                RibbonAction("H:${rowHeightScale.toInt()}", Icons.Default.Height) {
-                                    rowHeightScale = when (rowHeightScale) { 28f -> 34f; 34f -> 46f; else -> 28f }
-                                },
+                                RibbonAction(
+                                    label = "W:${colWidthScale.toInt()}",
+                                    icon = Icons.Default.WidthNormal,
+                                    bubbleTitle = "Column Width",
+                                    bubbleOptions = listOf(74f to "Compact (74dp)", 94f to "Standard (94dp)", 122f to "Wide (122dp)", 156f to "Extra Wide (156dp)").map { (w, lbl) ->
+                                        BubbleOption(lbl, selected = colWidthScale.toInt() == w.toInt()) { colWidthScale = w }
+                                    }
+                                ),
+                                RibbonAction(
+                                    label = "H:${rowHeightScale.toInt()}",
+                                    icon = Icons.Default.Height,
+                                    bubbleTitle = "Row Height",
+                                    bubbleOptions = listOf(28f to "Compact (28dp)", 34f to "Standard (34dp)", 46f to "Tall (46dp)", 58f to "Extra Tall (58dp)").map { (h, lbl) ->
+                                        BubbleOption(lbl, selected = rowHeightScale.toInt() == h.toInt()) { rowHeightScale = h }
+                                    }
+                                ),
                                 RibbonAction("Formulas", Icons.Default.Code, active = showFormulasMode) { showFormulasMode = !showFormulasMode },
                                 RibbonAction("Dup Sht", Icons.Default.ContentCopy) {
                                     onUpdateWorkbook(true) { wb ->
@@ -1393,6 +1685,8 @@ private fun SpreadsheetGridRow(
     evaluatedMap: Map<String, EvalValue>,
     precedentCells: Set<String>,
     dependentCells: Set<String>,
+    findMatchedCells: Set<String>,
+    activeFindCellKey: String?,
     selectedRow: Int,
     selectedCol: Int,
     minSelRow: Int,
@@ -1429,6 +1723,7 @@ private fun SpreadsheetGridRow(
             SpreadsheetCellBox(
                 rowIndex = rowIndex, colIndex = 0, colSpan = 1, rowHeightDp = rowHeightDp, colWidthDp = colWidthDp,
                 sheet = sheet, evaluatedMap = evaluatedMap, precedentCells = precedentCells, dependentCells = dependentCells,
+                findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
                 selectedRow = selectedRow, selectedCol = selectedCol,
                 inRange = rowIndex in minSelRow..maxSelRow && 0 in minSelCol..maxSelCol,
                 showFormulas = showFormulas, onSelectCell = onSelectCell, onLongPressCell = onLongPressCell
@@ -1444,6 +1739,7 @@ private fun SpreadsheetGridRow(
                 SpreadsheetCellBox(
                     rowIndex = rowIndex, colIndex = c, colSpan = span, rowHeightDp = rowHeightDp, colWidthDp = colWidthDp,
                     sheet = sheet, evaluatedMap = evaluatedMap, precedentCells = precedentCells, dependentCells = dependentCells,
+                    findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
                     selectedRow = selectedRow, selectedCol = selectedCol,
                     inRange = rowIndex in minSelRow..maxSelRow && c in minSelCol..maxSelCol,
                     showFormulas = showFormulas, onSelectCell = onSelectCell, onLongPressCell = onLongPressCell
@@ -1466,6 +1762,8 @@ private fun SpreadsheetCellBox(
     evaluatedMap: Map<String, EvalValue>,
     precedentCells: Set<String>,
     dependentCells: Set<String>,
+    findMatchedCells: Set<String>,
+    activeFindCellKey: String?,
     selectedRow: Int,
     selectedCol: Int,
     inRange: Boolean,
@@ -1481,11 +1779,15 @@ private fun SpreadsheetCellBox(
     val isSelected = rowIndex == selectedRow && colIndex == selectedCol
     val isPrecedent = key in precedentCells
     val isDependent = key in dependentCells
+    val isActiveFindMatch = key == activeFindCellKey
+    val isFindMatch = key in findMatchedCells
     val sparkRange = sheet.sparklines[key]
 
     val condMatch = if (evalVal !is EvalValue.Empty) FormulaEngine.matchConditionalRule(sheet, colIndex, evalVal) else null
     val baseBg = OfficeTokens.parseHexColor(condMatch?.first ?: style.bgColorHex, Color.Transparent)
     val cellBg = when {
+        isActiveFindMatch -> OfficeTokens.SlideOrange.copy(alpha = 0.36f)
+        isFindMatch -> OfficeTokens.FolderAmber.copy(alpha = 0.28f)
         baseBg != Color.Transparent -> baseBg
         inRange && !isSelected -> OfficeTokens.SheetGreen.copy(alpha = 0.14f)
         isPrecedent -> OfficeTokens.AccentCyan.copy(alpha = 0.14f)
@@ -1502,8 +1804,9 @@ private fun SpreadsheetCellBox(
     }
 
     val borderWidth = when {
+        isActiveFindMatch -> 2.dp
         isSelected -> 2.dp
-        isPrecedent || isDependent -> 1.5.dp
+        isFindMatch || isPrecedent || isDependent -> 1.5.dp
         style.borderStyle == CellBorderStyle.THICK_BOX -> 1.8.dp
         style.borderStyle == CellBorderStyle.ALL -> 1.dp
         style.borderStyle == CellBorderStyle.NONE -> 0.dp
@@ -1511,7 +1814,9 @@ private fun SpreadsheetCellBox(
         else -> 0.dp
     }
     val borderColor = when {
+        isActiveFindMatch -> OfficeTokens.SlideOrange
         isSelected -> OfficeTokens.SheetGreen
+        isFindMatch -> OfficeTokens.FolderAmber
         isPrecedent -> OfficeTokens.AccentCyan
         isDependent -> OfficeTokens.SlideOrange
         style.borderStyle in listOf(CellBorderStyle.ALL, CellBorderStyle.THICK_BOX) -> colors.onSurface.copy(alpha = 0.7f)

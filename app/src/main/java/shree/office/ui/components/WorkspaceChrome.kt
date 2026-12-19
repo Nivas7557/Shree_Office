@@ -741,48 +741,92 @@ fun OverlayThumbRibbonHost(
                                 .background(colors.outline.copy(alpha = 0.4f))
                         )
 
-                        // Authentic MS Office Desktop Ribbon Titles
-                        tabs.forEachIndexed { idx, (title, icon) ->
-                            val active = isMenuOpen && idx == selectedTabIndex
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent)
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (active) accentColor.copy(alpha = 0.72f) else Color.Transparent,
-                                        shape = RoundedCornerShape(13.dp)
-                                    )
-                                    .clickable {
+                        // Authentic MS Office Desktop Ribbon Titles (smooth horizontal scroll when > 5 tabs so all full MS Office tabs stay crisp!)
+                        if (tabs.size <= 5) {
+                            tabs.forEachIndexed { idx, (title, icon) ->
+                                val active = isMenuOpen && idx == selectedTabIndex
+                                RibbonDockTabItem(
+                                    title = title,
+                                    icon = icon,
+                                    active = active,
+                                    accentColor = accentColor,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
                                         windowSwitcherOpen = false
                                         if (active) onDismissMenu() else onSelectTab(idx)
                                     }
-                                    .padding(vertical = 5.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = title,
-                                    tint = if (active) accentColor else colors.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = title,
-                                    color = if (active) accentColor else colors.onSurfaceVariant,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Clip
-                                )
+                                tabs.forEachIndexed { idx, (title, icon) ->
+                                    val active = isMenuOpen && idx == selectedTabIndex
+                                    RibbonDockTabItem(
+                                        title = title,
+                                        icon = icon,
+                                        active = active,
+                                        accentColor = accentColor,
+                                        modifier = Modifier.widthIn(min = 52.dp),
+                                        onClick = {
+                                            windowSwitcherOpen = false
+                                            if (active) onDismissMenu() else onSelectTab(idx)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RibbonDockTabItem(
+    title: String,
+    icon: ImageVector,
+    active: Boolean,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent)
+            .border(
+                width = 1.dp,
+                color = if (active) accentColor.copy(alpha = 0.72f) else Color.Transparent,
+                shape = RoundedCornerShape(13.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = if (active) accentColor else colors.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = title,
+            color = if (active) accentColor else colors.onSurfaceVariant,
+            fontSize = 9.5.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Clip
+        )
     }
 }
 
@@ -815,7 +859,8 @@ fun SubmenuSectionLabel(text: String) {
     )
 }
 
-// Declarative descriptor for a single compact command cell inside the dynamic multi-column ribbon grid
+// Declarative descriptor for a single compact command cell inside the dynamic multi-column ribbon grid.
+// When bubbleOptions is supplied, tapping pops open a dynamic glossy speech-bubble popover right at the tile!
 data class RibbonAction(
     val label: String,
     val icon: ImageVector? = null,
@@ -824,7 +869,9 @@ data class RibbonAction(
     val active: Boolean = false,
     val colorDot: Color? = null,
     val enabled: Boolean = true,
-    val onClick: () -> Unit
+    val bubbleTitle: String? = null,
+    val bubbleOptions: List<BubbleOption>? = null,
+    val onClick: () -> Unit = {}
 )
 
 // Dynamic adaptive column grid (4 to 8 columns) computed from real available container width (never fixed!)
@@ -875,7 +922,8 @@ fun SubmenuActionGrid(
     }
 }
 
-// Compact vertical icon-above-label ribbon button sized comfortably for dynamic 4-to-8 column layouts
+// Compact vertical icon-above-label ribbon button sized comfortably for dynamic 4-to-8 column layouts.
+// Automatically anchors a dynamic ContextualBubbleMenu when action.bubbleOptions is supplied!
 @Composable
 private fun CompactRibbonGridTile(
     action: RibbonAction,
@@ -884,71 +932,90 @@ private fun CompactRibbonGridTile(
 ) {
     val colors = MaterialTheme.colorScheme
     val contentAlpha = if (action.enabled) 1f else 0.36f
-    val fgColor = (if (action.active) accent else colors.onSurface).copy(alpha = contentAlpha)
+    val hasBubble = !action.bubbleOptions.isNullOrEmpty()
+    var bubbleOpen by remember { mutableStateOf(false) }
+    val isHighlighted = action.active || bubbleOpen
+    val fgColor = (if (isHighlighted) accent else colors.onSurface).copy(alpha = contentAlpha)
 
-    Column(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                when {
-                    !action.enabled -> colors.surfaceVariant.copy(alpha = 0.35f)
-                    action.active -> accent.copy(alpha = 0.22f)
-                    else -> colors.surfaceVariant.copy(alpha = 0.65f)
+    Box(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    when {
+                        !action.enabled -> colors.surfaceVariant.copy(alpha = 0.35f)
+                        isHighlighted -> accent.copy(alpha = 0.22f)
+                        else -> colors.surfaceVariant.copy(alpha = 0.65f)
+                    }
+                )
+                .border(
+                    width = if (isHighlighted) 1.2.dp else 0.7.dp,
+                    color = if (isHighlighted) accent else colors.outline.copy(alpha = 0.36f),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .clickable(enabled = action.enabled) {
+                    if (hasBubble) bubbleOpen = true else action.onClick()
                 }
+                .padding(horizontal = 2.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            when {
+                action.colorDot != null && action.colorDot != Color.Transparent -> {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(action.colorDot)
+                            .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                    )
+                }
+                action.icon != null -> {
+                    Icon(
+                        imageVector = action.icon,
+                        contentDescription = action.label,
+                        tint = fgColor,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                action.glyph != null -> {
+                    Text(
+                        text = action.glyph,
+                        color = fgColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = if (hasBubble) "${action.label}▾" else action.label,
+                color = if (isHighlighted) accent else colors.onSurfaceVariant.copy(alpha = contentAlpha),
+                fontSize = 8.5.sp,
+                lineHeight = 10.sp,
+                letterSpacing = (-0.2).sp,
+                fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            .border(
-                width = if (action.active) 1.2.dp else 0.7.dp,
-                color = if (action.active) accent else colors.outline.copy(alpha = 0.36f),
-                shape = RoundedCornerShape(10.dp)
-            )
-            .clickable(enabled = action.enabled, onClick = action.onClick)
-            .padding(horizontal = 2.dp, vertical = 5.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        when {
-            action.colorDot != null && action.colorDot != Color.Transparent -> {
-                Box(
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clip(CircleShape)
-                        .background(action.colorDot)
-                        .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
-                )
-            }
-            action.icon != null -> {
-                Icon(
-                    imageVector = action.icon,
-                    contentDescription = action.label,
-                    tint = fgColor,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-            action.glyph != null -> {
-                Text(
-                    text = action.glyph,
-                    color = fgColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Clip
-                )
-            }
         }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = action.label,
-            color = if (action.active) accent else colors.onSurfaceVariant.copy(alpha = contentAlpha),
-            fontSize = 8.5.sp,
-            lineHeight = 10.sp,
-            letterSpacing = (-0.2).sp,
-            fontWeight = if (action.active) FontWeight.Bold else FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+
+        if (hasBubble) {
+            ContextualBubbleMenu(
+                expanded = bubbleOpen,
+                onDismissRequest = { bubbleOpen = false },
+                title = action.bubbleTitle ?: action.label,
+                options = action.bubbleOptions.orEmpty(),
+                accentColor = accent,
+                direction = BubbleDirection.AUTO
+            )
+        }
     }
 }
 
