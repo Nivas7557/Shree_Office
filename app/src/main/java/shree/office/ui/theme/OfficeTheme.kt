@@ -15,13 +15,18 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.R
@@ -52,7 +57,8 @@ enum class AppThemePalette(
     val previewColorsDark: List<Color>,
     val previewColorsLight: List<Color>,
     val accentDark: Color,
-    val accentLight: Color
+    val accentLight: Color,
+    val swatchStops: List<Color>
 ) {
     // --- 4 Solid Crystal Palettes ---
     EMERALD_GLASS(
@@ -61,7 +67,8 @@ enum class AppThemePalette(
         previewColorsDark = listOf(Color(0xFF0A1412), Color(0xFF10B981)),
         previewColorsLight = listOf(Color(0xFFF1F9F6), Color(0xFF059669)),
         accentDark = Color(0xFF34D399),
-        accentLight = Color(0xFF047857)
+        accentLight = Color(0xFF047857),
+        swatchStops = listOf(Color(0xFF10B981), Color(0xFF047857))
     ),
     SAPPHIRE_BLUE(
         label = "Sapphire",
@@ -69,7 +76,8 @@ enum class AppThemePalette(
         previewColorsDark = listOf(Color(0xFF0A101D), Color(0xFF38BDF8)),
         previewColorsLight = listOf(Color(0xFFF2F6FC), Color(0xFF2563EB)),
         accentDark = Color(0xFF38BDF8),
-        accentLight = Color(0xFF1D4ED8)
+        accentLight = Color(0xFF1D4ED8),
+        swatchStops = listOf(Color(0xFF38BDF8), Color(0xFF1D4ED8))
     ),
     ROYAL_VIOLET(
         label = "Violet",
@@ -77,7 +85,8 @@ enum class AppThemePalette(
         previewColorsDark = listOf(Color(0xFF110C1D), Color(0xFFA78BFA)),
         previewColorsLight = listOf(Color(0xFFF6F3FD), Color(0xFF7C3AED)),
         accentDark = Color(0xFFA78BFA),
-        accentLight = Color(0xFF6D28D9)
+        accentLight = Color(0xFF6D28D9),
+        swatchStops = listOf(Color(0xFFA78BFA), Color(0xFF6D28D9))
     ),
     AMBER_ROSE(
         label = "Amber Rose",
@@ -85,7 +94,8 @@ enum class AppThemePalette(
         previewColorsDark = listOf(Color(0xFF160E0F), Color(0xFFFB923C)),
         previewColorsLight = listOf(Color(0xFFFDF5F3), Color(0xFFEA580C)),
         accentDark = Color(0xFFFB923C),
-        accentLight = Color(0xFFC2410C)
+        accentLight = Color(0xFFC2410C),
+        swatchStops = listOf(Color(0xFFFB923C), Color(0xFFC2410C))
     ),
 
     // --- 4 Gradient Crystal Palettes ---
@@ -95,7 +105,8 @@ enum class AppThemePalette(
         previewColorsDark = listOf(Color(0xFF07191A), Color(0xFF0E2235), Color(0xFF181432)),
         previewColorsLight = listOf(Color(0xFFE6FAF5), Color(0xFFEAF4FF), Color(0xFFF3EEFF)),
         accentDark = Color(0xFF2DD4BF),
-        accentLight = Color(0xFF0F766E)
+        accentLight = Color(0xFF0F766E),
+        swatchStops = listOf(Color(0xFF14B8A6), Color(0xFF2563EB), Color(0xFF6D28D9))
     ),
     OCEAN_TWILIGHT(
         label = "Ocean",
@@ -103,7 +114,8 @@ enum class AppThemePalette(
         previewColorsDark = listOf(Color(0xFF071525), Color(0xFF0C2338), Color(0xFF0B1120)),
         previewColorsLight = listOf(Color(0xFFE3F4FF), Color(0xFFEDF4FF), Color(0xFFE4ECFA)),
         accentDark = Color(0xFF38BDF8),
-        accentLight = Color(0xFF0369A1)
+        accentLight = Color(0xFF0369A1),
+        swatchStops = listOf(Color(0xFF38BDF8), Color(0xFF0284C7), Color(0xFF1E3A8A))
     ),
     SUNSET_PRISM(
         label = "Sunset",
@@ -111,7 +123,8 @@ enum class AppThemePalette(
         previewColorsDark = listOf(Color(0xFF231018), Color(0xFF1E132B), Color(0xFF12101F)),
         previewColorsLight = listOf(Color(0xFFFFEDE6), Color(0xFFFCEEF6), Color(0xFFF1EFFE)),
         accentDark = Color(0xFFFB7185),
-        accentLight = Color(0xFFBE123C)
+        accentLight = Color(0xFFBE123C),
+        swatchStops = listOf(Color(0xFFFB7185), Color(0xFFE11D48), Color(0xFF6B21A8))
     ),
     COSMIC_MINT(
         label = "Cosmic Mint",
@@ -119,7 +132,8 @@ enum class AppThemePalette(
         previewColorsDark = listOf(Color(0xFF071B18), Color(0xFF0D202F), Color(0xFF13132B)),
         previewColorsLight = listOf(Color(0xFFE4FBEF), Color(0xFFE6F6FB), Color(0xFFEEF0FE)),
         accentDark = Color(0xFF34D399),
-        accentLight = Color(0xFF047857)
+        accentLight = Color(0xFF047857),
+        swatchStops = listOf(Color(0xFF34D399), Color(0xFF0EA5E9), Color(0xFF4338CA))
     );
 
     companion object {
@@ -131,7 +145,7 @@ enum class AppThemePalette(
     }
 }
 
-// Semantic crystal surface tokens exposed via CompositionLocal for airy glass UI with guaranteed text legibility
+// Semantic glossy crystal surface tokens exposed via CompositionLocal with guaranteed text legibility
 @Immutable
 data class CrystalPaletteTokens(
     val palette: AppThemePalette,
@@ -143,6 +157,8 @@ data class CrystalPaletteTokens(
     val dockBg: Color,
     val hairlineBorder: Color,
     val specularRim: Brush,
+    val cardGradient: Brush,
+    val glossTopHighlight: Color,
     val accent: Color
 )
 
@@ -159,34 +175,54 @@ private fun buildCrystalTokens(palette: AppThemePalette, isDark: Boolean): Cryst
         Brush.verticalGradient(listOf(solid, solid))
     }
 
-    // Whisper-light frosted glass: zero heavy box clutter while preserving crisp high-contrast ink legibility
-    val cardBg = if (isDark) Color.White.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.72f)
-    val cardElevatedBg = if (isDark) Color(0xFF141D2E).copy(alpha = 0.80f) else Color.White.copy(alpha = 0.88f)
-    // Popovers stay high-opacity frosted crystal so underlying grid/document text never bleeds through
+    // Real glossy translucent glass layers
+    val cardBg = if (isDark) Color(0xFF1A2234).copy(alpha = 0.66f) else Color.White.copy(alpha = 0.80f)
+    val cardElevatedBg = if (isDark) Color(0xFF1B253A).copy(alpha = 0.86f) else Color.White.copy(alpha = 0.94f)
     val popoverBg = if (isDark) Color(0xFF111927).copy(alpha = 0.96f) else Color(0xFFFFFFFF).copy(alpha = 0.97f)
-    val dockBg = if (isDark) Color(0xFF0D1422).copy(alpha = 0.82f) else Color.White.copy(alpha = 0.86f)
+    val dockBg = if (isDark) Color(0xFF111827).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.90f)
 
-    val hairlineBorder = if (isDark) {
-        Color.White.copy(alpha = 0.10f)
+    val cardGradient = if (isDark) {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.14f),
+                accent.copy(alpha = 0.07f),
+                Color(0xFF0A0F1A).copy(alpha = 0.42f)
+            )
+        )
     } else {
-        Color(0xFF0F172A).copy(alpha = 0.07f)
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.96f),
+                Color.White.copy(alpha = 0.78f),
+                accent.copy(alpha = 0.06f)
+            )
+        )
     }
 
-    val specularRim = Brush.linearGradient(
+    val hairlineBorder = if (isDark) {
+        Color.White.copy(alpha = 0.18f)
+    } else {
+        Color(0xFF0F172A).copy(alpha = 0.10f)
+    }
+
+    // Top-lit 3D specular glass rim catchlight
+    val specularRim = Brush.verticalGradient(
         if (isDark) {
             listOf(
-                Color.White.copy(alpha = 0.22f),
-                accent.copy(alpha = 0.36f),
-                Color.White.copy(alpha = 0.06f)
+                Color.White.copy(alpha = 0.36f),
+                accent.copy(alpha = 0.28f),
+                Color.White.copy(alpha = 0.07f)
             )
         } else {
             listOf(
-                Color.White.copy(alpha = 0.95f),
-                accent.copy(alpha = 0.24f),
-                Color(0xFF0F172A).copy(alpha = 0.05f)
+                Color.White,
+                accent.copy(alpha = 0.20f),
+                Color(0xFF0F172A).copy(alpha = 0.12f)
             )
         }
     )
+
+    val glossTopHighlight = if (isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.65f)
 
     return CrystalPaletteTokens(
         palette = palette,
@@ -198,6 +234,8 @@ private fun buildCrystalTokens(palette: AppThemePalette, isDark: Boolean): Cryst
         dockBg = dockBg,
         hairlineBorder = hairlineBorder,
         specularRim = specularRim,
+        cardGradient = cardGradient,
+        glossTopHighlight = glossTopHighlight,
         accent = accent
     )
 }
@@ -208,31 +246,88 @@ fun Modifier.crystalBackground(): Modifier = composed {
     this.background(crystal.backgroundBrush)
 }
 
-// Renders an airy frosted-crystal surface with a delicate 0.65dp luminous hairline (zero heavy box borders)
+// Renders a real glossy glassmorphic surface with layered frosted gradient, upper specular sheen, and 3D catchlight rim
+fun Modifier.glossySurface(
+    shape: Shape,
+    elevated: Boolean = false,
+    accentTint: Color? = null,
+    borderWidth: Dp = 0.9.dp
+): Modifier = composed {
+    val crystal = LocalCrystalTheme.current
+    val baseFill = when {
+        accentTint != null && crystal.isDark -> accentTint.copy(alpha = 0.18f)
+        accentTint != null && !crystal.isDark -> accentTint.copy(alpha = 0.12f)
+        elevated -> crystal.cardElevatedBg
+        else -> crystal.cardBg
+    }
+    val rimBrush = if (accentTint != null) {
+        Brush.verticalGradient(
+            if (crystal.isDark) {
+                listOf(Color.White.copy(alpha = 0.40f), accentTint.copy(alpha = 0.55f), accentTint.copy(alpha = 0.18f))
+            } else {
+                listOf(Color.White, accentTint.copy(alpha = 0.42f), accentTint.copy(alpha = 0.16f))
+            }
+        )
+    } else {
+        crystal.specularRim
+    }
+    val topGloss = crystal.glossTopHighlight
+
+    this
+        .clip(shape)
+        .background(baseFill)
+        .background(crystal.cardGradient)
+        .drawWithCache {
+            val sheenBrush = Brush.verticalGradient(
+                colors = listOf(topGloss, Color.Transparent),
+                startY = 0f,
+                endY = size.height * 0.48f
+            )
+            val diagBrush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (crystal.isDark) 0.08f else 0.30f),
+                    Color.Transparent
+                ),
+                start = Offset.Zero,
+                end = Offset(size.width * 0.65f, size.height * 0.55f)
+            )
+            onDrawBehind {
+                drawRect(brush = sheenBrush, size = Size(size.width, size.height * 0.48f))
+                drawRect(brush = diagBrush)
+            }
+        }
+        .border(width = borderWidth, brush = rimBrush, shape = shape)
+}
+
+// Renders a real glossy frosted-crystal surface (delegates to glossySurface for cohesive real-glossy polish)
 fun Modifier.crystalSurface(
     shape: Shape,
     elevated: Boolean = false,
     accentTint: Color? = null
-): Modifier = composed {
-    val crystal = LocalCrystalTheme.current
-    val fill = when {
-        accentTint != null && crystal.isDark -> accentTint.copy(alpha = 0.13f)
-        accentTint != null && !crystal.isDark -> accentTint.copy(alpha = 0.09f)
-        elevated -> crystal.cardElevatedBg
-        else -> crystal.cardBg
-    }
-    val stroke = if (accentTint != null) {
-        accentTint.copy(alpha = if (crystal.isDark) 0.30f else 0.24f)
-    } else {
-        crystal.hairlineBorder
-    }
-    this
-        .clip(shape)
-        .background(fill)
-        .border(width = 0.65.dp, color = stroke, shape = shape)
-}
+): Modifier = glossySurface(shape = shape, elevated = elevated, accentTint = accentTint)
 
-// Renders a luminous soft-aura crystal tile using a subtle diagonal wash (zero heavy outline boxes)
+// Renders a vibrant glossy pill / active button with rich gradient fill, top specular highlight, and luminous rim
+fun Modifier.glossyPill(
+    shape: Shape,
+    colors: List<Color>,
+    borderColor: Color = Color.White.copy(alpha = 0.48f),
+    borderWidth: Dp = 1.dp
+): Modifier = this
+    .clip(shape)
+    .background(Brush.linearGradient(colors))
+    .drawWithCache {
+        val topSpec = Brush.verticalGradient(
+            colors = listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.06f), Color.Transparent),
+            startY = 0f,
+            endY = size.height * 0.54f
+        )
+        onDrawBehind {
+            drawRect(brush = topSpec, size = Size(size.width, size.height * 0.54f))
+        }
+    }
+    .border(width = borderWidth, color = borderColor, shape = shape)
+
+// Renders a luminous glossy soft-aura crystal tile using a diagonal wash + top specular reflection
 fun Modifier.crystalAuraSurface(
     shape: Shape,
     accent: Color,
@@ -242,27 +337,47 @@ fun Modifier.crystalAuraSurface(
     val brush = if (crystal.isDark) {
         Brush.linearGradient(
             listOf(
-                accent.copy(alpha = if (selected) 0.26f else 0.14f),
-                Color.White.copy(alpha = if (selected) 0.09f else 0.04f)
+                accent.copy(alpha = if (selected) 0.34f else 0.17f),
+                Color.White.copy(alpha = if (selected) 0.11f else 0.05f),
+                Color(0xFF0A0F1A).copy(alpha = 0.25f)
             )
         )
     } else {
         Brush.linearGradient(
             listOf(
-                Color.White.copy(alpha = if (selected) 0.96f else 0.84f),
-                accent.copy(alpha = if (selected) 0.18f else 0.08f)
+                Color.White.copy(alpha = if (selected) 0.98f else 0.88f),
+                accent.copy(alpha = if (selected) 0.22f else 0.10f)
             )
         )
     }
-    val strokeColor = if (selected) {
-        accent.copy(alpha = if (crystal.isDark) 0.62f else 0.52f)
+    val rimBrush = if (selected) {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (crystal.isDark) 0.55f else 0.95f),
+                accent.copy(alpha = 0.78f),
+                accent.copy(alpha = 0.32f)
+            )
+        )
     } else {
-        crystal.hairlineBorder
+        crystal.specularRim
     }
     this
         .clip(shape)
         .background(brush)
-        .border(width = if (selected) 1.15.dp else 0.6.dp, color = strokeColor, shape = shape)
+        .drawWithCache {
+            val sheen = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (crystal.isDark) 0.12f else 0.52f),
+                    Color.Transparent
+                ),
+                startY = 0f,
+                endY = size.height * 0.45f
+            )
+            onDrawBehind {
+                drawRect(brush = sheen, size = Size(size.width, size.height * 0.45f))
+            }
+        }
+        .border(width = if (selected) 1.3.dp else 0.8.dp, brush = rimBrush, shape = shape)
 }
 
 // Centralized color & layout design tokens for the Shree Office suite
@@ -343,6 +458,10 @@ object OfficeTokens {
         "JetBrains", "Mono" -> JetBrainsMonoFamily
         else -> PlusJakartaSansFamily
     }
+
+    // Guarantees readable high-contrast foreground ink over any glossy surface or paper color
+    fun contrastInkOn(background: Color): Color =
+        if (background.luminance() > 0.44f) Color(0xFF0F172A) else Color(0xFFF8FAFC)
 }
 
 // Builds a guaranteed high-contrast Material 3 ColorScheme for any of the 8 palettes in Dark or Light mode
@@ -353,8 +472,8 @@ private fun buildColorScheme(palette: AppThemePalette, isDark: Boolean): ColorSc
         val surfaceTone = palette.previewColorsDark.last()
         darkColorScheme(
             primary = accent,
-            onPrimary = Color(0xFF041318),
-            primaryContainer = accent.copy(alpha = 0.22f),
+            onPrimary = OfficeTokens.contrastInkOn(accent),
+            primaryContainer = accent.copy(alpha = 0.24f),
             onPrimaryContainer = Color(0xFFF8FAFC),
             secondary = OfficeTokens.SheetGreenSoft,
             onSecondary = Color(0xFF032116),
@@ -365,8 +484,8 @@ private fun buildColorScheme(palette: AppThemePalette, isDark: Boolean): ColorSc
             surface = surfaceTone,
             onSurface = Color(0xFFF8FAFC),
             surfaceVariant = Color(0xFF1E293B),
-            onSurfaceVariant = Color(0xFFCBD5E1),
-            outline = Color(0xFF475569),
+            onSurfaceVariant = Color(0xFFDDE5F0),
+            outline = Color(0xFF64748B),
             error = OfficeTokens.DangerRed
         )
     } else {
@@ -374,7 +493,7 @@ private fun buildColorScheme(palette: AppThemePalette, isDark: Boolean): ColorSc
         lightColorScheme(
             primary = accent,
             onPrimary = Color.White,
-            primaryContainer = accent.copy(alpha = 0.14f),
+            primaryContainer = accent.copy(alpha = 0.16f),
             onPrimaryContainer = Color(0xFF0F172A),
             secondary = Color(0xFF059669),
             onSecondary = Color.White,
@@ -386,7 +505,7 @@ private fun buildColorScheme(palette: AppThemePalette, isDark: Boolean): ColorSc
             onSurface = Color(0xFF0F172A),
             surfaceVariant = Color(0xFFEAF0F7),
             onSurfaceVariant = Color(0xFF334155),
-            outline = Color(0xFFCBD5E1),
+            outline = Color(0xFF94A3B8),
             error = OfficeTokens.DangerRed
         )
     }

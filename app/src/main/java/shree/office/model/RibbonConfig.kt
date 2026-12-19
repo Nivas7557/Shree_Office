@@ -1,6 +1,9 @@
 package shree.office.model
 
+import kotlinx.serialization.Serializable
+
 // Independent Ribbon & Workspace density modes for Word and Excel
+@Serializable
 enum class WorkspaceRibbonMode(val label: String, val subtitle: String) {
     ESSENTIAL("Essential", "Clean daily-use core tools"),
     PRO("Pro", "100% of tabs, groups & tools"),
@@ -13,6 +16,7 @@ enum class WorkspaceRibbonMode(val label: String, val subtitle: String) {
 }
 
 // Single tool entry inside a Ribbon group
+@Serializable
 data class RibbonToolSpec(
     val id: String,
     val label: String,
@@ -22,6 +26,7 @@ data class RibbonToolSpec(
 )
 
 // Logical MS Office Ribbon group with subtle vertical divider and bottom caption
+@Serializable
 data class RibbonGroupSpec(
     val tab: String,
     val name: String,
@@ -29,6 +34,7 @@ data class RibbonGroupSpec(
 )
 
 // Top-level Ribbon tab containing ordered groups
+@Serializable
 data class RibbonTabSpec(
     val name: String,
     val isProOnlyTab: Boolean,
@@ -39,6 +45,7 @@ data class RibbonTabSpec(
 }
 
 // Persisted per-suite (Word or Excel) Ribbon configuration
+@Serializable
 data class SuiteRibbonConfig(
     val mode: WorkspaceRibbonMode = WorkspaceRibbonMode.ESSENTIAL,
     val enabledProToolIds: Set<String> = emptySet()
@@ -73,6 +80,30 @@ data class SuiteRibbonConfig(
 
     fun allProToolIds(tree: List<RibbonTabSpec>): Set<String> =
         tree.flatMap { it.proTools }.map { it.id }.toSet()
+
+    fun customProCount(tree: List<RibbonTabSpec>): Int {
+        val validProIds = allProToolIds(tree)
+        return enabledProToolIds.count { it in validProIds }
+    }
+
+    fun withMode(nextMode: WorkspaceRibbonMode): SuiteRibbonConfig =
+        copy(mode = nextMode)
+
+    fun withToggledProTool(toolId: String): SuiteRibbonConfig {
+        val nextIds = if (toolId in enabledProToolIds) enabledProToolIds - toolId else enabledProToolIds + toolId
+        return copy(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = nextIds)
+    }
+
+    fun withProToolsBatch(toolIds: Collection<String>, enable: Boolean): SuiteRibbonConfig {
+        val nextIds = if (enable) enabledProToolIds + toolIds else enabledProToolIds - toolIds.toSet()
+        return copy(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = nextIds)
+    }
+
+    fun withAllProSelected(tree: List<RibbonTabSpec>): SuiteRibbonConfig =
+        SuiteRibbonConfig(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = allProToolIds(tree))
+
+    fun resetToEssential(): SuiteRibbonConfig =
+        SuiteRibbonConfig(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = emptySet())
 }
 
 // Complete, untruncated MS Word & MS Excel Ribbon Feature Tree Registry

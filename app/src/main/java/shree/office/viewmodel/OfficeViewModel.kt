@@ -104,19 +104,23 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
-        // Restore persisted crystal theme & layout preferences immediately so first frame matches user choice
+        // Restore persisted crystal theme, paper, auto-save & ribbon preferences immediately so first frame matches user choice
         val savedDark = repository.getIsDarkTheme()
         val savedPalette = AppThemePalette.fromId(repository.getThemePaletteId())
         val savedLayout = RibbonLayoutMode.fromId(repository.getRibbonLayoutMode())
         val savedWordCfg = repository.getWordRibbonConfig()
         val savedExcelCfg = repository.getExcelRibbonConfig()
+        val savedAutoSave = repository.getAutoSaveEnabled()
+        val savedDefaultPaper = repository.getDefaultPaperTheme()
         _uiState.update {
             it.copy(
                 isDarkTheme = savedDark,
                 themePalette = savedPalette,
                 ribbonLayoutMode = savedLayout,
                 wordRibbonConfig = savedWordCfg,
-                excelRibbonConfig = savedExcelCfg
+                excelRibbonConfig = savedExcelCfg,
+                autoSaveEnabled = savedAutoSave,
+                defaultPaperTheme = savedDefaultPaper
             )
         }
 
@@ -165,8 +169,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     fun setRibbonLayoutMode(mode: RibbonLayoutMode) {
         repository.setRibbonLayoutMode(mode.name)
         val mapped = if (mode == RibbonLayoutMode.ADVANCED) WorkspaceRibbonMode.PRO else WorkspaceRibbonMode.ESSENTIAL
-        val nextWord = _uiState.value.wordRibbonConfig.copy(mode = mapped)
-        val nextExcel = _uiState.value.excelRibbonConfig.copy(mode = mapped)
+        val nextWord = _uiState.value.wordRibbonConfig.withMode(mapped)
+        val nextExcel = _uiState.value.excelRibbonConfig.withMode(mapped)
         repository.setWordRibbonConfig(nextWord)
         repository.setExcelRibbonConfig(nextExcel)
         _uiState.update {
@@ -176,83 +180,76 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     // Independent Word Ribbon & Workspace Mode mutations (real-time + persisted)
     fun setWordRibbonMode(mode: WorkspaceRibbonMode) {
-        val next = _uiState.value.wordRibbonConfig.copy(mode = mode)
+        val next = _uiState.value.wordRibbonConfig.withMode(mode)
         repository.setWordRibbonConfig(next)
         _uiState.update { it.copy(wordRibbonConfig = next) }
     }
 
     fun toggleWordProTool(toolId: String) {
-        val cur = _uiState.value.wordRibbonConfig
-        val nextIds = if (toolId in cur.enabledProToolIds) cur.enabledProToolIds - toolId else cur.enabledProToolIds + toolId
-        val next = cur.copy(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = nextIds)
+        val next = _uiState.value.wordRibbonConfig.withToggledProTool(toolId)
         repository.setWordRibbonConfig(next)
         _uiState.update { it.copy(wordRibbonConfig = next) }
     }
 
     fun toggleWordProToolsBatch(toolIds: Collection<String>, enable: Boolean) {
-        val cur = _uiState.value.wordRibbonConfig
-        val nextIds = if (enable) cur.enabledProToolIds + toolIds else cur.enabledProToolIds - toolIds.toSet()
-        val next = cur.copy(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = nextIds)
+        val next = _uiState.value.wordRibbonConfig.withProToolsBatch(toolIds, enable)
         repository.setWordRibbonConfig(next)
         _uiState.update { it.copy(wordRibbonConfig = next) }
     }
 
     fun selectAllWordPro() {
-        val allIds = _uiState.value.wordRibbonConfig.allProToolIds(RibbonRegistry.WORD_TREE)
-        val next = SuiteRibbonConfig(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = allIds)
+        val next = _uiState.value.wordRibbonConfig.withAllProSelected(RibbonRegistry.WORD_TREE)
         repository.setWordRibbonConfig(next)
         _uiState.update { it.copy(wordRibbonConfig = next) }
     }
 
     fun resetWordToEssential() {
-        val next = SuiteRibbonConfig(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = emptySet())
+        val next = _uiState.value.wordRibbonConfig.resetToEssential()
         repository.setWordRibbonConfig(next)
         _uiState.update { it.copy(wordRibbonConfig = next) }
     }
 
     // Independent Excel Ribbon & Workspace Mode mutations (real-time + persisted)
     fun setExcelRibbonMode(mode: WorkspaceRibbonMode) {
-        val next = _uiState.value.excelRibbonConfig.copy(mode = mode)
+        val next = _uiState.value.excelRibbonConfig.withMode(mode)
         repository.setExcelRibbonConfig(next)
         _uiState.update { it.copy(excelRibbonConfig = next) }
     }
 
     fun toggleExcelProTool(toolId: String) {
-        val cur = _uiState.value.excelRibbonConfig
-        val nextIds = if (toolId in cur.enabledProToolIds) cur.enabledProToolIds - toolId else cur.enabledProToolIds + toolId
-        val next = cur.copy(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = nextIds)
+        val next = _uiState.value.excelRibbonConfig.withToggledProTool(toolId)
         repository.setExcelRibbonConfig(next)
         _uiState.update { it.copy(excelRibbonConfig = next) }
     }
 
     fun toggleExcelProToolsBatch(toolIds: Collection<String>, enable: Boolean) {
-        val cur = _uiState.value.excelRibbonConfig
-        val nextIds = if (enable) cur.enabledProToolIds + toolIds else cur.enabledProToolIds - toolIds.toSet()
-        val next = cur.copy(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = nextIds)
+        val next = _uiState.value.excelRibbonConfig.withProToolsBatch(toolIds, enable)
         repository.setExcelRibbonConfig(next)
         _uiState.update { it.copy(excelRibbonConfig = next) }
     }
 
     fun selectAllExcelPro() {
-        val allIds = _uiState.value.excelRibbonConfig.allProToolIds(RibbonRegistry.EXCEL_TREE)
-        val next = SuiteRibbonConfig(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = allIds)
+        val next = _uiState.value.excelRibbonConfig.withAllProSelected(RibbonRegistry.EXCEL_TREE)
         repository.setExcelRibbonConfig(next)
         _uiState.update { it.copy(excelRibbonConfig = next) }
     }
 
     fun resetExcelToEssential() {
-        val next = SuiteRibbonConfig(mode = WorkspaceRibbonMode.CUSTOM, enabledProToolIds = emptySet())
+        val next = _uiState.value.excelRibbonConfig.resetToEssential()
         repository.setExcelRibbonConfig(next)
         _uiState.update { it.copy(excelRibbonConfig = next) }
     }
 
-    // Toggles smart debounced background auto-save
+    // Toggles smart debounced background auto-save and persists preference
     fun toggleAutoSave() {
-        _uiState.update { it.copy(autoSaveEnabled = !it.autoSaveEnabled) }
+        val next = !_uiState.value.autoSaveEnabled
+        repository.setAutoSaveEnabled(next)
+        _uiState.update { it.copy(autoSaveEnabled = next) }
     }
 
-    // Sets the preferred default paper theme applied to newly created Word documents
+    // Sets the preferred default paper theme applied to newly created Word documents and persists preference
     fun setDefaultPaperTheme(theme: PaperTheme) {
+        repository.setDefaultPaperTheme(theme)
         _uiState.update { it.copy(defaultPaperTheme = theme) }
     }
 

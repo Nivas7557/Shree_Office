@@ -47,32 +47,70 @@ class OfficeRepository(private val context: Context) {
     fun getRibbonLayoutMode(): String = prefs.getString("ribbon_layout_mode", "ESSENTIAL") ?: "ESSENTIAL"
     fun setRibbonLayoutMode(mode: String) { prefs.edit().putString("ribbon_layout_mode", mode).apply() }
 
-    // Persists independent Word & Excel Ribbon modes (Essential / Pro / Custom) and Custom Pro tool IDs
-    fun getWordRibbonConfig(): SuiteRibbonConfig {
-        val mode = WorkspaceRibbonMode.fromId(prefs.getString("word_ribbon_mode", "ESSENTIAL"))
-        val raw = prefs.getString("word_ribbon_pro_ids", "") ?: ""
-        val ids = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-        return SuiteRibbonConfig(mode = mode, enabledProToolIds = ids)
+    // Persists Smart Auto-Save and Default Word Paper preferences
+    fun getAutoSaveEnabled(): Boolean = prefs.getBoolean("auto_save_enabled", true)
+    fun setAutoSaveEnabled(enabled: Boolean) { prefs.edit().putBoolean("auto_save_enabled", enabled).apply() }
+
+    fun getDefaultPaperTheme(): PaperTheme {
+        val raw = prefs.getString("default_paper_theme", PaperTheme.CRISP.name)
+        return PaperTheme.entries.find { it.name.equals(raw, ignoreCase = true) } ?: PaperTheme.CRISP
     }
+    fun setDefaultPaperTheme(theme: PaperTheme) {
+        prefs.edit().putString("default_paper_theme", theme.name).apply()
+    }
+
+    // Persists independent Word & Excel Ribbon modes (Essential / Pro / Custom) and Custom Pro tool IDs
+    fun getWordRibbonConfig(): SuiteRibbonConfig = loadRibbonConfig(
+        jsonKey = "word_ribbon_config_json",
+        modeKey = "word_ribbon_mode",
+        idsKey = "word_ribbon_pro_ids"
+    )
 
     fun setWordRibbonConfig(config: SuiteRibbonConfig) {
-        prefs.edit()
-            .putString("word_ribbon_mode", config.mode.name)
-            .putString("word_ribbon_pro_ids", config.enabledProToolIds.joinToString(","))
-            .apply()
+        saveRibbonConfig(
+            config = config,
+            jsonKey = "word_ribbon_config_json",
+            modeKey = "word_ribbon_mode",
+            idsKey = "word_ribbon_pro_ids"
+        )
     }
 
-    fun getExcelRibbonConfig(): SuiteRibbonConfig {
-        val mode = WorkspaceRibbonMode.fromId(prefs.getString("excel_ribbon_mode", "ESSENTIAL"))
-        val raw = prefs.getString("excel_ribbon_pro_ids", "") ?: ""
+    fun getExcelRibbonConfig(): SuiteRibbonConfig = loadRibbonConfig(
+        jsonKey = "excel_ribbon_config_json",
+        modeKey = "excel_ribbon_mode",
+        idsKey = "excel_ribbon_pro_ids"
+    )
+
+    fun setExcelRibbonConfig(config: SuiteRibbonConfig) {
+        saveRibbonConfig(
+            config = config,
+            jsonKey = "excel_ribbon_config_json",
+            modeKey = "excel_ribbon_mode",
+            idsKey = "excel_ribbon_pro_ids"
+        )
+    }
+
+    private fun loadRibbonConfig(jsonKey: String, modeKey: String, idsKey: String): SuiteRibbonConfig {
+        val rawJson = prefs.getString(jsonKey, null)
+        if (!rawJson.isNullOrBlank()) {
+            try {
+                return json.decodeFromString<SuiteRibbonConfig>(rawJson)
+            } catch (_: Exception) {
+                // Fall back to legacy string keys below
+            }
+        }
+        val mode = WorkspaceRibbonMode.fromId(prefs.getString(modeKey, "ESSENTIAL"))
+        val raw = prefs.getString(idsKey, "") ?: ""
         val ids = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         return SuiteRibbonConfig(mode = mode, enabledProToolIds = ids)
     }
 
-    fun setExcelRibbonConfig(config: SuiteRibbonConfig) {
+    private fun saveRibbonConfig(config: SuiteRibbonConfig, jsonKey: String, modeKey: String, idsKey: String) {
+        val encoded = json.encodeToString(config)
         prefs.edit()
-            .putString("excel_ribbon_mode", config.mode.name)
-            .putString("excel_ribbon_pro_ids", config.enabledProToolIds.joinToString(","))
+            .putString(jsonKey, encoded)
+            .putString(modeKey, config.mode.name)
+            .putString(idsKey, config.enabledProToolIds.joinToString(","))
             .apply()
     }
 

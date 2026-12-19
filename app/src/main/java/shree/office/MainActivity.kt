@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -52,8 +53,10 @@ import shree.office.ui.screens.SheetsEditorScreen
 import shree.office.ui.screens.SlidesEditorScreen
 import shree.office.ui.screens.ToolsScreen
 import shree.office.ui.theme.LocalCrystalTheme
+import shree.office.ui.theme.OfficeTokens
 import shree.office.ui.theme.ShreeOfficeTheme
 import shree.office.ui.theme.crystalBackground
+import shree.office.ui.theme.glossyPill
 import shree.office.viewmodel.HomeNavTab
 import shree.office.viewmodel.HomeSubView
 import shree.office.viewmodel.OfficeViewModel
@@ -176,6 +179,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(state.isDarkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (state.isDarkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (state.isDarkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    }
+                )
+            }
+
             ShreeOfficeTheme(darkTheme = state.isDarkTheme, palette = state.themePalette) {
                 val activeTab = state.activeTab
                 // Route key drives hardware-accelerated spring transitions between Home shell and single-mounted Editor windows
@@ -287,6 +305,8 @@ class MainActivity : ComponentActivity() {
                         )
 
                     val crystalChrome = LocalCrystalTheme.current
+                    val fabAccent = MaterialTheme.colorScheme.primary
+                    val fabInk = OfficeTokens.contrastInkOn(fabAccent)
                     Scaffold(
                         modifier = Modifier.fillMaxSize().crystalBackground(),
                         containerColor = Color.Transparent,
@@ -294,13 +314,28 @@ class MainActivity : ComponentActivity() {
                         floatingActionButton = {
                             FloatingActionButton(
                                 onClick = { createRollupOpen = !createRollupOpen },
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.testTag("home_create_fab")
+                                containerColor = Color.Transparent,
+                                contentColor = fabInk,
+                                elevation = FloatingActionButtonDefaults.elevation(
+                                    defaultElevation = 6.dp,
+                                    pressedElevation = 10.dp
+                                ),
+                                modifier = Modifier
+                                    .glossyPill(
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = listOf(
+                                            fabAccent,
+                                            state.themePalette.swatchStops.lastOrNull() ?: fabAccent
+                                        ),
+                                        borderColor = Color.White.copy(alpha = if (crystalChrome.isDark) 0.48f else 0.72f),
+                                        borderWidth = 1.1.dp
+                                    )
+                                    .testTag("home_create_fab")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Add,
                                     contentDescription = if (createRollupOpen) "Close create menu" else "Create Word, Excel, or PowerPoint",
+                                    tint = Color.White,
                                     modifier = Modifier.rotate(fabRotation)
                                 )
                             }
@@ -312,8 +347,8 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                                     .border(
-                                        width = 0.85.dp,
-                                        color = crystalChrome.hairlineBorder,
+                                        width = 0.9.dp,
+                                        brush = crystalChrome.specularRim,
                                         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
                                     )
                                     .testTag("home_bottom_nav")

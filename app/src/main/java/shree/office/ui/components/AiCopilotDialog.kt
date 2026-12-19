@@ -37,6 +37,7 @@ import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
 import shree.office.ui.theme.crystalAuraSurface
 import shree.office.ui.theme.crystalSurface
+import shree.office.ui.theme.glossyPill
 import java.util.Locale
 
 // Sleek %-based crystal floating dialog shell used across AI Copilot & Settings panels
@@ -414,11 +415,11 @@ fun AiEngineInteractivePanel(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Sleek Interactive 3-Tier Segmented Pill (replaces bloated stacked list!)
+        // Sleek Glossy 3-Tier Segmented Pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .crystalSurface(shape = CircleShape)
+                .crystalSurface(shape = CircleShape, elevated = true)
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -429,15 +430,17 @@ fun AiEngineInteractivePanel(
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .background(
-                            if (active) tint.copy(alpha = if (crystal.isDark) 0.24f else 0.16f)
-                            else Color.Transparent
-                        )
-                        .border(
-                            width = if (active) 0.9.dp else 0.dp,
-                            color = if (active) tint.copy(alpha = 0.55f) else Color.Transparent,
-                            shape = CircleShape
+                        .then(
+                            if (active) {
+                                Modifier.glossyPill(
+                                    shape = CircleShape,
+                                    colors = listOf(tint, tint.copy(alpha = 0.78f)),
+                                    borderColor = Color.White.copy(alpha = 0.55f),
+                                    borderWidth = 0.9.dp
+                                )
+                            } else {
+                                Modifier.clip(CircleShape)
+                            }
                         )
                         .clickable { selectedSection = idx }
                         .padding(vertical = 8.dp)
@@ -447,8 +450,8 @@ fun AiEngineInteractivePanel(
                     Text(
                         text = label,
                         fontSize = 11.5.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) (if (crystal.isDark) tint else tint.copy(alpha = 0.92f)) else colors.onSurfaceVariant,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (active) Color.White else colors.onSurface.copy(alpha = 0.85f),
                         maxLines = 1
                     )
                 }

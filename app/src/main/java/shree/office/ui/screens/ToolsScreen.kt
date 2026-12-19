@@ -3,6 +3,7 @@ package shree.office.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -22,6 +23,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,6 +55,8 @@ import shree.office.ui.theme.OfficeTokens
 import shree.office.ui.theme.crystalAuraSurface
 import shree.office.ui.theme.crystalBackground
 import shree.office.ui.theme.crystalSurface
+import shree.office.ui.theme.glossyPill
+import shree.office.ui.theme.glossySurface
 import shree.office.viewmodel.OfficeUiState
 import java.util.Locale
 
@@ -161,26 +168,27 @@ fun ToolsScreen(
                 ) {
                     when (currentTab) {
                         SettingsHubTab.THEMES -> {
-                            // 1) First Row: Simple Dark Mode ON/OFF Toggle
+                            // 1) First Row: Glossy Dark Mode ON/OFF Toggle
                             item(key = "dark_mode_row") {
                                 CompactToggleRow(
                                     icon = if (state.isDarkTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
-                                    iconTint = colors.primary,
+                                    iconAccent = colors.primary,
                                     title = "Dark Mode",
-                                    subtitle = if (state.isDarkTheme) "On" else "Off",
+                                    subtitle = if (state.isDarkTheme) "Crystal dark glass" else "Bright studio glass",
                                     checked = state.isDarkTheme,
                                     switchTag = "settings_theme_switch",
                                     onToggle = onToggleTheme
                                 )
                             }
 
-                            // 1b) Compact Ribbon & Workspace Settings launcher (Word & Excel independent modes + Custom Builder)
+                            // 1b) Compact Glossy Ribbon & Workspace Settings launcher
                             if (onOpenRibbonSettings != null) {
                                 item(key = "ribbon_settings_row") {
+                                    val ribbonAccent = if (crystal.isDark) OfficeTokens.DocBlueSoft else OfficeTokens.DocBlue
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .crystalSurface(shape = RoundedCornerShape(16.dp))
+                                            .glossySurface(shape = RoundedCornerShape(18.dp))
                                             .minimumInteractiveComponentSize()
                                             .clickable(onClick = onOpenRibbonSettings)
                                             .padding(horizontal = 14.dp, vertical = 11.dp)
@@ -188,47 +196,77 @@ fun ToolsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Icon(Icons.Default.Tune, contentDescription = null, tint = OfficeTokens.DocBlue, modifier = Modifier.size(20.dp))
+                                        GlossyJewelIcon(
+                                            icon = Icons.Default.Tune,
+                                            colors = listOf(OfficeTokens.DocBlueSoft, OfficeTokens.DocBlue),
+                                            contentDescription = "Ribbon and Workspace"
+                                        )
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("Ribbon & Workspace", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = colors.onSurface)
                                             Text(
-                                                "Word: ${state.wordRibbonConfig.mode.label} • Excel: ${state.excelRibbonConfig.mode.label}",
-                                                fontSize = 10.5.sp,
+                                                text = "Ribbon & Workspace",
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.5.sp,
+                                                color = colors.onSurface
+                                            )
+                                            Text(
+                                                text = "Word: ${state.wordRibbonConfig.mode.label} • Excel: ${state.excelRibbonConfig.mode.label}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
                                                 color = colors.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                        Icon(
+                                            Icons.Default.ChevronRight,
+                                            contentDescription = null,
+                                            tint = ribbonAccent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     }
                                 }
                             }
 
-                            // 2) Compact Palette Swatch Strip (Solid 4 / Gradient 4)
+                            // 2) Full-Fill Glossy Color Palette Swatch Strip (Solid 4 / Gradient 4)
                             item(key = "palette_strip") {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .crystalSurface(shape = RoundedCornerShape(16.dp))
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        .glossySurface(shape = RoundedCornerShape(18.dp))
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(
-                                            text = "Color Palette",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.onSurface
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Palette,
+                                                contentDescription = null,
+                                                tint = colors.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Color Palette",
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.onSurface
+                                            )
+                                        }
                                         Row(
                                             modifier = Modifier
                                                 .clip(CircleShape)
-                                                .background(if (crystal.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f))
-                                                .padding(2.dp),
+                                                .background(
+                                                    if (crystal.isDark) Color.Black.copy(alpha = 0.28f)
+                                                    else Color(0xFF0F172A).copy(alpha = 0.07f)
+                                                )
+                                                .border(0.8.dp, crystal.hairlineBorder, CircleShape)
+                                                .padding(3.dp),
                                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             listOf(false to "Solid", true to "Gradient").forEach { (isGrad, label) ->
@@ -236,17 +274,27 @@ fun ToolsScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .minimumInteractiveComponentSize()
-                                                        .clip(CircleShape)
-                                                        .background(if (active) colors.primary.copy(alpha = 0.20f) else Color.Transparent)
+                                                        .then(
+                                                            if (active) {
+                                                                Modifier.glossyPill(
+                                                                    shape = CircleShape,
+                                                                    colors = state.themePalette.swatchStops,
+                                                                    borderColor = Color.White.copy(alpha = 0.50f),
+                                                                    borderWidth = 0.9.dp
+                                                                )
+                                                            } else {
+                                                                Modifier.clip(CircleShape)
+                                                            }
+                                                        )
                                                         .clickable { paletteCategoryGradient = isGrad }
-                                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                        .padding(horizontal = 11.dp, vertical = 5.dp),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Text(
                                                         text = label,
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (active) colors.primary else colors.onSurfaceVariant
+                                                        fontSize = 11.sp,
+                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                                        color = if (active) Color.White else colors.onSurface.copy(alpha = 0.86f)
                                                     )
                                                 }
                                             }
@@ -256,7 +304,7 @@ fun ToolsScreen(
                                     val displayPalettes = if (paletteCategoryGradient) AppThemePalette.GRADIENTS else AppThemePalette.SOLIDS
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
                                         displayPalettes.forEach { pal ->
                                             CompactPaletteChip(
@@ -271,24 +319,35 @@ fun ToolsScreen(
                                 }
                             }
 
-                            // 3) Compact Default Word Paper Picker (slim horizontal chips)
+                            // 3) Full-Paper Glossy Preview Picker (compact height, auto-contrast ink on every paper)
                             item(key = "paper_strip") {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .crystalSurface(shape = RoundedCornerShape(16.dp))
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        .glossySurface(shape = RoundedCornerShape(18.dp))
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        text = "Default Word Paper",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.onSurface
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Description,
+                                            contentDescription = null,
+                                            tint = if (crystal.isDark) OfficeTokens.DocBlueSoft else OfficeTokens.DocBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Default Word Paper",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.onSurface
+                                        )
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
                                         PaperTheme.entries.forEach { preset ->
                                             val selected = state.defaultPaperTheme == preset
@@ -298,47 +357,99 @@ fun ToolsScreen(
                                                 PaperTheme.SLATE -> OfficeTokens.PaperSlate
                                                 PaperTheme.DARK -> OfficeTokens.PaperDark
                                             }
-                                            Column(
+                                            val paperInk = if (preset == PaperTheme.SEPIA) Color(0xFF451A03) else OfficeTokens.contrastInkOn(pageBg)
+                                            val tileScale by animateFloatAsState(
+                                                targetValue = if (selected) 1.03f else 1f,
+                                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                label = "paper_scale"
+                                            )
+                                            val shortName = when (preset) {
+                                                PaperTheme.DARK -> "Obsidian"
+                                                PaperTheme.CRISP -> "Crisp"
+                                                PaperTheme.SEPIA -> "Sepia"
+                                                PaperTheme.SLATE -> "Slate"
+                                            }
+                                            val selectedRing = colors.primary
+                                            val defaultRim = if (pageBg == OfficeTokens.PaperDark || pageBg == OfficeTokens.PaperSlate) {
+                                                Color.White.copy(alpha = 0.28f)
+                                            } else {
+                                                Color(0xFF0F172A).copy(alpha = 0.16f)
+                                            }
+
+                                            Box(
                                                 modifier = Modifier
                                                     .weight(1f)
+                                                    .scale(tileScale)
                                                     .minimumInteractiveComponentSize()
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(if (selected) OfficeTokens.DocBlue.copy(alpha = 0.16f) else Color.Transparent)
+                                                    .height(54.dp)
+                                                    .clip(RoundedCornerShape(13.dp))
+                                                    .background(pageBg)
+                                                    .drawWithCache {
+                                                        val gloss = Brush.verticalGradient(
+                                                            colors = listOf(
+                                                                Color.White.copy(alpha = if (paperInk == Color(0xFFF8FAFC)) 0.16f else 0.65f),
+                                                                Color.Transparent
+                                                            ),
+                                                            startY = 0f,
+                                                            endY = size.height * 0.50f
+                                                        )
+                                                        onDrawBehind {
+                                                            drawRect(brush = gloss, size = Size(size.width, size.height * 0.50f))
+                                                        }
+                                                    }
                                                     .border(
-                                                        width = if (selected) 1.2.dp else 0.7.dp,
-                                                        color = if (selected) OfficeTokens.DocBlue else crystal.hairlineBorder,
-                                                        shape = RoundedCornerShape(12.dp)
+                                                        width = if (selected) 2.dp else 0.9.dp,
+                                                        color = if (selected) selectedRing else defaultRim,
+                                                        shape = RoundedCornerShape(13.dp)
                                                     )
                                                     .clickable { onSelectDefaultPaper(preset) }
-                                                    .padding(vertical = 8.dp, horizontal = 4.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    .padding(horizontal = 6.dp, vertical = 6.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(18.dp)
-                                                        .clip(CircleShape)
-                                                        .background(pageBg)
-                                                        .border(1.dp, colors.outline.copy(alpha = 0.35f), CircleShape)
-                                                )
-                                                Text(
-                                                    text = preset.label,
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                    color = if (selected) OfficeTokens.DocBlue else colors.onSurface,
-                                                    maxLines = 1
-                                                )
+                                                Column(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    verticalArrangement = Arrangement.SpaceBetween,
+                                                    horizontalAlignment = Alignment.Start
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "Aa",
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = paperInk
+                                                        )
+                                                        if (selected) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.CheckCircle,
+                                                                contentDescription = "Selected ${preset.label}",
+                                                                tint = selectedRing,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = shortName,
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                        color = paperInk,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            // 4) Compact Auto-Save Toggle Row
+                            // 4) Compact Glossy Auto-Save Toggle Row
                             item(key = "autosave_row") {
                                 CompactToggleRow(
                                     icon = Icons.Default.SaveAs,
-                                    iconTint = OfficeTokens.SheetGreen,
+                                    iconAccent = OfficeTokens.SheetGreen,
                                     title = "Smart Auto-Save",
                                     subtitle = "Background save while editing",
                                     checked = state.autoSaveEnabled,
@@ -497,37 +608,41 @@ fun ToolsScreen(
                 }
             }
 
-            // Bottom Thumb-Zone Pill Switcher (Themes | Tools | AI) — easy single-thumb reach
+            // Bottom Thumb-Zone Glossy Pill Switcher (Themes | Tools | AI) with clear right-side FAB spacing
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp, top = 4.dp)
-                    .crystalSurface(shape = CircleShape)
-                    .padding(3.dp),
+                    .padding(end = 74.dp, bottom = 10.dp, top = 4.dp)
+                    .glossySurface(shape = CircleShape, elevated = true)
+                    .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 SettingsHubTab.entries.forEach { tab ->
                     val selected = activeTab == tab
-                    val bg by animateColorAsState(
-                        targetValue = if (selected) {
-                            if (crystal.isDark) colors.primary.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.96f)
-                        } else Color.Transparent,
+                    val activeGradient = state.themePalette.swatchStops
+                    val contentTint by animateColorAsState(
+                        targetValue = if (selected) Color.White else colors.onSurface.copy(alpha = 0.86f),
                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                        label = "hub_bottom_tab_bg"
+                        label = "hub_bottom_tab_ink"
                     )
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .background(bg)
-                            .border(
-                                width = if (selected) 0.8.dp else 0.dp,
-                                color = if (selected) colors.primary.copy(alpha = 0.45f) else Color.Transparent,
-                                shape = CircleShape
+                            .then(
+                                if (selected) {
+                                    Modifier.glossyPill(
+                                        shape = CircleShape,
+                                        colors = activeGradient,
+                                        borderColor = Color.White.copy(alpha = 0.55f),
+                                        borderWidth = 1.dp
+                                    )
+                                } else {
+                                    Modifier.clip(CircleShape)
+                                }
                             )
                             .clickable { activeTab = tab }
-                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                            .padding(horizontal = 6.dp, vertical = 8.dp)
                             .testTag("settings_tab_${tab.name.lowercase()}"),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
@@ -535,16 +650,17 @@ fun ToolsScreen(
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
-                            tint = if (selected) colors.primary else colors.onSurfaceVariant,
+                            tint = contentTint,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
                             text = tab.label,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) colors.onSurface else colors.onSurfaceVariant,
-                            maxLines = 1
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = contentTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -713,9 +829,35 @@ fun ToolsScreen(
 }
 
 @Composable
+private fun GlossyJewelIcon(
+    icon: ImageVector,
+    colors: List<Color>,
+    contentDescription: String? = null
+) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .glossyPill(
+                shape = RoundedCornerShape(11.dp),
+                colors = colors,
+                borderColor = Color.White.copy(alpha = 0.50f),
+                borderWidth = 0.9.dp
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
 private fun CompactToggleRow(
     icon: ImageVector,
-    iconTint: Color,
+    iconAccent: Color,
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -726,26 +868,35 @@ private fun CompactToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .crystalSurface(shape = RoundedCornerShape(16.dp))
+            .glossySurface(shape = RoundedCornerShape(18.dp))
             .clickable(onClick = onToggle)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
+        GlossyJewelIcon(
+            icon = icon,
+            colors = listOf(iconAccent, iconAccent.copy(alpha = 0.72f))
+        )
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = colors.onSurface)
-            Text(subtitle, fontSize = 10.5.sp, color = colors.onSurfaceVariant)
+            Text(subtitle, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant)
         }
         Switch(
             checked = checked,
             onCheckedChange = { onToggle() },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = iconAccent,
+                uncheckedThumbColor = colors.onSurfaceVariant,
+                uncheckedTrackColor = colors.surfaceVariant
+            ),
             modifier = Modifier.testTag(switchTag)
         )
     }
 }
 
-// Slim compact palette swatch chip (4 across on phone — replaces big bloated 2x2 cards)
+// Compact full-palette glossy swatch tile (4 across — entire tile filled with rich glossy palette gradient)
 @Composable
 private fun CompactPaletteChip(
     palette: AppThemePalette,
@@ -754,54 +905,95 @@ private fun CompactPaletteChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
-    val accent = if (isDark) palette.accentDark else palette.accentLight
-    val swatchBrush = if (palette.isGradient) {
-        Brush.linearGradient(listOf(accent, if (isDark) palette.previewColorsDark.last() else palette.previewColorsLight.last()))
+    val crystal = LocalCrystalTheme.current
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.03f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "palette_scale"
+    )
+    val swatchBrush = Brush.linearGradient(palette.swatchStops)
+    val rimColor = if (selected) {
+        if (isDark) Color.White else Color(0xFF0F172A)
     } else {
-        Brush.linearGradient(listOf(accent, accent))
+        Color.White.copy(alpha = if (isDark) 0.28f else 0.75f)
     }
 
-    Column(
+    Box(
         modifier = modifier
+            .scale(scale)
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
+            .height(58.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(swatchBrush)
+            .drawWithCache {
+                val topGloss = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.08f), Color.Transparent),
+                    startY = 0f,
+                    endY = size.height * 0.52f
+                )
+                val diagCatchlight = Brush.linearGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.26f), Color.Transparent),
+                    start = Offset.Zero,
+                    end = Offset(size.width * 0.75f, size.height * 0.55f)
+                )
+                val bottomScrim = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.46f)),
+                    startY = size.height * 0.38f,
+                    endY = size.height
+                )
+                onDrawBehind {
+                    drawRect(brush = topGloss, size = Size(size.width, size.height * 0.52f))
+                    drawRect(brush = diagCatchlight)
+                    drawRect(brush = bottomScrim)
+                }
+            }
             .border(
-                width = if (selected) 1.3.dp else 0.7.dp,
-                color = if (selected) accent else LocalCrystalTheme.current.hairlineBorder,
-                shape = RoundedCornerShape(12.dp)
+                width = if (selected) 2.dp else 0.9.dp,
+                color = rimColor,
+                shape = RoundedCornerShape(14.dp)
             )
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 4.dp)
-            .testTag("palette_${palette.name.lowercase()}"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+            .testTag("palette_${palette.name.lowercase()}")
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(swatchBrush)
-                .border(1.2.dp, Color.White.copy(alpha = 0.55f), CircleShape),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .align(Alignment.TopStart),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Icon(
+                imageVector = if (palette.isGradient) Icons.Default.Gradient else Icons.Default.Lens,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.88f),
+                modifier = Modifier.size(12.dp)
+            )
             if (selected) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = "Selected ${palette.label}",
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.95f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = "Selected ${palette.label}",
+                        tint = palette.swatchStops.last(),
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
             }
         }
         Text(
             text = palette.label.substringBefore(" "),
             fontSize = 10.5.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) accent else colors.onSurface,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart)
         )
     }
 }
@@ -826,18 +1018,14 @@ private fun CompactToolRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(accent.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(18.dp))
-        }
+        GlossyJewelIcon(
+            icon = icon,
+            colors = listOf(accent, accent.copy(alpha = 0.72f)),
+            contentDescription = title
+        )
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = colors.onSurface, maxLines = 1)
-            Text(subtitle, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
     }

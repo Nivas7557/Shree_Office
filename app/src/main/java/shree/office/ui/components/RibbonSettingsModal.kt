@@ -29,6 +29,9 @@ import androidx.compose.ui.window.DialogProperties
 import shree.office.model.*
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
+import shree.office.ui.theme.crystalAuraSurface
+import shree.office.ui.theme.glossyPill
+import shree.office.ui.theme.glossySurface
 
 // Full "Ribbon & Workspace Settings" modal with independent Word (#185ABD) & Excel (#107C41) configuration:
 // - 3 Workspace Modes: Essential (Basic), Pro (Advanced), Custom (Modular Checkbox Builder)
@@ -61,6 +64,11 @@ fun RibbonSettingsModal(
 
     val isWord = selectedSuite == OfficeFileType.DOC
     val suiteAccent = if (isWord) OfficeTokens.DocBlue else OfficeTokens.SheetGreen
+    val suiteInk = if (crystal.isDark) {
+        if (isWord) OfficeTokens.DocBlueSoft else OfficeTokens.SheetGreenSoft
+    } else {
+        suiteAccent
+    }
     val activeConfig = if (isWord) wordConfig else excelConfig
     val activeTree = if (isWord) RibbonRegistry.WORD_TREE else RibbonRegistry.EXCEL_TREE
     val activeTabsCount = activeConfig.activeTabsFor(activeTree).size
@@ -102,14 +110,18 @@ fun RibbonSettingsModal(
                     Box(
                         modifier = Modifier
                             .size(36.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(suiteAccent.copy(alpha = 0.16f)),
+                            .glossyPill(
+                                shape = RoundedCornerShape(11.dp),
+                                colors = listOf(suiteInk, suiteAccent),
+                                borderColor = Color.White.copy(alpha = 0.50f),
+                                borderWidth = 0.9.dp
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Tune,
                             contentDescription = "Ribbon Settings",
-                            tint = suiteAccent,
+                            tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -126,7 +138,7 @@ fun RibbonSettingsModal(
                             text = "${if (isWord) "Word" else "Excel"} • $activeTabsCount/${activeTree.size} tabs • $activeToolsCount/$totalToolsCount tools active",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = suiteAccent,
+                            color = suiteInk,
                             maxLines = 1
                         )
                     }
@@ -139,27 +151,33 @@ fun RibbonSettingsModal(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(CircleShape)
-                        .background(if (crystal.isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF0F172A).copy(alpha = 0.055f))
-                        .padding(3.dp),
+                        .glossySurface(shape = CircleShape, elevated = true)
+                        .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     listOf(
-                        Triple(OfficeFileType.DOC, "Word (${wordConfig.mode.label})", OfficeTokens.DocBlue),
-                        Triple(OfficeFileType.SHEET, "Excel (${excelConfig.mode.label})", OfficeTokens.SheetGreen)
-                    ).forEach { (type, label, accent) ->
+                        Triple(OfficeFileType.DOC, "Word (${wordConfig.mode.label})", OfficeTokens.DocBlue to OfficeTokens.DocBlueSoft),
+                        Triple(OfficeFileType.SHEET, "Excel (${excelConfig.mode.label})", OfficeTokens.SheetGreen to OfficeTokens.SheetGreenSoft)
+                    ).forEach { (type, label, pair) ->
+                        val (accent, softAccent) = pair
                         val active = selectedSuite == type
-                        val pillBg by animateColorAsState(
-                            if (active) accent else Color.Transparent,
-                            animationSpec = tween(160),
-                            label = "suite_switch_bg"
-                        )
+                        val inactiveTint = if (crystal.isDark) softAccent else accent
                         Row(
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .background(pillBg)
+                                .then(
+                                    if (active) {
+                                        Modifier.glossyPill(
+                                            shape = CircleShape,
+                                            colors = listOf(softAccent, accent),
+                                            borderColor = Color.White.copy(alpha = 0.55f),
+                                            borderWidth = 1.dp
+                                        )
+                                    } else {
+                                        Modifier.clip(CircleShape)
+                                    }
+                                )
                                 .clickable { selectedSuite = type }
                                 .padding(horizontal = 10.dp, vertical = 7.dp)
                                 .testTag("ribbon_cfg_suite_${type.name.lowercase()}"),
@@ -169,7 +187,7 @@ fun RibbonSettingsModal(
                             Icon(
                                 imageVector = if (type == OfficeFileType.DOC) Icons.Default.Description else Icons.Default.TableChart,
                                 contentDescription = label,
-                                tint = if (active) Color.White else accent,
+                                tint = if (active) Color.White else inactiveTint,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
@@ -188,7 +206,7 @@ fun RibbonSettingsModal(
                 // 3-Mode Selector: Essential | Pro | Custom
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     WorkspaceRibbonMode.entries.forEach { mode ->
                         val selected = activeConfig.mode == mode
@@ -196,16 +214,10 @@ fun RibbonSettingsModal(
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(
-                                    when {
-                                        selected -> suiteAccent.copy(alpha = if (crystal.isDark) 0.24f else 0.14f)
-                                        else -> if (crystal.isDark) Color.White.copy(alpha = 0.045f) else Color(0xFF0F172A).copy(alpha = 0.035f)
-                                    }
-                                )
-                                .then(
-                                    if (selected) Modifier.border(1.2.dp, suiteAccent, RoundedCornerShape(13.dp))
-                                    else Modifier
+                                .crystalAuraSurface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    accent = suiteInk,
+                                    selected = selected
                                 )
                                 .clickable {
                                     if (isWord) onSetWordMode(mode) else onSetExcelMode(mode)
@@ -223,7 +235,7 @@ fun RibbonSettingsModal(
                                 },
                                 fontSize = 12.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                color = if (selected) suiteAccent else colors.onSurface,
+                                color = if (selected) suiteInk else colors.onSurface,
                                 maxLines = 1
                             )
                             Text(
@@ -232,7 +244,7 @@ fun RibbonSettingsModal(
                                     WorkspaceRibbonMode.PRO -> "All tools"
                                     WorkspaceRibbonMode.CUSTOM -> "Modular"
                                 },
-                                fontSize = 9.5.sp,
+                                fontSize = 10.sp,
                                 color = colors.onSurfaceVariant,
                                 maxLines = 1
                             )
@@ -252,12 +264,12 @@ fun RibbonSettingsModal(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(suiteAccent.copy(alpha = 0.14f))
+                                .background(suiteInk.copy(alpha = 0.16f))
                                 .testTag("ribbon_select_all_pro")
                         ) {
-                            Icon(Icons.Default.DoneAll, contentDescription = null, tint = suiteAccent, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.DoneAll, contentDescription = null, tint = suiteInk, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("Select All Pro", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = suiteAccent)
+                            Text("Select All Pro", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = suiteInk)
                         }
                         TextButton(
                             onClick = { if (isWord) onResetWordToEssential() else onResetExcelToEssential() },
@@ -325,10 +337,10 @@ fun RibbonSettingsModal(
                                         text = "PRO TAB",
                                         fontSize = 8.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (activeInTab > 0) suiteAccent else colors.onSurfaceVariant,
+                                        color = if (activeInTab > 0) suiteInk else colors.onSurfaceVariant,
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(suiteAccent.copy(alpha = if (activeInTab > 0) 0.16f else 0.06f))
+                                            .background(suiteInk.copy(alpha = if (activeInTab > 0) 0.16f else 0.08f))
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
@@ -336,7 +348,7 @@ fun RibbonSettingsModal(
                                     text = "$activeInTab/${tabSpec.allTools.size}",
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (activeInTab > 0) suiteAccent else colors.onSurfaceVariant
+                                    color = if (activeInTab > 0) suiteInk else colors.onSurfaceVariant
                                 )
                                 if (activeConfig.mode == WorkspaceRibbonMode.CUSTOM && proTools.isNotEmpty()) {
                                     Checkbox(
@@ -346,7 +358,7 @@ fun RibbonSettingsModal(
                                             if (isWord) onToggleWordProBatch(ids, wantEnable)
                                             else onToggleExcelProBatch(ids, wantEnable)
                                         },
-                                        colors = CheckboxDefaults.colors(checkedColor = suiteAccent)
+                                        colors = CheckboxDefaults.colors(checkedColor = suiteInk)
                                     )
                                 }
                             }
@@ -396,8 +408,8 @@ fun RibbonSettingsModal(
                                                             }
                                                         },
                                                         colors = CheckboxDefaults.colors(
-                                                            checkedColor = suiteAccent,
-                                                            disabledCheckedColor = suiteAccent.copy(alpha = 0.52f)
+                                                            checkedColor = suiteInk,
+                                                            disabledCheckedColor = suiteInk.copy(alpha = 0.56f)
                                                         )
                                                     )
                                                     Text(
@@ -415,20 +427,20 @@ fun RibbonSettingsModal(
                                                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                                                             modifier = Modifier
                                                                 .clip(CircleShape)
-                                                                .background(suiteAccent.copy(alpha = 0.12f))
+                                                                .background(suiteInk.copy(alpha = 0.14f))
                                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                                         ) {
                                                             Icon(
                                                                 Icons.Default.Lock,
                                                                 contentDescription = "Essential base tool",
-                                                                tint = suiteAccent,
+                                                                tint = suiteInk,
                                                                 modifier = Modifier.size(10.dp)
                                                             )
                                                             Text(
                                                                 text = "Base",
                                                                 fontSize = 9.sp,
                                                                 fontWeight = FontWeight.Bold,
-                                                                color = suiteAccent
+                                                                color = suiteInk
                                                             )
                                                         }
                                                     } else if (isLocked && activeConfig.mode == WorkspaceRibbonMode.ESSENTIAL) {
