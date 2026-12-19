@@ -71,7 +71,7 @@ data class OfficeUiState(
 // Central MVVM ViewModel coordinating multi-tab document sessions, debounced low-RAM persistence, undo/redo, and File Manager storage
 class OfficeViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = OfficeRepository(application.applicationContext)
+    val repository = OfficeRepository(application.applicationContext)
 
     private val _uiState = MutableStateFlow(OfficeUiState())
     val uiState: StateFlow<OfficeUiState> = _uiState.asStateFlow()
@@ -260,6 +260,16 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             }
             refreshFilesSync()
             openFileEntry(entry)
+        }
+    }
+
+    // Saves a Word-to-Slides Auto-Deck presentation and immediately opens it as a new active window
+    fun createAndOpenSlideDeck(title: String, deck: SlideDeck) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val entry = repository.createCustomSlideDeckFile(title, deck)
+            refreshFilesSync()
+            openFileEntry(entry)
+            _uiState.update { it.copy(statusBanner = "Created ${entry.title} (${deck.slides.size} slides)") }
         }
     }
 

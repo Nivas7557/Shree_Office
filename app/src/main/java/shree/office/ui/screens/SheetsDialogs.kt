@@ -279,7 +279,7 @@ fun SheetColorDialog(
     )
 }
 
-// Dialog for managing live Conditional Formatting rules on spreadsheet columns
+// Dialog for managing live Conditional Formatting rules (Data Bars, 3-Color Heatmaps, Duplicates, Top-N & threshold rules)
 @Composable
 fun SheetConditionalFormatDialog(
     activeCol: Int,
@@ -288,10 +288,22 @@ fun SheetConditionalFormatDialog(
     onAddRule: (ConditionalRule) -> Unit,
     onDeleteRule: (String) -> Unit
 ) {
-    var op by remember { mutableStateOf(">") }
-    var threshold by remember { mutableStateOf("100") }
-    var fillHex by remember { mutableStateOf("#14532D") }
-    val operators = listOf(">", "<", ">=", "<=", "=", "CONTAINS")
+    var op by remember { mutableStateOf("DATA_BAR") }
+    var threshold by remember { mutableStateOf("3") }
+    var fillHex by remember { mutableStateOf("#10B981") }
+    val operators = listOf(
+        "DATA_BAR" to "Data Bar",
+        "HEATMAP" to "Heatmap",
+        "TOP_N" to "Top N",
+        "DUPLICATES" to "Duplicates",
+        ">" to ">",
+        "<" to "<",
+        ">=" to ">=",
+        "<=" to "<=",
+        "=" to "=",
+        "CONTAINS" to "Text"
+    )
+    val needsThreshold = op !in setOf("DATA_BAR", "HEATMAP", "DUPLICATES")
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -299,32 +311,84 @@ fun SheetConditionalFormatDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    operators.forEach { o ->
-                        FilterChip(selected = op == o, onClick = { op = o }, label = { Text(o, fontSize = 11.sp) })
+                    operators.forEach { (code, label) ->
+                        FilterChip(
+                            selected = op == code,
+                            onClick = {
+                                op = code
+                                if (code == "TOP_N" && threshold.toIntOrNull() == null) threshold = "3"
+                                if (code == "DUPLICATES") fillHex = "#991B1B"
+                                if (code == "DATA_BAR") fillHex = "#10B981"
+                            },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
                     }
                 }
-                OutlinedTextField(
-                    value = threshold,
-                    onValueChange = { threshold = it },
-                    label = { Text("Threshold value or text") },
-                    singleLine = true
-                )
-                ColorSwatchRow(selectedHex = fillHex, allowClear = false, onSelectHex = { fillHex = it })
+                if (needsThreshold) {
+                    OutlinedTextField(
+                        value = threshold,
+                        onValueChange = { threshold = it },
+                        label = { Text(if (op == "TOP_N") "Top N count (e.g., 3)" else "Threshold value or text") },
+                        singleLine = true
+                    )
+                } else {
+                    val hint = when (op) {
+                        "DATA_BAR" -> "Draws proportional horizontal progress bars inside numeric cells."
+                        "HEATMAP" -> "Smooth 3-color Red → Yellow → Green scale across column values."
+                        else -> "Highlights duplicate values appearing more than once in this column."
+                    }
+                    Text(hint, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (op != "HEATMAP") {
+                    ColorSwatchRow(selectedHex = fillHex, allowClear = false, onSelectHex = { fillHex = it })
+                }
                 Button(
                     onClick = {
-                        onAddRule(ConditionalRule(colIndex = activeCol, operator = op, threshold = threshold, fillHex = fillHex, textHex = "#FFFFFF"))
+                        val ruleThresh = when (op) {
+                            "DATA_BAR" -> "BAR"
+                            "HEATMAP" -> "3COLOR"
+                            "DUPLICATES" -> "DUP"
+                            else -> threshold.ifBlank { "0" }
+                        }
+                        val textHex = if (op == "DATA_BAR") "#F8FAFC" else "#FFFFFF"
+                        onAddRule(ConditionalRule(colIndex = activeCol, operator = op, threshold = ruleThresh, fillHex = fillHex, textHex = textHex))
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Add Highlight Rule") }
+                ) {
+                    Text(
+                        when (op) {
+                            "DATA_BAR" -> "Apply Data Bars"
+                            "HEATMAP" -> "Apply 3-Color Heatmap"
+                            "DUPLICATES" -> "Highlight Duplicates"
+                            "TOP_N" -> "Highlight Top $threshold"
+                            else -> "Add Highlight Rule"
+                        }
+                    )
+                }
 
                 if (rules.isNotEmpty()) {
                     HorizontalDivider()
                     rules.forEach { r ->
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(14.dp).clip(CircleShape).background(OfficeTokens.parseHexColor(r.fillHex, OfficeTokens.SheetGreen)))
+                            Box(
+                                Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (r.operator == "HEATMAP") OfficeTokens.FolderAmber
+                                        else OfficeTokens.parseHexColor(r.fillHex, OfficeTokens.SheetGreen)
+                                    )
+                            )
                             Spacer(Modifier.width(8.dp))
+                            val desc = when (r.operator) {
+                                "DATA_BAR" -> "Data Bars"
+                                "HEATMAP" -> "3-Color Heatmap"
+                                "DUPLICATES" -> "Duplicates"
+                                "TOP_N" -> "Top ${r.threshold}"
+                                else -> "${r.operator} ${r.threshold}"
+                            }
                             Text(
-                                "Col ${if (r.colIndex < 0) "All" else SpreadsheetUtils.colIndexToName(r.colIndex)} ${r.operator} ${r.threshold}",
+                                "Col ${if (r.colIndex < 0) "All" else SpreadsheetUtils.colIndexToName(r.colIndex)} • $desc",
                                 fontSize = 12.sp,
                                 modifier = Modifier.weight(1f)
                             )

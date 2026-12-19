@@ -7,12 +7,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -33,7 +35,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
@@ -46,6 +50,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import shree.office.engine.CompiledPattern
 import shree.office.engine.EvalValue
@@ -78,9 +83,11 @@ fun SheetsEditorScreen(
     onExportFormat: (String) -> Unit,
     onSavePdfToDevice: () -> Unit,
     onRenameTab: (String) -> Unit,
-    onExportClick: () -> Unit
+    onExportClick: () -> Unit,
+    onOpenLocalShare: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val workbook = tab.sheetWorkbook ?: SheetWorkbook()
     val activeSheetIdx = workbook.activeSheetIndex.coerceIn(0, (workbook.sheets.size - 1).coerceAtLeast(0))
     val sheet = workbook.sheets.getOrElse(activeSheetIdx) { Worksheet() }
@@ -112,11 +119,6 @@ fun SheetsEditorScreen(
     // Persistent isolated draft holder so typing NEVER recomposes the grid and switching sheets during
     // Formula Point Mode keeps the in-progress formula alive across sheets & external Excel files!
     val formulaState = remember(tab.tabId) { FormulaDraftState(activeCell.rawValue) }
-    LaunchedEffect(activeSheetIdx, activeKey, activeCell.rawValue, formulaState.isFormulaMode) {
-        if (!formulaState.isFormulaMode) {
-            formulaState.set(activeCell.rawValue)
-        }
-    }
 
     var ribbonTabIndex by remember { mutableIntStateOf(1) } // 0 = File, 1 = Home
     var rollupMenuOpen by remember { mutableStateOf(false) }
@@ -161,6 +163,9 @@ fun SheetsEditorScreen(
     var showDocPropertiesDialog by remember { mutableStateOf(false) }
     var showRenameWorkbookDialog by remember { mutableStateOf(false) }
     var renameWorkbookDraft by remember { mutableStateOf("") }
+    var showAiCopilotDialog by remember { mutableStateOf(false) }
+    var showAiSettingsDialog by remember { mutableStateOf(false) }
+    var showCellContextMenu by remember { mutableStateOf(false) }
 
     // Other open Excel workbooks available for live cross-file references (`'[OtherBook]Sheet1'!A1:B5`)
     val otherOpenExcelTabs = remember(openTabs, tab.tabId) {
@@ -170,10 +175,25 @@ fun SheetsEditorScreen(
         otherOpenExcelTabs.associate { it.fileEntry.title to it.sheetWorkbook!! }
     }
 
-    // Re-evaluates all cells across the active worksheet (including cross-workbook refs) when workbook data changes
-    val evaluatedMap = remember(workbook.sheets, workbook.namedRanges, activeSheetIdx, externalWorkbooksMap) {
-        FormulaEngine.evaluateWorksheet(workbook, activeSheetIdx, externalWorkbooksMap)
+    // Full 2-pass worksheet evaluation returning spilled values, spill ownership & bounding rectangles
+    val evalResult = remember(workbook.sheets, workbook.namedRanges, activeSheetIdx, externalWorkbooksMap) {
+        FormulaEngine.evaluateWorksheetFull(workbook, activeSheetIdx, externalWorkbooksMap)
     }
+    val evaluatedMap = evalResult.values
+    val spillOwners = evalResult.spillOwners
+    val spillOwnerKey = remember(activeKey, spillOwners) { spillOwners[activeKey] }
+    val spillDisplayRaw = remember(activeCell.rawValue, spillOwnerKey, sheet.cells) {
+        if (activeCell.rawValue.isNotEmpty() || spillOwnerKey == null) activeCell.rawValue
+        else sheet.cells[spillOwnerKey]?.rawValue.orEmpty()
+    }
+    LaunchedEffect(activeSheetIdx, activeKey, spillDisplayRaw, formulaState.isFormulaMode) {
+        if (!formulaState.isFormulaMode) {
+            formulaState.set(spillDisplayRaw)
+        }
+    }
+    val spillRects = evalResult.spillRects
+    val spillMaxRow = remember(spillRects) { spillRects.values.maxOfOrNull { it.endRow + 2 } ?: 0 }
+    val effectiveRowCount = maxOf(sheet.rowCount, spillMaxRow).coerceAtMost(200)
 
     // Live Cyan highlight on cells/ranges referenced while actively building a formula (same sheet OR other sheet)
     val liveFormulaRefCells = remember(formulaState.isFormulaMode, formulaState.text, sheet.name, activeSheetIdx, formulaState.originSheetIdx) {
@@ -534,20 +554,71 @@ fun SheetsEditorScreen(
         }
     }
 
-    // Computes visible rows applying both AutoFilter and hiddenRows
-    val visibleRows = remember(sheet.rowCount, sheet.filterCol, sheet.filterQuery, sheet.hiddenRows, evaluatedMap) {
+    // Computes visible rows applying AutoFilter, interactive Slicers, spill auto-expand, and hiddenRows
+    val visibleRows = remember(effectiveRowCount, sheet.filterCol, sheet.filterQuery, sheet.slicerSelectedValues, sheet.hiddenRows, evaluatedMap) {
         val fCol = sheet.filterCol
         val fQuery = sheet.filterQuery.trim()
+        val activeSlicers = sheet.slicerSelectedValues.filterValues { it.isNotEmpty() }
         buildList {
-            for (r in 0 until sheet.rowCount) {
+            for (r in 0 until effectiveRowCount) {
                 if (r in sheet.hiddenRows) continue
-                if (r == 0 || fCol == null || fQuery.isEmpty()) add(r)
-                else {
+                if (r == 0) { add(r); continue }
+                if (fCol != null && fQuery.isNotEmpty()) {
                     val v = evaluatedMap[SpreadsheetUtils.toCellKey(r, fCol)]?.asPlainString() ?: ""
-                    if (v.contains(fQuery, ignoreCase = true)) add(r)
+                    if (!v.contains(fQuery, ignoreCase = true)) continue
                 }
+                val slicerOk = activeSlicers.all { (sCol, allowed) ->
+                    val cellText = evaluatedMap[SpreadsheetUtils.toCellKey(r, sCol)]?.asPlainString()?.trim().orEmpty()
+                    cellText in allowed
+                }
+                if (slicerOk) add(r)
             }
         }
+    }
+
+    // Smart Fill-Handle execution (shifts Excel formula refs with `$` preservation OR extends series)
+    fun performFillHandleDrag(deltaRows: Int, deltaCols: Int) {
+        if (!ensureEditable() || (deltaRows == 0 && deltaCols == 0)) return
+        val srcRaw = activeCell.rawValue.trim()
+        val srcStyle = activeCell.style
+        val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        val quarters = listOf("Q1", "Q2", "Q3", "Q4")
+
+        val stepCount = maxOf(kotlin.math.abs(deltaRows), kotlin.math.abs(deltaCols))
+        val dR = if (deltaRows > 0) 1 else if (deltaRows < 0) -1 else 0
+        val dC = if (deltaCols > 0) 1 else if (deltaCols < 0) -1 else 0
+
+        mutateActiveSheet(true) { ws ->
+            val next = ws.cells.toMutableMap()
+            var lastR = selectedRow
+            var lastC = selectedCol
+            for (step in 1..stepCount) {
+                val tr = (selectedRow + dR * step).coerceIn(0, ws.rowCount - 1)
+                val tc = (selectedCol + dC * step).coerceIn(0, ws.colCount - 1)
+                val tKey = SpreadsheetUtils.toCellKey(tr, tc)
+                val newRaw = when {
+                    srcRaw.startsWith("=") -> SpreadsheetUtils.shiftFormulaReferences(srcRaw, tr - selectedRow, tc - selectedCol)
+                    srcRaw.toDoubleOrNull() != null -> {
+                        val base = srcRaw.toDouble()
+                        val v = base + step
+                        if (v == v.toLong().toDouble()) v.toLong().toString() else v.toString()
+                    }
+                    months.indexOfFirst { it.equals(srcRaw, ignoreCase = true) } >= 0 ->
+                        months[(months.indexOfFirst { it.equals(srcRaw, ignoreCase = true) } + step) % 12]
+                    days.indexOfFirst { it.equals(srcRaw, ignoreCase = true) } >= 0 ->
+                        days[(days.indexOfFirst { it.equals(srcRaw, ignoreCase = true) } + step) % 7]
+                    quarters.indexOfFirst { it.equals(srcRaw, ignoreCase = true) } >= 0 ->
+                        quarters[(quarters.indexOfFirst { it.equals(srcRaw, ignoreCase = true) } + step) % 4]
+                    else -> srcRaw
+                }
+                next[tKey] = (next[tKey] ?: SheetCell()).copy(rawValue = newRaw, style = srcStyle)
+                lastR = tr; lastC = tc
+            }
+            rangeSelecting = true; rangeEndRow = lastR; rangeEndCol = lastC
+            ws.copy(cells = next)
+        }
+        Toast.makeText(context, "Auto-filled $stepCount cell(s) from $activeKey", Toast.LENGTH_SHORT).show()
     }
 
     // Live Regex Find & Highlight computation across all cells in active sheet (raw formula + evaluated display)
@@ -590,7 +661,77 @@ fun SheetsEditorScreen(
 
     val colors = MaterialTheme.colorScheme
 
-    Column(modifier = Modifier.fillMaxSize().background(colors.background)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .desktopShortcuts(
+                onSave = onSave,
+                onUndo = onUndo,
+                onRedo = onRedo,
+                onFind = { showInlineFind = true },
+                onBold = { mutateSelectedRangeStyle { it.copy(bold = !it.bold) } },
+                onItalic = { mutateSelectedRangeStyle { it.copy(italic = !it.italic) } },
+                onUnderline = { mutateSelectedRangeStyle { it.copy(underline = !it.underline) } },
+                onCopy = {
+                    copiedCell = activeCell
+                    copiedEvaluatedValue = evaluatedMap[activeKey]?.asPlainString().orEmpty()
+                    Toast.makeText(context, "Copied $activeKey", Toast.LENGTH_SHORT).show()
+                },
+                onCut = {
+                    if (ensureEditable()) {
+                        copiedCell = activeCell
+                        copiedEvaluatedValue = evaluatedMap[activeKey]?.asPlainString().orEmpty()
+                        formulaState.set(""); commitFormula("")
+                    }
+                },
+                onPaste = {
+                    if (ensureEditable()) {
+                        copiedCell?.let { src ->
+                            mutateActiveSheet(true) { ws ->
+                                val next = ws.cells.toMutableMap()
+                                selectedCellKeys().forEach { k -> next[k] = src }
+                                ws.copy(cells = next)
+                            }
+                            formulaState.set(src.rawValue)
+                        }
+                    }
+                },
+                onDelete = {
+                    if (ensureEditable()) {
+                        mutateActiveSheet(true) { ws ->
+                            val next = ws.cells.toMutableMap()
+                            selectedCellKeys().forEach { next.remove(it) }
+                            ws.copy(cells = next)
+                        }
+                        formulaState.set("")
+                    }
+                },
+                onEscape = { if (formulaState.isFormulaMode) cancelFormulaEdit() else rangeSelecting = false },
+                onArrow = { dr, dc, extend ->
+                    if (extend) {
+                        rangeSelecting = true
+                        rangeEndRow = (rangeEndRow + dr).coerceIn(0, effectiveRowCount - 1)
+                        rangeEndCol = (rangeEndCol + dc).coerceIn(0, sheet.colCount - 1)
+                    } else {
+                        rangeSelecting = false
+                        selectedRow = (selectedRow + dr).coerceIn(0, effectiveRowCount - 1)
+                        selectedCol = (selectedCol + dc).coerceIn(0, sheet.colCount - 1)
+                        rangeEndRow = selectedRow; rangeEndCol = selectedCol
+                    }
+                },
+                onEnter = {
+                    if (formulaState.isFormulaMode) commitFormula(formulaState.text)
+                    selectedRow = (selectedRow + 1).coerceIn(0, effectiveRowCount - 1)
+                    rangeEndRow = selectedRow; rangeEndCol = selectedCol; rangeSelecting = false
+                },
+                onTab = { shift ->
+                    val dc = if (shift) -1 else 1
+                    selectedCol = (selectedCol + dc).coerceIn(0, sheet.colCount - 1)
+                    rangeEndRow = selectedRow; rangeEndCol = selectedCol; rangeSelecting = false
+                }
+            )
+    ) {
         EditorTopActionBar(
             title = tab.fileEntry.title,
             subtitle = liveStatusSummary,
@@ -601,9 +742,9 @@ fun SheetsEditorScreen(
             onRedo = onRedo,
             onSave = onSave,
             onExport = onExportClick,
-            extraActionIcon = Icons.Default.BarChart,
-            extraActionDesc = "View Live Chart",
-            onExtraAction = { showChartDialog = true }
+            extraActionIcon = Icons.Default.AutoAwesome,
+            extraActionDesc = "AI Copilot",
+            onExtraAction = { showAiCopilotDialog = true }
         )
 
         // Top Multi-Sheet Tab Bar placed directly under header (Sheet1, Sheet2, + Add Sheet)
@@ -887,6 +1028,36 @@ fun SheetsEditorScreen(
                         }
                     }
 
+                    // Interactive Excel Power Tools Slicers Strip (multi-select visual chips filtering rows live)
+                    if (sheet.slicerCols.isNotEmpty()) {
+                        SheetSlicerBar(
+                            sheet = sheet,
+                            evaluatedMap = evaluatedMap,
+                            onToggleValue = { sCol, value ->
+                                mutateActiveSheet(false) { ws ->
+                                    val nextMap = ws.slicerSelectedValues.toMutableMap()
+                                    val cur = nextMap[sCol]?.toMutableSet() ?: mutableSetOf()
+                                    if (!cur.add(value)) cur.remove(value)
+                                    if (cur.isEmpty()) nextMap.remove(sCol) else nextMap[sCol] = cur
+                                    ws.copy(slicerSelectedValues = nextMap)
+                                }
+                            },
+                            onClearCol = { sCol ->
+                                mutateActiveSheet(false) { ws ->
+                                    ws.copy(slicerSelectedValues = ws.slicerSelectedValues - sCol)
+                                }
+                            },
+                            onRemoveSlicer = { sCol ->
+                                mutateActiveSheet(true) { ws ->
+                                    ws.copy(
+                                        slicerCols = ws.slicerCols.filterNot { it == sCol },
+                                        slicerSelectedValues = ws.slicerSelectedValues - sCol
+                                    )
+                                }
+                            }
+                        )
+                    }
+
                     // Sticky Column Header Row (A, B, C...) respecting hiddenCols & frozenCols
                     Row(modifier = Modifier.fillMaxWidth().background(colors.surfaceVariant)) {
                         Box(
@@ -974,9 +1145,31 @@ fun SheetsEditorScreen(
                     val frozenRowList = if (sheet.frozenRows > 0) visibleRows.take(1) else emptyList()
                     val bodyRowList = if (sheet.frozenRows > 0) visibleRows.drop(1) else visibleRows
 
+                    val handleRightClickCell: (Int, Int) -> Unit = { nr, nc ->
+                        selectedRow = nr; selectedCol = nc; rangeEndRow = nr; rangeEndCol = nc
+                        showCellContextMenu = true
+                    }
+
+                    // Dynamic Touch-Drag Range Selection handler (supports both normal range selection AND live Formula Point Mode!)
+                    val handleDragRangeStep: (Int, Int, Int, Int) -> Unit = { anchorR, anchorC, curR, curC ->
+                        val clampedR = curR.coerceIn(0, effectiveRowCount - 1)
+                        val clampedC = curC.coerceIn(0, sheet.colCount - 1)
+                        if (formulaState.isFormulaMode && formulaState.canAcceptPointRef()) {
+                            val prefix = if (activeSheetIdx == formulaState.originSheetIdx) "" else formatSheetPrefix(sheet.name)
+                            formulaState.applyPointSelection(prefix = prefix, cellKey = SpreadsheetUtils.toCellKey(anchorR, anchorC), forceRangeExtend = false)
+                            if (anchorR != clampedR || anchorC != clampedC) {
+                                formulaState.applyPointSelection(prefix = prefix, cellKey = SpreadsheetUtils.toCellKey(clampedR, clampedC), forceRangeExtend = true)
+                            }
+                        } else {
+                            selectedRow = anchorR; selectedCol = anchorC
+                            rangeSelecting = anchorR != clampedR || anchorC != clampedC
+                            rangeEndRow = clampedR; rangeEndCol = clampedC
+                        }
+                    }
+
                     frozenRowList.forEach { r ->
                         SpreadsheetGridRow(
-                            rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap,
+                            rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
                             precedentCells = precedentCells, dependentCells = dependentCells,
                             findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
                             selectedRow = selectedRow, selectedCol = selectedCol,
@@ -984,7 +1177,10 @@ fun SheetsEditorScreen(
                             colWidthDp = colWidthScale, baseRowHeightDp = rowHeightScale,
                             showFormulas = showFormulasMode, hScroll = hScroll, isFrozen = true,
                             onSelectCell = handleSelectCell,
-                            onLongPressCell = handleLongPressCell
+                            onLongPressCell = handleLongPressCell,
+                            onRightClickCell = handleRightClickCell,
+                            onDragRangeStep = handleDragRangeStep,
+                            onFillHandleDragEnd = ::performFillHandleDrag
                         )
                     }
 
@@ -994,7 +1190,7 @@ fun SheetsEditorScreen(
                     ) {
                         items(bodyRowList, key = { it }, contentType = { "grid_row" }) { r ->
                             SpreadsheetGridRow(
-                                rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap,
+                                rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
                                 precedentCells = precedentCells, dependentCells = dependentCells,
                                 findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
                                 selectedRow = selectedRow, selectedCol = selectedCol,
@@ -1002,13 +1198,53 @@ fun SheetsEditorScreen(
                                 colWidthDp = colWidthScale, baseRowHeightDp = rowHeightScale,
                                 showFormulas = showFormulasMode, hScroll = hScroll, isFrozen = false,
                                 onSelectCell = handleSelectCell,
-                                onLongPressCell = handleLongPressCell
+                                onLongPressCell = handleLongPressCell,
+                                onRightClickCell = handleRightClickCell,
+                                onDragRangeStep = handleDragRangeStep,
+                                onFillHandleDragEnd = ::performFillHandleDrag
                             )
                         }
                         // Bottom breathing space so the last rows never sit behind the floating Undo/Redo capsule
                         item(key = "grid_spacer", contentType = "spacer") { Spacer(Modifier.height(64.dp)) }
                     }
                 }
+
+                // Right-click / DeX Mouse Context Menu
+                ContextualBubbleMenu(
+                    expanded = showCellContextMenu,
+                    onDismissRequest = { showCellContextMenu = false },
+                    title = "Cell $activeKey",
+                    accentColor = OfficeTokens.SheetGreen,
+                    layoutMode = BubbleLayoutMode.COMPACT_LIST,
+                    options = listOf(
+                        BubbleOption("Cut", icon = Icons.Default.ContentCut) {
+                            if (ensureEditable()) { copiedCell = activeCell; copiedEvaluatedValue = evaluatedMap[activeKey]?.asPlainString().orEmpty(); formulaState.set(""); commitFormula("") }
+                        },
+                        BubbleOption("Copy", icon = Icons.Default.ContentCopy) {
+                            copiedCell = activeCell; copiedEvaluatedValue = evaluatedMap[activeKey]?.asPlainString().orEmpty()
+                        },
+                        BubbleOption("Paste", icon = Icons.Default.ContentPaste) {
+                            if (ensureEditable()) copiedCell?.let { src ->
+                                mutateActiveSheet(true) { ws -> ws.copy(cells = ws.cells + (activeKey to src)) }
+                            }
+                        },
+                        BubbleOption("Paste Values Only", icon = Icons.Default.ContentPasteGo) {
+                            if (ensureEditable() && copiedCell != null) {
+                                mutateActiveSheet(true) { ws ->
+                                    val cur = ws.cells[activeKey] ?: SheetCell()
+                                    ws.copy(cells = ws.cells + (activeKey to cur.copy(rawValue = copiedEvaluatedValue)))
+                                }
+                            }
+                        },
+                        BubbleOption("Insert Row", icon = Icons.Default.TableRows) { insertRowAtSelected() },
+                        BubbleOption("Delete Row", icon = Icons.Default.DeleteSweep, accent = OfficeTokens.DangerRed) { deleteRowAtSelected() },
+                        BubbleOption("Insert Column", icon = Icons.Default.ViewColumn) { insertColAtSelected() },
+                        BubbleOption("Cell Note", icon = Icons.Default.StickyNote2) { showNoteDialog = true },
+                        BubbleOption("Clear Cell", icon = Icons.Default.Backspace, accent = OfficeTokens.DangerRed) {
+                            if (ensureEditable()) { mutateActiveSheet(true) { ws -> ws.copy(cells = ws.cells - activeKey) }; formulaState.set("") }
+                        }
+                    )
+                )
 
                 // Glossy Transparent Vertical Roll-Up Formula Suggestions List hovering over the workspace canvas (NO buttons!)
                 FormulaSuggestionsRollupOverlay(
@@ -1035,11 +1271,12 @@ fun SheetsEditorScreen(
                             onRenameClick = { renameWorkbookDraft = tab.fileEntry.title; rollupMenuOpen = false; showRenameWorkbookDialog = true },
                             onPropertiesClick = { rollupMenuOpen = false; showDocPropertiesDialog = true },
                             onNewSameType = { rollupMenuOpen = false; onQuickCreateTab(OfficeFileType.SHEET) },
+                            onLocalShare = onOpenLocalShare?.let { cb -> { rollupMenuOpen = false; cb() } },
                             onCloseTab = { rollupMenuOpen = false; onCloseOpenTab(tab.tabId) }
                         )
                     }
                     1 -> {
-                        // HOME: Font, Alignment, Borders, Number Format & Quick Styles with Dynamic Contextual Bubbles
+                        // HOME: Desktop MS Excel Icon-Based Popovers (NO ugly giant text lists!)
                         SubmenuSectionLabel("Font, Alignment & Borders")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SheetGreen,
@@ -1047,9 +1284,10 @@ fun SheetsEditorScreen(
                                 RibbonAction(
                                     label = "${style.fontSizeSp.toInt()}pt",
                                     glyph = "Aa",
-                                    bubbleTitle = "Cell Font Size",
+                                    bubbleTitle = "Font Size",
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
                                     bubbleOptions = listOf(10f, 11f, 12f, 14f, 16f, 20f).map { sz ->
-                                        BubbleOption("${sz.toInt()} pt", selected = style.fontSizeSp.toInt() == sz.toInt()) {
+                                        BubbleOption("${sz.toInt()}pt", glyph = "${sz.toInt()}", selected = style.fontSizeSp.toInt() == sz.toInt()) {
                                             mutateSelectedRangeStyle { it.copy(fontSizeSp = sz) }
                                         }
                                     }
@@ -1063,9 +1301,17 @@ fun SheetsEditorScreen(
                                     label = "Bdr",
                                     icon = Icons.Default.BorderAll,
                                     active = style.borderStyle != CellBorderStyle.DEFAULT,
-                                    bubbleTitle = "Cell Border Style",
+                                    bubbleTitle = "Borders",
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
                                     bubbleOptions = CellBorderStyle.entries.map { b ->
-                                        BubbleOption(b.label, selected = style.borderStyle == b) {
+                                        val bIcon = when (b) {
+                                            CellBorderStyle.DEFAULT -> Icons.Default.GridOn
+                                            CellBorderStyle.ALL -> Icons.Default.BorderAll
+                                            CellBorderStyle.THICK_BOX -> Icons.Default.BorderOuter
+                                            CellBorderStyle.BOTTOM_DOUBLE -> Icons.Default.BorderBottom
+                                            CellBorderStyle.NONE -> Icons.Default.BorderClear
+                                        }
+                                        BubbleOption(b.label, icon = bIcon, selected = style.borderStyle == b) {
                                             mutateSelectedRangeStyle { it.copy(borderStyle = b) }
                                         }
                                     }
@@ -1075,10 +1321,20 @@ fun SheetsEditorScreen(
                                 RibbonAction("Right", Icons.AutoMirrored.Filled.FormatAlignRight, active = style.align == HorizontalAlign.RIGHT) { mutateSelectedRangeStyle { it.copy(align = HorizontalAlign.RIGHT) } },
                                 RibbonAction(
                                     label = "V:${style.vAlign.label}",
-                                    icon = Icons.Default.VerticalAlignCenter,
-                                    bubbleTitle = "Vertical Alignment",
+                                    icon = when (style.vAlign) {
+                                        VerticalAlign.TOP -> Icons.Default.VerticalAlignTop
+                                        VerticalAlign.MIDDLE -> Icons.Default.VerticalAlignCenter
+                                        VerticalAlign.BOTTOM -> Icons.Default.VerticalAlignBottom
+                                    },
+                                    bubbleTitle = "Vertical Align",
+                                    bubbleLayout = BubbleLayoutMode.ICON_STRIP,
                                     bubbleOptions = VerticalAlign.entries.map { va ->
-                                        BubbleOption(va.label, selected = style.vAlign == va) {
+                                        val vIcon = when (va) {
+                                            VerticalAlign.TOP -> Icons.Default.VerticalAlignTop
+                                            VerticalAlign.MIDDLE -> Icons.Default.VerticalAlignCenter
+                                            VerticalAlign.BOTTOM -> Icons.Default.VerticalAlignBottom
+                                        }
+                                        BubbleOption(va.label, icon = vIcon, selected = style.vAlign == va) {
                                             mutateSelectedRangeStyle { it.copy(vAlign = va) }
                                         }
                                     }
@@ -1087,9 +1343,14 @@ fun SheetsEditorScreen(
                                     label = "Rot ${style.textRotationDeg.toInt()}°",
                                     icon = Icons.Default.TextRotationAngleup,
                                     active = style.textRotationDeg != 0f,
-                                    bubbleTitle = "Text Orientation",
-                                    bubbleOptions = listOf(0f to "Horizontal 0°", -45f to "Angle Up -45°", -90f to "Vertical -90°").map { (deg, lbl) ->
-                                        BubbleOption(lbl, selected = style.textRotationDeg.toInt() == deg.toInt()) {
+                                    bubbleTitle = "Orientation",
+                                    bubbleLayout = BubbleLayoutMode.ICON_STRIP,
+                                    bubbleOptions = listOf(
+                                        Triple(0f, "0°", Icons.Default.TextRotationNone),
+                                        Triple(-45f, "-45°", Icons.Default.TextRotationAngleup),
+                                        Triple(-90f, "-90°", Icons.Default.TextRotationDown)
+                                    ).map { (deg, lbl, ic) ->
+                                        BubbleOption(lbl, icon = ic, selected = style.textRotationDeg.toInt() == deg.toInt()) {
                                             mutateSelectedRangeStyle { it.copy(textRotationDeg = deg) }
                                         }
                                     }
@@ -1120,8 +1381,18 @@ fun SheetsEditorScreen(
                                     label = style.numberFormat.label.take(7),
                                     glyph = "#",
                                     bubbleTitle = "Number Format",
+                                    bubbleLayout = BubbleLayoutMode.COMPACT_LIST,
                                     bubbleOptions = NumberFormatType.entries.map { fmt ->
-                                        BubbleOption(fmt.label, selected = style.numberFormat == fmt) {
+                                        val g = when (fmt) {
+                                            NumberFormatType.GENERAL -> "Ab"
+                                            NumberFormatType.NUMBER -> "123"
+                                            NumberFormatType.CURRENCY_INR -> "₹"
+                                            NumberFormatType.CURRENCY_USD -> "$"
+                                            NumberFormatType.PERCENT -> "%"
+                                            NumberFormatType.DATE -> "📅"
+                                            NumberFormatType.SCIENTIFIC -> "E"
+                                        }
+                                        BubbleOption(fmt.label, glyph = g, selected = style.numberFormat == fmt) {
                                             mutateSelectedRangeStyle {
                                                 it.copy(
                                                     numberFormat = fmt,
@@ -1145,14 +1416,15 @@ fun SheetsEditorScreen(
                                 RibbonAction(
                                     label = "Styles",
                                     icon = Icons.Default.Style,
-                                    bubbleTitle = "Quick Cell Styles",
+                                    bubbleTitle = "Quick Styles",
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
                                     bubbleOptions = listOf(
-                                        Triple("Header Banner", "HEADER", Color(0xFF1E3A8A)),
-                                        Triple("Total Row", "TOTAL", Color(0xFF064E3B)),
-                                        Triple("Good / Positive", "GOOD", Color(0xFF16A34A)),
-                                        Triple("Bad / Alert", "BAD", Color(0xFFDC2626)),
-                                        Triple("Input Highlight", "INPUT", Color(0xFFD97706)),
-                                        Triple("Reset to Normal", "RESET", Color.Transparent)
+                                        Triple("Header", "HEADER", Color(0xFF1E3A8A)),
+                                        Triple("Total", "TOTAL", Color(0xFF064E3B)),
+                                        Triple("Good", "GOOD", Color(0xFF16A34A)),
+                                        Triple("Bad", "BAD", Color(0xFFDC2626)),
+                                        Triple("Input", "INPUT", Color(0xFFD97706)),
+                                        Triple("Clear", "RESET", Color.Transparent)
                                     ).map { (lbl, code, dot) ->
                                         BubbleOption(lbl, colorDot = dot) { applyQuickCellStyle(code) }
                                     }
@@ -1273,27 +1545,30 @@ fun SheetsEditorScreen(
                                     label = "W:${colWidthScale.toInt()}",
                                     icon = Icons.Default.WidthNormal,
                                     bubbleTitle = "Column Width",
-                                    bubbleOptions = listOf(74f to "Compact (74dp)", 94f to "Standard (94dp)", 122f to "Wide (122dp)", 156f to "Extra Wide (156dp)").map { (w, lbl) ->
-                                        BubbleOption(lbl, selected = colWidthScale.toInt() == w.toInt()) { colWidthScale = w }
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
+                                    bubbleOptions = listOf(74f to "74dp", 94f to "94dp", 122f to "122dp", 156f to "156dp").map { (w, lbl) ->
+                                        BubbleOption(lbl, glyph = "${w.toInt()}", selected = colWidthScale.toInt() == w.toInt()) { colWidthScale = w }
                                     }
                                 ),
                                 RibbonAction(
                                     label = "H:${rowHeightScale.toInt()}",
                                     icon = Icons.Default.Height,
                                     bubbleTitle = "Row Height",
-                                    bubbleOptions = listOf(28f to "Compact (28dp)", 34f to "Standard (34dp)", 46f to "Tall (46dp)", 58f to "Extra Tall (58dp)").map { (h, lbl) ->
-                                        BubbleOption(lbl, selected = rowHeightScale.toInt() == h.toInt()) { rowHeightScale = h }
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
+                                    bubbleOptions = listOf(28f to "28dp", 34f to "34dp", 46f to "46dp", 58f to "58dp").map { (h, lbl) ->
+                                        BubbleOption(lbl, glyph = "${h.toInt()}", selected = rowHeightScale.toInt() == h.toInt()) { rowHeightScale = h }
                                     }
                                 ),
                                 RibbonAction(
                                     label = "Theme",
                                     icon = Icons.Default.Palette,
-                                    bubbleTitle = "Quick Range Theme",
+                                    bubbleTitle = "Range Theme",
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
                                     bubbleOptions = listOf(
-                                        Triple("Header Style", "HEADER", Color(0xFF1E3A8A)),
-                                        Triple("Total Style", "TOTAL", Color(0xFF064E3B)),
-                                        Triple("Positive Green", "GOOD", Color(0xFF16A34A)),
-                                        Triple("Clear Style", "RESET", Color.Transparent)
+                                        Triple("Header", "HEADER", Color(0xFF1E3A8A)),
+                                        Triple("Total", "TOTAL", Color(0xFF064E3B)),
+                                        Triple("Good", "GOOD", Color(0xFF16A34A)),
+                                        Triple("Clear", "RESET", Color.Transparent)
                                     ).map { (lbl, code, dot) ->
                                         BubbleOption(lbl, colorDot = dot) { applyQuickCellStyle(code) }
                                     }
@@ -1316,26 +1591,39 @@ fun SheetsEditorScreen(
                                 RibbonAction("Preced.", Icons.Default.AccountTree, accent = OfficeTokens.AccentCyan, active = tracePrecedents) { tracePrecedents = !tracePrecedents },
                                 RibbonAction("Depend.", Icons.Default.CallMade, accent = OfficeTokens.SlideOrange, active = traceDependents) { traceDependents = !traceDependents },
                                 RibbonAction("Show fx", Icons.Default.Code, active = showFormulasMode) { showFormulasMode = !showFormulasMode },
+                                RibbonAction("AI Help", Icons.Default.AutoAwesome, accent = OfficeTokens.AccentViolet) { rollupMenuOpen = false; showAiCopilotDialog = true },
                                 RibbonAction("GoalSeek", Icons.Default.TrackChanges) { rollupMenuOpen = false; showGoalSeekDialog = true }
                             )
                         )
                     }
                     6 -> {
-                        // DATA: Sort Bubble, AutoFilter, Duplicates, Text-to-Columns, Validation, Cond Format, Pivot, Goal Seek
-                        SubmenuSectionLabel("Sort, Filter, Data Tools & What-If")
+                        // DATA: Sort Bubble, AutoFilter, Slicer, Duplicates, Text-to-Columns, Validation, Cond Format, Pivot, Goal Seek
+                        SubmenuSectionLabel("Sort, Filter, Slicers & Data Tools")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SheetGreen,
                             items = listOf(
                                 RibbonAction(
                                     label = "Sort",
                                     icon = Icons.Default.SortByAlpha,
-                                    bubbleTitle = "Sort Active Column",
+                                    bubbleTitle = "Sort Column",
+                                    bubbleLayout = BubbleLayoutMode.ICON_STRIP,
                                     bubbleOptions = listOf(
-                                        BubbleOption("Sort A → Z (Ascending)", icon = Icons.Default.ArrowUpward) { sortByActiveColumn(true); rollupMenuOpen = false },
-                                        BubbleOption("Sort Z → A (Descending)", icon = Icons.Default.ArrowDownward) { sortByActiveColumn(false); rollupMenuOpen = false }
+                                        BubbleOption("A → Z", icon = Icons.Default.ArrowUpward) { sortByActiveColumn(true); rollupMenuOpen = false },
+                                        BubbleOption("Z → A", icon = Icons.Default.ArrowDownward) { sortByActiveColumn(false); rollupMenuOpen = false }
                                     )
                                 ),
                                 RibbonAction("Filter", Icons.Default.FilterAlt, active = sheet.filterCol != null) { rollupMenuOpen = false; showFilterDialog = true },
+                                RibbonAction(
+                                    label = "Slicer",
+                                    icon = Icons.Default.ViewCarousel,
+                                    active = selectedCol in sheet.slicerCols
+                                ) {
+                                    mutateActiveSheet(true) { ws ->
+                                        val nextCols = if (selectedCol in ws.slicerCols) ws.slicerCols - selectedCol else ws.slicerCols + selectedCol
+                                        ws.copy(slicerCols = nextCols)
+                                    }
+                                    rollupMenuOpen = false
+                                },
                                 RibbonAction("No Dups", Icons.Default.CleaningServices) { removeDuplicateRows(); rollupMenuOpen = false },
                                 RibbonAction("Txt→Col", Icons.Default.CallSplit) { splitTextToColumns(); rollupMenuOpen = false },
                                 RibbonAction("Validate", Icons.Default.Rule, active = activeCell.validation != null) { rollupMenuOpen = false; showValidationDialog = true },
@@ -1389,16 +1677,18 @@ fun SheetsEditorScreen(
                                     label = "W:${colWidthScale.toInt()}",
                                     icon = Icons.Default.WidthNormal,
                                     bubbleTitle = "Column Width",
-                                    bubbleOptions = listOf(74f to "Compact (74dp)", 94f to "Standard (94dp)", 122f to "Wide (122dp)", 156f to "Extra Wide (156dp)").map { (w, lbl) ->
-                                        BubbleOption(lbl, selected = colWidthScale.toInt() == w.toInt()) { colWidthScale = w }
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
+                                    bubbleOptions = listOf(74f to "74dp", 94f to "94dp", 122f to "122dp", 156f to "156dp").map { (w, lbl) ->
+                                        BubbleOption(lbl, glyph = "${w.toInt()}", selected = colWidthScale.toInt() == w.toInt()) { colWidthScale = w }
                                     }
                                 ),
                                 RibbonAction(
                                     label = "H:${rowHeightScale.toInt()}",
                                     icon = Icons.Default.Height,
                                     bubbleTitle = "Row Height",
-                                    bubbleOptions = listOf(28f to "Compact (28dp)", 34f to "Standard (34dp)", 46f to "Tall (46dp)", 58f to "Extra Tall (58dp)").map { (h, lbl) ->
-                                        BubbleOption(lbl, selected = rowHeightScale.toInt() == h.toInt()) { rowHeightScale = h }
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
+                                    bubbleOptions = listOf(28f to "28dp", 34f to "34dp", 46f to "46dp", 58f to "58dp").map { (h, lbl) ->
+                                        BubbleOption(lbl, glyph = "${h.toInt()}", selected = rowHeightScale.toInt() == h.toInt()) { rowHeightScale = h }
                                     }
                                 ),
                                 RibbonAction("Formulas", Icons.Default.Code, active = showFormulasMode) { showFormulasMode = !showFormulasMode },
@@ -1642,6 +1932,105 @@ fun SheetsEditorScreen(
             }
         )
     }
+
+    if (showAiCopilotDialog) {
+        SheetAiCopilotDialog(
+            sheet = sheet,
+            evaluated = evaluatedMap,
+            activeRange = rangeLabel,
+            onInsertFormula = { f ->
+                formulaState.ensureFormulaMode(activeSheetIdx, activeKey, activeCell.rawValue)
+                formulaState.set(f)
+                commitFormula(f)
+            },
+            onOpenSettings = { showAiSettingsDialog = true },
+            onDismiss = { showAiCopilotDialog = false }
+        )
+    }
+
+    if (showAiSettingsDialog) {
+        AiEngineSettingsDialog(onDismiss = { showAiSettingsDialog = false })
+    }
+}
+
+// Interactive Excel Power Tools Slicer bar rendering toggleable value chips per pinned slicer column
+@Composable
+private fun SheetSlicerBar(
+    sheet: Worksheet,
+    evaluatedMap: Map<String, EvalValue>,
+    onToggleValue: (col: Int, value: String) -> Unit,
+    onClearCol: (col: Int) -> Unit,
+    onRemoveSlicer: (col: Int) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceVariant.copy(alpha = 0.65f))
+            .border(0.5.dp, OfficeTokens.SheetGreen.copy(alpha = 0.4f))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        sheet.slicerCols.forEach { sCol ->
+            val colTitle = evaluatedMap[SpreadsheetUtils.toCellKey(0, sCol)]?.asPlainString()
+                ?.takeIf { it.isNotBlank() } ?: "Col ${SpreadsheetUtils.colIndexToName(sCol)}"
+            val uniqueVals = remember(sheet.cells, evaluatedMap, sCol, sheet.rowCount) {
+                (1 until sheet.rowCount)
+                    .mapNotNull { r -> evaluatedMap[SpreadsheetUtils.toCellKey(r, sCol)]?.asPlainString()?.trim() }
+                    .filter { it.isNotEmpty() && !it.equals("TOTAL", ignoreCase = true) }
+                    .distinct()
+                    .take(18)
+            }
+            val activeSet = sheet.slicerSelectedValues[sCol].orEmpty()
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    "$colTitle:",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OfficeTokens.SheetGreen
+                )
+                uniqueVals.forEach { v ->
+                    val sel = v in activeSet
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) OfficeTokens.SheetGreen else colors.surface)
+                            .border(0.8.dp, if (sel) OfficeTokens.SheetGreen else colors.outline.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                            .clickable { onToggleValue(sCol, v) }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            v,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) Color(0xFF052E16) else colors.onSurface,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (activeSet.isNotEmpty()) {
+                    Text(
+                        "Clear",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OfficeTokens.FolderAmber,
+                        modifier = Modifier.clickable { onClearCol(sCol) }.padding(horizontal = 4.dp)
+                    )
+                }
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Remove slicer",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.minimumInteractiveComponentSize().size(16.dp).clickable { onRemoveSlicer(sCol) }
+                )
+            }
+        }
+    }
 }
 
 // Parses cell references and A1:B5 ranges from a formula string for Trace Precedents & Trace Dependents
@@ -1662,27 +2051,36 @@ private fun extractPrecedentCellKeys(formula: String): Set<String> {
     return result
 }
 
-// Extracts numeric values from a sparkline range string like "B2:E2"
-private fun extractSparklineValues(rangeExpr: String, evaluated: Map<String, EvalValue>): List<Double> {
+// Extracts (style, numericValues) from a sparkline spec like "B2:E2", "LINE:B2:E2", "BAR:B2:E2", or "WINLOSS:B2:E2"
+private fun extractSparklineSpec(rawSpec: String, evaluated: Map<String, EvalValue>): Pair<String, List<Double>> {
+    val style = when {
+        rawSpec.startsWith("BAR:", ignoreCase = true) -> "BAR"
+        rawSpec.startsWith("WINLOSS:", ignoreCase = true) -> "WINLOSS"
+        else -> "LINE"
+    }
+    val rangeExpr = rawSpec.substringAfter(":", rawSpec)
     val parts = rangeExpr.split(":")
-    if (parts.size != 2) return emptyList()
-    val p1 = SpreadsheetUtils.parseCellKey(parts[0].trim()) ?: return emptyList()
-    val p2 = SpreadsheetUtils.parseCellKey(parts[1].trim()) ?: return emptyList()
-    return buildList {
+    if (parts.size != 2) return style to emptyList()
+    val p1 = SpreadsheetUtils.parseCellKey(parts[0].trim()) ?: return style to emptyList()
+    val p2 = SpreadsheetUtils.parseCellKey(parts[1].trim()) ?: return style to emptyList()
+    val values = buildList {
         for (r in minOf(p1.first, p2.first)..maxOf(p1.first, p2.first)) {
             for (c in minOf(p1.second, p2.second)..maxOf(p1.second, p2.second)) {
                 evaluated[SpreadsheetUtils.toCellKey(r, c)]?.toDoubleOrNull()?.let { add(it) }
             }
         }
     }
+    return style to values
 }
 
-// Renders a single synchronized spreadsheet row supporting Frozen Col A, Hidden Cols, Merged Spans, Range Selection, Sparklines & Borders
+// Renders a single synchronized spreadsheet row supporting Frozen Col A, Hidden Cols, Merged Spans,
+// Dynamic Spilled Arrays, Drag Range Selection, Fill Handle, Right-Click, Data Bars, Heatmaps & Sparklines
 @Composable
 private fun SpreadsheetGridRow(
     rowIndex: Int,
     sheet: Worksheet,
     evaluatedMap: Map<String, EvalValue>,
+    spillOwners: Map<String, String>,
     precedentCells: Set<String>,
     dependentCells: Set<String>,
     findMatchedCells: Set<String>,
@@ -1699,7 +2097,10 @@ private fun SpreadsheetGridRow(
     hScroll: androidx.compose.foundation.ScrollState,
     isFrozen: Boolean,
     onSelectCell: (row: Int, col: Int) -> Unit,
-    onLongPressCell: (row: Int, col: Int) -> Unit
+    onLongPressCell: (row: Int, col: Int) -> Unit,
+    onRightClickCell: (row: Int, col: Int) -> Unit,
+    onDragRangeStep: (anchorR: Int, anchorC: Int, curR: Int, curC: Int) -> Unit,
+    onFillHandleDragEnd: (deltaRows: Int, deltaCols: Int) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val isRowSelected = rowIndex in minSelRow..maxSelRow
@@ -1722,11 +2123,16 @@ private fun SpreadsheetGridRow(
         if (sheet.frozenCols > 0 && 0 !in sheet.hiddenCols) {
             SpreadsheetCellBox(
                 rowIndex = rowIndex, colIndex = 0, colSpan = 1, rowHeightDp = rowHeightDp, colWidthDp = colWidthDp,
-                sheet = sheet, evaluatedMap = evaluatedMap, precedentCells = precedentCells, dependentCells = dependentCells,
+                sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
+                precedentCells = precedentCells, dependentCells = dependentCells,
                 findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
                 selectedRow = selectedRow, selectedCol = selectedCol,
                 inRange = rowIndex in minSelRow..maxSelRow && 0 in minSelCol..maxSelCol,
-                showFormulas = showFormulas, onSelectCell = onSelectCell, onLongPressCell = onLongPressCell
+                isFillCorner = rowIndex == maxSelRow && 0 == maxSelCol,
+                showFormulas = showFormulas,
+                onSelectCell = onSelectCell, onLongPressCell = onLongPressCell,
+                onRightClickCell = onRightClickCell, onDragRangeStep = onDragRangeStep,
+                onFillHandleDragEnd = onFillHandleDragEnd
             )
         }
 
@@ -1738,11 +2144,16 @@ private fun SpreadsheetGridRow(
                 val span = merge?.colSpan?.coerceIn(1, sheet.colCount - c) ?: 1
                 SpreadsheetCellBox(
                     rowIndex = rowIndex, colIndex = c, colSpan = span, rowHeightDp = rowHeightDp, colWidthDp = colWidthDp,
-                    sheet = sheet, evaluatedMap = evaluatedMap, precedentCells = precedentCells, dependentCells = dependentCells,
+                    sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
+                    precedentCells = precedentCells, dependentCells = dependentCells,
                     findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
                     selectedRow = selectedRow, selectedCol = selectedCol,
                     inRange = rowIndex in minSelRow..maxSelRow && c in minSelCol..maxSelCol,
-                    showFormulas = showFormulas, onSelectCell = onSelectCell, onLongPressCell = onLongPressCell
+                    isFillCorner = rowIndex == maxSelRow && c == maxSelCol,
+                    showFormulas = showFormulas,
+                    onSelectCell = onSelectCell, onLongPressCell = onLongPressCell,
+                    onRightClickCell = onRightClickCell, onDragRangeStep = onDragRangeStep,
+                    onFillHandleDragEnd = onFillHandleDragEnd
                 )
                 c += span
             }
@@ -1760,6 +2171,7 @@ private fun SpreadsheetCellBox(
     colWidthDp: Float,
     sheet: Worksheet,
     evaluatedMap: Map<String, EvalValue>,
+    spillOwners: Map<String, String>,
     precedentCells: Set<String>,
     dependentCells: Set<String>,
     findMatchedCells: Set<String>,
@@ -1767,24 +2179,32 @@ private fun SpreadsheetCellBox(
     selectedRow: Int,
     selectedCol: Int,
     inRange: Boolean,
+    isFillCorner: Boolean,
     showFormulas: Boolean,
     onSelectCell: (row: Int, col: Int) -> Unit,
-    onLongPressCell: (row: Int, col: Int) -> Unit
+    onLongPressCell: (row: Int, col: Int) -> Unit,
+    onRightClickCell: (row: Int, col: Int) -> Unit,
+    onDragRangeStep: (anchorR: Int, anchorC: Int, curR: Int, curC: Int) -> Unit,
+    onFillHandleDragEnd: (deltaRows: Int, deltaCols: Int) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val density = LocalDensity.current
     val key = SpreadsheetUtils.toCellKey(rowIndex, colIndex)
     val cell = sheet.cells[key]
     val evalVal = evaluatedMap[key] ?: EvalValue.Empty
+    val isSpilledChild = key in spillOwners
     val style = cell?.style ?: CellStyle()
     val isSelected = rowIndex == selectedRow && colIndex == selectedCol
     val isPrecedent = key in precedentCells
     val isDependent = key in dependentCells
     val isActiveFindMatch = key == activeFindCellKey
     val isFindMatch = key in findMatchedCells
-    val sparkRange = sheet.sparklines[key]
+    val sparkSpec = sheet.sparklines[key]
 
-    val condMatch = if (evalVal !is EvalValue.Empty) FormulaEngine.matchConditionalRule(sheet, colIndex, evalVal) else null
-    val baseBg = OfficeTokens.parseHexColor(condMatch?.first ?: style.bgColorHex, Color.Transparent)
+    val condVisual = remember(sheet.conditionalRules, rowIndex, colIndex, evalVal, evaluatedMap) {
+        if (evalVal !is EvalValue.Empty) FormulaEngine.evaluateConditionalVisual(sheet, rowIndex, colIndex, evalVal, evaluatedMap) else null
+    }
+    val baseBg = OfficeTokens.parseHexColor(condVisual?.fillHex ?: style.bgColorHex, Color.Transparent)
     val cellBg = when {
         isActiveFindMatch -> OfficeTokens.SlideOrange.copy(alpha = 0.36f)
         isFindMatch -> OfficeTokens.FolderAmber.copy(alpha = 0.28f)
@@ -1792,10 +2212,11 @@ private fun SpreadsheetCellBox(
         inRange && !isSelected -> OfficeTokens.SheetGreen.copy(alpha = 0.14f)
         isPrecedent -> OfficeTokens.AccentCyan.copy(alpha = 0.14f)
         isDependent -> OfficeTokens.SlideOrange.copy(alpha = 0.14f)
+        isSpilledChild -> OfficeTokens.AccentCyan.copy(alpha = 0.08f)
         else -> Color.Transparent
     }
     val defaultInk = if (evalVal is EvalValue.Err) OfficeTokens.DangerRed else colors.onSurface
-    val ink = OfficeTokens.parseHexColor(condMatch?.second ?: style.textColorHex, defaultInk)
+    val ink = OfficeTokens.parseHexColor(condVisual?.textHex ?: style.textColorHex, defaultInk)
 
     val display = if (showFormulas && cell?.rawValue?.startsWith("=") == true) cell.rawValue else SpreadsheetUtils.formatValue(evalVal, style)
     val decorations = buildList {
@@ -1807,6 +2228,7 @@ private fun SpreadsheetCellBox(
         isActiveFindMatch -> 2.dp
         isSelected -> 2.dp
         isFindMatch || isPrecedent || isDependent -> 1.5.dp
+        isSpilledChild -> 0.8.dp
         style.borderStyle == CellBorderStyle.THICK_BOX -> 1.8.dp
         style.borderStyle == CellBorderStyle.ALL -> 1.dp
         style.borderStyle == CellBorderStyle.NONE -> 0.dp
@@ -1819,6 +2241,7 @@ private fun SpreadsheetCellBox(
         isFindMatch -> OfficeTokens.FolderAmber
         isPrecedent -> OfficeTokens.AccentCyan
         isDependent -> OfficeTokens.SlideOrange
+        isSpilledChild -> OfficeTokens.AccentCyan.copy(alpha = 0.55f)
         style.borderStyle in listOf(CellBorderStyle.ALL, CellBorderStyle.THICK_BOX) -> colors.onSurface.copy(alpha = 0.7f)
         sheet.showGridlines -> colors.outline.copy(alpha = 0.35f)
         else -> Color.Transparent
@@ -1836,6 +2259,9 @@ private fun SpreadsheetCellBox(
         }
     }
 
+    val cellWPx = with(density) { colWidthDp.dp.toPx().coerceAtLeast(1f) }
+    val cellHPx = with(density) { rowHeightDp.toPx().coerceAtLeast(1f) }
+
     Box(
         modifier = Modifier
             .width((colWidthDp * colSpan).dp)
@@ -1843,6 +2269,16 @@ private fun SpreadsheetCellBox(
             .background(cellBg)
             .let { if (borderWidth > 0.dp) it.border(borderWidth, borderColor) else it }
             .drawBehind {
+                // In-cell Excel Data Bar (conditional formatting visual bar)
+                val barRatio = condVisual?.dataBarRatio
+                if (barRatio != null && barRatio > 0f) {
+                    val barColor = OfficeTokens.parseHexColor(condVisual.dataBarHex.orEmpty(), OfficeTokens.SheetGreen).copy(alpha = 0.42f)
+                    drawRect(
+                        color = barColor,
+                        topLeft = Offset(1f, 2f),
+                        size = androidx.compose.ui.geometry.Size((size.width - 2f) * barRatio, (size.height - 4f).coerceAtLeast(2f))
+                    )
+                }
                 // Accounting double bottom border for Total cells
                 if (style.borderStyle == CellBorderStyle.BOTTOM_DOUBLE) {
                     val y1 = size.height - 2f
@@ -1851,6 +2287,7 @@ private fun SpreadsheetCellBox(
                     drawLine(OfficeTokens.SheetGreen, Offset(0f, y2), Offset(size.width, y2), strokeWidth = 1.6f)
                 }
             }
+            .onRightClick { onRightClickCell(rowIndex, colIndex) }
             .combinedClickable(
                 onClick = { onSelectCell(rowIndex, colIndex) },
                 onLongClick = { onLongPressCell(rowIndex, colIndex) }
@@ -1858,21 +2295,53 @@ private fun SpreadsheetCellBox(
             .padding(horizontal = 5.dp, vertical = 2.dp),
         contentAlignment = boxAlignment
     ) {
-        if (!sparkRange.isNullOrBlank()) {
-            // Inline MS Excel Sparkline mini trendline chart
-            val pts = remember(sparkRange, evaluatedMap) { extractSparklineValues(sparkRange, evaluatedMap) }
-            if (pts.size >= 2) {
+        if (!sparkSpec.isNullOrBlank()) {
+            // Upgraded Excel Sparklines supporting LINE, BAR (Column), and WINLOSS mini-charts
+            val (spStyle, pts) = remember(sparkSpec, evaluatedMap) { extractSparklineSpec(sparkSpec, evaluatedMap) }
+            if (pts.isNotEmpty()) {
                 Canvas(modifier = Modifier.fillMaxSize().padding(vertical = 3.dp)) {
-                    val minV = pts.minOrNull() ?: 0.0
-                    val maxV = pts.maxOrNull() ?: 1.0
-                    val span = (maxV - minV).let { if (it == 0.0) 1.0 else it }
-                    val path = Path()
-                    pts.forEachIndexed { idx, v ->
-                        val px = size.width * idx / (pts.size - 1).coerceAtLeast(1)
-                        val py = size.height - ((v - minV) / span * size.height).toFloat()
-                        if (idx == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                    when (spStyle) {
+                        "BAR" -> {
+                            val maxAbs = pts.maxOfOrNull { kotlin.math.abs(it) }?.coerceAtLeast(1.0) ?: 1.0
+                            val slotW = size.width / pts.size
+                            val barW = (slotW * 0.72f).coerceAtLeast(2f)
+                            pts.forEachIndexed { idx, v ->
+                                val h = (kotlin.math.abs(v) / maxAbs * size.height).toFloat().coerceAtLeast(2f)
+                                drawRect(
+                                    color = if (v >= 0) OfficeTokens.SheetGreen else OfficeTokens.DangerRed,
+                                    topLeft = Offset(idx * slotW + (slotW - barW) / 2f, size.height - h),
+                                    size = androidx.compose.ui.geometry.Size(barW, h)
+                                )
+                            }
+                        }
+                        "WINLOSS" -> {
+                            val midY = size.height / 2f
+                            val slotW = size.width / pts.size
+                            val barW = (slotW * 0.72f).coerceAtLeast(2f)
+                            drawLine(colors.outline.copy(alpha = 0.5f), Offset(0f, midY), Offset(size.width, midY), 1f)
+                            pts.forEachIndexed { idx, v ->
+                                if (v >= 0) {
+                                    drawRect(OfficeTokens.SheetGreen, Offset(idx * slotW + (slotW - barW) / 2f, 2f), androidx.compose.ui.geometry.Size(barW, midY - 3f))
+                                } else {
+                                    drawRect(OfficeTokens.DangerRed, Offset(idx * slotW + (slotW - barW) / 2f, midY + 1f), androidx.compose.ui.geometry.Size(barW, midY - 3f))
+                                }
+                            }
+                        }
+                        else -> {
+                            if (pts.size >= 2) {
+                                val minV = pts.minOrNull() ?: 0.0
+                                val maxV = pts.maxOrNull() ?: 1.0
+                                val span = (maxV - minV).let { if (it == 0.0) 1.0 else it }
+                                val path = Path()
+                                pts.forEachIndexed { idx, v ->
+                                    val px = size.width * idx / (pts.size - 1).coerceAtLeast(1)
+                                    val py = size.height - ((v - minV) / span * size.height).toFloat()
+                                    if (idx == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                                }
+                                drawPath(path, OfficeTokens.SheetGreen, style = Stroke(width = 2.4f))
+                            }
+                        }
                     }
-                    drawPath(path, OfficeTokens.SheetGreen, style = Stroke(width = 2.4f))
                 }
             } else {
                 Text("Spark?", fontSize = 9.sp, color = OfficeTokens.SheetGreen)
@@ -1894,6 +2363,39 @@ private fun SpreadsheetCellBox(
 
         if (!cell?.note.isNullOrBlank()) {
             Box(modifier = Modifier.align(Alignment.TopEnd).size(6.dp).background(OfficeTokens.SlideOrange))
+        }
+
+        // Real Draggable Excel Corner Fill Handle (auto-fills shifted formulas OR series across dragged cells!)
+        if (isFillCorner) {
+            var dragAccX by remember(rowIndex, colIndex) { mutableFloatStateOf(0f) }
+            var dragAccY by remember(rowIndex, colIndex) { mutableFloatStateOf(0f) }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(OfficeTokens.SheetGreen)
+                    .border(1.dp, Color.White, CircleShape)
+                    .pointerInput(rowIndex, colIndex, cellWPx, cellHPx) {
+                        detectDragGestures(
+                            onDragStart = { dragAccX = 0f; dragAccY = 0f },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                dragAccX += dragAmount.x
+                                dragAccY += dragAmount.y
+                                val dr = (dragAccY / cellHPx).roundToInt()
+                                val dc = (dragAccX / cellWPx).roundToInt()
+                                onDragRangeStep(rowIndex, colIndex, rowIndex + dr, colIndex + dc)
+                            },
+                            onDragEnd = {
+                                val dr = (dragAccY / cellHPx).roundToInt()
+                                val dc = (dragAccX / cellWPx).roundToInt()
+                                if (dr != 0 || dc != 0) onFillHandleDragEnd(dr, dc)
+                                dragAccX = 0f; dragAccY = 0f
+                            }
+                        )
+                    }
+            )
         }
     }
 }

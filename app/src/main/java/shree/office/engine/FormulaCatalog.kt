@@ -16,49 +16,80 @@ data class FormulaFunctionInfo(
     val description: String
 )
 
-// Represents the typed runtime result produced by evaluating a spreadsheet cell or expression
+// Represents the typed runtime result produced by evaluating a spreadsheet cell or expression.
+// EvalValue.Matrix holds genuine 2D MS Excel Dynamic Array outputs that spill into adjacent cells.
 sealed class EvalValue {
     data class Num(val value: Double) : EvalValue()
     data class Str(val value: String) : EvalValue()
     data class Bool(val value: Boolean) : EvalValue()
     data object Empty : EvalValue()
     data class Err(val code: String) : EvalValue()
+    data class Matrix(val rows: List<List<EvalValue>>) : EvalValue() {
+        val rowCount: Int get() = rows.size
+        val colCount: Int get() = rows.firstOrNull()?.size ?: 0
+        fun topLeft(): EvalValue = rows.firstOrNull()?.firstOrNull() ?: Empty
+        fun flatten(): List<EvalValue> = rows.flatten()
+    }
+
+    // Unwraps top-left scalar if this is a Matrix (implicit intersection, exact MS Excel semantics)
+    fun toScalar(): EvalValue = if (this is Matrix) topLeft().toScalar() else this
 
     // Converts any evaluated value into a numeric Double when possible
-    fun toDoubleOrNull(): Double? = when (this) {
-        is Num -> value
-        is Bool -> if (value) 1.0 else 0.0
-        is Str -> value.trim().toDoubleOrNull()
+    fun toDoubleOrNull(): Double? = when (val s = toScalar()) {
+        is Num -> s.value
+        is Bool -> if (s.value) 1.0 else 0.0
+        is Str -> s.value.trim().toDoubleOrNull()
         Empty -> 0.0
         is Err -> null
+        is Matrix -> s.topLeft().toDoubleOrNull()
     }
 
     // Converts any evaluated value into a Boolean following Excel truthiness rules
-    fun toBooleanOrNull(): Boolean? = when (this) {
-        is Bool -> value
-        is Num -> value != 0.0
-        is Str -> when (value.trim().uppercase(Locale.US)) {
+    fun toBooleanOrNull(): Boolean? = when (val s = toScalar()) {
+        is Bool -> s.value
+        is Num -> s.value != 0.0
+        is Str -> when (s.value.trim().uppercase(Locale.US)) {
             "TRUE" -> true
             "FALSE" -> false
             else -> null
         }
         Empty -> false
         is Err -> null
+        is Matrix -> s.topLeft().toBooleanOrNull()
     }
 
     // Converts any evaluated value into an unformatted display string
-    fun asPlainString(): String = when (this) {
+    fun asPlainString(): String = when (val s = toScalar()) {
         is Num -> {
-            if (value.isNaN() || value.isInfinite()) "#NUM!"
-            else if (value == value.toLong().toDouble() && abs(value) < 1e12) value.toLong().toString()
-            else DecimalFormat("0.######").format(value)
+            if (s.value.isNaN() || s.value.isInfinite()) "#NUM!"
+            else if (s.value == s.value.toLong().toDouble() && abs(s.value) < 1e12) s.value.toLong().toString()
+            else DecimalFormat("0.######").format(s.value)
         }
-        is Str -> value
-        is Bool -> if (value) "TRUE" else "FALSE"
+        is Str -> s.value
+        is Bool -> if (s.value) "TRUE" else "FALSE"
         Empty -> ""
-        is Err -> code
+        is Err -> s.code
+        is Matrix -> s.topLeft().asPlainString()
     }
 }
+
+// Bounding rectangle of a live dynamic array spill anchored at (startRow, startCol)
+data class SpillRect(
+    val anchorKey: String,
+    val startRow: Int,
+    val startCol: Int,
+    val endRow: Int,
+    val endCol: Int
+) {
+    fun contains(r: Int, c: Int): Boolean = r in startRow..endRow && c in startCol..endCol
+}
+
+// Complete evaluated worksheet snapshot including spilled cell values & dynamic array spill ownership
+data class WorksheetEvalResult(
+    val values: Map<String, EvalValue> = emptyMap(),
+    val spillOwners: Map<String, String> = emptyMap(), // childCellKey -> anchorCellKey
+    val spillRects: Map<String, SpillRect> = emptyMap() // anchorCellKey -> SpillRect
+)
 
 // Column/Row coordinate helpers & MS Excel cell formatting utilities
 object SpreadsheetUtils {
@@ -102,17 +133,18 @@ object SpreadsheetUtils {
 
     // Formats an evaluated EvalValue according to the cell's NumberFormatType and decimal precision
     fun formatValue(value: EvalValue, style: CellStyle): String {
-        if (value is EvalValue.Err) return value.code
-        if (value is EvalValue.Empty) return ""
-        if (value !is EvalValue.Num) return value.asPlainString()
+        val scalar = value.toScalar()
+        if (scalar is EvalValue.Err) return scalar.code
+        if (scalar is EvalValue.Empty) return ""
+        if (scalar !is EvalValue.Num) return scalar.asPlainString()
 
-        val num = value.value
+        val num = scalar.value
         if (num.isNaN() || num.isInfinite()) return "#NUM!"
         val dec = style.decimals.coerceIn(0, 6)
         val decPattern = if (dec > 0) "." + "0".repeat(dec) else ""
 
         return when (style.numberFormat) {
-            NumberFormatType.GENERAL -> value.asPlainString()
+            NumberFormatType.GENERAL -> scalar.asPlainString()
             NumberFormatType.NUMBER -> DecimalFormat("#,##0$decPattern").format(num)
             NumberFormatType.CURRENCY_INR -> "₹" + DecimalFormat("#,##0$decPattern").format(num)
             NumberFormatType.CURRENCY_USD -> "$" + DecimalFormat("#,##0$decPattern").format(num)
@@ -124,6 +156,57 @@ object SpreadsheetUtils {
                 SimpleDateFormat("dd-MMM-yyyy", Locale.US).format(Date(millis))
             }
         }
+    }
+
+    // Shifts relative cell references inside an Excel formula by (rowDelta, colDelta) during Fill Handle drag or Copy/Paste,
+    // while strictly preserving absolute `$` anchors (`$A$1`, `$A1`, `A$1`) and ignoring double-quoted string literals.
+    fun shiftFormulaReferences(formula: String, rowDelta: Int, colDelta: Int): String {
+        if (!formula.trimStart().startsWith("=") || (rowDelta == 0 && colDelta == 0)) return formula
+        val sb = StringBuilder()
+        var i = 0
+        val n = formula.length
+        var inDoubleQuote = false
+        var inSingleQuote = false
+
+        val cellRefRegex = Regex("""^(\$?)([A-Za-z]{1,2})(\$?)([0-9]{1,4})(?![A-Za-z0-9_(])""")
+
+        while (i < n) {
+            val ch = formula[i]
+            if (ch == '"' && !inSingleQuote) {
+                inDoubleQuote = !inDoubleQuote
+                sb.append(ch); i++; continue
+            }
+            if (ch == '\'' && !inDoubleQuote) {
+                inSingleQuote = !inSingleQuote
+                sb.append(ch); i++; continue
+            }
+            if (inDoubleQuote || inSingleQuote) {
+                sb.append(ch); i++; continue
+            }
+
+            // Only attempt cell reference match at valid token boundary
+            val prevOk = i == 0 || formula[i - 1] !in 'A'..'Z' && formula[i - 1] !in 'a'..'z' && formula[i - 1] !in '0'..'9' && formula[i - 1] != '_'
+            if (prevOk && (ch == '$' || ch.isLetter())) {
+                val match = cellRefRegex.find(formula.substring(i))
+                if (match != null) {
+                    val colAnchor = match.groupValues[1]
+                    val colLetters = match.groupValues[2].uppercase(Locale.US)
+                    val rowAnchor = match.groupValues[3]
+                    val rowDigits = match.groupValues[4].toIntOrNull()
+                    val baseCol = colNameToIndex(colLetters)
+                    if (rowDigits != null && rowDigits >= 1 && baseCol >= 0) {
+                        val newCol = if (colAnchor == "$") baseCol else (baseCol + colDelta).coerceAtLeast(0)
+                        val newRow = if (rowAnchor == "$") rowDigits else (rowDigits + rowDelta).coerceAtLeast(1)
+                        sb.append(colAnchor).append(colIndexToName(newCol)).append(rowAnchor).append(newRow)
+                        i += match.value.length
+                        continue
+                    }
+                }
+            }
+            sb.append(ch)
+            i++
+        }
+        return sb.toString()
     }
 }
 
@@ -355,7 +438,31 @@ object FormulaCatalog {
         FormulaFunctionInfo("DDB", "Financial", "DDB(100000,10000,5,1)", "Double-declining balance depreciation"),
         FormulaFunctionInfo("SYD", "Financial", "SYD(100000,10000,5,1)", "Sum-of-years digits depreciation"),
         FormulaFunctionInfo("XNPV", "Financial", "XNPV(0.1,B2:B6,A2:A6)", "Net present value for irregular dates"),
-        FormulaFunctionInfo("XIRR", "Financial", "XIRR(B2:B6,A2:A6)", "Internal rate of return for irregular dates")
+        FormulaFunctionInfo("XIRR", "Financial", "XIRR(B2:B6,A2:A6)", "Internal rate of return for irregular dates"),
+
+        // Modern Excel 365/2021 True Spilling Dynamic Array & Reference Functions
+        FormulaFunctionInfo("TEXTSPLIT", "Text", "TEXTSPLIT(A1,\",\")", "Splits text by delimiters and spills across cells"),
+        FormulaFunctionInfo("TEXTBEFORE", "Text", "TEXTBEFORE(A1,\"-\")", "Returns text occurring before a delimiter"),
+        FormulaFunctionInfo("TEXTAFTER", "Text", "TEXTAFTER(A1,\"-\")", "Returns text occurring after a delimiter"),
+        FormulaFunctionInfo("TOCOL", "Lookup", "TOCOL(A1:C3,1)", "Reshapes a 2D array into a single vertical column"),
+        FormulaFunctionInfo("TOROW", "Lookup", "TOROW(A1:C3,1)", "Reshapes a 2D array into a single horizontal row"),
+        FormulaFunctionInfo("VSTACK", "Lookup", "VSTACK(A1:B3,A5:B7)", "Stacks arrays vertically into one spilled range"),
+        FormulaFunctionInfo("HSTACK", "Lookup", "HSTACK(A1:A5,C1:C5)", "Stacks arrays horizontally side-by-side"),
+        FormulaFunctionInfo("TAKE", "Lookup", "TAKE(A1:C10,3)", "Returns first or last N rows/columns from an array"),
+        FormulaFunctionInfo("DROP", "Lookup", "DROP(A1:C10,1)", "Excludes first or last N rows/columns from an array"),
+        FormulaFunctionInfo("CHOOSECOLS", "Lookup", "CHOOSECOLS(A1:D10,1,4)", "Extracts specified columns from a range"),
+        FormulaFunctionInfo("CHOOSEROWS", "Lookup", "CHOOSEROWS(A1:D10,1,3)", "Extracts specified rows from a range"),
+        FormulaFunctionInfo("WRAPROWS", "Lookup", "WRAPROWS(A1:F1,3)", "Wraps a 1D vector into rows of fixed width"),
+        FormulaFunctionInfo("WRAPCOLS", "Lookup", "WRAPCOLS(A1:A6,2)", "Wraps a 1D vector into columns of fixed height"),
+        FormulaFunctionInfo("EXPAND", "Lookup", "EXPAND(A1:B2,4,3,0)", "Expands an array to target rows & columns with padding"),
+        FormulaFunctionInfo("OFFSET", "Lookup", "OFFSET(A1,2,1,3,1)", "Returns a dynamic offset cell or range"),
+        FormulaFunctionInfo("ROW", "Lookup", "ROW(B5)", "Returns the 1-based row number of a reference"),
+        FormulaFunctionInfo("COLUMN", "Lookup", "COLUMN(C2)", "Returns the 1-based column number of a reference"),
+        FormulaFunctionInfo("FORMULATEXT", "Lookup", "FORMULATEXT(B7)", "Returns the formula string stored in a cell"),
+        FormulaFunctionInfo("FREQUENCY", "Stats", "FREQUENCY(B2:B10,E2:E4)", "Calculates frequency distribution array across bins"),
+        FormulaFunctionInfo("MMULT", "Math", "MMULT(A1:B2,D1:E2)", "Returns matrix product of two 2D arrays"),
+        FormulaFunctionInfo("MDETERM", "Math", "MDETERM(A1:C3)", "Returns determinant of a square matrix"),
+        FormulaFunctionInfo("MINVERSE", "Math", "MINVERSE(A1:B2)", "Returns inverse matrix of a square array")
     )
 
     // Represents an active autocomplete suggestion match inside a formula being typed

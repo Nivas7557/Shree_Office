@@ -22,11 +22,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import shree.office.data.OfficeTemplateItem
 import shree.office.data.OfficeTemplates
+import shree.office.engine.AiSettingsStore
 import shree.office.engine.FormulaCatalog
 import shree.office.model.OfficeFileType
 import shree.office.model.PaperTheme
+import shree.office.ui.components.AiEngineSettingsDialog
 import shree.office.ui.components.SubmenuGrid
 import shree.office.ui.components.SubmenuTile
 import shree.office.ui.components.suiteAccentColor
@@ -46,11 +49,15 @@ fun ToolsScreen(
     onSelectTemplate: (OfficeTemplateItem) -> Unit,
     onSelectOpenTab: (String) -> Unit,
     onCloseOpenTab: (String) -> Unit,
-    onCloseAllTabs: () -> Unit
+    onCloseAllTabs: () -> Unit,
+    onOpenLocalShare: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     var showTemplatesSheet by remember { mutableStateOf(false) }
     var showFormulaRefDialog by remember { mutableStateOf(false) }
+    var showAiSettingsDialog by remember { mutableStateOf(false) }
+    val activeAiLabel = remember(showAiSettingsDialog) { AiSettingsStore.load(context).activeTier.label }
 
     val totalWorkspaceBytes = remember(state.recentFiles) {
         state.recentFiles.sumOf { it.sizeBytes }
@@ -141,6 +148,30 @@ fun ToolsScreen(
                     modifier = Modifier.weight(1f).testTag("tools_fx_card"),
                     onClick = { showFormulaRefDialog = true }
                 )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ToolActionCard(
+                    title = "AI Engine",
+                    subtitle = activeAiLabel,
+                    icon = Icons.Default.AutoAwesome,
+                    accent = OfficeTokens.AccentViolet,
+                    modifier = Modifier.weight(1f).testTag("tools_ai_settings_card"),
+                    onClick = { showAiSettingsDialog = true }
+                )
+                if (onOpenLocalShare != null) {
+                    ToolActionCard(
+                        title = "Wi-Fi P2P Share",
+                        subtitle = "QR • Zero Internet",
+                        icon = Icons.Default.WifiTethering,
+                        accent = OfficeTokens.SheetGreen,
+                        modifier = Modifier.weight(1f).testTag("tools_wifi_share_card"),
+                        onClick = onOpenLocalShare
+                    )
+                }
             }
         }
 
@@ -418,6 +449,10 @@ fun ToolsScreen(
             },
             confirmButton = { TextButton(onClick = { showFormulaRefDialog = false }) { Text("Close") } }
         )
+    }
+
+    if (showAiSettingsDialog) {
+        AiEngineSettingsDialog(onDismiss = { showAiSettingsDialog = false })
     }
 }
 

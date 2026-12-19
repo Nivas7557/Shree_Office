@@ -871,6 +871,7 @@ data class RibbonAction(
     val enabled: Boolean = true,
     val bubbleTitle: String? = null,
     val bubbleOptions: List<BubbleOption>? = null,
+    val bubbleLayout: BubbleLayoutMode = BubbleLayoutMode.COMPACT_LIST,
     val onClick: () -> Unit = {}
 )
 
@@ -1013,7 +1014,8 @@ private fun CompactRibbonGridTile(
                 title = action.bubbleTitle ?: action.label,
                 options = action.bubbleOptions.orEmpty(),
                 accentColor = accent,
-                direction = BubbleDirection.AUTO
+                direction = BubbleDirection.AUTO,
+                layoutMode = action.bubbleLayout
             )
         }
     }
@@ -1189,6 +1191,7 @@ fun FileBackstageRibbonContent(
     onRenameClick: () -> Unit,
     onPropertiesClick: () -> Unit,
     onNewSameType: () -> Unit,
+    onLocalShare: (() -> Unit)? = null,
     onCloseTab: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1251,6 +1254,9 @@ fun FileBackstageRibbonContent(
                 add(RibbonAction("CSV", Icons.Default.TableView) { onExportCsv() })
             }
             add(RibbonAction("Share...", Icons.Default.Share) { onOpenExportDialog() })
+            if (onLocalShare != null) {
+                add(RibbonAction("Wi-Fi Share", Icons.Default.WifiTethering, accent = OfficeTokens.SheetGreen) { onLocalShare() })
+            }
             add(RibbonAction("Rename", Icons.Default.DriveFileRenameOutline) { onRenameClick() })
             add(RibbonAction("Info", Icons.Default.Info) { onPropertiesClick() })
             add(RibbonAction("New ${tab.type.shortBadge}", Icons.Default.NoteAdd) { onNewSameType() })

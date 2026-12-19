@@ -1,0 +1,273 @@
+package shree.office.engine
+
+import android.content.Context
+import shree.office.data.OfficeRepository
+import shree.office.model.FileEntry
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+// Zero-Internet Local Wi-Fi / Hotspot P2P File Share Server.
+// Hosts a lightweight HTTP/1.1 portal on the device's local IP allowing any laptop or phone
+// on the same Wi-Fi/Hotspot to download Shree Office files or upload files directly back to the workspace.
+class LocalWifiShareServer(
+    private val context: Context,
+    private val repository: OfficeRepository,
+    private val onFilesChanged: () -> Unit = {}
+) {
+    private var serverSocket: ServerSocket? = null
+    private val executor = Executors.newCachedThreadPool()
+    private val running = AtomicBoolean(false)
+
+    var activeUrl: String = ""
+        private set
+    var activePort: Int = 8080
+        private set
+    val isRunning: Boolean get() = running.get()
+
+    fun start(preferredPort: Int = 8080): Result<String> {
+        if (running.get() && activeUrl.isNotEmpty()) return Result.success(activeUrl)
+        return try {
+            val socket = bindAvailablePort(preferredPort)
+            serverSocket = socket
+            activePort = socket.localPort
+            val ip = detectLocalWifiIp() ?: "127.0.0.1"
+            activeUrl = "http://$ip:$activePort"
+            running.set(true)
+
+            executor.execute {
+                while (running.get()) {
+                    try {
+                        val client = socket.accept()
+                        executor.execute { handleClient(client) }
+                    } catch (_: Exception) {
+                        if (!running.get()) break
+                    }
+                }
+            }
+            Result.success(activeUrl)
+        } catch (e: Exception) {
+            running.set(false)
+            Result.failure(e)
+        }
+    }
+
+    fun stop() {
+        running.set(false)
+        try { serverSocket?.close() } catch (_: Exception) {}
+        serverSocket = null
+        activeUrl = ""
+    }
+
+    private fun bindAvailablePort(preferred: Int): ServerSocket {
+        for (p in preferred..(preferred + 12)) {
+            try { return ServerSocket(p) } catch (_: Exception) {}
+        }
+        return ServerSocket(0)
+    }
+
+    private fun handleClient(socket: Socket) {
+        socket.use { client ->
+            client.soTimeout = 10_000
+            val input = BufferedInputStream(client.getInputStream())
+            val output = BufferedOutputStream(client.getOutputStream())
+
+            val headerBytes = readUntilDoubleCrlf(input) ?: return
+            val headerText = String(headerBytes, Charsets.ISO_8859_1)
+            val lines = headerText.split("\r\n")
+            val requestLine = lines.firstOrNull()?.split(" ") ?: return
+            if (requestLine.size < 2) return
+            val method = requestLine[0].uppercase()
+            val rawPath = requestLine[1]
+            val path = rawPath.substringBefore("?")
+            val query = if ("?" in rawPath) rawPath.substringAfter("?") else ""
+            val headers = lines.drop(1).mapNotNull { l ->
+                val idx = l.indexOf(':')
+                if (idx > 0) l.substring(0, idx).trim().lowercase() to l.substring(idx + 1).trim() else null
+            }.toMap()
+
+            when {
+                method == "GET" && path == "/" -> {
+                    val html = buildPortalHtml(repository.listAllRecentFiles())
+                    sendResponse(output, 200, "OK", "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
+                }
+                method == "GET" && path == "/download" -> {
+                    val params = parseQueryParams(query)
+                    val targetPath = params["file"].orEmpty()
+                    val file = resolveSafeWorkspaceFile(targetPath)
+                    if (file != null && file.exists() && file.isFile) {
+                        val bytes = file.readBytes()
+                        val safeName = file.name.replace("\"", "_")
+                        val extraHeaders = mapOf("Content-Disposition" to "attachment; filename=\"$safeName\"")
+                        sendResponse(output, 200, "OK", "application/octet-stream", bytes, extraHeaders)
+                    } else {
+                        sendResponse(output, 404, "Not Found", "text/plain", "File not found".toByteArray())
+                    }
+                }
+                method == "POST" && path == "/upload" -> {
+                    val contentLen = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 25_000_000) ?: 0
+                    val contentType = headers["content-type"].orEmpty()
+                    val body = ByteArray(contentLen)
+                    var read = 0
+                    while (read < contentLen) {
+                        val n = input.read(body, read, contentLen - read)
+                        if (n <= 0) break
+                        read += n
+                    }
+                    val savedName = saveMultipartUpload(contentType, body)
+                    if (savedName != null) {
+                        onFilesChanged()
+                        val redirect = "<html><head><meta http-equiv='refresh' content='1;url=/'/></head><body style='background:#0F172A;color:#10B981;font-family:sans-serif;padding:40px;text-align:center'><h2>Uploaded: ${escapeHtml(savedName)}</h2><p>Returning to Shree Office...</p></body></html>"
+                        sendResponse(output, 200, "OK", "text/html; charset=utf-8", redirect.toByteArray(Charsets.UTF_8))
+                    } else {
+                        sendResponse(output, 400, "Bad Request", "text/plain", "Upload failed".toByteArray())
+                    }
+                }
+                else -> sendResponse(output, 404, "Not Found", "text/plain", "Not Found".toByteArray())
+            }
+        }
+    }
+
+    // Strictly validates requested path stays inside ShreeWorkspace root (prevents path traversal attacks)
+    private fun resolveSafeWorkspaceFile(requestedPath: String): File? {
+        if (requestedPath.isBlank()) return null
+        val root = File(context.filesDir, "ShreeWorkspace").canonicalFile
+        val candidate = File(requestedPath).canonicalFile
+        return if (candidate.path.startsWith(root.path)) candidate else null
+    }
+
+    private fun saveMultipartUpload(contentType: String, body: ByteArray): String? {
+        val boundaryMatch = Regex("boundary=([^;]+)").find(contentType) ?: return null
+        val boundary = "--" + boundaryMatch.groupValues[1].trim().removeSurrounding("\"")
+        val rawStr = String(body, Charsets.ISO_8859_1)
+        val partStart = rawStr.indexOf("filename=\"")
+        if (partStart < 0) return null
+        val fnStart = partStart + 10
+        val fnEnd = rawStr.indexOf('"', fnStart)
+        if (fnEnd < 0) return null
+        val rawFileName = File(rawStr.substring(fnStart, fnEnd)).name
+            .replace(Regex("[^A-Za-z0-9._\\- ]"), "_")
+            .take(80)
+            .ifBlank { "uploaded_${System.currentTimeMillis()}.bin" }
+
+        val dataMarker = "\r\n\r\n"
+        val headerEnd = rawStr.indexOf(dataMarker, fnEnd)
+        if (headerEnd < 0) return null
+        val bytesStart = headerEnd + 4
+        val nextBoundary = rawStr.indexOf("\r\n$boundary", bytesStart)
+        val bytesEnd = if (nextBoundary > bytesStart) nextBoundary else body.size
+        val fileBytes = body.copyOfRange(bytesStart, bytesEnd)
+        if (fileBytes.isEmpty()) return null
+
+        val inbox = File(context.filesDir, "ShreeWorkspace/SharedInbox").apply { mkdirs() }
+        val outFile = File(inbox, rawFileName)
+        outFile.writeBytes(fileBytes)
+        return rawFileName
+    }
+
+    private fun readUntilDoubleCrlf(input: BufferedInputStream): ByteArray? {
+        val out = ByteArrayOutputStream()
+        var matched = 0
+        while (out.size() < 16384) {
+            val b = input.read()
+            if (b < 0) return null
+            out.write(b)
+            matched = when {
+                (matched == 0 || matched == 2) && b == '\r'.code -> matched + 1
+                (matched == 1 || matched == 3) && b == '\n'.code -> matched + 1
+                b == '\r'.code -> 1
+                else -> 0
+            }
+            if (matched == 4) return out.toByteArray()
+        }
+        return null
+    }
+
+    private fun parseQueryParams(query: String): Map<String, String> =
+        query.split("&").mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx > 0) {
+                val k = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
+                val v = URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                k to v
+            } else null
+        }.toMap()
+
+    private fun sendResponse(
+        output: BufferedOutputStream,
+        code: Int,
+        reason: String,
+        contentType: String,
+        body: ByteArray,
+        extraHeaders: Map<String, String> = emptyMap()
+    ) {
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 $code $reason\r\n")
+        sb.append("Content-Type: $contentType\r\n")
+        sb.append("Content-Length: ${body.size}\r\n")
+        sb.append("Connection: close\r\n")
+        extraHeaders.forEach { (k, v) -> sb.append("$k: $v\r\n") }
+        sb.append("\r\n")
+        output.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+        output.write(body)
+        output.flush()
+    }
+
+    private fun buildPortalHtml(files: List<FileEntry>): String {
+        val rows = if (files.isEmpty()) {
+            "<p style='color:#94A3B8;text-align:center'>No documents yet in workspace.</p>"
+        } else {
+            files.joinToString("\n") { f ->
+                val encoded = URLEncoder.encode(f.path, "UTF-8")
+                val sizeKb = (f.sizeBytes / 1024L).coerceAtLeast(1L)
+                val badgeColor = when (f.type?.name) {
+                    "DOC" -> "#3B82F6"
+                    "SHEET" -> "#10B981"
+                    else -> "#F97316"
+                }
+                val badge = f.type?.shortBadge ?: "FILE"
+                """<div class='card'><div class='meta'><span class='badge' style='background:$badgeColor'>${escapeHtml(badge)}</span><div><div class='title'>${escapeHtml(f.title)}</div><div class='sub'>${escapeHtml(f.relativeFolder)} • ${sizeKb} KB</div></div></div><a class='btn' href='/download?file=$encoded'>Download</a></div>"""
+            }
+        }
+        return """<!DOCTYPE html><html><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><title>Shree Office — Wi-Fi P2P Share</title><style>body{margin:0;background:#0B1120;color:#F8FAFC;font-family:system-ui,sans-serif;padding:20px}.wrap{max-width:680px;margin:0 auto}h1{margin:0 0 4px;font-size:22px;color:#10B981}.lead{color:#94A3B8;font-size:13px;margin-bottom:20px}.upload{background:#151F32;border:1px dashed #10B981;border-radius:14px;padding:16px;margin-bottom:20px}.card{display:flex;align-items:center;justify-content:space-between;background:#151F32;border:1px solid #24324D;border-radius:12px;padding:12px 14px;margin-bottom:10px}.meta{display:flex;align-items:center;gap:10px}.badge{color:#fff;font-weight:700;font-size:11px;padding:5px 8px;border-radius:8px}.title{font-weight:600;font-size:14px}.sub{color:#94A3B8;font-size:11px}.btn{background:#10B981;color:#052E16;text-decoration:none;font-weight:700;font-size:12px;padding:8px 14px;border-radius:9px;border:none;cursor:pointer}</style></head><body><div class='wrap'><h1>Shree Office Share</h1><div class='lead'>Zero-Internet Local Wi-Fi Transfer • Fast & Private</div><form class='upload' method='POST' action='/upload' enctype='multipart/form-data'><strong>Send file to phone:</strong><br/><br/><input type='file' name='file' required style='color:#CBD5E1'/> <button class='btn' type='submit'>Upload</button></form>$rows</div></body></html>"""
+    }
+
+    private fun escapeHtml(s: String): String =
+        s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+    companion object {
+        // Detects device's local Wi-Fi or Hotspot IPv4 address (skips loopback & mobile carrier interfaces)
+        fun detectLocalWifiIp(): String? {
+            return try {
+                val ifaces = NetworkInterface.getNetworkInterfaces() ?: return null
+                var fallback: String? = null
+                for (iface in ifaces) {
+                    if (!iface.isUp || iface.isLoopback) continue
+                    for (addr in iface.inetAddresses) {
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            val ip = addr.hostAddress ?: continue
+                            if (iface.name.startsWith("wlan") || iface.name.startsWith("ap") || iface.name.startsWith("swlan")) {
+                                return ip
+                            }
+                            if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) {
+                                fallback = ip
+                            }
+                        }
+                    }
+                }
+                fallback
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}

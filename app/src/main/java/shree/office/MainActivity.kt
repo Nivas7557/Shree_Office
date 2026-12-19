@@ -30,8 +30,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
+import shree.office.engine.AiCopilotEngine
 import shree.office.ui.components.ExportDocumentDialog
 import shree.office.ui.components.HomeCreateRollupOverlay
+import shree.office.ui.components.LocalShareDialog
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.PdfExportStatusOverlay
 import shree.office.ui.components.gpuAcceleratedLayer
@@ -99,6 +101,7 @@ class MainActivity : ComponentActivity() {
 
             var createRollupOpen by remember { mutableStateOf(false) }
             var showExportDialog by remember { mutableStateOf(false) }
+            var showLocalShareDialog by remember { mutableStateOf(false) }
 
             // Helper: creates and immediately opens a blank Word, Excel, or PowerPoint file
             fun quickCreateAndOpen(type: OfficeFileType) {
@@ -166,7 +169,12 @@ class MainActivity : ComponentActivity() {
                                 onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
                                 onRenameTab = { newName -> vm.renameActiveTab(newName) },
                                 onExportClick = { showExportDialog = true },
-                                onSpeak = { text -> tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "shree_tts") }
+                                onSpeak = { text -> tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "shree_tts") },
+                                onOpenLocalShare = { showLocalShareDialog = true },
+                                onGenerateSlidesDeck = { title, blocks ->
+                                    val deck = AiCopilotEngine.convertDocBlocksToSlideDeck(title, blocks)
+                                    vm.createAndOpenSlideDeck("${title}_Slides", deck)
+                                }
                             )
                             OfficeFileType.SHEET -> SheetsEditorScreen(
                                 tab = currentActiveTab,
@@ -183,7 +191,8 @@ class MainActivity : ComponentActivity() {
                                 onExportFormat = { fmt -> vm.exportActiveTab(fmt) },
                                 onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
                                 onRenameTab = { newName -> vm.renameActiveTab(newName) },
-                                onExportClick = { showExportDialog = true }
+                                onExportClick = { showExportDialog = true },
+                                onOpenLocalShare = { showLocalShareDialog = true }
                             )
                             OfficeFileType.SLIDE -> SlidesEditorScreen(
                                 tab = currentActiveTab,
@@ -200,7 +209,8 @@ class MainActivity : ComponentActivity() {
                                 onExportFormat = { fmt -> vm.exportActiveTab(fmt) },
                                 onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
                                 onRenameTab = { newName -> vm.renameActiveTab(newName) },
-                                onExportClick = { showExportDialog = true }
+                                onExportClick = { showExportDialog = true },
+                                onOpenLocalShare = { showLocalShareDialog = true }
                             )
                         }
                     } else {
@@ -322,7 +332,8 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onSelectOpenTab = { vm.selectTab(it) },
                                         onCloseOpenTab = { vm.closeTab(it) },
-                                        onCloseAllTabs = { vm.closeAllTabs() }
+                                        onCloseAllTabs = { vm.closeAllTabs() },
+                                        onOpenLocalShare = { showLocalShareDialog = true }
                                     )
                                 }
                             }
@@ -353,6 +364,15 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { showExportDialog = false },
                         onExport = { fmt -> vm.exportActiveTab(fmt) },
                         onSavePdfAs = { launchSavePdfAs(activeTab.fileEntry) }
+                    )
+                }
+
+                // Zero-Internet Local Wi-Fi / Hotspot P2P File Share Portal with QR Code
+                if (showLocalShareDialog) {
+                    LocalShareDialog(
+                        repository = vm.repository,
+                        onFilesChanged = { vm.refreshFiles() },
+                        onDismiss = { showLocalShareDialog = false }
                     )
                 }
             }

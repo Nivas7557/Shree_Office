@@ -154,6 +154,24 @@ class OfficeRepository(private val context: Context) {
         return toFileEntry(candidate, relativeFolder)
     }
 
+    // Saves a generated SlideDeck (e.g., from Word -> Slides Auto-Deck) as a new presentation file
+    fun createCustomSlideDeckFile(
+        title: String,
+        deck: SlideDeck,
+        relativeFolder: String = ""
+    ): FileEntry {
+        val dir = resolveFolder(relativeFolder)
+        val base = sanitizeName(title).ifBlank { "AutoDeck_${System.currentTimeMillis() % 1000}" }
+        var candidate = File(dir, "$base.${OfficeFileType.SLIDE.nativeExt}")
+        var suffix = 1
+        while (candidate.exists()) {
+            candidate = File(dir, "${base}_$suffix.${OfficeFileType.SLIDE.nativeExt}")
+            suffix++
+        }
+        saveSlideDeck(candidate, deck)
+        return toFileEntry(candidate, relativeFolder)
+    }
+
     // Renames a file or folder inside the File Manager
     fun renameEntry(path: String, newTitle: String): FileEntry? {
         val src = File(path)

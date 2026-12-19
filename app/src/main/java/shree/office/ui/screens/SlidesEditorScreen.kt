@@ -61,7 +61,8 @@ fun SlidesEditorScreen(
     onExportFormat: (String) -> Unit,
     onSavePdfToDevice: () -> Unit,
     onRenameTab: (String) -> Unit,
-    onExportClick: () -> Unit
+    onExportClick: () -> Unit,
+    onOpenLocalShare: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val deck = tab.slideDeck ?: OfficeTemplates.createSlideDeck("ppt_blank")
@@ -248,7 +249,27 @@ fun SlidesEditorScreen(
     val safeFindIdx = if (slideFindMatches.isEmpty()) 0 else currentFindIdx.coerceIn(0, slideFindMatches.lastIndex)
     val activeSlideMatch = slideFindMatches.getOrNull(safeFindIdx)
 
-    Column(modifier = Modifier.fillMaxSize().background(colors.background)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .desktopShortcuts(
+                onSave = onSave,
+                onUndo = onUndo,
+                onRedo = onRedo,
+                onFind = { showInlineFind = true },
+                onEscape = { if (showInlineFind) showInlineFind = false else rollupMenuOpen = false },
+                onArrow = { _, dCol, _ ->
+                    if (dCol != 0) {
+                        val nextIdx = (activeIdx + dCol).coerceIn(0, deck.slides.lastIndex)
+                        if (nextIdx != activeIdx) {
+                            onUpdateDeck(false) { it.copy(activeSlideIndex = nextIdx) }
+                            selectedElementId = null
+                        }
+                    }
+                }
+            )
+    ) {
         // Editor Header with Slideshow Play button
         EditorTopActionBar(
             title = tab.fileEntry.title,
@@ -550,6 +571,7 @@ fun SlidesEditorScreen(
                             onRenameClick = { renameDeckDraft = tab.fileEntry.title; rollupMenuOpen = false; showRenameDeckDialog = true },
                             onPropertiesClick = { rollupMenuOpen = false; showDocPropertiesDialog = true },
                             onNewSameType = { rollupMenuOpen = false; onQuickCreateTab(OfficeFileType.SLIDE) },
+                            onLocalShare = onOpenLocalShare?.let { cb -> { rollupMenuOpen = false; cb() } },
                             onCloseTab = { rollupMenuOpen = false; onCloseOpenTab(tab.tabId) }
                         )
                     }
@@ -828,9 +850,14 @@ fun SlidesEditorScreen(
                                 RibbonAction(
                                     label = deck.aspectRatio.label,
                                     icon = Icons.Default.Crop169,
-                                    bubbleTitle = "Slide Aspect Ratio",
+                                    bubbleTitle = "Slide Size",
+                                    bubbleLayout = BubbleLayoutMode.ICON_STRIP,
                                     bubbleOptions = SlideAspectRatio.entries.map { ar ->
-                                        BubbleOption(ar.label, selected = deck.aspectRatio == ar) {
+                                        BubbleOption(
+                                            ar.label,
+                                            icon = if (ar == SlideAspectRatio.WIDE_16_9) Icons.Default.Crop169 else Icons.Default.CropDin,
+                                            selected = deck.aspectRatio == ar
+                                        ) {
                                             onUpdateDeck(true) { it.copy(aspectRatio = ar) }
                                         }
                                     }
@@ -870,9 +897,10 @@ fun SlidesEditorScreen(
                                 RibbonAction(
                                     label = currentSlide.transition.label,
                                     icon = Icons.Default.AutoAwesomeMotion,
-                                    bubbleTitle = "Slide Transition",
+                                    bubbleTitle = "Transition",
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
                                     bubbleOptions = SlideTransition.entries.map { tr ->
-                                        BubbleOption(tr.label, selected = currentSlide.transition == tr) {
+                                        BubbleOption(tr.label, icon = Icons.Default.AutoAwesomeMotion, selected = currentSlide.transition == tr) {
                                             mutateActiveSlide(true) { it.copy(transition = tr) }
                                         }
                                     }

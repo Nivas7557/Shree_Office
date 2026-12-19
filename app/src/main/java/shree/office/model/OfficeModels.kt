@@ -279,11 +279,12 @@ data class CellMerge(
 )
 
 // Conditional formatting rule that highlights matching cells dynamically
+// Operators: ">", "<", ">=", "<=", "=", "CONTAINS", "DATA_BAR", "HEATMAP", "DUPLICATES", "TOP_N"
 @Serializable
 data class ConditionalRule(
     val id: String = newUid("cf"),
     val colIndex: Int, // -1 applies across all columns
-    val operator: String, // ">", "<", ">=", "<=", "=", "CONTAINS"
+    val operator: String,
     val threshold: String,
     val fillHex: String = "#14532D",
     val textHex: String = "#86EFAC"
@@ -324,11 +325,13 @@ data class Worksheet(
     val isProtected: Boolean = false,
     val hiddenRows: Set<Int> = emptySet(),
     val hiddenCols: Set<Int> = emptySet(),
-    val sparklines: Map<String, String> = emptyMap(), // cellKey -> source range e.g. "B2:E2"
+    val sparklines: Map<String, String> = emptyMap(), // cellKey -> "[LINE:|BAR:|WINLOSS:]B2:E2"
     val merges: List<CellMerge> = emptyList(),
     val conditionalRules: List<ConditionalRule> = emptyList(),
     val filterCol: Int? = null,
     val filterQuery: String = "",
+    val slicerCols: List<Int> = emptyList(),
+    val slicerSelectedValues: Map<Int, Set<String>> = emptyMap(),
     val charts: List<SheetChart> = emptyList()
 )
 

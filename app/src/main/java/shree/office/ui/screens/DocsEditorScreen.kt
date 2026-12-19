@@ -115,7 +115,9 @@ fun DocsEditorScreen(
     onSavePdfToDevice: () -> Unit,
     onRenameTab: (String) -> Unit,
     onExportClick: () -> Unit,
-    onSpeak: (String) -> Unit
+    onSpeak: (String) -> Unit,
+    onOpenLocalShare: (() -> Unit)? = null,
+    onGenerateSlidesDeck: ((title: String, blocks: List<DocBlock>) -> Unit)? = null
 ) {
     val doc = tab.docDocument ?: DocDocument()
     val context = LocalContext.current
@@ -168,6 +170,8 @@ fun DocsEditorScreen(
     var showDocPropertiesDialog by remember { mutableStateOf(false) }
     var showRenameDocDialog by remember { mutableStateOf(false) }
     var renameDocDraft by remember { mutableStateOf("") }
+    var showDocsAiDialog by remember { mutableStateOf(false) }
+    var showAiSettingsDialog by remember { mutableStateOf(false) }
 
     // Zero-permission Android Photo Picker for inserting images directly into the document
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -357,7 +361,21 @@ fun DocsEditorScreen(
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .desktopShortcuts(
+                onSave = onSave,
+                onUndo = onUndo,
+                onRedo = onRedo,
+                onFind = { showInlineFind = true },
+                onBold = { mutateSelectedBlock { it.copy(style = it.style.copy(bold = !it.style.bold)) } },
+                onItalic = { mutateSelectedBlock { it.copy(style = it.style.copy(italic = !it.style.italic)) } },
+                onUnderline = { mutateSelectedBlock { it.copy(style = it.style.copy(underline = !it.style.underline)) } },
+                onEscape = { if (showInlineFind) showInlineFind = false else rollupMenuOpen = false }
+            )
+    ) {
         // Collapsible Editor Header (hidden in Word 2021 Focus Mode for distraction-free writing)
         androidx.compose.animation.AnimatedVisibility(
             visible = !focusMode,
@@ -805,6 +823,7 @@ fun DocsEditorScreen(
                             onRenameClick = { renameDocDraft = tab.fileEntry.title; rollupMenuOpen = false; showRenameDocDialog = true },
                             onPropertiesClick = { rollupMenuOpen = false; showDocPropertiesDialog = true },
                             onNewSameType = { rollupMenuOpen = false; onQuickCreateTab(OfficeFileType.DOC) },
+                            onLocalShare = onOpenLocalShare?.let { cb -> { rollupMenuOpen = false; cb() } },
                             onCloseTab = { rollupMenuOpen = false; onCloseOpenTab(tab.tabId) }
                         )
                     }
@@ -824,12 +843,16 @@ fun DocsEditorScreen(
                                         }
                                     }
                                 ),
+                                RibbonAction("AI Copilot", Icons.Default.AutoAwesome, accent = OfficeTokens.AccentViolet) {
+                                    rollupMenuOpen = false; showDocsAiDialog = true
+                                },
                                 RibbonAction(
                                     label = "${style.fontSizeSp.toInt()}pt",
                                     glyph = "Aa",
                                     bubbleTitle = "Font Size",
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
                                     bubbleOptions = listOf(10f, 12f, 14f, 15f, 16f, 18f, 22f, 28f, 36f).map { sz ->
-                                        BubbleOption("${sz.toInt()} pt", selected = style.fontSizeSp.toInt() == sz.toInt()) {
+                                        BubbleOption("${sz.toInt()}pt", glyph = "${sz.toInt()}", selected = style.fontSizeSp.toInt() == sz.toInt()) {
                                             mutateSelectedBlock { it.copy(style = it.style.copy(fontSizeSp = sz)) }
                                         }
                                     }
@@ -1232,22 +1255,24 @@ fun DocsEditorScreen(
                                     label = doc.pageSetup.paperSize,
                                     icon = Icons.Default.AspectRatio,
                                     bubbleTitle = "Paper Size",
-                                    bubbleOptions = listOf("A4" to "210 × 297 mm", "Letter" to "8.5 × 11 in", "Legal" to "8.5 × 14 in", "A5" to "148 × 210 mm").map { (sz, sub) ->
-                                        BubbleOption(sz, sub, selected = doc.pageSetup.paperSize == sz) {
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
+                                    bubbleOptions = listOf("A4" to "210×297", "Letter" to "8.5×11", "Legal" to "8.5×14", "A5" to "148×210").map { (sz, sub) ->
+                                        BubbleOption(sz, sub, glyph = sz.take(2), selected = doc.pageSetup.paperSize == sz) {
                                             onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(paperSize = sz)) }
                                         }
                                     }
                                 ),
                                 RibbonAction(
                                     label = if (doc.pageSetup.isLandscape) "Land" else "Port",
-                                    icon = Icons.Default.ScreenRotation,
+                                    icon = if (doc.pageSetup.isLandscape) Icons.Default.StayCurrentLandscape else Icons.Default.StayCurrentPortrait,
                                     active = doc.pageSetup.isLandscape,
-                                    bubbleTitle = "Page Orientation",
+                                    bubbleTitle = "Orientation",
+                                    bubbleLayout = BubbleLayoutMode.ICON_STRIP,
                                     bubbleOptions = listOf(
-                                        BubbleOption("Portrait", "Vertical page", selected = !doc.pageSetup.isLandscape) {
+                                        BubbleOption("Portrait", icon = Icons.Default.StayCurrentPortrait, selected = !doc.pageSetup.isLandscape) {
                                             onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(isLandscape = false)) }
                                         },
-                                        BubbleOption("Landscape", "Wide horizontal page", selected = doc.pageSetup.isLandscape) {
+                                        BubbleOption("Landscape", icon = Icons.Default.StayCurrentLandscape, selected = doc.pageSetup.isLandscape) {
                                             onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(isLandscape = true)) }
                                         }
                                     )
@@ -1255,9 +1280,10 @@ fun DocsEditorScreen(
                                 RibbonAction(
                                     label = doc.pageSetup.margin.label,
                                     icon = Icons.Default.Padding,
-                                    bubbleTitle = "Page Margins",
+                                    bubbleTitle = "Margins",
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
                                     bubbleOptions = PageMarginPreset.entries.map { preset ->
-                                        BubbleOption(preset.label, "${preset.dpValue}dp padding", selected = doc.pageSetup.margin == preset) {
+                                        BubbleOption(preset.label, "${preset.dpValue}dp", icon = Icons.Default.Padding, selected = doc.pageSetup.margin == preset) {
                                             onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(margin = preset)) }
                                         }
                                     }
@@ -1266,9 +1292,10 @@ fun DocsEditorScreen(
                                     label = "${doc.pageSetup.columnCount} Col",
                                     icon = Icons.Default.ViewColumn,
                                     active = doc.pageSetup.columnCount > 1,
-                                    bubbleTitle = "Page Columns",
-                                    bubbleOptions = listOf(1 to "Single Column", 2 to "Two Columns", 3 to "Three Columns").map { (c, lbl) ->
-                                        BubbleOption(lbl, selected = doc.pageSetup.columnCount == c) {
+                                    bubbleTitle = "Columns",
+                                    bubbleLayout = BubbleLayoutMode.ICON_STRIP,
+                                    bubbleOptions = listOf(1 to "1 Col", 2 to "2 Col", 3 to "3 Col").map { (c, lbl) ->
+                                        BubbleOption(lbl, glyph = "$c", selected = doc.pageSetup.columnCount == c) {
                                             onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(columnCount = c)) }
                                         }
                                     }
@@ -1396,9 +1423,10 @@ fun DocsEditorScreen(
                                 RibbonAction(
                                     label = "${(zoomScale * 100).toInt()}%",
                                     icon = Icons.Default.ZoomIn,
-                                    bubbleTitle = "Document Zoom",
-                                    bubbleOptions = listOf(0.75f to "75% Compact", 1.0f to "100% Standard", 1.2f to "120% Comfort", 1.4f to "140% Large", 1.6f to "160% Presentation").map { (z, lbl) ->
-                                        BubbleOption(lbl, selected = kotlin.math.abs(zoomScale - z) < 0.06f) { zoomScale = z }
+                                    bubbleTitle = "Zoom",
+                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
+                                    bubbleOptions = listOf(0.75f to "75%", 1.0f to "100%", 1.2f to "120%", 1.4f to "140%", 1.6f to "160%").map { (z, lbl) ->
+                                        BubbleOption(lbl, glyph = lbl, selected = kotlin.math.abs(zoomScale - z) < 0.06f) { zoomScale = z }
                                     }
                                 ),
                                 RibbonAction("Page #", Icons.Default.Numbers, active = doc.pageSetup.showPageNumbers) {
@@ -1658,6 +1686,27 @@ fun DocsEditorScreen(
             },
             dismissButton = { TextButton(onClick = { showRenameDocDialog = false }) { Text("Cancel") } }
         )
+    }
+
+    if (showDocsAiDialog) {
+        val fullText = remember(doc.blocks) {
+            doc.blocks.filter { it.text.isNotBlank() }.joinToString("\n\n") { it.text }
+        }
+        DocsAiCopilotDialog(
+            documentText = fullText,
+            onInsertText = { generated ->
+                insertBlockAfterSelected(DocBlock(type = DocBlockType.PARAGRAPH, text = generated), "AI Copilot insert")
+            },
+            onGenerateSlidesDeck = onGenerateSlidesDeck?.let { cb ->
+                { cb(tab.fileEntry.title, doc.blocks) }
+            },
+            onOpenSettings = { showAiSettingsDialog = true },
+            onDismiss = { showDocsAiDialog = false }
+        )
+    }
+
+    if (showAiSettingsDialog) {
+        AiEngineSettingsDialog(onDismiss = { showAiSettingsDialog = false })
     }
 }
 

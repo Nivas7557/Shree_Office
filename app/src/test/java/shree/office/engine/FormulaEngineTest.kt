@@ -80,8 +80,8 @@ class FormulaEngineTest {
                         "A5" to SheetCell("South"), "B5" to SheetCell("150"),
                         // Excel 2021 LET local variables
                         "C1" to SheetCell("=LET(x,10,y,5,x*y+2)"),
-                        // Dynamic array & unique functions
-                        "C2" to SheetCell("=UNIQUE(A1:A5)"),
+                        // Dynamic array & unique functions (E1 spills into E1:E3)
+                        "E1" to SheetCell("=UNIQUE(A1:A5)"),
                         "C3" to SheetCell("=COUNTUNIQUE(A1:A5)"),
                         "C4" to SheetCell("=XMATCH(\"West\",A1:A5,0)"),
                         // Conditional multi-criteria stats
@@ -102,7 +102,9 @@ class FormulaEngineTest {
         val res = FormulaEngine.evaluateWorksheet(wb, 0)
 
         assertEquals(52.0, (res["C1"] as EvalValue.Num).value, 0.01)
-        assertEquals("North, South, West", (res["C2"] as EvalValue.Str).value)
+        assertEquals("North", (res["E1"] as EvalValue.Str).value)
+        assertEquals("South", (res["E2"] as EvalValue.Str).value)
+        assertEquals("West", (res["E3"] as EvalValue.Str).value)
         assertEquals(3.0, (res["C3"] as EvalValue.Num).value, 0.01)
         assertEquals(3.0, (res["C4"] as EvalValue.Num).value, 0.01)
         assertEquals(300.0, (res["C5"] as EvalValue.Num).value, 0.01)
@@ -113,7 +115,10 @@ class FormulaEngineTest {
         assertEquals("A", (res["C10"] as EvalValue.Str).value)
         assertEquals(65.0, (res["C11"] as EvalValue.Num).value, 0.01)
         assertEquals(1110.0, (res["C12"] as EvalValue.Num).value, 0.01)
-        assertEquals("10, 15, 20, 25", (res["C13"] as EvalValue.Str).value)
+        assertEquals(10.0, (res["C13"] as EvalValue.Num).value, 0.01)
+        assertEquals(15.0, (res["C14"] as EvalValue.Num).value, 0.01)
+        assertEquals(20.0, (res["C15"] as EvalValue.Num).value, 0.01)
+        assertEquals(25.0, (res["C16"] as EvalValue.Num).value, 0.01)
 
         // Verify live autocomplete suggestions when user types "=uni"
         val uniSuggestions = FormulaCatalog.suggestFunctions("=uni")?.suggestions.orEmpty()

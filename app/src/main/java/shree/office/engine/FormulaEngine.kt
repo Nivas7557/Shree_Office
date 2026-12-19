@@ -16,24 +16,42 @@ class FormulaEngine(
     // Memoization cache per evaluation pass (key = "sheetIndex!CELLKEY") to avoid redundant recomputation
     private val cache = mutableMapOf<String, EvalValue>()
 
+    // Dynamic array spill maps populated whenever a formula returns EvalValue.Matrix (key = "sheetIndex!CELLKEY")
+    private val spilledValues = mutableMapOf<String, EvalValue>()
+    private val spillOwners = mutableMapOf<String, String>() // childCacheId -> anchorCacheId
+    private val spillRects = mutableMapOf<String, SpillRect>() // anchorCacheId -> SpillRect (1 sheet scope)
+    private val rawFormulas = mutableMapOf<String, String>()
+
     // Sub-engines for external open workbooks so cross-file formula chains evaluate once and stay cached
     private val externalEngines = mutableMapOf<SheetWorkbook, FormulaEngine>()
 
     // Active recursion stack used to detect circular references cleanly (#CYCLE!)
     private val evaluating = mutableSetOf<String>()
 
-    // Evaluates a specific cell by (sheetIndex, cellKey) and returns its typed EvalValue
-    fun evaluateCell(sheetIndex: Int, cellKey: String): EvalValue {
+    // Evaluates a specific cell by (sheetIndex, cellKey) and returns its typed EvalValue (unwrapping Matrix for scalar display unless raw)
+    fun evaluateCell(sheetIndex: Int, cellKey: String): EvalValue = evaluateCellInternal(sheetIndex, cellKey, unwrapMatrix = true)
+
+    // Evaluates a cell returning the full EvalValue including EvalValue.Matrix for spill anchors or `#` spill range refs
+    internal fun evaluateCellRaw(sheetIndex: Int, cellKey: String): EvalValue = evaluateCellInternal(sheetIndex, cellKey, unwrapMatrix = false)
+
+    private fun evaluateCellInternal(sheetIndex: Int, cellKey: String, unwrapMatrix: Boolean): EvalValue {
         val sheet = workbook.sheets.getOrNull(sheetIndex) ?: return EvalValue.Err("#REF!")
         val normalizedKey = cellKey.uppercase(Locale.US).replace("$", "")
         val cacheId = "$sheetIndex!$normalizedKey"
-        cache[cacheId]?.let { return it }
+        cache[cacheId]?.let { cached ->
+            return if (unwrapMatrix && cached is EvalValue.Matrix) cached.topLeft() else cached
+        }
         if (cacheId in evaluating) return EvalValue.Err("#CYCLE!")
 
-        val cell = sheet.cells[normalizedKey] ?: return EvalValue.Empty
-        val raw = cell.rawValue.trim()
-        if (raw.isEmpty()) return EvalValue.Empty
+        val cell = sheet.cells[normalizedKey]
+        val raw = cell?.rawValue?.trim().orEmpty()
+        if (raw.isEmpty()) {
+            // Check if this empty cell is occupied by a live dynamic array spill
+            val spilled = spilledValues[cacheId]
+            return if (spilled != null) spilled else EvalValue.Empty
+        }
 
+        if (raw.startsWith("=")) rawFormulas[cacheId] = raw
         evaluating.add(cacheId)
         val result = try {
             if (raw.startsWith("=")) {
@@ -47,7 +65,60 @@ class FormulaEngine(
             evaluating.remove(cacheId)
         }
         cache[cacheId] = result
+        if (result is EvalValue.Matrix) {
+            registerSpill(sheetIndex, normalizedKey, result)
+            val updated = cache[cacheId] ?: result
+            return if (unwrapMatrix && updated is EvalValue.Matrix) updated.topLeft() else updated
+        }
         return result
+    }
+
+    // Registers a 2D EvalValue.Matrix spill starting at anchorKey, checking for #SPILL! collisions against non-empty cells
+    private fun registerSpill(sheetIndex: Int, anchorKey: String, matrix: EvalValue.Matrix) {
+        val sheet = workbook.sheets.getOrNull(sheetIndex) ?: return
+        val anchorPos = SpreadsheetUtils.parseCellKey(anchorKey) ?: return
+        val anchorCacheId = "$sheetIndex!$anchorKey"
+        val rCount = matrix.rowCount
+        val cCount = matrix.colCount
+        if (rCount <= 1 && cCount <= 1) return
+
+        // Check every target spill cell (except anchor) for obstruction by authored data or another spill
+        for (dr in 0 until rCount) {
+            for (dc in 0 until cCount) {
+                if (dr == 0 && dc == 0) continue
+                val tr = anchorPos.first + dr
+                val tc = anchorPos.second + dc
+                val tKey = SpreadsheetUtils.toCellKey(tr, tc)
+                val tCacheId = "$sheetIndex!$tKey"
+                val blockerRaw = sheet.cells[tKey]?.rawValue?.trim().orEmpty()
+                val existingOwner = spillOwners[tCacheId]
+                if (blockerRaw.isNotEmpty() || (existingOwner != null && existingOwner != anchorCacheId)) {
+                    cache[anchorCacheId] = EvalValue.Err("#SPILL!")
+                    return
+                }
+            }
+        }
+
+        // No collisions — commit spilled child values and ownership rectangle
+        for (dr in 0 until rCount) {
+            for (dc in 0 until cCount) {
+                if (dr == 0 && dc == 0) continue
+                val tr = anchorPos.first + dr
+                val tc = anchorPos.second + dc
+                val tKey = SpreadsheetUtils.toCellKey(tr, tc)
+                val tCacheId = "$sheetIndex!$tKey"
+                val v = matrix.rows.getOrNull(dr)?.getOrNull(dc) ?: EvalValue.Empty
+                spilledValues[tCacheId] = v
+                spillOwners[tCacheId] = anchorCacheId
+            }
+        }
+        spillRects[anchorCacheId] = SpillRect(
+            anchorKey = anchorKey,
+            startRow = anchorPos.first,
+            startCol = anchorPos.second,
+            endRow = anchorPos.first + rCount - 1,
+            endCol = anchorPos.second + cCount - 1
+        )
     }
 
     // Evaluates a standalone formula expression (without leading '=') in the context of sheetIndex
@@ -111,22 +182,22 @@ class FormulaEngine(
     }
 
     // Evaluates a cell either in the current workbook or in a referenced external open workbook
-    private fun evaluateTargetCell(targetWb: SheetWorkbook, targetSheetIdx: Int, cellKey: String): EvalValue {
-        if (targetWb === workbook) return evaluateCell(targetSheetIdx, cellKey)
+    private fun evaluateTargetCell(targetWb: SheetWorkbook, targetSheetIdx: Int, cellKey: String, unwrapMatrix: Boolean = true): EvalValue {
+        if (targetWb === workbook) return evaluateCellInternal(targetSheetIdx, cellKey, unwrapMatrix)
         val subEngine = externalEngines.getOrPut(targetWb) { FormulaEngine(targetWb, externalWorkbooks) }
-        return subEngine.evaluateCell(targetSheetIdx, cellKey)
+        return subEngine.evaluateCellInternal(targetSheetIdx, cellKey, unwrapMatrix)
     }
 
-    // Represents an evaluated argument which may be either a single scalar or a 2D cell range matrix
+    // Represents an evaluated argument which may be either a single scalar (or Matrix) or a 2D cell range matrix
     private sealed class Arg {
         data class Scalar(val value: EvalValue) : Arg()
-        data class Range(val matrix: List<List<EvalValue>>, val sheetIndex: Int) : Arg() {
+        data class Range(val matrix: List<List<EvalValue>>, val sheetIndex: Int, val originRow: Int = 0, val originCol: Int = 0) : Arg() {
             fun flatten(): List<EvalValue> = matrix.flatten()
         }
     }
 
     // Lexical token types for the recursive-descent Excel formula parser
-    private enum class TokType { NUMBER, STRING, IDENT, REF, OP, LPAREN, RPAREN, COMMA, COLON, EOF }
+    private enum class TokType { NUMBER, STRING, IDENT, REF, OP, LPAREN, RPAREN, COMMA, COLON, HASH, EOF }
     private data class Token(val type: TokType, val text: String)
 
     // Tokenizes an Excel formula expression including quoted strings, sheet prefixes, and operators
@@ -217,6 +288,7 @@ class FormulaEngine(
                 c == ')' -> { out.add(Token(TokType.RPAREN, ")")); i++ }
                 c == ',' || c == ';' -> { out.add(Token(TokType.COMMA, ",")); i++ }
                 c == ':' -> { out.add(Token(TokType.COLON, ":")); i++ }
+                c == '#' -> { out.add(Token(TokType.HASH, "#")); i++ }
                 c == '<' || c == '>' || c == '=' -> {
                     if (i + 1 < n && (expr.substring(i, i + 2) in listOf("<=", ">=", "<>"))) {
                         out.add(Token(TokType.OP, expr.substring(i, i + 2)))
@@ -259,9 +331,11 @@ class FormulaEngine(
             while (peek().type == TokType.OP && peek().text == "&") {
                 consume()
                 val right = parseAddSub()
-                if (left is EvalValue.Err) return left
-                if (right is EvalValue.Err) return right
-                left = EvalValue.Str(left.asPlainString() + right.asPlainString())
+                left = binaryMatrixOp(left, right) { a, b ->
+                    if (a is EvalValue.Err) a
+                    else if (b is EvalValue.Err) b
+                    else EvalValue.Str(a.asPlainString() + b.asPlainString())
+                }
             }
             return left
         }
@@ -284,14 +358,16 @@ class FormulaEngine(
                 left = if (op == "*") {
                     numericBinaryOp(left, right) { a, b -> a * b }
                 } else {
-                    if (left is EvalValue.Err) left
-                    else if (right is EvalValue.Err) right
-                    else {
-                        val a = left.toDoubleOrNull()
-                        val b = right.toDoubleOrNull()
-                        if (a == null || b == null) EvalValue.Err("#VALUE!")
-                        else if (b == 0.0) EvalValue.Err("#DIV/0!")
-                        else EvalValue.Num(a / b)
+                    binaryMatrixOp(left, right) { l, r ->
+                        if (l is EvalValue.Err) l
+                        else if (r is EvalValue.Err) r
+                        else {
+                            val a = l.toDoubleOrNull()
+                            val b = r.toDoubleOrNull()
+                            if (a == null || b == null) EvalValue.Err("#VALUE!")
+                            else if (b == 0.0) EvalValue.Err("#DIV/0!")
+                            else EvalValue.Num(a / b)
+                        }
                     }
                 }
             }
@@ -312,15 +388,21 @@ class FormulaEngine(
             if (peek().type == TokType.OP && (peek().text == "+" || peek().text == "-")) {
                 val op = consume().text
                 val inner = parseUnary()
-                if (inner is EvalValue.Err) return inner
-                val num = inner.toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
-                return EvalValue.Num(if (op == "-") -num else num)
+                return unaryMatrixOp(inner) { s ->
+                    if (s is EvalValue.Err) s
+                    else {
+                        val num = s.toDoubleOrNull() ?: return@unaryMatrixOp EvalValue.Err("#VALUE!")
+                        EvalValue.Num(if (op == "-") -num else num)
+                    }
+                }
             }
             var value = parsePrimary()
             while (peek().type == TokType.OP && peek().text == "%") {
                 consume()
-                val num = value.toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
-                value = EvalValue.Num(num / 100.0)
+                value = unaryMatrixOp(value) { s ->
+                    val num = s.toDoubleOrNull() ?: return@unaryMatrixOp EvalValue.Err("#VALUE!")
+                    EvalValue.Num(num / 100.0)
+                }
             }
             return value
         }
@@ -344,7 +426,21 @@ class FormulaEngine(
                 }
                 TokType.REF -> {
                     val refTok = consume()
-                    resolveSingleRef(refTok.text)
+                    when {
+                        // Direct range inside expression (enables C2:C6>5000, B2:B6-C2:C6, (A1:A5="x")*(B1:B5))
+                        peek().type == TokType.COLON && pos + 1 < tokens.size && tokens[pos + 1].type == TokType.REF -> {
+                            consume() // ':'
+                            val endRef = consume().text
+                            val r = resolveRange(refTok.text, endRef)
+                            if (r.matrix.size == 1 && r.matrix[0].size == 1) r.matrix[0][0] else EvalValue.Matrix(r.matrix)
+                        }
+                        // Dynamic array spill range reference (e.g., C11# or Sheet2!C11#)
+                        peek().type == TokType.HASH -> {
+                            consume() // '#'
+                            resolveSingleRef(refTok.text, unwrapMatrix = false)
+                        }
+                        else -> resolveSingleRef(refTok.text, unwrapMatrix = true)
+                    }
                 }
                 TokType.IDENT -> {
                     val word = consume().text
@@ -403,7 +499,7 @@ class FormulaEngine(
             val args = mutableListOf<Arg>()
             if (peek().type != TokType.RPAREN) {
                 while (true) {
-                    args.add(parseArgument())
+                    args.add(parseArgument(fnName))
                     if (peek().type == TokType.COMMA) {
                         consume()
                     } else {
@@ -415,13 +511,48 @@ class FormulaEngine(
             return executeFunction(fnName, args, currentSheetIdx)
         }
 
-        // Parses a single argument, expanding `REF:REF` or a Named Range into a 2D Arg.Range matrix
-        private fun parseArgument(): Arg {
+        // Parses a single argument, preserving REF:REF, REF#, ROW/COLUMN/FORMULATEXT refs, and Named Ranges
+        private fun parseArgument(fnName: String = ""): Arg {
+            // Preserve raw reference token metadata for ROW(), COLUMN(), FORMULATEXT(), OFFSET()
+            if (peek().type == TokType.REF && fnName in setOf("ROW", "COLUMN", "FORMULATEXT", "OFFSET")) {
+                val rawRef = peek().text
+                if (pos + 1 >= tokens.size || tokens[pos + 1].type in listOf(TokType.COMMA, TokType.RPAREN)) {
+                    consume()
+                    val bangIdx = rawRef.lastIndexOf('!')
+                    val key = if (bangIdx >= 0) rawRef.substring(bangIdx + 1) else rawRef
+                    val p = SpreadsheetUtils.parseCellKey(key)
+                    if (fnName == "FORMULATEXT") {
+                        val sIdx = if (bangIdx >= 0) findSheetIndex(rawRef.substring(0, bangIdx)) else currentSheetIdx
+                        val normalized = key.uppercase(Locale.US).replace("$", "")
+                        val stored = workbook.sheets.getOrNull(sIdx)?.cells?.get(normalized)?.rawValue?.trim().orEmpty()
+                        return Arg.Scalar(if (stored.startsWith("=")) EvalValue.Str(stored) else EvalValue.Err("#N/A"))
+                    }
+                    if (p != null) {
+                        val cellVal = resolveSingleRef(rawRef, unwrapMatrix = true)
+                        return Arg.Range(listOf(listOf(cellVal)), currentSheetIdx, originRow = p.first, originCol = p.second)
+                    }
+                }
+            }
+            // Only consume bare REF:REF directly as Arg.Range if NOT followed by an operator (so C2:C6>5000 parses as Matrix comparison!)
             if (peek().type == TokType.REF && pos + 2 < tokens.size && tokens[pos + 1].type == TokType.COLON && tokens[pos + 2].type == TokType.REF) {
-                val startRef = consume().text
-                consume() // ':'
-                val endRef = consume().text
-                return resolveRange(startRef, endRef)
+                val afterRangeType = tokens.getOrNull(pos + 3)?.type
+                if (afterRangeType == null || afterRangeType in listOf(TokType.COMMA, TokType.RPAREN)) {
+                    val startRef = consume().text
+                    consume() // ':'
+                    val endRef = consume().text
+                    return resolveRange(startRef, endRef)
+                }
+            }
+            // Standalone spill-range reference (e.g., SUM(C11#))
+            if (peek().type == TokType.REF && pos + 1 < tokens.size && tokens[pos + 1].type == TokType.HASH) {
+                val afterHash = tokens.getOrNull(pos + 2)?.type
+                if (afterHash == null || afterHash in listOf(TokType.COMMA, TokType.RPAREN)) {
+                    val refText = consume().text
+                    consume() // '#'
+                    val matVal = resolveSingleRef(refText, unwrapMatrix = false)
+                    return if (matVal is EvalValue.Matrix) Arg.Range(matVal.rows, currentSheetIdx)
+                    else Arg.Scalar(matVal)
+                }
             }
             // Check if a standalone identifier matches a workbook Named Range pointing to a range (e.g., SUM(SALES))
             if (peek().type == TokType.IDENT && (pos + 1 >= tokens.size || tokens[pos + 1].type in listOf(TokType.COMMA, TokType.RPAREN))) {
@@ -432,18 +563,19 @@ class FormulaEngine(
                     return resolveRange(parts[0].trim(), parts[1].trim())
                 }
             }
-            return Arg.Scalar(parseComparison())
+            val exprVal = parseComparison()
+            return if (exprVal is EvalValue.Matrix) Arg.Range(exprVal.rows, currentSheetIdx) else Arg.Scalar(exprVal)
         }
 
         // Resolves a single cell reference (same-sheet, cross-sheet Sheet2!A1, or external '[Book]Sheet1'!A1)
-        private fun resolveSingleRef(ref: String): EvalValue {
+        private fun resolveSingleRef(ref: String, unwrapMatrix: Boolean = true): EvalValue {
             val bangIdx = ref.lastIndexOf('!')
             return if (bangIdx >= 0) {
                 val target = resolveTargetWorkbookAndSheet(ref.substring(0, bangIdx))
                     ?: return EvalValue.Err("#REF!")
-                evaluateTargetCell(target.first, target.second, ref.substring(bangIdx + 1))
+                evaluateTargetCell(target.first, target.second, ref.substring(bangIdx + 1), unwrapMatrix)
             } else {
-                evaluateCell(currentSheetIdx, ref)
+                evaluateCellInternal(currentSheetIdx, ref, unwrapMatrix)
             }
         }
 
@@ -471,44 +603,83 @@ class FormulaEngine(
 
             val matrix = (rMin..rMax).map { r ->
                 (cMin..cMax).map { c ->
-                    evaluateTargetCell(targetWb, targetSheetIdx, SpreadsheetUtils.toCellKey(r, c))
+                    evaluateTargetCell(targetWb, targetSheetIdx, SpreadsheetUtils.toCellKey(r, c), unwrapMatrix = true)
                 }
             }
-            return Arg.Range(matrix, targetSheetIdx)
+            return Arg.Range(matrix, targetSheetIdx, originRow = rMin, originCol = cMin)
         }
     }
 
-    // Executes numeric binary operations with error propagation
-    private fun numericBinaryOp(left: EvalValue, right: EvalValue, op: (Double, Double) -> Double): EvalValue {
-        if (left is EvalValue.Err) return left
-        if (right is EvalValue.Err) return right
-        val a = left.toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
-        val b = right.toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
-        return EvalValue.Num(op(a, b))
+    // Applies a unary operation element-wise when given an EvalValue.Matrix (dynamic array broadcasting)
+    private fun unaryMatrixOp(value: EvalValue, op: (EvalValue) -> EvalValue): EvalValue {
+        if (value !is EvalValue.Matrix) return op(value)
+        return EvalValue.Matrix(value.rows.map { row -> row.map { op(it.toScalar()) } })
     }
 
-    // Compares two EvalValues according to Excel comparison rules (numeric vs case-insensitive text)
-    private fun compareValues(left: EvalValue, right: EvalValue, op: String): EvalValue {
-        if (left is EvalValue.Err) return left
-        if (right is EvalValue.Err) return right
-        val aNum = left.toDoubleOrNull()
-        val bNum = right.toDoubleOrNull()
-        val cmp = if (aNum != null && bNum != null && left !is EvalValue.Str && right !is EvalValue.Str) {
-            aNum.compareTo(bNum)
-        } else {
-            left.asPlainString().compareTo(right.asPlainString(), ignoreCase = true)
+    // Applies a binary operation element-wise with full scalar-to-matrix and matrix-to-matrix broadcasting
+    private fun binaryMatrixOp(left: EvalValue, right: EvalValue, op: (EvalValue, EvalValue) -> EvalValue): EvalValue {
+        val lm = left as? EvalValue.Matrix
+        val rm = right as? EvalValue.Matrix
+        if (lm == null && rm == null) return op(left, right)
+        val rows = max(lm?.rowCount ?: 1, rm?.rowCount ?: 1)
+        val cols = max(lm?.colCount ?: 1, rm?.colCount ?: 1)
+        val out = (0 until rows).map { r ->
+            (0 until cols).map { c ->
+                val lv = when {
+                    lm == null -> left
+                    lm.rowCount == 1 -> lm.rows[0].getOrElse(c) { lm.rows[0].lastOrNull() ?: EvalValue.Err("#N/A") }
+                    lm.colCount == 1 -> lm.rows.getOrNull(r)?.getOrNull(0) ?: EvalValue.Err("#N/A")
+                    else -> lm.rows.getOrNull(r)?.getOrNull(c) ?: EvalValue.Err("#N/A")
+                }
+                val rv = when {
+                    rm == null -> right
+                    rm.rowCount == 1 -> rm.rows[0].getOrElse(c) { rm.rows[0].lastOrNull() ?: EvalValue.Err("#N/A") }
+                    rm.colCount == 1 -> rm.rows.getOrNull(r)?.getOrNull(0) ?: EvalValue.Err("#N/A")
+                    else -> rm.rows.getOrNull(r)?.getOrNull(c) ?: EvalValue.Err("#N/A")
+                }
+                op(lv.toScalar(), rv.toScalar())
+            }
         }
-        val res = when (op) {
-            "=" -> cmp == 0
-            "<>" -> cmp != 0
-            "<" -> cmp < 0
-            "<=" -> cmp <= 0
-            ">" -> cmp > 0
-            ">=" -> cmp >= 0
-            else -> false
-        }
-        return EvalValue.Bool(res)
+        return if (out.size == 1 && out[0].size == 1) out[0][0] else EvalValue.Matrix(out)
     }
+
+    // Executes numeric binary operations with error propagation & element-wise Matrix broadcasting
+    private fun numericBinaryOp(left: EvalValue, right: EvalValue, op: (Double, Double) -> Double): EvalValue =
+        binaryMatrixOp(left, right) { l, r ->
+            if (l is EvalValue.Err) l
+            else if (r is EvalValue.Err) r
+            else {
+                val a = l.toDoubleOrNull() ?: return@binaryMatrixOp EvalValue.Err("#VALUE!")
+                val b = r.toDoubleOrNull() ?: return@binaryMatrixOp EvalValue.Err("#VALUE!")
+                EvalValue.Num(op(a, b))
+            }
+        }
+
+    // Compares two EvalValues (or broadcasts over Matrix ranges like C2:C6>5000) according to Excel rules
+    private fun compareValues(left: EvalValue, right: EvalValue, op: String): EvalValue =
+        binaryMatrixOp(left, right) { l, r ->
+            if (l is EvalValue.Err) l
+            else if (r is EvalValue.Err) r
+            else {
+                val aNum = l.toDoubleOrNull()
+                val bNum = r.toDoubleOrNull()
+                val cmp = if (aNum != null && bNum != null && l !is EvalValue.Str && r !is EvalValue.Str) {
+                    aNum.compareTo(bNum)
+                } else {
+                    l.asPlainString().compareTo(r.asPlainString(), ignoreCase = true)
+                }
+                val res = when (op) {
+                    "=" -> cmp == 0
+                    "<>" -> cmp != 0
+                    "<" -> cmp < 0
+                    "<=" -> cmp <= 0
+                    ">" -> cmp > 0
+                    ">=" -> cmp >= 0
+                    else -> false
+                }
+                EvalValue.Bool(res)
+            }
+        }
 
     // Extracts all numeric values from a list of scalar/range arguments (ignoring text inside ranges like Excel)
     private fun collectNumbers(args: List<Arg>): Pair<List<Double>, EvalValue.Err?> {
@@ -516,8 +687,15 @@ class FormulaEngine(
         for (arg in args) {
             when (arg) {
                 is Arg.Scalar -> {
-                    if (arg.value is EvalValue.Err) return emptyList<Double>() to arg.value
-                    arg.value.toDoubleOrNull()?.let { nums.add(it) }
+                    val vals = if (arg.value is EvalValue.Matrix) arg.value.flatten() else listOf(arg.value)
+                    for (v in vals) {
+                        if (v is EvalValue.Err) return emptyList<Double>() to v
+                        if (arg.value is EvalValue.Matrix) {
+                            if (v is EvalValue.Num) nums.add(v.value)
+                        } else {
+                            v.toDoubleOrNull()?.let { nums.add(it) }
+                        }
+                    }
                 }
                 is Arg.Range -> {
                     for (v in arg.flatten()) {
@@ -532,13 +710,26 @@ class FormulaEngine(
 
     // Flattens all arguments into a flat list of EvalValues
     private fun flattenAll(args: List<Arg>): List<EvalValue> =
-        args.flatMap { when (it) { is Arg.Scalar -> listOf(it.value); is Arg.Range -> it.flatten() } }
+        args.flatMap {
+            when (it) {
+                is Arg.Scalar -> if (it.value is EvalValue.Matrix) it.value.flatten() else listOf(it.value)
+                is Arg.Range -> it.flatten()
+            }
+        }
 
     // Extracts a single scalar EvalValue at index i
     private fun scalarAt(args: List<Arg>, idx: Int): EvalValue =
         when (val a = args.getOrNull(idx)) {
+            is Arg.Scalar -> a.value.toScalar()
+            is Arg.Range -> a.matrix.firstOrNull()?.firstOrNull()?.toScalar() ?: EvalValue.Empty
+            null -> EvalValue.Empty
+        }
+
+    // Extracts a raw EvalValue (preserving EvalValue.Matrix) for element-wise functions
+    private fun rawOrMatrixAt(args: List<Arg>, idx: Int): EvalValue =
+        when (val a = args.getOrNull(idx)) {
             is Arg.Scalar -> a.value
-            is Arg.Range -> a.matrix.firstOrNull()?.firstOrNull() ?: EvalValue.Empty
+            is Arg.Range -> if (a.matrix.size == 1 && a.matrix[0].size == 1) a.matrix[0][0] else EvalValue.Matrix(a.matrix)
             null -> EvalValue.Empty
         }
 
@@ -891,27 +1082,127 @@ class FormulaEngine(
             }
             "XLOOKUP" -> {
                 val lookup = scalarAt(args, 0)
-                val searchArr = (args.getOrNull(1) as? Arg.Range)?.flatten() ?: return EvalValue.Err("#VALUE!")
-                val returnArr = (args.getOrNull(2) as? Arg.Range)?.flatten() ?: return EvalValue.Err("#VALUE!")
-                val fallback = if (args.size > 3) scalarAt(args, 3) else EvalValue.Err("#N/A")
-                val idx = searchArr.indexOfFirst { matchesCriterion(it, lookup) }
-                if (idx >= 0) returnArr.getOrElse(idx) { fallback } else fallback
+                val searchMat = (args.getOrNull(1) as? Arg.Range)?.matrix ?: return EvalValue.Err("#VALUE!")
+                val searchArr = searchMat.flatten()
+                val retArg = args.getOrNull(2) as? Arg.Range ?: return EvalValue.Err("#VALUE!")
+                val retMat = retArg.matrix
+                val fallback = if (args.size > 3) rawOrMatrixAt(args, 3) else EvalValue.Err("#N/A")
+                val matchMode = scalarAt(args, 4).toDoubleOrNull()?.toInt() ?: 0 // 0=exact, -1=next smaller, 1=next larger, 2=wildcard
+                val searchMode = scalarAt(args, 5).toDoubleOrNull()?.toInt() ?: 1 // 1=first-to-last, -1=last-to-first
+                val indices = if (searchMode == -1) searchArr.indices.reversed() else searchArr.indices
+                val foundIdx = when (matchMode) {
+                    -1 -> {
+                        val target = lookup.toDoubleOrNull() ?: return fallback
+                        var best = -1; var bestVal = Double.NEGATIVE_INFINITY
+                        for (i in indices) {
+                            val d = searchArr[i].toDoubleOrNull()
+                            if (d != null && d <= target && d >= bestVal) { bestVal = d; best = i }
+                        }
+                        best
+                    }
+                    1 -> {
+                        val target = lookup.toDoubleOrNull() ?: return fallback
+                        var best = -1; var bestVal = Double.POSITIVE_INFINITY
+                        for (i in indices) {
+                            val d = searchArr[i].toDoubleOrNull()
+                            if (d != null && d >= target && d <= bestVal) { bestVal = d; best = i }
+                        }
+                        best
+                    }
+                    2 -> {
+                        val regex = FormulaEngine2021.wildcardToRegex(lookup.asPlainString())
+                        indices.firstOrNull { regex.matches(searchArr[it].asPlainString()) } ?: -1
+                    }
+                    else -> indices.firstOrNull { matchesCriterion(searchArr[it], lookup) } ?: -1
+                }
+                if (foundIdx < 0) return fallback
+                // Multi-column horizontal return spills full row; single-col or horizontal lookup returns scalar
+                val isVerticalLookup = searchMat.size >= (searchMat.firstOrNull()?.size ?: 1)
+                if (isVerticalLookup && retMat.firstOrNull()?.size ?: 1 > 1) {
+                    val rowVals = retMat.getOrNull(foundIdx) ?: return fallback
+                    EvalValue.Matrix(listOf(rowVals))
+                } else if (!isVerticalLookup && retMat.size > 1) {
+                    val colVals = retMat.map { listOf(it.getOrElse(foundIdx) { EvalValue.Empty }) }
+                    EvalValue.Matrix(colVals)
+                } else {
+                    retMat.flatten().getOrElse(foundIdx) { fallback }
+                }
             }
             "INDEX" -> {
                 val matrix = (args.getOrNull(0) as? Arg.Range)?.matrix ?: return EvalValue.Err("#VALUE!")
-                val r = (scalarAt(args, 1).toDoubleOrNull()?.toInt() ?: 1) - 1
-                val c = (scalarAt(args, 2).toDoubleOrNull()?.toInt() ?: 1) - 1
-                matrix.getOrNull(r)?.getOrNull(c) ?: EvalValue.Err("#REF!")
+                val rowArg = scalarAt(args, 1).toDoubleOrNull()?.toInt() ?: 0
+                val colArg = if (args.size > 2) scalarAt(args, 2).toDoubleOrNull()?.toInt() ?: 0 else 1
+                when {
+                    rowArg == 0 && colArg == 0 -> EvalValue.Matrix(matrix)
+                    rowArg == 0 -> {
+                        val c = colArg - 1
+                        if (c !in 0 until (matrix.firstOrNull()?.size ?: 0)) EvalValue.Err("#REF!")
+                        else EvalValue.Matrix(matrix.map { listOf(it[c]) })
+                    }
+                    colArg == 0 -> {
+                        val r = rowArg - 1
+                        if (r !in matrix.indices) EvalValue.Err("#REF!")
+                        else EvalValue.Matrix(listOf(matrix[r]))
+                    }
+                    else -> matrix.getOrNull(rowArg - 1)?.getOrNull(colArg - 1) ?: EvalValue.Err("#REF!")
+                }
             }
+            "OFFSET" -> {
+                val baseRange = args.getOrNull(0) as? Arg.Range ?: return EvalValue.Err("#VALUE!")
+                val dRow = scalarAt(args, 1).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
+                val dCol = scalarAt(args, 2).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
+                val h = (if (args.size > 3) scalarAt(args, 3).toDoubleOrNull()?.toInt() else baseRange.matrix.size)?.coerceAtLeast(1) ?: 1
+                val w = (if (args.size > 4) scalarAt(args, 4).toDoubleOrNull()?.toInt() else (baseRange.matrix.firstOrNull()?.size ?: 1))?.coerceAtLeast(1) ?: 1
+                val startR = baseRange.originRow + dRow
+                val startC = baseRange.originCol + dCol
+                if (startR < 0 || startC < 0) return EvalValue.Err("#REF!")
+                val targetIdx = baseRange.sheetIndex
+                if (h == 1 && w == 1) {
+                    evaluateCellInternal(targetIdx, SpreadsheetUtils.toCellKey(startR, startC), unwrapMatrix = true)
+                } else {
+                    val rows = (startR until startR + h).map { r ->
+                        (startC until startC + w).map { c ->
+                            evaluateCellInternal(targetIdx, SpreadsheetUtils.toCellKey(r, c), unwrapMatrix = true)
+                        }
+                    }
+                    EvalValue.Matrix(rows)
+                }
+            }
+            "ROW" -> {
+                val r = args.getOrNull(0) as? Arg.Range
+                if (r != null) EvalValue.Num((r.originRow + 1).toDouble()) else EvalValue.Num(1.0)
+            }
+            "COLUMN" -> {
+                val r = args.getOrNull(0) as? Arg.Range
+                if (r != null) EvalValue.Num((r.originCol + 1).toDouble()) else EvalValue.Num(1.0)
+            }
+            "FORMULATEXT" -> scalarAt(args, 0)
             "MATCH" -> {
                 val lookup = scalarAt(args, 0)
                 val arr = (args.getOrNull(1) as? Arg.Range)?.flatten() ?: return EvalValue.Err("#VALUE!")
-                val idx = arr.indexOfFirst { matchesCriterion(it, lookup) }
+                val matchType = scalarAt(args, 2).toDoubleOrNull()?.toInt() ?: 1
+                val idx = if (matchType == 0) {
+                    arr.indexOfFirst { matchesCriterion(it, lookup) }
+                } else {
+                    val exact = arr.indexOfFirst { matchesCriterion(it, lookup) }
+                    if (exact >= 0) exact else {
+                        val tNum = lookup.toDoubleOrNull()
+                        if (tNum != null) {
+                            var best = -1
+                            arr.forEachIndexed { i, v ->
+                                val d = v.toDoubleOrNull() ?: return@forEachIndexed
+                                if (matchType > 0 && d <= tNum) best = i
+                                if (matchType < 0 && d >= tNum) best = i
+                            }
+                            best
+                        } else -1
+                    }
+                }
                 if (idx < 0) EvalValue.Err("#N/A") else EvalValue.Num((idx + 1).toDouble())
             }
             "CHOOSE" -> {
                 val idx = scalarAt(args, 0).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
-                if (idx < 1 || idx >= args.size) EvalValue.Err("#VALUE!") else scalarAt(args, idx)
+                if (idx < 1 || idx >= args.size) EvalValue.Err("#VALUE!") else rawOrMatrixAt(args, idx)
             }
             "ROWS" -> {
                 val matrix = (args.getOrNull(0) as? Arg.Range)?.matrix ?: return EvalValue.Num(1.0)
@@ -1255,13 +1546,6 @@ class FormulaEngine(
                 val pattern = if (dec > 0) "#,##0." + "0".repeat(dec) else "#,##0"
                 EvalValue.Str(java.text.DecimalFormat(pattern).format(v))
             }
-            "UNIQUE" -> {
-                val items = flattenAll(args)
-                    .filter { it !is EvalValue.Empty && it.asPlainString().isNotBlank() }
-                    .map { it.asPlainString() }
-                    .distinct()
-                EvalValue.Str(items.joinToString(", "))
-            }
             "COUNTUNIQUE" -> {
                 val count = flattenAll(args)
                     .filter { it !is EvalValue.Empty && it.asPlainString().isNotBlank() }
@@ -1309,45 +1593,195 @@ class FormulaEngine(
         }
     }
 
+    // Visual rendering descriptor returned by evaluateConditionalVisual for Data Bars, Heatmaps, Duplicates & Top-N
+    data class ConditionalCellVisual(
+        val fillHex: String? = null,
+        val textHex: String? = null,
+        val dataBarRatio: Float? = null, // 0f..1f for in-cell Excel Data Bar
+        val dataBarHex: String? = null
+    )
+
     companion object {
-        // Evaluates all non-empty cells in a single worksheet into a fast lookup map of (cellKey -> EvalValue)
+        // Full 2-pass worksheet evaluation returning values (including spilled children), spill owners & spill rectangles.
+        // Pass 1 evaluates all authored cells (registering dynamic array spills); Pass 2 re-evaluates formulas referencing spilled cells.
+        fun evaluateWorksheetFull(
+            workbook: SheetWorkbook,
+            sheetIndex: Int,
+            externalWorkbooks: Map<String, SheetWorkbook> = emptyMap()
+        ): WorksheetEvalResult {
+            val engine = FormulaEngine(workbook, externalWorkbooks)
+            val sheet = workbook.sheets.getOrNull(sheetIndex) ?: return WorksheetEvalResult()
+            val prefix = "$sheetIndex!"
+
+            // Pass 1: Evaluate all authored cells so dynamic array anchors register their spill rectangles
+            for (key in sheet.cells.keys.sorted()) {
+                engine.evaluateCellRaw(sheetIndex, key)
+            }
+
+            // Pass 2: If any spill occurred, clear formula cells referencing spill ranges/children & refresh once
+            if (engine.spilledValues.isNotEmpty()) {
+                val formulaKeys = sheet.cells.entries
+                    .filter { it.value.rawValue.trimStart().startsWith("=") }
+                    .map { it.key }
+                for (key in formulaKeys) {
+                    val cid = "$prefix$key"
+                    // Only re-evaluate non-anchor formulas that may depend on a spilled child cell (e.g. =SUM(C11#) or =C12*2)
+                    if (cid !in engine.spillRects && engine.cache[cid] !is EvalValue.Matrix) {
+                        engine.cache.remove(cid)
+                        engine.evaluateCellRaw(sheetIndex, key)
+                    }
+                }
+            }
+
+            val finalValues = mutableMapOf<String, EvalValue>()
+            for ((key, _) in sheet.cells) {
+                val cid = "$prefix$key"
+                val v = engine.cache[cid] ?: continue
+                finalValues[key] = if (v is EvalValue.Matrix) v.topLeft() else v
+            }
+            // Merge spilled child values into finalValues so every spilled cell renders & formats normally
+            for ((cid, spillVal) in engine.spilledValues) {
+                if (cid.startsWith(prefix)) {
+                    val key = cid.removePrefix(prefix)
+                    if (sheet.cells[key]?.rawValue?.trim().orEmpty().isEmpty()) {
+                        finalValues[key] = spillVal
+                    }
+                }
+            }
+            val owners = engine.spillOwners.entries
+                .filter { it.key.startsWith(prefix) && it.value.startsWith(prefix) }
+                .associate { it.key.removePrefix(prefix) to it.value.removePrefix(prefix) }
+            val rects = engine.spillRects.entries
+                .filter { it.key.startsWith(prefix) }
+                .associate { it.key.removePrefix(prefix) to it.value }
+            return WorksheetEvalResult(values = finalValues, spillOwners = owners, spillRects = rects)
+        }
+
+        // Backwards-compatible wrapper returning the evaluated (cellKey -> EvalValue) map including spilled values
         fun evaluateWorksheet(
             workbook: SheetWorkbook,
             sheetIndex: Int,
             externalWorkbooks: Map<String, SheetWorkbook> = emptyMap()
-        ): Map<String, EvalValue> {
-            val engine = FormulaEngine(workbook, externalWorkbooks)
-            val sheet = workbook.sheets.getOrNull(sheetIndex) ?: return emptyMap()
-            val out = mutableMapOf<String, EvalValue>()
-            for (key in sheet.cells.keys) {
-                out[key] = engine.evaluateCell(sheetIndex, key)
-            }
-            return out
-        }
+        ): Map<String, EvalValue> = evaluateWorksheetFull(workbook, sheetIndex, externalWorkbooks).values
 
-        // Checks whether a cell's evaluated value matches any conditional formatting rule on its column
+        // Checks whether a cell's evaluated value matches any simple conditional formatting rule on its column
         fun matchConditionalRule(
             sheet: Worksheet,
             col: Int,
             value: EvalValue
         ): Pair<String, String>? {
+            val visual = evaluateConditionalVisual(sheet, row = -1, col = col, value = value, evaluatedMap = emptyMap())
+            return if (visual?.fillHex != null && visual.textHex != null) visual.fillHex to visual.textHex else null
+        }
+
+        // Evaluates rich Excel conditional formatting including DATA_BAR, HEATMAP (3-color), DUPLICATES, TOP_N, and threshold rules
+        fun evaluateConditionalVisual(
+            sheet: Worksheet,
+            row: Int,
+            col: Int,
+            value: EvalValue,
+            evaluatedMap: Map<String, EvalValue>
+        ): ConditionalCellVisual? {
+            if (sheet.conditionalRules.isEmpty()) return null
+            val numVal = value.toDoubleOrNull()
+            val plainVal = value.asPlainString().trim()
+
             for (rule in sheet.conditionalRules) {
                 if (rule.colIndex != -1 && rule.colIndex != col) continue
-                val numVal = value.toDoubleOrNull()
-                val numThresh = rule.threshold.toDoubleOrNull()
-                val matched = when (rule.operator) {
-                    ">" -> numVal != null && numThresh != null && numVal > numThresh
-                    "<" -> numVal != null && numThresh != null && numVal < numThresh
-                    ">=" -> numVal != null && numThresh != null && numVal >= numThresh
-                    "<=" -> numVal != null && numThresh != null && numVal <= numThresh
-                    "=" -> value.asPlainString().equals(rule.threshold, ignoreCase = true) ||
-                        (numVal != null && numThresh != null && numVal == numThresh)
-                    "CONTAINS" -> value.asPlainString().contains(rule.threshold, ignoreCase = true)
-                    else -> false
+                when (rule.operator) {
+                    "DATA_BAR" -> {
+                        if (numVal == null || plainVal.isEmpty() || row == 0) continue
+                        val colNums = collectColumnNumericValues(sheet, rule.colIndex, col, evaluatedMap)
+                        val maxVal = colNums.maxOrNull()?.coerceAtLeast(0.0) ?: continue
+                        val minVal = colNums.minOrNull()?.coerceAtMost(0.0) ?: 0.0
+                        val span = (maxVal - minVal).takeIf { it > 0.0 } ?: continue
+                        val ratio = ((numVal - minVal) / span).toFloat().coerceIn(0.03f, 1f)
+                        return ConditionalCellVisual(dataBarRatio = ratio, dataBarHex = rule.fillHex.ifBlank { "#10B981" })
+                    }
+                    "HEATMAP" -> {
+                        if (numVal == null || plainVal.isEmpty() || row == 0) continue
+                        val colNums = collectColumnNumericValues(sheet, rule.colIndex, col, evaluatedMap)
+                        val minVal = colNums.minOrNull() ?: continue
+                        val maxVal = colNums.maxOrNull() ?: continue
+                        val span = (maxVal - minVal).takeIf { it > 0.0 } ?: continue
+                        val t = ((numVal - minVal) / span).toFloat().coerceIn(0f, 1f)
+                        val hex = interpolateHeatmapHex(t)
+                        return ConditionalCellVisual(fillHex = hex, textHex = if (t in 0.35f..0.72f) "#111827" else "#F8FAFC")
+                    }
+                    "DUPLICATES" -> {
+                        if (plainVal.isEmpty() || row == 0) continue
+                        val matches = countColumnMatches(sheet, rule.colIndex, col, plainVal, evaluatedMap)
+                        if (matches > 1) return ConditionalCellVisual(fillHex = rule.fillHex, textHex = rule.textHex)
+                    }
+                    "TOP_N" -> {
+                        if (numVal == null || plainVal.isEmpty() || row == 0) continue
+                        val topN = (rule.threshold.toIntOrNull() ?: 3).coerceAtLeast(1)
+                        val colNums = collectColumnNumericValues(sheet, rule.colIndex, col, evaluatedMap).sortedDescending()
+                        val cutoff = colNums.getOrElse(topN - 1) { colNums.lastOrNull() ?: Double.POSITIVE_INFINITY }
+                        if (numVal >= cutoff) return ConditionalCellVisual(fillHex = rule.fillHex, textHex = rule.textHex)
+                    }
+                    else -> {
+                        val numThresh = rule.threshold.toDoubleOrNull()
+                        val matched = when (rule.operator) {
+                            ">" -> numVal != null && numThresh != null && numVal > numThresh
+                            "<" -> numVal != null && numThresh != null && numVal < numThresh
+                            ">=" -> numVal != null && numThresh != null && numVal >= numThresh
+                            "<=" -> numVal != null && numThresh != null && numVal <= numThresh
+                            "=" -> plainVal.equals(rule.threshold, ignoreCase = true) ||
+                                (numVal != null && numThresh != null && numVal == numThresh)
+                            "CONTAINS" -> plainVal.contains(rule.threshold, ignoreCase = true)
+                            else -> false
+                        }
+                        if (matched) return ConditionalCellVisual(fillHex = rule.fillHex, textHex = rule.textHex)
+                    }
                 }
-                if (matched) return rule.fillHex to rule.textHex
             }
             return null
+        }
+
+        private fun collectColumnNumericValues(
+            sheet: Worksheet,
+            ruleCol: Int,
+            targetCol: Int,
+            evaluatedMap: Map<String, EvalValue>
+        ): List<Double> {
+            val out = mutableListOf<Double>()
+            for ((k, v) in evaluatedMap) {
+                val pos = SpreadsheetUtils.parseCellKey(k) ?: continue
+                if (pos.first == 0) continue // skip header row
+                if (ruleCol != -1 && pos.second != targetCol) continue
+                v.toDoubleOrNull()?.let { out.add(it) }
+            }
+            return out
+        }
+
+        private fun countColumnMatches(
+            sheet: Worksheet,
+            ruleCol: Int,
+            targetCol: Int,
+            needle: String,
+            evaluatedMap: Map<String, EvalValue>
+        ): Int {
+            var count = 0
+            for ((k, v) in evaluatedMap) {
+                val pos = SpreadsheetUtils.parseCellKey(k) ?: continue
+                if (pos.first == 0) continue
+                if (ruleCol != -1 && pos.second != targetCol) continue
+                if (v.asPlainString().trim().equals(needle, ignoreCase = true)) count++
+            }
+            return count
+        }
+
+        // Smooth 3-color Excel heatmap interpolation: Low (Red #991B1B) -> Mid (Amber #FACC15) -> High (Emerald #059669)
+        private fun interpolateHeatmapHex(t: Float): String {
+            val (r, g, b) = if (t < 0.5f) {
+                val f = t / 0.5f
+                Triple((153 + (250 - 153) * f).toInt(), (27 + (204 - 27) * f).toInt(), (27 + (21 - 27) * f).toInt())
+            } else {
+                val f = (t - 0.5f) / 0.5f
+                Triple((250 + (5 - 250) * f).toInt(), (204 + (150 - 204) * f).toInt(), (21 + (105 - 21) * f).toInt())
+            }
+            return String.format(Locale.US, "#%02X%02X%02X", r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
         }
     }
 }

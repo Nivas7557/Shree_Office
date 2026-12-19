@@ -171,7 +171,7 @@ fun SheetGoalSeekDialog(
     )
 }
 
-// MS Excel Insert -> Sparkline dialog attaching an inline mini-trendline to the active cell
+// MS Excel Insert -> Sparkline dialog attaching an inline Line, Column Bar, or Win/Loss mini-chart to the active cell
 @Composable
 fun SheetSparklineDialog(
     cellKey: String,
@@ -179,13 +179,33 @@ fun SheetSparklineDialog(
     onDismiss: () -> Unit,
     onSave: (String?) -> Unit
 ) {
-    var rangeDraft by remember { mutableStateOf(currentRange.ifBlank { "B2:E2" }) }
+    val parsedPrefix = remember(currentRange) {
+        when {
+            currentRange.startsWith("BAR:", ignoreCase = true) -> "BAR" to currentRange.substringAfter(":")
+            currentRange.startsWith("WINLOSS:", ignoreCase = true) -> "WINLOSS" to currentRange.substringAfter(":")
+            currentRange.startsWith("LINE:", ignoreCase = true) -> "LINE" to currentRange.substringAfter(":")
+            else -> "LINE" to currentRange
+        }
+    }
+    var style by remember { mutableStateOf(parsedPrefix.first) }
+    var rangeDraft by remember { mutableStateOf(parsedPrefix.second.ifBlank { "B2:E2" }) }
+    val styles = listOf("LINE" to "Line", "BAR" to "Column", "WINLOSS" to "Win/Loss")
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Insert Sparkline ($cellKey)") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Renders a live mini trend chart directly inside cell $cellKey.", fontSize = 12.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Renders a live Excel mini-chart directly inside cell $cellKey.", fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    styles.forEach { (code, lbl) ->
+                        FilterChip(
+                            selected = style == code,
+                            onClick = { style = code },
+                            label = { Text(lbl, fontSize = 11.sp) }
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = rangeDraft,
                     onValueChange = { rangeDraft = it.uppercase() },
@@ -196,7 +216,11 @@ fun SheetSparklineDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(rangeDraft.trim().ifEmpty { null }); onDismiss() }) { Text("Apply") }
+            Button(onClick = {
+                val cleaned = rangeDraft.trim()
+                onSave(if (cleaned.isEmpty()) null else "$style:$cleaned")
+                onDismiss()
+            }) { Text("Apply") }
         },
         dismissButton = {
             Row {
