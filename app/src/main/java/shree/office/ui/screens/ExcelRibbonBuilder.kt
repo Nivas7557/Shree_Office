@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import shree.office.model.*
 import shree.office.ui.components.*
 import shree.office.ui.theme.OfficeTokens
+import kotlin.math.roundToInt
 
 // Callbacks connecting every single Excel Essential & Pro Ribbon tool to real spreadsheet state/dialogs
 data class ExcelRibbonCallbacks(
@@ -61,7 +62,8 @@ data class ExcelRibbonCallbacks(
     val onClearPrintArea: () -> Unit = {},
     val onToggleManualRowBreak: () -> Unit = {},
     val onToggleManualColBreak: () -> Unit = {},
-    val onResetPageBreaks: () -> Unit = {}
+    val onResetPageBreaks: () -> Unit = {},
+    val onOpenCustomMargins: () -> Unit = {}
 )
 
 data class ExcelRibbonStateSnapshot(
@@ -283,15 +285,39 @@ fun buildExcelRibbonGroups(
                 group("Page Setup") {
                     if (has("x_pl_margins")) add(
                         RibbonAction(
-                            label = "Margins",
+                            label = if (setup.marginPreset == "CUSTOM") "Marg:Cust" else "Margins",
                             icon = Icons.Default.Padding,
-                            active = setup.marginPreset != "NORMAL",
+                            active = setup.marginPreset != "NORMAL" || st.isPageBreakView,
                             bubbleTitle = "Page Margins",
-                            bubbleOptions = listOf("NORMAL" to "Normal", "NARROW" to "Narrow", "WIDE" to "Wide").map { (key, lbl) ->
-                                BubbleOption(lbl, selected = setup.marginPreset == key) {
-                                    cb.onMutateSheet(true) { it.copy(pageSetup = it.pageSetup.copy(marginPreset = key)) }
-                                    cb.onToast("Margins set to $lbl")
+                            bubbleOptions = buildList {
+                                val presets = listOf(
+                                    Triple("NORMAL", "Normal (0.5\")", PrintMarginPreset.NORMAL),
+                                    Triple("NARROW", "Narrow (0.25\")", PrintMarginPreset.NARROW),
+                                    Triple("WIDE", "Wide (0.75\")", PrintMarginPreset.WIDE)
+                                )
+                                presets.forEach { (key, lbl, p) ->
+                                    add(
+                                        BubbleOption(lbl, selected = setup.marginPreset == key) {
+                                            cb.onMutateSheet(true) {
+                                                it.copy(pageSetup = it.pageSetup.copy(
+                                                    marginPreset = key,
+                                                    marginTopPt = p.topPt,
+                                                    marginBottomPt = p.bottomPt,
+                                                    marginLeftPt = p.leftPt,
+                                                    marginRightPt = p.rightPt
+                                                ))
+                                            }
+                                            if (!st.isPageBreakView) cb.onTogglePageBreakView()
+                                            cb.onToast("Margins set to $lbl • Page Break Preview Active")
+                                        }
+                                    )
                                 }
+                                add(
+                                    BubbleOption("Custom Margins...", icon = Icons.Default.Tune, selected = setup.marginPreset == "CUSTOM") {
+                                        cb.onCloseMenu()
+                                        cb.onOpenCustomMargins()
+                                    }
+                                )
                             }
                         )
                     )
@@ -301,10 +327,11 @@ fun buildExcelRibbonGroups(
                             icon = if (setup.isLandscape) Icons.Default.StayCurrentLandscape else Icons.Default.StayCurrentPortrait,
                             active = setup.isLandscape,
                             bubbleTitle = "Orientation",
-                            bubbleOptions = listOf(false to "Portrait", true to "Landscape").map { (land, lbl) ->
+                            bubbleOptions = listOf(false to "Portrait (Vertical)", true to "Landscape (Horizontal)").map { (land, lbl) ->
                                 BubbleOption(lbl, selected = setup.isLandscape == land) {
                                     cb.onMutateSheet(true) { it.copy(pageSetup = it.pageSetup.copy(isLandscape = land)) }
-                                    cb.onToast("Orientation: $lbl")
+                                    if (!st.isPageBreakView) cb.onTogglePageBreakView()
+                                    cb.onToast("Orientation: ${if (land) "Landscape" else "Portrait"}")
                                 }
                             }
                         )
@@ -315,9 +342,12 @@ fun buildExcelRibbonGroups(
                             icon = Icons.Default.AspectRatio,
                             bubbleTitle = "Paper Size",
                             bubbleOptions = PrintPaperSize.entries.map { sz ->
-                                BubbleOption(sz.label, selected = setup.paperSize.equals(sz.name, ignoreCase = true)) {
+                                val cmW = (sz.widthPt / 72f * 2.54f * 10f).roundToInt() / 10f
+                                val cmH = (sz.heightPt / 72f * 2.54f * 10f).roundToInt() / 10f
+                                BubbleOption("${sz.label} (${cmW}×${cmH}cm)", selected = setup.paperSize.equals(sz.name, ignoreCase = true)) {
                                     cb.onMutateSheet(true) { it.copy(pageSetup = it.pageSetup.copy(paperSize = sz.name)) }
-                                    cb.onToast("Paper size: ${sz.label}")
+                                    if (!st.isPageBreakView) cb.onTogglePageBreakView()
+                                    cb.onToast("Paper size: ${sz.label} • Page Break Preview Active")
                                 }
                             }
                         )

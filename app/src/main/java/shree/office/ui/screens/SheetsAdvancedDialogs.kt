@@ -1,27 +1,39 @@
 package shree.office.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.engine.EvalValue
+import shree.office.engine.PrintEngine
 import shree.office.engine.SpreadsheetUtils
 import shree.office.model.CellValidation
+import shree.office.model.PrintMarginPreset
+import shree.office.model.PrintPaperSize
+import shree.office.model.SheetPageSetup
 import shree.office.model.Worksheet
 import shree.office.ui.components.SubmenuGrid
 import shree.office.ui.components.SubmenuTile
 import shree.office.ui.theme.JetBrainsMonoFamily
 import shree.office.ui.theme.OfficeTokens
+import kotlin.math.roundToInt
 
 // MS Excel Data -> Data Validation dialog supporting Number Range and Dropdown List rules
 @Composable
@@ -272,4 +284,350 @@ fun SheetValidationPickerDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+// Full Excel-grade Page Setup & Custom Margins modal dialog with real-time dynamic page break preview
+@Composable
+fun SheetCustomMarginsDialog(
+    sheet: Worksheet,
+    onDismiss: () -> Unit,
+    onApply: (SheetPageSetup) -> Unit
+) {
+    var paperSize by remember { mutableStateOf(sheet.pageSetup.paperSize) }
+    var isLandscape by remember { mutableStateOf(sheet.pageSetup.isLandscape) }
+    var preset by remember { mutableStateOf(sheet.pageSetup.marginPreset) }
+    var topPt by remember { mutableFloatStateOf(sheet.pageSetup.marginTopPt) }
+    var bottomPt by remember { mutableFloatStateOf(sheet.pageSetup.marginBottomPt) }
+    var leftPt by remember { mutableFloatStateOf(sheet.pageSetup.marginLeftPt) }
+    var rightPt by remember { mutableFloatStateOf(sheet.pageSetup.marginRightPt) }
+    var fitToOnePage by remember { mutableStateOf(sheet.pageSetup.fitToOnePage) }
+    var repeatHeaderRow by remember { mutableStateOf(sheet.pageSetup.repeatHeaderRow) }
+
+    val candidateSetup = remember(paperSize, isLandscape, preset, topPt, bottomPt, leftPt, rightPt, fitToOnePage, repeatHeaderRow) {
+        sheet.pageSetup.copy(
+            paperSize = paperSize,
+            isLandscape = isLandscape,
+            marginPreset = preset,
+            marginTopPt = topPt,
+            marginBottomPt = bottomPt,
+            marginLeftPt = leftPt,
+            marginRightPt = rightPt,
+            fitToOnePage = fitToOnePage,
+            repeatHeaderRow = repeatHeaderRow
+        )
+    }
+
+    // Real-time dynamic page break plan preview derived from live draft values
+    val livePlan = remember(candidateSetup, sheet) {
+        PrintEngine.computeSheetPageBreakPlan(sheet.copy(pageSetup = candidateSetup))
+    }
+
+    fun applyPreset(newPreset: String, p: PrintMarginPreset) {
+        preset = newPreset
+        topPt = p.topPt
+        bottomPt = p.bottomPt
+        leftPt = p.leftPt
+        rightPt = p.rightPt
+    }
+
+    fun adjustMargin(current: Float, deltaInches: Float): Float {
+        preset = "CUSTOM"
+        val ptDelta = deltaInches * 72f
+        return (current + ptDelta).coerceIn(10f, 180f)
+    }
+
+    fun formatMargin(pt: Float): String {
+        val inches = (pt / 72f * 100f).roundToInt() / 100f
+        val cm = (pt / 72f * 2.54f * 10f).roundToInt() / 10f
+        return "${inches}\" (${cm}cm)"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Padding, contentDescription = null, tint = OfficeTokens.SheetGreen)
+                    Text("Page Margins & Setup", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Real-time Live Page Break Status Banner
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = OfficeTokens.SheetGreen.copy(alpha = 0.12f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.AutoAwesomeMosaic, contentDescription = null, tint = OfficeTokens.SheetGreen, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Live Breakdown: ${livePlan.pageLabel}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = OfficeTokens.SheetGreen
+                            )
+                        }
+                        Text(
+                            text = "Grid layout: ${livePlan.colChunks.size} Col chunk(s) × ${livePlan.rowChunks.size} Row chunk(s) • ~${livePlan.colsPerPage} cols/pg",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (livePlan.colBreakAfter.isNotEmpty()) {
+                            Text(
+                                text = "Col breaks after: ${livePlan.colBreakAfter.joinToString { SpreadsheetUtils.colIndexToName(it) }}",
+                                fontSize = 11.sp,
+                                fontFamily = JetBrainsMonoFamily,
+                                color = OfficeTokens.SheetGreen
+                            )
+                        }
+                        if (livePlan.rowBreakAfter.isNotEmpty()) {
+                            Text(
+                                text = "Row breaks after: ${livePlan.rowBreakAfter.map { it + 1 }.joinToString()}",
+                                fontSize = 11.sp,
+                                fontFamily = JetBrainsMonoFamily,
+                                color = OfficeTokens.SheetGreen
+                            )
+                        }
+                    }
+                }
+
+                // 1. Paper Size Selector
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Paper Size", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("A4", "LETTER", "LEGAL", "A5").forEach { sz ->
+                            val isSel = paperSize.equals(sz, ignoreCase = true)
+                            FilterChip(
+                                selected = isSel,
+                                onClick = { paperSize = sz },
+                                label = { Text(if (sz == "LETTER") "Letter" else sz, fontSize = 12.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = OfficeTokens.SheetGreen.copy(alpha = 0.22f),
+                                    selectedLabelColor = OfficeTokens.SheetGreen
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // 2. Orientation Selector
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Orientation", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !isLandscape,
+                            onClick = { isLandscape = false },
+                            label = { Text("Portrait (Vertical)", fontSize = 12.sp) },
+                            leadingIcon = { Icon(Icons.Default.StayCurrentPortrait, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = OfficeTokens.SheetGreen.copy(alpha = 0.22f),
+                                selectedLabelColor = OfficeTokens.SheetGreen
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = isLandscape,
+                            onClick = { isLandscape = true },
+                            label = { Text("Landscape (Wide)", fontSize = 12.sp) },
+                            leadingIcon = { Icon(Icons.Default.StayCurrentLandscape, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = OfficeTokens.SheetGreen.copy(alpha = 0.22f),
+                                selectedLabelColor = OfficeTokens.SheetGreen
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // 3. Margin Presets
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Margin Preset", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            Triple("NORMAL", "Normal", PrintMarginPreset.NORMAL),
+                            Triple("NARROW", "Narrow", PrintMarginPreset.NARROW),
+                            Triple("WIDE", "Wide", PrintMarginPreset.WIDE)
+                        ).forEach { (key, lbl, p) ->
+                            FilterChip(
+                                selected = preset == key,
+                                onClick = { applyPreset(key, p) },
+                                label = { Text(lbl, fontSize = 12.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = OfficeTokens.SheetGreen.copy(alpha = 0.22f),
+                                    selectedLabelColor = OfficeTokens.SheetGreen
+                                )
+                            )
+                        }
+                        FilterChip(
+                            selected = preset == "CUSTOM",
+                            onClick = { preset = "CUSTOM" },
+                            label = { Text("Custom", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = OfficeTokens.SheetGreen.copy(alpha = 0.22f),
+                                selectedLabelColor = OfficeTokens.SheetGreen
+                            )
+                        )
+                    }
+                }
+
+                // 4. Custom Margin Steppers (Top, Bottom, Left, Right)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Custom Margins (Inches / cm)", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                        MarginStepperRow(
+                            label = "Top Margin",
+                            valueDisplay = formatMargin(topPt),
+                            onDec = { topPt = adjustMargin(topPt, -0.1f) },
+                            onInc = { topPt = adjustMargin(topPt, 0.1f) }
+                        )
+                        MarginStepperRow(
+                            label = "Bottom Margin",
+                            valueDisplay = formatMargin(bottomPt),
+                            onDec = { bottomPt = adjustMargin(bottomPt, -0.1f) },
+                            onInc = { bottomPt = adjustMargin(bottomPt, 0.1f) }
+                        )
+                        MarginStepperRow(
+                            label = "Left Margin",
+                            valueDisplay = formatMargin(leftPt),
+                            onDec = { leftPt = adjustMargin(leftPt, -0.1f) },
+                            onInc = { leftPt = adjustMargin(leftPt, 0.1f) }
+                        )
+                        MarginStepperRow(
+                            label = "Right Margin",
+                            valueDisplay = formatMargin(rightPt),
+                            onDec = { rightPt = adjustMargin(rightPt, -0.1f) },
+                            onInc = { rightPt = adjustMargin(rightPt, 0.1f) }
+                        )
+                    }
+                }
+
+                // 5. Fit & Header Repeat Options
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Fit Sheet on 1 Page", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text("Auto-scale columns and rows to single page", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = fitToOnePage,
+                        onCheckedChange = { fitToOnePage = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = OfficeTokens.SheetGreen)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Repeat Row 1 (Header)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text("Print titles: repeat top header across pages", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = repeatHeaderRow,
+                        onCheckedChange = { repeatHeaderRow = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = OfficeTokens.SheetGreen)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onApply(candidateSetup)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SheetGreen),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Apply & Update Breaks", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun MarginStepperRow(
+    label: String,
+    valueDisplay: String,
+    onDec: () -> Unit,
+    onInc: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            IconButton(
+                onClick = onDec,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Icon(Icons.Default.Remove, contentDescription = "Decrease", modifier = Modifier.size(14.dp))
+            }
+            Text(
+                text = valueDisplay,
+                fontSize = 12.sp,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(min = 96.dp)
+            )
+            IconButton(
+                onClick = onInc,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Increase", modifier = Modifier.size(14.dp))
+            }
+        }
+    }
 }

@@ -107,11 +107,18 @@ object PrintEngine {
     ): SheetPageBreakPlan {
         val setup = sheet.pageSetup
         val paper = resolvePaperSize(setup.paperSize)
+        val isCustomMargin = setup.marginPreset.equals("CUSTOM", ignoreCase = true)
         val margin = resolveMarginPreset(setup.marginPreset)
         val pageW = (if (setup.isLandscape) paper.heightPt else paper.widthPt).toFloat()
         val pageH = (if (setup.isLandscape) paper.widthPt else paper.heightPt).toFloat()
-        val usableW = (pageW - margin.leftPt - margin.rightPt).coerceAtLeast(120f)
-        val usableH = (pageH - margin.topPt - margin.bottomPt - 36f).coerceAtLeast(120f)
+
+        val mTop = if (isCustomMargin) setup.marginTopPt.coerceIn(8f, 180f) else margin.topPt
+        val mBottom = if (isCustomMargin) setup.marginBottomPt.coerceIn(8f, 180f) else margin.bottomPt
+        val mLeft = if (isCustomMargin) setup.marginLeftPt.coerceIn(8f, 180f) else margin.leftPt
+        val mRight = if (isCustomMargin) setup.marginRightPt.coerceIn(8f, 180f) else margin.rightPt
+
+        val usableW = (pageW - mLeft - mRight).coerceAtLeast(100f)
+        val usableH = (pageH - mTop - mBottom - 36f).coerceAtLeast(100f)
 
         val explicitBounds = parsePrintAreaBounds(setup.printArea)
         val populatedMaxRow = sheet.cells.keys.mapNotNull { SpreadsheetUtils.parseCellKey(it)?.first }.maxOrNull() ?: 11
@@ -176,7 +183,7 @@ object PrintEngine {
         val colBreakAfter = if (colChunks.size <= 1) emptySet() else colChunks.dropLast(1).map { it.last }.toSet()
         val rowBreakAfter = if (rowChunks.size <= 1) emptySet() else rowChunks.dropLast(1).map { it.last }.toSet()
         val orientShort = if (setup.isLandscape) "Land" else "Port"
-        val marginShort = margin.label.take(4)
+        val marginShort = if (isCustomMargin) "Cust" else margin.label.take(4)
         val totalPages = (rowChunks.size * colChunks.size).coerceAtLeast(1)
         val fitTag = if (setup.fitToOnePage) " • Fit 1 Pg" else ""
         val lbl = "${paper.label} $orientShort • $marginShort • ${totalPages}pg$fitTag"

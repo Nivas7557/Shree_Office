@@ -187,6 +187,7 @@ fun SheetsEditorScreen(
     var showAiCopilotDialog by remember { mutableStateOf(false) }
     var showAiSettingsDialog by remember { mutableStateOf(false) }
     var showCellContextMenu by remember { mutableStateOf(false) }
+    var showCustomMarginsDialog by remember { mutableStateOf(false) }
 
     // Other open Excel workbooks available for live cross-file references (`'[OtherBook]Sheet1'!A1:B5`)
     val otherOpenExcelTabs = remember(openTabs, tab.tabId) {
@@ -1054,7 +1055,13 @@ fun SheetsEditorScreen(
                     active = isPageBreakView,
                     accentColor = OfficeTokens.SheetGreen,
                     testTag = "sheets_page_break_view_btn",
-                    onClick = { isPageBreakView = true }
+                    onClick = {
+                        if (!isPageBreakView) {
+                            isPageBreakView = true
+                        } else {
+                            showCustomMarginsDialog = true
+                        }
+                    }
                 )
             },
             hideBottomDockWhenImeVisible = true,
@@ -1561,7 +1568,8 @@ fun SheetsEditorScreen(
                             onResetPageBreaks = {
                                 mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(manualRowBreaks = emptySet(), manualColBreaks = emptySet())) }
                                 Toast.makeText(context, "Manual page breaks reset", Toast.LENGTH_SHORT).show()
-                            }
+                            },
+                            onOpenCustomMargins = { showCustomMarginsDialog = true }
                         )
                     )
                     GroupedRibbonStrip(groups = groups, defaultAccent = OfficeTokens.SheetGreen)
@@ -1814,6 +1822,18 @@ fun SheetsEditorScreen(
 
     if (showAiSettingsDialog) {
         AiEngineSettingsDialog(onDismiss = { showAiSettingsDialog = false })
+    }
+
+    if (showCustomMarginsDialog) {
+        SheetCustomMarginsDialog(
+            sheet = sheet,
+            onDismiss = { showCustomMarginsDialog = false },
+            onApply = { newSetup ->
+                mutateActiveSheet(true) { it.copy(pageSetup = newSetup) }
+                isPageBreakView = true
+                Toast.makeText(context, "Page Setup & Margins updated • Page Break View Active", Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 }
 

@@ -322,7 +322,11 @@ data class SheetChart(
 data class SheetPageSetup(
     val isLandscape: Boolean = false,
     val paperSize: String = "A4", // A4, LETTER, LEGAL, A5, A3
-    val marginPreset: String = "NORMAL", // NORMAL, NARROW, WIDE
+    val marginPreset: String = "NORMAL", // NORMAL, NARROW, WIDE, CUSTOM
+    val marginTopPt: Float = 36f,
+    val marginBottomPt: Float = 36f,
+    val marginLeftPt: Float = 32f,
+    val marginRightPt: Float = 32f,
     val printArea: String? = null, // Optional A1:D20 print area range
     val repeatHeaderRow: Boolean = false, // Print Titles: repeat row 1 across pages
     val fitToOnePage: Boolean = false,
