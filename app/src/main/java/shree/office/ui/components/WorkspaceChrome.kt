@@ -351,6 +351,7 @@ fun OverlayThumbRibbonHost(
     onRedo: (() -> Unit)? = null,
     statusBarText: String? = null,
     statusTrailingActions: (@Composable RowScope.() -> Unit)? = null,
+    hideFloatingStatusBar: Boolean = false,
     hideBottomDockWhenImeVisible: Boolean = false,
     bottomAccessoryBar: (@Composable () -> Unit)? = null,
     mainCanvas: @Composable BoxScope.() -> Unit,
@@ -378,7 +379,9 @@ fun OverlayThumbRibbonHost(
             mainCanvas()
 
             val hasUndoRedo = onUndo != null && onRedo != null
-            val hasStatusStrip = !statusBarText.isNullOrBlank() || statusTrailingActions != null || hasUndoRedo
+            val showFloatingStatusText = !hideFloatingStatusBar && !statusBarText.isNullOrBlank()
+            val showFloatingTrailing = !hideFloatingStatusBar && statusTrailingActions != null
+            val hasStatusStrip = showFloatingStatusText || showFloatingTrailing || hasUndoRedo
 
             // Pure transparent floating bottom thumb cluster — ZERO solid pill slabs blocking the workspace!
             if (hasStatusStrip) {
@@ -399,7 +402,7 @@ fun OverlayThumbRibbonHost(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         // Left: bare floating status text with crisp readability shadow (no opaque pill slab!)
-                        if (!statusBarText.isNullOrBlank()) {
+                        if (showFloatingStatusText && !statusBarText.isNullOrBlank()) {
                             Box(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
@@ -476,7 +479,7 @@ fun OverlayThumbRibbonHost(
                                 }
                             }
 
-                            if (statusTrailingActions != null) {
+                            if (showFloatingTrailing && statusTrailingActions != null) {
                                 Row(
                                     modifier = Modifier
                                         .clip(CircleShape)

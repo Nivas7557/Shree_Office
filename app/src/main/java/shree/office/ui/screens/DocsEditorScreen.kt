@@ -28,8 +28,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.luminance
@@ -54,6 +61,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -522,20 +530,6 @@ fun DocsEditorScreen(
             }
         }
 
-        // Optional MS Word Horizontal Ruler Bar
-        if (showRuler) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = doc.pageSetup.margin.dpValue.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                for (inch in 0..6) {
-                    Text("$inch\"", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
 
         // Live Non-Blocking Regex Find & Replace Bar with Instant Canvas Highlighting
         InlineFindReplaceBar(
@@ -618,6 +612,179 @@ fun DocsEditorScreen(
             onClose = { showInlineFind = false }
         )
 
+        // Compute authentic physical page layout (A4/Letter/Legal/A5, margins, manual breaks, overflow)
+        val pageMetrics = remember(
+            doc.pageSetup.paperSize, doc.pageSetup.isLandscape, doc.pageSetup.margin,
+            doc.pageSetup.headerText, doc.pageSetup.footerText, doc.pageSetup.showPageNumbers
+        ) {
+            computeDocPageMetrics(doc.pageSetup)
+        }
+        val paginatedPages = remember(doc.blocks, pageMetrics, doc.pageSetup.columnCount) {
+            paginateDocBlocks(doc.blocks, pageMetrics, doc.pageSetup.columnCount)
+        }
+        val totalPages = paginatedPages.size.coerceAtLeast(1)
+        val deskGapDp = 18f
+        val currentVisiblePage by remember(totalPages, docVScroll, pageMetrics, zoomScale) {
+            derivedStateOf {
+                if (totalPages <= 1 || docVScroll.maxValue <= 0) 1
+                else {
+                    val frac = docVScroll.value.toFloat() / docVScroll.maxValue.toFloat()
+                    (1 + (frac * (totalPages - 1)).roundToInt()).coerceIn(1, totalPages)
+                }
+            }
+        }
+
+        // Compact outside-paper contextual bar (replaces ugly rounded blue cards inside the Word page!)
+        var topBlockTypeBubbleOpen by remember { mutableStateOf(false) }
+        val activeBlockIdx = remember(doc.blocks, activeBlock?.id) {
+            doc.blocks.indexOfFirst { it.id == activeBlock?.id }
+        }
+        if (!effectiveReadOnly && !focusMode && !drawModeActive && activeBlock != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth().testTag("doc_context_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box {
+                            Text(
+                                text = "${activeBlock.type.label} ▾",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OfficeTokens.DocBlue,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(enabled = activeBlock.type != DocBlockType.TABLE && activeBlock.type != DocBlockType.IMAGE) {
+                                        topBlockTypeBubbleOpen = true
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                            ContextualBubbleMenu(
+                                expanded = topBlockTypeBubbleOpen,
+                                onDismissRequest = { topBlockTypeBubbleOpen = false },
+                                title = "Paragraph Style",
+                                accentColor = OfficeTokens.DocBlue,
+                                direction = BubbleDirection.ROLL_DOWN,
+                                options = listOf(
+                                    DocBlockType.PARAGRAPH, DocBlockType.TITLE, DocBlockType.SUBTITLE,
+                                    DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3,
+                                    DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST,
+                                    DocBlockType.QUOTE, DocBlockType.CALLOUT, DocBlockType.CODE_BLOCK
+                                ).map { t ->
+                                    BubbleOption(t.label, selected = activeBlock.type == t) {
+                                        mutateSelectedBlock(revNote = "Style ${t.label}") { b ->
+                                            val nextSize = when (t) {
+                                                DocBlockType.TITLE -> 24f
+                                                DocBlockType.HEADING_1 -> 20f
+                                                DocBlockType.HEADING_2 -> 17.5f
+                                                DocBlockType.HEADING_3 -> 15.5f
+                                                DocBlockType.CODE_BLOCK -> 13f
+                                                else -> 15f
+                                            }
+                                            b.copy(
+                                                type = t,
+                                                style = b.style.copy(
+                                                    fontSizeSp = nextSize,
+                                                    bold = t in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3),
+                                                    italic = t in listOf(DocBlockType.SUBTITLE, DocBlockType.QUOTE),
+                                                    fontFamily = if (t == DocBlockType.CODE_BLOCK) "JetBrains" else b.style.fontFamily
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                        if (activeBlock.type == DocBlockType.TABLE) {
+                            Text("+Row", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = OfficeTokens.SheetGreen, modifier = Modifier.minimumInteractiveComponentSize().clickable {
+                                mutateSelectedBlock(true, "Add table row") { b ->
+                                    val cols = b.tableRows.firstOrNull()?.size ?: 3
+                                    b.copy(tableRows = b.tableRows + listOf(List(cols) { "" }))
+                                }
+                            }.padding(horizontal = 6.dp, vertical = 6.dp))
+                            Text("-Row", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = OfficeTokens.DangerRed, modifier = Modifier.minimumInteractiveComponentSize().clickable {
+                                mutateSelectedBlock(true, "Remove table row") { b ->
+                                    if (b.tableRows.size > 1) b.copy(tableRows = b.tableRows.dropLast(1)) else b
+                                }
+                            }.padding(horizontal = 6.dp, vertical = 6.dp))
+                            Text("+Col", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = OfficeTokens.SheetGreen, modifier = Modifier.minimumInteractiveComponentSize().clickable {
+                                mutateSelectedBlock(true, "Add table col") { b ->
+                                    b.copy(tableRows = b.tableRows.map { it + "" })
+                                }
+                            }.padding(horizontal = 6.dp, vertical = 6.dp))
+                            Text("-Col", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = OfficeTokens.DangerRed, modifier = Modifier.minimumInteractiveComponentSize().clickable {
+                                mutateSelectedBlock(true, "Remove table col") { b ->
+                                    if ((b.tableRows.firstOrNull()?.size ?: 0) > 1) b.copy(tableRows = b.tableRows.map { it.dropLast(1) }) else b
+                                }
+                            }.padding(horizontal = 6.dp, vertical = 6.dp))
+                        }
+                        val blkComments = doc.comments.count { it.blockId == activeBlock.id && !it.resolved }
+                        if (blkComments > 0) {
+                            Text("$blkComments note", fontSize = 10.5.sp, color = OfficeTokens.FolderAmber, modifier = Modifier.padding(horizontal = 4.dp))
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            enabled = activeBlockIdx > 0,
+                            onClick = {
+                                if (activeBlockIdx > 0) {
+                                    onUpdateDoc(true) { d ->
+                                        val list = d.blocks.toMutableList()
+                                        val moved = list.removeAt(activeBlockIdx)
+                                        list.add(activeBlockIdx - 1, moved)
+                                        d.copy(blocks = list)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("doc_ctx_move_up")
+                        ) {
+                            Icon(Icons.Default.ArrowUpward, contentDescription = "Move block up", modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(
+                            enabled = activeBlockIdx in 0 until doc.blocks.lastIndex,
+                            onClick = {
+                                if (activeBlockIdx in 0 until doc.blocks.lastIndex) {
+                                    onUpdateDoc(true) { d ->
+                                        val list = d.blocks.toMutableList()
+                                        val moved = list.removeAt(activeBlockIdx)
+                                        list.add(activeBlockIdx + 1, moved)
+                                        d.copy(blocks = list)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("doc_ctx_move_down")
+                        ) {
+                            Icon(Icons.Default.ArrowDownward, contentDescription = "Move block down", modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(
+                            enabled = doc.blocks.size > 1,
+                            onClick = {
+                                if (doc.blocks.size > 1) {
+                                    onUpdateDoc(true) { d ->
+                                        val nextRevs = if (d.trackChangesEnabled) d.revisions + DocRevision(summary = "Deleted ${activeBlock.type.label}") else d.revisions
+                                        d.copy(blocks = d.blocks.filterNot { it.id == activeBlock.id }, revisions = nextRevs)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("doc_ctx_delete")
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete block", tint = OfficeTokens.DangerRed.copy(alpha = if (doc.blocks.size > 1) 0.85f else 0.3f), modifier = Modifier.size(17.dp))
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f), thickness = 0.6.dp)
+            }
+        }
+
         // Full-height document canvas with WPS Window Switcher & Dynamic 4-to-8 Col MS Word Roll-Up Ribbons
         OverlayThumbRibbonHost(
             modifier = Modifier.weight(1f),
@@ -637,36 +804,61 @@ fun DocsEditorScreen(
             canRedo = tab.redoStack.isNotEmpty(),
             onUndo = onUndo,
             onRedo = onRedo,
-            statusBarText = "${if (isPageBreakView) "Page Break • " else ""}P1 • ${docStats.first} words • ${doc.blocks.size} blk",
-            statusTrailingActions = {
-                EditorResetZoomChip(
-                    zoomScale = zoomScale,
-                    accentColor = OfficeTokens.DocBlue,
-                    onReset = { zoomScale = 1f }
-                )
-                EditorViewModeButton(
-                    icon = Icons.Default.Description,
-                    contentDescription = "Normal View",
-                    active = !isPageBreakView,
-                    accentColor = OfficeTokens.DocBlue,
-                    testTag = "docs_normal_view_btn",
-                    onClick = { isPageBreakView = false }
-                )
-                EditorViewModeButton(
-                    icon = Icons.Default.AutoAwesomeMosaic,
-                    contentDescription = "Page Break View",
-                    active = isPageBreakView,
-                    accentColor = OfficeTokens.DocBlue,
-                    testTag = "docs_page_break_view_btn",
-                    onClick = { isPageBreakView = !isPageBreakView }
-                )
-            },
+            hideFloatingStatusBar = true,
             hideBottomDockWhenImeVisible = true,
-            bottomAccessoryBar = if (!effectiveReadOnly && !focusMode && !drawModeActive && activeBlock != null) {
+            bottomAccessoryBar = if (!focusMode && !drawModeActive) {
                 {
-                    DocRichTextToolbar(
-                        activeBlock = activeBlock,
-                        accentColor = OfficeTokens.DocBlue,
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Zero-overlap Desktop MS Word bottom status bar (never collides with page content or tables!)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            modifier = Modifier.fillMaxWidth().testTag("docs_status_bar")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Page $currentVisiblePage of $totalPages  •  ${docStats.first} words  •  ${pageMetrics.paperLabel}",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    EditorResetZoomChip(
+                                        zoomScale = zoomScale,
+                                        accentColor = OfficeTokens.DocBlue,
+                                        onReset = { zoomScale = 1f }
+                                    )
+                                    EditorViewModeButton(
+                                        icon = Icons.Default.Description,
+                                        contentDescription = "Print Layout",
+                                        active = !isPageBreakView,
+                                        accentColor = OfficeTokens.DocBlue,
+                                        testTag = "docs_normal_view_btn",
+                                        onClick = { isPageBreakView = false }
+                                    )
+                                    EditorViewModeButton(
+                                        icon = Icons.Default.AutoAwesomeMosaic,
+                                        contentDescription = "Page Break View",
+                                        active = isPageBreakView,
+                                        accentColor = OfficeTokens.DocBlue,
+                                        testTag = "docs_page_break_view_btn",
+                                        onClick = { isPageBreakView = !isPageBreakView }
+                                    )
+                                }
+                            }
+                        }
+                        if (!effectiveReadOnly && activeBlock != null) {
+                            DocRichTextToolbar(
+                                activeBlock = activeBlock,
+                                accentColor = OfficeTokens.DocBlue,
                         onToggleBold = { applyInlineOrBlockFormat(bold = true) },
                         onToggleItalic = { applyInlineOrBlockFormat(italic = true) },
                         onToggleUnderline = { applyInlineOrBlockFormat(underline = true) },
@@ -722,7 +914,9 @@ fun DocsEditorScreen(
                                 b.copy(type = DocBlockType.PARAGRAPH, style = TextFormatStyle(), inlineSpans = emptyList())
                             }
                         }
-                    )
+                            )
+                        }
+                    }
                 }
             } else null,
             mainCanvas = {
@@ -762,29 +956,34 @@ fun DocsEditorScreen(
                     }
                 }
 
-                // True Desktop MS Word fixed-width paper dimensions (zoom NEVER changes word wrapping or line breaks!)
-                val paperSpec = remember(doc.pageSetup.paperSize) {
-                    PrintPaperSize.entries.firstOrNull { it.name.equals(doc.pageSetup.paperSize, ignoreCase = true) } ?: PrintPaperSize.A4
+                // True Desktop MS Word fixed-width discrete A4/Letter/Legal/A5 sheets (zoom NEVER changes word wrap!)
+                val logicalPageWidthDp = pageMetrics.pageWidthDp
+                val logicalPageHeightDp = pageMetrics.pageHeightDp
+                val deskBg = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                    Color(0xFF14181F)
+                } else {
+                    Color(0xFFE6E9EF)
                 }
-                val rawPtW = (if (doc.pageSetup.isLandscape) paperSpec.heightPt else paperSpec.widthPt).toFloat()
-                val rawPtH = (if (doc.pageSetup.isLandscape) paperSpec.widthPt else paperSpec.heightPt).toFloat()
-                val logicalPageWidthDp = (rawPtW * 0.78f).coerceIn(360f, 760f)
-                val logicalPageHeightDp = logicalPageWidthDp * (rawPtH / rawPtW)
 
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
                         .twoFingerPinchZoom { factor ->
-                            zoomScale = (zoomScale * factor).coerceIn(0.6f, 2.5f)
+                            zoomScale = (zoomScale * factor).coerceIn(0.55f, 2.5f)
                         }
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
+                        .background(deskBg)
                 ) {
-                    val viewportWPx = with(density) { (maxWidth - 16.dp).toPx().coerceAtLeast(100f) }
+                    val viewportWPx = with(density) { (maxWidth - 20.dp).toPx().coerceAtLeast(100f) }
                     val logicalWPx = with(density) { logicalPageWidthDp.dp.roundToPx().coerceAtLeast(200) }
-                    val fitScale = (viewportWPx / logicalWPx.toFloat()).coerceIn(0.45f, 1.4f)
+                    val pageHPx = with(density) { logicalPageHeightDp.dp.roundToPx().coerceAtLeast(260) }
+                    val fitScale = (viewportWPx / logicalWPx.toFloat()).coerceIn(0.45f, 1.35f)
                     val effectiveScale = (fitScale * zoomScale).coerceIn(0.35f, 3.2f)
-                    val scaledW = (logicalWPx * effectiveScale)
-                    val padStartDp = if (scaledW < viewportWPx) ((viewportWPx - scaledW) / 2f / density.density).dp else 8.dp
+                    val scaledW = logicalWPx * effectiveScale
+                    val padStartDp = if (scaledW < viewportWPx) {
+                        ((viewportWPx - scaledW) / 2f / density.density + 10f).dp
+                    } else {
+                        10.dp
+                    }
                     val pageMarkAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, paperInk.luminance() > 0.5f)
 
                     Box(
@@ -792,284 +991,308 @@ fun DocsEditorScreen(
                             .fillMaxSize()
                             .verticalScroll(docVScroll)
                             .horizontalScroll(docHScroll)
-                            .padding(start = padStartDp, end = 8.dp, top = 8.dp, bottom = 112.dp)
+                            .padding(start = padStartDp, end = 10.dp, top = 12.dp, bottom = 36.dp)
                     ) {
-                        // Uniform GPU-scaled paper container: layout reports real scaled (W, H) for 2D scroll
-                        // while child paper ALWAYS measures at fixed logicalPageWidthDp so line wraps stay identical!
+                        // Uniform GPU-scaled page stack: every physical sheet keeps EXACT fixed width & height
                         Box(
-                            modifier = Modifier
-                                .layout { measurable, _ ->
-                                    val placeable = measurable.measure(
-                                        Constraints(
-                                            minWidth = logicalWPx,
-                                            maxWidth = logicalWPx,
-                                            minHeight = with(density) { logicalPageHeightDp.dp.roundToPx() },
-                                            maxHeight = Constraints.Infinity
-                                        )
+                            modifier = Modifier.layout { measurable, _ ->
+                                val placeable = measurable.measure(
+                                    Constraints(
+                                        minWidth = logicalWPx,
+                                        maxWidth = logicalWPx,
+                                        minHeight = pageHPx,
+                                        maxHeight = Constraints.Infinity
                                     )
-                                    val outW = (placeable.width * effectiveScale).roundToInt().coerceAtLeast(1)
-                                    val outH = (placeable.height * effectiveScale).roundToInt().coerceAtLeast(1)
-                                    layout(outW, outH) {
-                                        placeable.placeRelativeWithLayer(0, 0) {
-                                            scaleX = effectiveScale
-                                            scaleY = effectiveScale
-                                            transformOrigin = TransformOrigin(0f, 0f)
+                                )
+                                val outW = (placeable.width * effectiveScale).roundToInt().coerceAtLeast(1)
+                                val outH = (placeable.height * effectiveScale).roundToInt().coerceAtLeast(1)
+                                layout(outW, outH) {
+                                    placeable.placeRelativeWithLayer(0, 0) {
+                                        scaleX = effectiveScale
+                                        scaleY = effectiveScale
+                                        transformOrigin = TransformOrigin(0f, 0f)
+                                    }
+                                }
+                            }
+                        ) {
+                            Column(
+                                modifier = Modifier.width(logicalPageWidthDp.dp),
+                                verticalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                if (showRuler) {
+                                    DesktopWordRuler(
+                                        pageWidthDp = logicalPageWidthDp,
+                                        marginHorizontalDp = pageMetrics.marginHorizontalDp,
+                                        paperInk = paperInk,
+                                        modifier = Modifier.padding(bottom = 8.dp)
+                                    )
+                                }
+                                paginatedPages.forEachIndexed { pIdx, page ->
+                                    if (pIdx > 0) {
+                                        val prevManual = paginatedPages[pIdx - 1].endedByManualBreak
+                                        // Crisp Word desk gap separating discrete physical sheets
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(if (isPageBreakView) 28.dp else deskGapDp.dp)
+                                                .drawBehind {
+                                                    if (isPageBreakView) {
+                                                        drawLine(
+                                                            color = pageMarkAccent.copy(alpha = 0.75f),
+                                                            start = Offset(0f, size.height / 2f),
+                                                            end = Offset(size.width, size.height / 2f),
+                                                            strokeWidth = 1.6.dp.toPx(),
+                                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f)
+                                                        )
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isPageBreakView) {
+                                                Surface(
+                                                    color = deskBg,
+                                                    shape = RoundedCornerShape(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "  Page ${page.pageNumber} of ${page.totalPages} • ${pageMetrics.paperLabel} (${pageMetrics.paperMmLabel})${if (prevManual) " • Manual Break" else ""}  ",
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = pageMarkAccent
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
-                                }
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(paperBg)
-                                .border(
-                                    width = if (doc.pageSetup.showPageBorder) 2.dp else 1.dp,
-                                    color = if (doc.pageSetup.showPageBorder) OfficeTokens.DocBlue.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                        ) {
-                            if (doc.pageSetup.watermarkText.isNotBlank()) {
-                                Text(
-                                    text = doc.pageSetup.watermarkText.uppercase(Locale.US),
-                                    fontSize = 44.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = paperInk.copy(alpha = 0.06f),
-                                    modifier = Modifier.align(Alignment.Center).rotate(-28f)
-                                )
-                            }
 
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(
-                                        horizontal = doc.pageSetup.margin.dpValue.dp,
-                                        vertical = doc.pageSetup.margin.dpValue.dp
-                                    ),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                        if (doc.pageSetup.headerText.isNotBlank()) {
-                            Text(
-                                text = doc.pageSetup.headerText,
-                                fontSize = 10.sp,
-                                color = paperInk.copy(alpha = 0.45f),
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
-                            )
-                        }
-
-                        visualRows.forEachIndexed { rowIdx, rowPairs ->
-                            key(rowPairs.first().second.id) {
-                                if (isPageBreakView && rowIdx > 0 && rowIdx % 8 == 0) {
-                                    Row(
+                                    // Authentic discrete white A4/Letter/Legal/A5 physical paper sheet
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            .heightIn(min = logicalPageHeightDp.dp)
+                                            .shadow(elevation = 8.dp, shape = RoundedCornerShape(2.dp))
+                                            .background(paperBg, RoundedCornerShape(2.dp))
+                                            .border(
+                                                width = if (doc.pageSetup.showPageBorder) 1.5.dp else 0.75.dp,
+                                                color = if (doc.pageSetup.showPageBorder) {
+                                                    OfficeTokens.DocBlue.copy(alpha = 0.75f)
+                                                } else {
+                                                    Color.Black.copy(alpha = 0.14f)
+                                                },
+                                                shape = RoundedCornerShape(2.dp)
+                                            )
                                     ) {
-                                        Box(Modifier.weight(1f).height(1.5.dp).background(pageMarkAccent.copy(alpha = 0.65f)))
-                                        Text(
-                                            text = "Page ${(rowIdx / 8) + 1} • ${doc.pageSetup.paperSize}",
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = pageMarkAccent
-                                        )
-                                        Box(Modifier.weight(1f).height(1.5.dp).background(pageMarkAccent.copy(alpha = 0.65f)))
-                                    }
-                                }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                rowPairs.forEach { (index, block) ->
-                                    val isSelected = !effectiveReadOnly && !drawModeActive && block.id == activeBlock?.id
-                                    val blockCommentsCount = doc.comments.count { it.blockId == block.id && !it.resolved }
-                                    val blockActiveRange = if (activeFindMatch?.blockId == block.id && activeFindMatch.tableRow < 0) activeFindMatch.range else null
+                                        if (doc.pageSetup.watermarkText.isNotBlank()) {
+                                            Text(
+                                                text = doc.pageSetup.watermarkText.uppercase(Locale.US),
+                                                fontSize = 44.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = paperInk.copy(alpha = 0.055f),
+                                                modifier = Modifier.align(Alignment.Center).rotate(-28f)
+                                            )
+                                        }
 
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        DocBlockRenderer(
-                                            block = block,
-                                            lineNumber = if (doc.pageSetup.showLineNumbers) index + 1 else null,
-                                            numberedOrdinal = numberedOrdinals[block.id] ?: (index + 1),
-                                            isSelected = isSelected,
-                                            readingMode = effectiveReadOnly || drawModeActive,
-                                            zoomScale = zoomScale,
-                                            showFormattingMarks = showFormattingMarks,
-                                            paperInk = paperInk,
-                                            commentCount = blockCommentsCount,
-                                            findCompiled = compiledFind,
-                                            activeFindRange = blockActiveRange,
-                                            onSelectionChange = { range ->
-                                                activeSelectionBlockId = block.id
-                                                activeSelection = range
-                                            },
-                                            onSelect = {
-                                                if (readingMode) return@DocBlockRenderer
-                                                if (copiedStyle != null) {
-                                                    val paintStyle = copiedStyle!!
-                                                    onUpdateDoc(true) { d ->
-                                                        d.copy(blocks = d.blocks.map { if (it.id == block.id) it.copy(style = paintStyle) else it })
-                                                    }
-                                                    copiedStyle = null
-                                                    Toast.makeText(context, "Format applied", Toast.LENGTH_SHORT).show()
-                                                }
-                                                selectedBlockId = block.id
-                                            },
-                                            onChangeBlockType = { newType ->
-                                                onUpdateDoc(true) { d ->
-                                                    d.copy(blocks = d.blocks.map { b ->
-                                                        if (b.id != block.id) b
-                                                        else {
-                                                            val nextSize = when (newType) {
-                                                                DocBlockType.TITLE -> 24f
-                                                                DocBlockType.HEADING_1 -> 20f
-                                                                DocBlockType.HEADING_2 -> 17.5f
-                                                                DocBlockType.HEADING_3 -> 15.5f
-                                                                DocBlockType.CODE_BLOCK -> 13f
-                                                                else -> 15f
-                                                            }
-                                                            b.copy(
-                                                                type = newType,
-                                                                style = b.style.copy(
-                                                                    fontSizeSp = nextSize,
-                                                                    bold = newType in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3),
-                                                                    italic = newType in listOf(DocBlockType.SUBTITLE, DocBlockType.QUOTE),
-                                                                    fontFamily = if (newType == DocBlockType.CODE_BLOCK) "JetBrains" else b.style.fontFamily
+                                        // Subtle margin corner guide ticks in Page Break View (like MS Word crop marks!)
+                                        if (isPageBreakView) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .matchParentSize()
+                                                    .padding(
+                                                        start = pageMetrics.marginHorizontalDp.dp,
+                                                        end = pageMetrics.marginHorizontalDp.dp,
+                                                        top = pageMetrics.marginTopDp.dp,
+                                                        bottom = pageMetrics.marginBottomDp.dp
+                                                    )
+                                                    .border(
+                                                        0.6.dp,
+                                                        pageMarkAccent.copy(alpha = 0.35f)
+                                                    )
+                                            )
+                                        }
+
+                                        // Real Top Header Zone
+                                        if (doc.pageSetup.headerText.isNotBlank()) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopCenter)
+                                                    .fillMaxWidth()
+                                                    .padding(
+                                                        start = pageMetrics.marginHorizontalDp.dp,
+                                                        end = pageMetrics.marginHorizontalDp.dp,
+                                                        top = (pageMetrics.marginTopDp * 0.45f).coerceAtLeast(8f).dp
+                                                    )
+                                            ) {
+                                                Text(
+                                                    text = doc.pageSetup.headerText,
+                                                    fontSize = 9.5.sp,
+                                                    color = paperInk.copy(alpha = 0.48f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                HorizontalDivider(
+                                                    color = paperInk.copy(alpha = 0.12f),
+                                                    thickness = 0.5.dp,
+                                                    modifier = Modifier.padding(top = 3.dp)
+                                                )
+                                            }
+                                        }
+
+                                        // Real Page Body Zone (exact Word margins!)
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(
+                                                    start = pageMetrics.marginHorizontalDp.dp,
+                                                    end = pageMetrics.marginHorizontalDp.dp,
+                                                    top = (pageMetrics.marginTopDp + pageMetrics.headerZoneDp).dp,
+                                                    bottom = (pageMetrics.marginBottomDp + pageMetrics.footerZoneDp).dp
+                                                ),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            page.rows.forEach { rowPairs ->
+                                                key(rowPairs.first().second.id) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                        verticalAlignment = Alignment.Top
+                                                    ) {
+                                                        rowPairs.forEach { (index, block) ->
+                                                            val isSelected = !effectiveReadOnly && !drawModeActive && block.id == activeBlock?.id
+                                                            val blockCommentsCount = doc.comments.count { it.blockId == block.id && !it.resolved }
+                                                            val blockActiveRange = if (activeFindMatch?.blockId == block.id && activeFindMatch.tableRow < 0) activeFindMatch.range else null
+
+                                                            Box(modifier = Modifier.weight(1f)) {
+                                                                DocBlockRenderer(
+                                                                    block = block,
+                                                                    isOnlyEmptyBlock = doc.blocks.size == 1 && block.text.isEmpty(),
+                                                                    lineNumber = if (doc.pageSetup.showLineNumbers) index + 1 else null,
+                                                                    numberedOrdinal = numberedOrdinals[block.id] ?: (index + 1),
+                                                                    isSelected = isSelected,
+                                                                    readingMode = effectiveReadOnly || drawModeActive,
+                                                                    zoomScale = zoomScale,
+                                                                    showFormattingMarks = showFormattingMarks,
+                                                                    paperInk = paperInk,
+                                                                    commentCount = blockCommentsCount,
+                                                                    findCompiled = compiledFind,
+                                                                    activeFindRange = blockActiveRange,
+                                                                    onSelectionChange = { range ->
+                                                                        activeSelectionBlockId = block.id
+                                                                        activeSelection = range
+                                                                    },
+                                                                    onSelect = {
+                                                                        if (effectiveReadOnly) return@DocBlockRenderer
+                                                                        if (copiedStyle != null) {
+                                                                            val paintStyle = copiedStyle!!
+                                                                            onUpdateDoc(true) { d ->
+                                                                                d.copy(blocks = d.blocks.map { if (it.id == block.id) it.copy(style = paintStyle) else it })
+                                                                            }
+                                                                            copiedStyle = null
+                                                                            Toast.makeText(context, "Format applied", Toast.LENGTH_SHORT).show()
+                                                                        }
+                                                                        selectedBlockId = block.id
+                                                                    },
+                                                                    onChangeBlockType = { _ -> },
+                                                                    onOpenLink = { url ->
+                                                                        runCatching { uriHandler.openUri(url) }
+                                                                            .onFailure { Toast.makeText(context, "Invalid link: $url", Toast.LENGTH_SHORT).show() }
+                                                                    },
+                                                                    onTextChange = { newText ->
+                                                                        onUpdateDoc(false) { d ->
+                                                                            d.copy(blocks = d.blocks.map { b ->
+                                                                                if (b.id == block.id) {
+                                                                                    b.copy(
+                                                                                        text = newText,
+                                                                                        inlineSpans = shiftSpansOnTextEdit(b.inlineSpans, b.text, newText)
+                                                                                    )
+                                                                                } else b
+                                                                            })
+                                                                        }
+                                                                    },
+                                                                    onToggleCheck = {
+                                                                        onUpdateDoc(true) { d ->
+                                                                            d.copy(blocks = d.blocks.map { if (it.id == block.id) it.copy(checked = !it.checked) else it })
+                                                                        }
+                                                                    },
+                                                                    onTableCellChange = { r, c, value ->
+                                                                        onUpdateDoc(false) { d ->
+                                                                            d.copy(blocks = d.blocks.map { b ->
+                                                                                if (b.id == block.id) {
+                                                                                    val nextRows = b.tableRows.mapIndexed { ri, row ->
+                                                                                        if (ri == r) row.mapIndexed { ci, cell -> if (ci == c) value else cell } else row
+                                                                                    }
+                                                                                    b.copy(tableRows = nextRows)
+                                                                                } else b
+                                                                            })
+                                                                        }
+                                                                    },
+                                                                    onAddTableRow = {},
+                                                                    onRemoveTableRow = {},
+                                                                    onAddTableCol = {},
+                                                                    onRemoveTableCol = {},
+                                                                    onMoveUp = {},
+                                                                    onMoveDown = {},
+                                                                    onDelete = {}
                                                                 )
-                                                            )
-                                                        }
-                                                    })
-                                                }
-                                            },
-                                            onOpenLink = { url ->
-                                                runCatching { uriHandler.openUri(url) }
-                                                    .onFailure { Toast.makeText(context, "Invalid link: $url", Toast.LENGTH_SHORT).show() }
-                                            },
-                                            onTextChange = { newText ->
-                                                onUpdateDoc(false) { d ->
-                                                    d.copy(blocks = d.blocks.map { b ->
-                                                        if (b.id == block.id) {
-                                                            b.copy(
-                                                                text = newText,
-                                                                inlineSpans = shiftSpansOnTextEdit(b.inlineSpans, b.text, newText)
-                                                            )
-                                                        } else b
-                                                    })
-                                                }
-                                            },
-                                            onToggleCheck = {
-                                                onUpdateDoc(true) { d ->
-                                                    d.copy(blocks = d.blocks.map { if (it.id == block.id) it.copy(checked = !it.checked) else it })
-                                                }
-                                            },
-                                            onTableCellChange = { r, c, value ->
-                                                onUpdateDoc(false) { d ->
-                                                    d.copy(blocks = d.blocks.map { b ->
-                                                        if (b.id == block.id) {
-                                                            val nextRows = b.tableRows.mapIndexed { ri, row ->
-                                                                if (ri == r) row.mapIndexed { ci, cell -> if (ci == c) value else cell } else row
                                                             }
-                                                            b.copy(tableRows = nextRows)
-                                                        } else b
-                                                    })
-                                                }
-                                            },
-                                            onAddTableRow = {
-                                                onUpdateDoc(true) { d ->
-                                                    d.copy(blocks = d.blocks.map { b ->
-                                                        if (b.id == block.id) {
-                                                            val cols = b.tableRows.firstOrNull()?.size ?: 3
-                                                            b.copy(tableRows = b.tableRows + listOf(List(cols) { "" }))
-                                                        } else b
-                                                    })
-                                                }
-                                            },
-                                            onRemoveTableRow = {
-                                                onUpdateDoc(true) { d ->
-                                                    d.copy(blocks = d.blocks.map { b ->
-                                                        if (b.id == block.id && b.tableRows.size > 1) b.copy(tableRows = b.tableRows.dropLast(1)) else b
-                                                    })
-                                                }
-                                            },
-                                            onAddTableCol = {
-                                                onUpdateDoc(true) { d ->
-                                                    d.copy(blocks = d.blocks.map { b ->
-                                                        if (b.id == block.id) b.copy(tableRows = b.tableRows.map { it + "" }) else b
-                                                    })
-                                                }
-                                            },
-                                            onRemoveTableCol = {
-                                                onUpdateDoc(true) { d ->
-                                                    d.copy(blocks = d.blocks.map { b ->
-                                                        if (b.id == block.id && (b.tableRows.firstOrNull()?.size ?: 0) > 1) {
-                                                            b.copy(tableRows = b.tableRows.map { it.dropLast(1) })
-                                                        } else b
-                                                    })
-                                                }
-                                            },
-                                            onMoveUp = {
-                                                if (index > 0) {
-                                                    onUpdateDoc(true) { d ->
-                                                        val list = d.blocks.toMutableList()
-                                                        val moved = list.removeAt(index)
-                                                        list.add(index - 1, moved)
-                                                        d.copy(blocks = list)
-                                                    }
-                                                }
-                                            },
-                                            onMoveDown = {
-                                                if (index < doc.blocks.lastIndex) {
-                                                    onUpdateDoc(true) { d ->
-                                                        val list = d.blocks.toMutableList()
-                                                        val moved = list.removeAt(index)
-                                                        list.add(index + 1, moved)
-                                                        d.copy(blocks = list)
-                                                    }
-                                                }
-                                            },
-                                            onDelete = {
-                                                if (doc.blocks.size > 1) {
-                                                    onUpdateDoc(true) { d ->
-                                                        val nextRevs = if (d.trackChangesEnabled) d.revisions + DocRevision(summary = "Deleted ${block.type.label}") else d.revisions
-                                                        d.copy(blocks = d.blocks.filterNot { it.id == block.id }, revisions = nextRevs)
+                                                        }
                                                     }
                                                 }
                                             }
-                                        )
+
+                                            // Quiet "Add paragraph" line ONLY on the last sheet when editing
+                                            if (pIdx == paginatedPages.lastIndex && !effectiveReadOnly && !drawModeActive) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(top = 8.dp)
+                                                        .heightIn(min = 36.dp)
+                                                        .clickable {
+                                                            insertBlockAfterSelected(DocBlock(type = DocBlockType.PARAGRAPH, text = ""))
+                                                        },
+                                                    contentAlignment = Alignment.CenterStart
+                                                ) {
+                                                    if (showFormattingMarks) {
+                                                        Text("¶", fontSize = 11.sp, color = pageMarkAccent.copy(alpha = 0.4f))
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Real Bottom Footer Zone pinned accurately to the physical bottom margin
+                                        if (doc.pageSetup.footerText.isNotBlank() || doc.pageSetup.showPageNumbers) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .fillMaxWidth()
+                                                    .padding(
+                                                        start = pageMetrics.marginHorizontalDp.dp,
+                                                        end = pageMetrics.marginHorizontalDp.dp,
+                                                        bottom = (pageMetrics.marginBottomDp * 0.42f).coerceAtLeast(8f).dp
+                                                    ),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = doc.pageSetup.footerText,
+                                                    fontSize = 9.5.sp,
+                                                    color = paperInk.copy(alpha = 0.48f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (doc.pageSetup.showPageNumbers) {
+                                                    Text(
+                                                        text = "Page ${page.pageNumber} of ${page.totalPages}",
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = paperInk.copy(alpha = 0.52f)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-                            } // end key
-                        } // end visualRows.forEachIndexed
 
-                        if (!effectiveReadOnly && !drawModeActive) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 12.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { insertBlockAfterSelected(DocBlock(type = DocBlockType.PARAGRAPH, text = "")) }
-                                    .padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = "Add Paragraph", tint = pageMarkAccent, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Tap to add paragraph...", color = paperInk.copy(alpha = 0.45f), fontSize = 13.sp)
-                            }
-                        }
-
-                        if (doc.pageSetup.footerText.isNotBlank() || doc.pageSetup.showPageNumbers) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(doc.pageSetup.footerText, fontSize = 10.sp, color = paperInk.copy(alpha = 0.45f))
-                                if (doc.pageSetup.showPageNumbers) {
-                                    Text("Page 1 • ${doc.pageSetup.paperSize}${if (doc.pageSetup.isLandscape) " Land" else ""}", fontSize = 10.sp, color = paperInk.copy(alpha = 0.45f))
-                                }
-                            }
-                        }
-                            } // end Column inside fixed-width paper
-
-                            // Normalized 0..1 freehand ink overlay so drawings scale identically with paper zoom
+                            // Normalized 0..1 freehand ink overlay spanning the scaled paper stack
                             if (drawModeActive || doc.inkStrokes.isNotEmpty()) {
                                 DocInkCanvasOverlay(
                                     strokes = doc.inkStrokes,
@@ -1096,7 +1319,7 @@ fun DocsEditorScreen(
                                     modifier = Modifier.matchParentSize()
                                 )
                             }
-                        } // end scaled paper Box
+                        } // end scaled page stack Box
                     } // end 2D scrollable viewport Box
 
                     // Read-Only Restriction banner (lets user unlock editing cleanly with 1 tap)
@@ -1638,6 +1861,7 @@ fun DocsEditorScreen(
 @Composable
 private fun DocBlockRenderer(
     block: DocBlock,
+    isOnlyEmptyBlock: Boolean = false,
     lineNumber: Int?,
     numberedOrdinal: Int,
     isSelected: Boolean,
@@ -1664,11 +1888,6 @@ private fun DocBlockRenderer(
     onDelete: () -> Unit
 ) {
     val indentDp = (block.style.indentLevel * 16).dp
-    val selectionBorder = when {
-        isSelected -> OfficeTokens.DocBlue.copy(alpha = 0.55f)
-        block.style.paragraphBorder -> paperInk.copy(alpha = 0.35f)
-        else -> Color.Transparent
-    }
     val highlightTransform = remember(findCompiled, activeFindRange, paperInk, block.inlineSpans) {
         if (findCompiled is CompiledPattern.Valid || block.inlineSpans.isNotEmpty()) {
             SearchHighlightVisualTransformation(
@@ -1683,12 +1902,17 @@ private fun DocBlockRenderer(
             VisualTransformation.None
         }
     }
-    var blockTypeBubbleOpen by remember(block.id) { mutableStateOf(false) }
+    val headingTopPad = when (block.type) {
+        DocBlockType.HEADING_1 -> 8.dp
+        DocBlockType.HEADING_2 -> 6.dp
+        DocBlockType.HEADING_3 -> 4.dp
+        else -> 0.dp
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = block.style.spaceAfterDp.dp),
+            .padding(top = headingTopPad, bottom = block.style.spaceAfterDp.dp),
         verticalAlignment = Alignment.Top
     ) {
         // Optional MS Word Layout -> Line Number Gutter
@@ -1698,76 +1922,27 @@ private fun DocBlockRenderer(
                 fontSize = 9.sp,
                 fontFamily = JetBrainsMonoFamily,
                 color = paperInk.copy(alpha = 0.35f),
-                modifier = Modifier.width(22.dp).padding(top = 6.dp)
+                modifier = Modifier.width(22.dp).padding(top = 4.dp)
             )
         }
+
+        // Pure MS Word flow: NO chunky rounded blue cards or inline toolbars pushing lines apart!
+        val isDarkPaper = paperInk.luminance() > 0.5f
+        val docPaperAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, isDarkPaper)
+        val sheetPaperAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SheetGreen, isDarkPaper)
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .padding(start = indentDp)
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, selectionBorder, RoundedCornerShape(8.dp))
+                .then(
+                    if (block.style.paragraphBorder) {
+                        Modifier.border(0.75.dp, paperInk.copy(alpha = 0.35f), RoundedCornerShape(2.dp))
+                    } else Modifier
+                )
                 .clickable(enabled = !readingMode, onClick = onSelect)
-                .padding(4.dp)
+                .padding(vertical = 1.dp)
         ) {
-            val isDarkPaper = paperInk.luminance() > 0.5f
-            val docPaperAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, isDarkPaper)
-            val sheetPaperAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SheetGreen, isDarkPaper)
-            val dangerPaperAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DangerRed, isDarkPaper)
-
-            // Mini block action bar when selected in edit mode (tap block type to open dynamic style bubble!)
-            if (isSelected) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Box {
-                        Text(
-                            text = "${block.type.label} ▾" +
-                                (if (!block.bookmarkName.isNullOrBlank()) " • #${block.bookmarkName}" else "") +
-                                (if (commentCount > 0) " • $commentCount note" else ""),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = docPaperAccent,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(5.dp))
-                                .clickable(enabled = block.type != DocBlockType.TABLE && block.type != DocBlockType.IMAGE) {
-                                    blockTypeBubbleOpen = true
-                                }
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                        )
-                        ContextualBubbleMenu(
-                            expanded = blockTypeBubbleOpen,
-                            onDismissRequest = { blockTypeBubbleOpen = false },
-                            title = "Block Style",
-                            accentColor = docPaperAccent,
-                            direction = BubbleDirection.AUTO,
-                            options = listOf(
-                                DocBlockType.PARAGRAPH, DocBlockType.TITLE, DocBlockType.SUBTITLE,
-                                DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3,
-                                DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST,
-                                DocBlockType.QUOTE, DocBlockType.CALLOUT, DocBlockType.CODE_BLOCK
-                            ).map { t ->
-                                BubbleOption(t.label, selected = block.type == t) { onChangeBlockType(t) }
-                            }
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (block.type == DocBlockType.TABLE) {
-                            Text("+R", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = sheetPaperAccent, modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onAddTableRow).padding(horizontal = 6.dp, vertical = 4.dp))
-                            Text("-R", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = dangerPaperAccent, modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onRemoveTableRow).padding(horizontal = 6.dp, vertical = 4.dp))
-                            Text("+C", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = sheetPaperAccent, modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onAddTableCol).padding(horizontal = 6.dp, vertical = 4.dp))
-                            Text("-C", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = dangerPaperAccent, modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onRemoveTableCol).padding(horizontal = 6.dp, vertical = 4.dp))
-                        }
-                        Text("↑", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = paperInk.copy(alpha = 0.72f), modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onMoveUp).padding(horizontal = 7.dp, vertical = 4.dp))
-                        Text("↓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = paperInk.copy(alpha = 0.72f), modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onMoveDown).padding(horizontal = 7.dp, vertical = 4.dp))
-                        Text("×", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = dangerPaperAccent, modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onDelete).padding(horizontal = 7.dp, vertical = 4.dp))
-                    }
-                }
-            }
 
             when (block.type) {
                 DocBlockType.DIVIDER -> {
@@ -1802,22 +1977,30 @@ private fun DocBlockRenderer(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(1.dp, paperInk.copy(alpha = 0.25f), RoundedCornerShape(6.dp))
+                            .padding(vertical = 4.dp)
+                            .border(0.85.dp, paperInk.copy(alpha = 0.30f))
                     ) {
                         block.tableRows.forEachIndexed { rIdx, row ->
                             val rowBg = when {
-                                rIdx == 0 && block.tableHeaderStyled -> docPaperAccent.copy(alpha = 0.16f)
-                                block.tableBandedRows && rIdx % 2 == 1 -> paperInk.copy(alpha = 0.04f)
+                                rIdx == 0 && block.tableHeaderStyled -> docPaperAccent.copy(alpha = 0.14f)
+                                block.tableBandedRows && rIdx % 2 == 1 -> paperInk.copy(alpha = 0.035f)
                                 else -> Color.Transparent
                             }
-                            Row(modifier = Modifier.fillMaxWidth()) {
+                            // IntrinsicSize.Min + fillMaxHeight ensures EVERY column in a Word table row shares exact equal height!
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                            ) {
                                 row.forEachIndexed { cIdx, cellVal ->
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
+                                            .fillMaxHeight()
                                             .background(rowBg)
-                                            .border(0.5.dp, paperInk.copy(alpha = 0.2f))
-                                            .padding(6.dp)
+                                            .border(0.5.dp, paperInk.copy(alpha = 0.24f))
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        contentAlignment = Alignment.CenterStart
                                     ) {
                                         BasicTextField(
                                             value = cellVal,
@@ -1826,7 +2009,8 @@ private fun DocBlockRenderer(
                                             visualTransformation = highlightTransform,
                                             textStyle = TextStyle(
                                                 color = paperInk,
-                                                fontSize = 12.sp,
+                                                fontSize = 11.5.sp,
+                                                lineHeight = 15.5.sp,
                                                 fontWeight = if (rIdx == 0 && block.tableHeaderStyled) FontWeight.Bold else FontWeight.Normal
                                             ),
                                             cursorBrush = SolidColor(docPaperAccent),
@@ -1898,21 +2082,16 @@ private fun DocBlockRenderer(
                             block.type == DocBlockType.BULLET -> Text("${multiLevelBulletGlyph(block.style.indentLevel)}  ", color = docPaperAccent, fontWeight = FontWeight.Bold, fontSize = fontSize.sp)
                             block.type == DocBlockType.NUMBERED -> Text("${multiLevelNumberLabel(numberedOrdinal, block.style.indentLevel)} ", color = docPaperAccent, fontWeight = FontWeight.Bold, fontSize = fontSize.sp)
                             block.type == DocBlockType.CHECKLIST -> {
-                                // Reserve 48dp interactive target around the 20dp checkbox icon
-                                Box(
+                                // Align checkbox flush with first line of text without inflating vertical row spacing
+                                Icon(
+                                    imageVector = if (block.checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                    contentDescription = "Toggle checklist item",
+                                    tint = if (block.checked) sheetPaperAccent else paperInk.copy(alpha = 0.55f),
                                     modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clickable(onClick = onToggleCheck),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (block.checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                                        contentDescription = "Toggle checklist item",
-                                        tint = if (block.checked) sheetPaperAccent else paperInk.copy(alpha = 0.55f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(4.dp))
+                                        .padding(top = 2.dp, end = 8.dp)
+                                        .size(18.dp)
+                                        .clickable(onClick = onToggleCheck)
+                                )
                             }
                             block.type == DocBlockType.QUOTE -> {
                                 Box(modifier = Modifier.width(3.dp).height(22.dp).background(docPaperAccent))
@@ -1978,8 +2157,8 @@ private fun DocBlockRenderer(
                                 ),
                                 decorationBox = { inner ->
                                     Box {
-                                        if (localTfv.text.isEmpty() && !readingMode) {
-                                            Text("Type ${block.type.label.lowercase()}...", color = paperInk.copy(alpha = 0.35f), fontSize = fontSize.sp)
+                                        if (localTfv.text.isEmpty() && !readingMode && isOnlyEmptyBlock) {
+                                            Text("Start typing...", color = paperInk.copy(alpha = 0.35f), fontSize = fontSize.sp)
                                         }
                                         inner()
                                         if (showFormattingMarks) {
@@ -2007,6 +2186,128 @@ private fun DocBlockRenderer(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Authentic MS Word Desktop horizontal ruler rendered directly above the physical A4 paper
+@Composable
+private fun DesktopWordRuler(
+    pageWidthDp: Float,
+    marginHorizontalDp: Float,
+    paperInk: Color,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val rulerHeight = 20.dp
+    // Compute cm scale for A4 (21.0 cm width)
+    val cmWidthDp = pageWidthDp / 21f
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(rulerHeight)
+            .shadow(elevation = 2.dp, shape = RoundedCornerShape(2.dp))
+            .background(Color(0xFFE6E8EB), RoundedCornerShape(2.dp))
+            .border(0.6.dp, Color(0xFFC4C8CC), RoundedCornerShape(2.dp))
+            .drawBehind {
+                val leftPx = marginHorizontalDp * density.density
+                val rightPx = (pageWidthDp - marginHorizontalDp) * density.density
+                val h = size.height
+
+                // White background for the editable margin body (exact MS Word styling!)
+                drawRect(
+                    color = Color.White,
+                    topLeft = Offset(leftPx, 0f),
+                    size = Size((rightPx - leftPx).coerceAtLeast(0f), h)
+                )
+
+                // Margin guide boundary lines
+                drawLine(
+                    color = Color(0xFF888E94),
+                    start = Offset(leftPx, 0f),
+                    end = Offset(leftPx, h),
+                    strokeWidth = 1.dp.toPx()
+                )
+                drawLine(
+                    color = Color(0xFF888E94),
+                    start = Offset(rightPx, 0f),
+                    end = Offset(rightPx, h),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val h = size.height
+            val leftPx = marginHorizontalDp * density.density
+            val rightPx = (pageWidthDp - marginHorizontalDp) * density.density
+            val stepPx = cmWidthDp * density.density
+            val numSteps = (pageWidthDp / cmWidthDp).toInt()
+
+            // Subtle tick marks along the bottom border
+            for (step in 0..numSteps) {
+                val x = step * stepPx
+                val tickH = if (step % 2 == 0) h * 0.40f else h * 0.22f
+                drawLine(
+                    color = Color(0xFF6E747A),
+                    start = Offset(x, h - tickH),
+                    end = Offset(x, h),
+                    strokeWidth = 0.75.dp.toPx()
+                )
+            }
+
+            // First line indent triangle (downward pointing blue triangle at left margin)
+            val pathDown = Path().apply {
+                moveTo(leftPx - 4.dp.toPx(), 0f)
+                lineTo(leftPx + 4.dp.toPx(), 0f)
+                lineTo(leftPx, 5.5.dp.toPx())
+                close()
+            }
+            drawPath(pathDown, color = Color(0xFF005FB8))
+
+            // Left indent marker (upward pointing blue triangle at left margin)
+            val pathUp = Path().apply {
+                moveTo(leftPx, h - 5.5.dp.toPx())
+                lineTo(leftPx - 4.dp.toPx(), h)
+                lineTo(leftPx + 4.dp.toPx(), h)
+                close()
+            }
+            drawPath(pathUp, color = Color(0xFF005FB8))
+
+            // Right indent marker (upward pointing blue triangle at right margin)
+            val pathRightUp = Path().apply {
+                moveTo(rightPx, h - 5.5.dp.toPx())
+                lineTo(rightPx - 4.dp.toPx(), h)
+                lineTo(rightPx + 4.dp.toPx(), h)
+                close()
+            }
+            drawPath(pathRightUp, color = Color(0xFF005FB8))
+        }
+
+        // Numerals displayed relative to the body text area (0 at left margin, 1, 2, 3... cm)
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val totalSteps = (pageWidthDp / cmWidthDp).toInt()
+            for (i in 0..totalSteps) {
+                val distFromLeftMarginCm = (i * cmWidthDp - marginHorizontalDp) / cmWidthDp
+                val roundedCm = kotlin.math.round(distFromLeftMarginCm).toInt()
+                if (distFromLeftMarginCm > 0.4f && roundedCm % 2 == 0 && (i * cmWidthDp) < (pageWidthDp - marginHorizontalDp - 10f)) {
+                    Box(
+                        modifier = Modifier.offset(x = (i * cmWidthDp - 5f).dp)
+                    ) {
+                        Text(
+                            text = "$roundedCm",
+                            fontSize = 7.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF3B4045)
+                        )
                     }
                 }
             }
