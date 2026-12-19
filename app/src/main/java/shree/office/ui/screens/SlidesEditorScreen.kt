@@ -17,11 +17,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -34,10 +36,10 @@ import shree.office.model.*
 import shree.office.ui.components.*
 import shree.office.ui.theme.OfficeTokens
 
-// Desktop MS PowerPoint presentation designer featuring 16:9 drag canvas, Copy/Paste/Duplicate Objects,
-// Rotation & Opacity, Object Alignment & Z-Order, SmartArt Diagrams, Editable Table & Chart Data,
-// 8 Themes + Custom Slide Backgrounds, Grid Guides, Transitions + Speed + Element Animations,
-// Slide Sorter Overview, Speaker Notes & Full-Screen Presenter Mode with Laser/Pen/Timer
+// Desktop MS PowerPoint presentation designer with dynamic 4-to-8 column roll-up ribbons,
+// 16:9 & 4:3 stage, WordArt, Bar/Line/Pie Charts, Editable Tables, 4 SmartArt Presets,
+// Format Painter, Flip/Rotate/Shadow/Lock/Align/Z-Order, Gradients, Action Links,
+// Hide Slide, Deck Find & Replace, Header/Footer, Transitions, Slide Sorter & Full Presenter Mode
 @Composable
 fun SlidesEditorScreen(
     tab: OpenTab,
@@ -60,6 +62,7 @@ fun SlidesEditorScreen(
 
     var selectedElementId by remember(tab.tabId, activeIdx) { mutableStateOf<String?>(null) }
     var copiedElement by remember { mutableStateOf<SlideElement?>(null) }
+    var paintedStyleSource by remember { mutableStateOf<SlideElement?>(null) }
     var ribbonTabIndex by remember { mutableIntStateOf(0) }
     var rollupMenuOpen by remember { mutableStateOf(false) }
     var showGridGuides by remember { mutableStateOf(false) }
@@ -75,6 +78,10 @@ fun SlidesEditorScreen(
     var showLayoutPicker by remember { mutableStateOf(false) }
     var showSlideSorter by remember { mutableStateOf(false) }
     var showEditChartDialog by remember { mutableStateOf(false) }
+    var showEditTableDialog by remember { mutableStateOf(false) }
+    var showHeaderFooterDialog by remember { mutableStateOf(false) }
+    var showFindReplaceDialog by remember { mutableStateOf(false) }
+    var showActionLinkDialog by remember { mutableStateOf(false) }
 
     val selectedElement = currentSlide.elements.find { it.id == selectedElementId }
 
@@ -124,6 +131,16 @@ fun SlidesEditorScreen(
                 SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ARROW, x = 0.63f, y = 0.44f, width = 0.07f, height = 0.12f, fillColorHex = theme.bodyHex),
                 SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.71f, y = 0.36f, width = 0.24f, height = 0.28f, text = "3. Launch", bold = true, fontSizeSp = 13f, fillColorHex = theme.accentHex, textColorHex = "#FFFFFF", align = HorizontalAlign.CENTER, animation = ElementAnimation.FLY_UP)
             )
+            "ORG" -> listOf(
+                SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.34f, y = 0.14f, width = 0.32f, height = 0.22f, text = "Director", bold = true, fontSizeSp = 13f, fillColorHex = theme.accentHex, textColorHex = "#FFFFFF", align = HorizontalAlign.CENTER, animation = ElementAnimation.ZOOM_IN),
+                SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.06f, y = 0.56f, width = 0.26f, height = 0.24f, text = "Product", bold = true, fontSizeSp = 12f, fillColorHex = theme.surfaceHex, borderColorHex = theme.accentHex, textColorHex = theme.titleHex, align = HorizontalAlign.CENTER, animation = ElementAnimation.FLY_UP),
+                SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.37f, y = 0.56f, width = 0.26f, height = 0.24f, text = "Engineering", bold = true, fontSizeSp = 12f, fillColorHex = theme.surfaceHex, borderColorHex = theme.accentHex, textColorHex = theme.titleHex, align = HorizontalAlign.CENTER, animation = ElementAnimation.FLY_UP),
+                SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.68f, y = 0.56f, width = 0.26f, height = 0.24f, text = "Growth", bold = true, fontSizeSp = 12f, fillColorHex = theme.surfaceHex, borderColorHex = theme.accentHex, textColorHex = theme.titleHex, align = HorizontalAlign.CENTER, animation = ElementAnimation.FLY_UP)
+            )
+            "COMPARE" -> listOf(
+                SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.05f, y = 0.20f, width = 0.42f, height = 0.64f, text = "Option A\n• Lower Cost\n• Faster Rollout", bold = true, fontSizeSp = 13f, fillColorHex = theme.surfaceHex, borderColorHex = "#10B981", textColorHex = theme.titleHex, align = HorizontalAlign.LEFT, animation = ElementAnimation.FLY_UP),
+                SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.53f, y = 0.20f, width = 0.42f, height = 0.64f, text = "Option B\n• High Scale\n• Full Automation", bold = true, fontSizeSp = 13f, fillColorHex = theme.surfaceHex, borderColorHex = theme.accentHex, textColorHex = theme.titleHex, align = HorizontalAlign.LEFT, animation = ElementAnimation.FLY_UP)
+            )
             else -> listOf(
                 SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.06f, y = 0.28f, width = 0.27f, height = 0.48f, text = "KPI 1\n+42%", bold = true, fontSizeSp = 15f, fillColorHex = theme.surfaceHex, borderColorHex = theme.accentHex, textColorHex = theme.titleHex, align = HorizontalAlign.CENTER, animation = ElementAnimation.ZOOM_IN),
                 SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.365f, y = 0.28f, width = 0.27f, height = 0.48f, text = "KPI 2\n₹1.8Cr", bold = true, fontSizeSp = 15f, fillColorHex = theme.surfaceHex, borderColorHex = theme.accentHex, textColorHex = theme.titleHex, align = HorizontalAlign.CENTER, animation = ElementAnimation.ZOOM_IN),
@@ -144,6 +161,22 @@ fun SlidesEditorScreen(
             list.add(target, moved)
             d.copy(slides = list, activeSlideIndex = target)
         }
+    }
+
+    // Inserts a Bar, Line, or Pie chart element onto the slide
+    fun insertChart(kind: ChartKind) {
+        addElement(
+            SlideElement(
+                kind = SlideElementKind.CHART,
+                chartKind = kind,
+                x = 0.12f, y = 0.24f, width = 0.76f, height = 0.56f,
+                text = "${kind.label} Overview",
+                chartLabels = listOf("Q1", "Q2", "Q3", "Q4"),
+                chartValues = listOf(22.0, 48.0, 64.0, 92.0),
+                fillColorHex = theme.surfaceHex,
+                textColorHex = theme.titleHex
+            )
+        )
     }
 
     // Full-screen Slideshow Presenter mode takes over when active
@@ -169,12 +202,13 @@ fun SlidesEditorScreen(
     }
 
     val colors = MaterialTheme.colorScheme
+    val hiddenSuffix = if (currentSlide.isHidden) " • Hidden" else ""
 
     Column(modifier = Modifier.fillMaxSize().background(colors.background)) {
         // Editor Header with Slideshow Play button
         EditorTopActionBar(
             title = tab.fileEntry.title,
-            subtitle = "Slide ${activeIdx + 1}/${deck.slides.size} • ${theme.name} • ${currentSlide.transition.label}",
+            subtitle = "Slide ${activeIdx + 1}/${deck.slides.size} • ${deck.aspectRatio.label} • ${theme.name}$hiddenSuffix",
             accentColor = OfficeTokens.SlideOrange,
             canUndo = tab.undoStack.isNotEmpty(),
             canRedo = tab.redoStack.isNotEmpty(),
@@ -187,7 +221,7 @@ fun SlidesEditorScreen(
             onExtraAction = { presentStartIdx = activeIdx; presentAutoPlay = false; isPresenting = true }
         )
 
-        // Full-height 16:9 Slide Stage + Filmstrip with WPS Window Switcher & MS PowerPoint Glossy Roll-Up Ribbons
+        // Full-height Slide Stage + Filmstrip with WPS Window Switcher & Dynamic 4-to-8 Column Roll-Up Ribbons
         OverlayThumbRibbonHost(
             modifier = Modifier.weight(1f),
             tabs = pptTabs,
@@ -204,7 +238,7 @@ fun SlidesEditorScreen(
             onDismissMenu = { rollupMenuOpen = false },
             mainCanvas = {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // Interactive 16:9 Slide Stage
+                    // Interactive Slide Stage
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -218,10 +252,41 @@ fun SlidesEditorScreen(
                             theme = theme,
                             selectedElementId = selectedElementId,
                             interactive = true,
+                            aspectRatio = deck.aspectRatio.ratio,
                             slideNumberDisplay = activeIdx + 1,
+                            footerText = deck.footerText,
+                            showDateFooter = deck.showDateFooter,
                             showGridGuides = showGridGuides,
-                            modifier = Modifier.fillMaxWidth().testTag("slides_canvas"),
-                            onSelectElement = { selectedElementId = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .alpha(if (currentSlide.isHidden) 0.65f else 1f)
+                                .testTag("slides_canvas"),
+                            onSelectElement = { clickedId ->
+                                // If Format Painter is armed, copy style onto clicked element
+                                val painter = paintedStyleSource
+                                if (painter != null && clickedId != null && clickedId != painter.id) {
+                                    mutateActiveSlide(true) { s ->
+                                        s.copy(elements = s.elements.map { el ->
+                                            if (el.id == clickedId) el.copy(
+                                                fontFamily = painter.fontFamily,
+                                                fontSizeSp = painter.fontSizeSp,
+                                                bold = painter.bold,
+                                                italic = painter.italic,
+                                                underline = painter.underline,
+                                                strikethrough = painter.strikethrough,
+                                                textColorHex = painter.textColorHex,
+                                                fillColorHex = painter.fillColorHex,
+                                                borderColorHex = painter.borderColorHex,
+                                                shadowEnabled = painter.shadowEnabled,
+                                                opacity = painter.opacity
+                                            ) else el
+                                        })
+                                    }
+                                    paintedStyleSource = null
+                                    Toast.makeText(context, "Style applied", Toast.LENGTH_SHORT).show()
+                                }
+                                selectedElementId = clickedId
+                            },
                             onMoveElement = { eid, nx, ny ->
                                 mutateActiveSlide(true) { s ->
                                     s.copy(elements = s.elements.map { if (it.id == eid) it.copy(x = nx, y = ny) else it })
@@ -229,45 +294,51 @@ fun SlidesEditorScreen(
                             }
                         )
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
 
                         if (selectedElement != null) {
-                            SubmenuGrid {
-                                if (selectedElement.kind == SlideElementKind.CHART) {
-                                    SubmenuTile("Edit Data", Icons.Default.BarChart, OfficeTokens.SlideOrange) { showEditChartDialog = true }
-                                } else {
-                                    SubmenuTile("Edit Text", Icons.Default.Edit, OfficeTokens.SlideOrange) { showEditTextDialog = true }
-                                }
-                                SubmenuTile("W+", accent = OfficeTokens.SlideOrange) {
-                                    mutateSelectedElement { it.copy(width = (it.width + 0.08f).coerceAtMost(0.96f)) }
-                                }
-                                SubmenuTile("W-", accent = OfficeTokens.SlideOrange) {
-                                    mutateSelectedElement { it.copy(width = (it.width - 0.08f).coerceAtLeast(0.10f)) }
-                                }
-                                SubmenuTile("H+", accent = OfficeTokens.SlideOrange) {
-                                    mutateSelectedElement { it.copy(height = (it.height + 0.08f).coerceAtMost(0.92f)) }
-                                }
-                                SubmenuTile("H-", accent = OfficeTokens.SlideOrange) {
-                                    mutateSelectedElement { it.copy(height = (it.height - 0.08f).coerceAtLeast(0.08f)) }
-                                }
-                                SubmenuTile("Dup", Icons.Default.ContentCopy, OfficeTokens.SlideOrange) {
-                                    val clone = selectedElement.copy(
-                                        id = newUid("el"),
-                                        x = (selectedElement.x + 0.05f).coerceAtMost(1f - selectedElement.width),
-                                        y = (selectedElement.y + 0.05f).coerceAtMost(1f - selectedElement.height)
-                                    )
-                                    addElement(clone)
-                                }
-                                SubmenuTile("Delete", Icons.Default.DeleteOutline, OfficeTokens.DangerRed) {
-                                    mutateActiveSlide(true) { s -> s.copy(elements = s.elements.filterNot { it.id == selectedElement.id }) }
-                                    selectedElementId = null
-                                }
+                            // Compact dynamic quick-action bar for selected slide object
+                            val primaryAction = when (selectedElement.kind) {
+                                SlideElementKind.CHART -> RibbonAction("Data", Icons.Default.BarChart) { showEditChartDialog = true }
+                                SlideElementKind.TABLE -> RibbonAction("Table", Icons.Default.TableChart) { showEditTableDialog = true }
+                                else -> RibbonAction("Edit", Icons.Default.Edit) { showEditTextDialog = true }
                             }
+                            SubmenuActionGrid(
+                                defaultAccent = OfficeTokens.SlideOrange,
+                                items = listOf(
+                                    primaryAction,
+                                    RibbonAction("W+", glyph = "W+") { mutateSelectedElement { it.copy(width = (it.width + 0.08f).coerceAtMost(0.96f)) } },
+                                    RibbonAction("W-", glyph = "W-") { mutateSelectedElement { it.copy(width = (it.width - 0.08f).coerceAtLeast(0.08f)) } },
+                                    RibbonAction("H+", glyph = "H+") { mutateSelectedElement { it.copy(height = (it.height + 0.08f).coerceAtMost(0.92f)) } },
+                                    RibbonAction("H-", glyph = "H-") { mutateSelectedElement { it.copy(height = (it.height - 0.08f).coerceAtLeast(0.08f)) } },
+                                    RibbonAction(if (selectedElement.locked) "Unlock" else "Lock", if (selectedElement.locked) Icons.Default.LockOpen else Icons.Default.Lock, active = selectedElement.locked) {
+                                        mutateSelectedElement { it.copy(locked = !it.locked) }
+                                    },
+                                    RibbonAction("Dup", Icons.Default.ContentCopy) {
+                                        val clone = selectedElement.copy(
+                                            id = newUid("el"),
+                                            locked = false,
+                                            x = (selectedElement.x + 0.05f).coerceAtMost(1f - selectedElement.width),
+                                            y = (selectedElement.y + 0.05f).coerceAtMost(1f - selectedElement.height)
+                                        )
+                                        addElement(clone)
+                                    },
+                                    RibbonAction("Delete", Icons.Default.DeleteOutline, accent = OfficeTokens.DangerRed) {
+                                        mutateActiveSlide(true) { s -> s.copy(elements = s.elements.filterNot { it.id == selectedElement.id }) }
+                                        selectedElementId = null
+                                    }
+                                )
+                            )
                         } else {
+                            val hintText = if (paintedStyleSource != null) {
+                                "Format Painter active • Tap an object to apply style"
+                            } else {
+                                "Tap any object to edit or drag • ${currentSlide.elements.size} object(s)"
+                            }
                             Text(
-                                text = "Tap any object to edit or drag to position • ${currentSlide.elements.size} object(s)",
+                                text = hintText,
                                 fontSize = 11.sp,
-                                color = colors.onSurfaceVariant
+                                color = if (paintedStyleSource != null) OfficeTokens.SlideOrange else colors.onSurfaceVariant
                             )
                         }
                     }
@@ -292,6 +363,7 @@ fun SlidesEditorScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
+                                        .alpha(if (s.isHidden) 0.45f else 1f)
                                         .border(
                                             width = if (isCurrent) 2.dp else 1.dp,
                                             color = if (isCurrent) OfficeTokens.SlideOrange else colors.outline.copy(alpha = 0.4f),
@@ -308,11 +380,12 @@ fun SlidesEditorScreen(
                                         theme = theme,
                                         selectedElementId = null,
                                         interactive = false,
+                                        aspectRatio = deck.aspectRatio.ratio,
                                         scaleFontFactor = 0.22f,
-                                        modifier = Modifier.width(76.dp)
+                                        modifier = Modifier.width(74.dp)
                                     )
                                     Text(
-                                        text = "${idx + 1}",
+                                        text = if (s.isHidden) "${idx + 1} (H)" else "${idx + 1}",
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isCurrent) OfficeTokens.SlideOrange else colors.onSurfaceVariant
@@ -333,166 +406,233 @@ fun SlidesEditorScreen(
             rollupMenuContent = {
                 when (ribbonTabIndex) {
                     0 -> {
-                        // HOME ROLL-UP SUBMENU: Clipboard, Font, Transform, Arrange & Slides
-                        SubmenuSectionLabel("Font, Clipboard & Transform")
-                        SubmenuGrid {
-                            val fonts = listOf("Jakarta", "Merriweather", "JetBrains")
-                            SubmenuTile(selectedElement?.fontFamily ?: "Jakarta", Icons.Default.FontDownload, OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { el ->
-                                    val next = fonts[(fonts.indexOf(el.fontFamily) + 1) % fonts.size]
-                                    el.copy(fontFamily = next)
-                                }
-                            }
-                            RibbonToggleBtn(Icons.Default.FormatBold, "Bold", selectedElement?.bold == true, OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(bold = !it.bold) }
-                            }
-                            RibbonToggleBtn(Icons.Default.FormatItalic, "Italic", selectedElement?.italic == true, OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(italic = !it.italic) }
-                            }
-                            RibbonToggleBtn(Icons.Default.FormatUnderlined, "Underline", selectedElement?.underline == true, OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(underline = !it.underline) }
-                            }
-                            SubmenuTile("A+", accent = OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(fontSizeSp = (it.fontSizeSp + 2f).coerceAtMost(48f)) }
-                            }
-                            SubmenuTile("A-", accent = OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(fontSizeSp = (it.fontSizeSp - 2f).coerceAtLeast(8f)) }
-                            }
-                            RibbonToggleBtn(Icons.AutoMirrored.Filled.FormatAlignLeft, "Left", selectedElement?.align == HorizontalAlign.LEFT, OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(align = HorizontalAlign.LEFT) }
-                            }
-                            RibbonToggleBtn(Icons.Default.FormatAlignCenter, "Center", selectedElement?.align == HorizontalAlign.CENTER, OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(align = HorizontalAlign.CENTER) }
-                            }
-                            RibbonToggleBtn(Icons.AutoMirrored.Filled.FormatAlignRight, "Right", selectedElement?.align == HorizontalAlign.RIGHT, OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(align = HorizontalAlign.RIGHT) }
-                            }
-                            SubmenuTile("Colors", Icons.Default.FormatColorFill, OfficeTokens.SlideOrange) {
-                                if (selectedElement != null) { rollupMenuOpen = false; showColorDialog = true }
-                            }
-                            SubmenuTile("Copy Obj", Icons.Default.ContentCopy, OfficeTokens.SlideOrange) {
-                                if (selectedElement != null) {
+                        // HOME ROLL-UP SUBMENU: Font, Paragraph, Clipboard, Format Painter & Object Transform
+                        val fonts = listOf("Jakarta", "Merriweather", "JetBrains")
+                        val hasSel = selectedElement != null
+                        SubmenuSectionLabel("Font, Style & Clipboard")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            items = listOf(
+                                RibbonAction(selectedElement?.fontFamily?.take(7) ?: "Font", Icons.Default.FontDownload, enabled = hasSel) {
+                                    mutateSelectedElement { el ->
+                                        val next = fonts[(fonts.indexOf(el.fontFamily) + 1) % fonts.size]
+                                        el.copy(fontFamily = next)
+                                    }
+                                },
+                                RibbonAction("Bold", Icons.Default.FormatBold, active = selectedElement?.bold == true, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(bold = !it.bold) }
+                                },
+                                RibbonAction("Italic", Icons.Default.FormatItalic, active = selectedElement?.italic == true, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(italic = !it.italic) }
+                                },
+                                RibbonAction("Under", Icons.Default.FormatUnderlined, active = selectedElement?.underline == true, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(underline = !it.underline) }
+                                },
+                                RibbonAction("Strike", Icons.Default.FormatStrikethrough, active = selectedElement?.strikethrough == true, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(strikethrough = !it.strikethrough) }
+                                },
+                                RibbonAction("Size+", glyph = "A+", enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(fontSizeSp = (it.fontSizeSp + 2f).coerceAtMost(54f)) }
+                                },
+                                RibbonAction("Size-", glyph = "A-", enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(fontSizeSp = (it.fontSizeSp - 2f).coerceAtLeast(8f)) }
+                                },
+                                RibbonAction("Bullets", Icons.AutoMirrored.Filled.FormatListBulleted, enabled = hasSel) {
+                                    mutateSelectedElement { el ->
+                                        val lines = el.text.lines()
+                                        val allBulleted = lines.all { it.trimStart().startsWith("• ") || it.isBlank() }
+                                        val updated = if (allBulleted) {
+                                            lines.joinToString("\n") { it.removePrefix("• ") }
+                                        } else {
+                                            lines.joinToString("\n") { if (it.isBlank() || it.startsWith("• ")) it else "• $it" }
+                                        }
+                                        el.copy(text = updated)
+                                    }
+                                },
+                                RibbonAction("Left", Icons.AutoMirrored.Filled.FormatAlignLeft, active = selectedElement?.align == HorizontalAlign.LEFT, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(align = HorizontalAlign.LEFT) }
+                                },
+                                RibbonAction("Center", Icons.Default.FormatAlignCenter, active = selectedElement?.align == HorizontalAlign.CENTER, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(align = HorizontalAlign.CENTER) }
+                                },
+                                RibbonAction("Right", Icons.AutoMirrored.Filled.FormatAlignRight, active = selectedElement?.align == HorizontalAlign.RIGHT, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(align = HorizontalAlign.RIGHT) }
+                                },
+                                RibbonAction("Colors", Icons.Default.FormatColorFill, enabled = hasSel) {
+                                    rollupMenuOpen = false; showColorDialog = true
+                                },
+                                RibbonAction("Painter", Icons.Default.FormatPaint, active = paintedStyleSource != null, enabled = hasSel) {
+                                    paintedStyleSource = if (paintedStyleSource == null) selectedElement else null
+                                    if (paintedStyleSource != null) Toast.makeText(context, "Tap another object to paint style", Toast.LENGTH_SHORT).show()
+                                    rollupMenuOpen = false
+                                },
+                                RibbonAction("Copy", Icons.Default.ContentCopy, enabled = hasSel) {
                                     copiedElement = selectedElement
                                     Toast.makeText(context, "Object copied", Toast.LENGTH_SHORT).show()
-                                }
-                                rollupMenuOpen = false
-                            }
-                            SubmenuTile("Paste Obj", Icons.Default.ContentPaste, OfficeTokens.SlideOrange) {
-                                copiedElement?.let { src ->
-                                    addElement(src.copy(id = newUid("el"), x = (src.x + 0.04f).coerceAtMost(0.85f), y = (src.y + 0.04f).coerceAtMost(0.85f)))
-                                }
-                                rollupMenuOpen = false
-                            }
-                        }
-
-                        SubmenuSectionLabel("Arrange, Rotate & Align Object")
-                        SubmenuGrid {
-                            SubmenuTile("Rot +15°", Icons.Default.RotateRight, OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(rotationDeg = (it.rotationDeg + 15f) % 360f) }
-                            }
-                            SubmenuTile("0° Reset", accent = OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(rotationDeg = 0f) }
-                            }
-                            SubmenuTile("Opacity ${((selectedElement?.opacity ?: 1f) * 100).toInt()}%", Icons.Default.Opacity, OfficeTokens.SlideOrange) {
-                                mutateSelectedElement {
-                                    val nextOp = when {
-                                        it.opacity > 0.9f -> 0.75f
-                                        it.opacity > 0.6f -> 0.45f
-                                        else -> 1f
-                                    }
-                                    it.copy(opacity = nextOp)
-                                }
-                            }
-                            SubmenuTile("Center H", Icons.Default.AlignHorizontalCenter, OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(x = (1f - it.width) / 2f) }
-                            }
-                            SubmenuTile("Center V", Icons.Default.AlignVerticalCenter, OfficeTokens.SlideOrange) {
-                                mutateSelectedElement { it.copy(y = (1f - it.height) / 2f) }
-                            }
-                            SubmenuTile("Bring Front", Icons.Default.FlipToFront, OfficeTokens.SlideOrange) {
-                                if (selectedElement != null) {
-                                    mutateActiveSlide(true) { s -> s.copy(elements = s.elements.filterNot { it.id == selectedElement.id } + selectedElement) }
-                                }
-                            }
-                            SubmenuTile("Send Back", Icons.Default.FlipToBack, OfficeTokens.SlideOrange) {
-                                if (selectedElement != null) {
-                                    mutateActiveSlide(true) { s -> s.copy(elements = listOf(selectedElement) + s.elements.filterNot { it.id == selectedElement.id }) }
-                                }
-                            }
-                        }
-
-                        SubmenuSectionLabel("Slide Actions & Order")
-                        SubmenuGrid {
-                            SubmenuTile("+ New Slide", Icons.Default.AddToPhotos, OfficeTokens.SlideOrange) { rollupMenuOpen = false; showLayoutPicker = true }
-                            SubmenuTile("Dup Slide", Icons.Default.ContentCopy, OfficeTokens.SlideOrange) {
-                                onUpdateDeck(true) { d ->
-                                    val clone = currentSlide.copy(id = newUid("sld"), elements = currentSlide.elements.map { it.copy(id = newUid("el")) })
-                                    val next = d.slides.toMutableList().apply { add(activeIdx + 1, clone) }
-                                    d.copy(slides = next, activeSlideIndex = activeIdx + 1)
-                                }
-                                rollupMenuOpen = false
-                            }
-                            SubmenuTile("Move ←", accent = OfficeTokens.SlideOrange) { reorderActiveSlide(-1) }
-                            SubmenuTile("Move →", accent = OfficeTokens.SlideOrange) { reorderActiveSlide(1) }
-                            if (deck.slides.size > 1) {
-                                SubmenuTile("Delete Slide", Icons.Default.DeleteOutline, OfficeTokens.DangerRed) {
-                                    onUpdateDeck(true) { d ->
-                                        val next = d.slides.filterIndexed { i, _ -> i != activeIdx }
-                                        d.copy(slides = next, activeSlideIndex = (activeIdx - 1).coerceAtLeast(0))
+                                    rollupMenuOpen = false
+                                },
+                                RibbonAction("Paste", Icons.Default.ContentPaste, enabled = copiedElement != null) {
+                                    copiedElement?.let { src ->
+                                        addElement(src.copy(id = newUid("el"), locked = false, x = (src.x + 0.04f).coerceAtMost(0.85f), y = (src.y + 0.04f).coerceAtMost(0.85f)))
                                     }
                                     rollupMenuOpen = false
+                                },
+                                RibbonAction("Shadow", Icons.Default.Layers, active = selectedElement?.shadowEnabled == true, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(shadowEnabled = !it.shadowEnabled) }
+                                }
+                            )
+                        )
+
+                        SubmenuSectionLabel("Transform, Align & Layer Order")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            items = listOf(
+                                RibbonAction("Rot -15°", Icons.Default.RotateLeft, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(rotationDeg = (it.rotationDeg - 15f + 360f) % 360f) }
+                                },
+                                RibbonAction("Rot +15°", Icons.Default.RotateRight, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(rotationDeg = (it.rotationDeg + 15f) % 360f) }
+                                },
+                                RibbonAction("0° Flat", glyph = "0°", enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(rotationDeg = 0f, flipH = false, flipV = false) }
+                                },
+                                RibbonAction("Flip H", Icons.Default.Flip, active = selectedElement?.flipH == true, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(flipH = !it.flipH) }
+                                },
+                                RibbonAction("Flip V", Icons.Default.SwapVert, active = selectedElement?.flipV == true, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(flipV = !it.flipV) }
+                                },
+                                RibbonAction("${((selectedElement?.opacity ?: 1f) * 100).toInt()}%", Icons.Default.Opacity, enabled = hasSel) {
+                                    mutateSelectedElement {
+                                        val nextOp = when {
+                                            it.opacity > 0.9f -> 0.75f
+                                            it.opacity > 0.6f -> 0.45f
+                                            else -> 1f
+                                        }
+                                        it.copy(opacity = nextOp)
+                                    }
+                                },
+                                RibbonAction("Lock", if (selectedElement?.locked == true) Icons.Default.Lock else Icons.Default.LockOpen, active = selectedElement?.locked == true, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(locked = !it.locked) }
+                                },
+                                RibbonAction("Front", Icons.Default.FlipToFront, enabled = hasSel) {
+                                    selectedElement?.let { el ->
+                                        mutateActiveSlide(true) { s -> s.copy(elements = s.elements.filterNot { it.id == el.id } + el) }
+                                    }
+                                },
+                                RibbonAction("Back", Icons.Default.FlipToBack, enabled = hasSel) {
+                                    selectedElement?.let { el ->
+                                        mutateActiveSlide(true) { s -> s.copy(elements = listOf(el) + s.elements.filterNot { it.id == el.id }) }
+                                    }
+                                },
+                                RibbonAction("Align L", Icons.Default.AlignHorizontalLeft, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(x = 0.04f) }
+                                },
+                                RibbonAction("Center H", Icons.Default.AlignHorizontalCenter, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(x = (1f - it.width) / 2f) }
+                                },
+                                RibbonAction("Align R", Icons.Default.AlignHorizontalRight, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(x = (0.96f - it.width).coerceAtLeast(0f)) }
+                                },
+                                RibbonAction("Align T", Icons.Default.AlignVerticalTop, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(y = 0.05f) }
+                                },
+                                RibbonAction("Center V", Icons.Default.AlignVerticalCenter, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(y = (1f - it.height) / 2f) }
+                                },
+                                RibbonAction("Align B", Icons.Default.AlignVerticalBottom, enabled = hasSel) {
+                                    mutateSelectedElement { it.copy(y = (0.94f - it.height).coerceAtLeast(0f)) }
+                                },
+                                RibbonAction("Link", Icons.Default.Link, active = selectedElement?.actionSlideIndex != null, enabled = hasSel) {
+                                    rollupMenuOpen = false; showActionLinkDialog = true
+                                }
+                            )
+                        )
+
+                        SubmenuSectionLabel("Slides")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            items = buildList {
+                                add(RibbonAction("New Slide", Icons.Default.AddToPhotos) { rollupMenuOpen = false; showLayoutPicker = true })
+                                add(RibbonAction("Dup Slide", Icons.Default.ContentCopy) {
+                                    onUpdateDeck(true) { d ->
+                                        val clone = currentSlide.copy(id = newUid("sld"), elements = currentSlide.elements.map { it.copy(id = newUid("el")) })
+                                        val next = d.slides.toMutableList().apply { add(activeIdx + 1, clone) }
+                                        d.copy(slides = next, activeSlideIndex = activeIdx + 1)
+                                    }
+                                    rollupMenuOpen = false
+                                })
+                                add(RibbonAction("Move ←", glyph = "←") { reorderActiveSlide(-1) })
+                                add(RibbonAction("Move →", glyph = "→") { reorderActiveSlide(1) })
+                                add(RibbonAction(if (currentSlide.isHidden) "Unhide" else "Hide", if (currentSlide.isHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff, active = currentSlide.isHidden) {
+                                    mutateActiveSlide(true) { it.copy(isHidden = !it.isHidden) }
+                                })
+                                if (deck.slides.size > 1) {
+                                    add(RibbonAction("Del Slide", Icons.Default.DeleteOutline, accent = OfficeTokens.DangerRed) {
+                                        onUpdateDeck(true) { d ->
+                                            val next = d.slides.filterIndexed { i, _ -> i != activeIdx }
+                                            d.copy(slides = next, activeSlideIndex = (activeIdx - 1).coerceAtLeast(0))
+                                        }
+                                        rollupMenuOpen = false
+                                    })
                                 }
                             }
-                        }
+                        )
                     }
                     1 -> {
-                        // INSERT ROLL-UP SUBMENU: Objects, SmartArt, Shapes
-                        SubmenuSectionLabel("Objects, SmartArt & Media")
-                        SubmenuGrid {
-                            SubmenuTile("Text Box", Icons.Default.TextFields, OfficeTokens.SlideOrange) {
-                                addElement(SlideElement(kind = SlideElementKind.TEXT, x = 0.14f, y = 0.36f, width = 0.72f, height = 0.20f, text = "New Text Box", fontSizeSp = 18f, textColorHex = theme.titleHex))
-                                rollupMenuOpen = false
-                            }
-                            SubmenuTile("Image", Icons.Default.Image, OfficeTokens.SlideOrange) {
-                                rollupMenuOpen = false
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            }
-                            SubmenuTile("Table", Icons.Default.TableChart, OfficeTokens.SlideOrange) {
-                                addElement(
-                                    SlideElement(
-                                        kind = SlideElementKind.TABLE,
-                                        x = 0.10f, y = 0.28f, width = 0.80f, height = 0.45f,
-                                        textColorHex = theme.bodyHex,
-                                        tableRows = listOf(listOf("Metric", "Q3", "Q4"), listOf("Users", "42K", "68K"), listOf("Growth", "+24%", "+62%"))
+                        // INSERT ROLL-UP SUBMENU: Text, WordArt, Media, Tables, 3 Charts, 4 SmartArt & 8 Shapes
+                        SubmenuSectionLabel("Text, Media, Charts & SmartArt")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            items = listOf(
+                                RibbonAction("Text Box", Icons.Default.TextFields) {
+                                    addElement(SlideElement(kind = SlideElementKind.TEXT, x = 0.14f, y = 0.36f, width = 0.72f, height = 0.20f, text = "New Text Box", fontSizeSp = 18f, textColorHex = theme.titleHex))
+                                    rollupMenuOpen = false
+                                },
+                                RibbonAction("WordArt", Icons.Default.Title) {
+                                    addElement(SlideElement(kind = SlideElementKind.TEXT, isWordArt = true, bold = true, shadowEnabled = true, align = HorizontalAlign.CENTER, x = 0.10f, y = 0.28f, width = 0.80f, height = 0.24f, text = "SHREE IMPACT", fontSizeSp = 28f, textColorHex = theme.titleHex))
+                                    rollupMenuOpen = false
+                                },
+                                RibbonAction("Image", Icons.Default.Image) {
+                                    rollupMenuOpen = false
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                RibbonAction("Table", Icons.Default.TableChart) {
+                                    addElement(
+                                        SlideElement(
+                                            kind = SlideElementKind.TABLE,
+                                            x = 0.10f, y = 0.28f, width = 0.80f, height = 0.45f,
+                                            textColorHex = theme.bodyHex,
+                                            tableRows = listOf(listOf("Metric", "Q3", "Q4"), listOf("Users", "42K", "68K"), listOf("Growth", "+24%", "+62%"))
+                                        )
                                     )
-                                )
-                                rollupMenuOpen = false
-                            }
-                            SubmenuTile("Bar Chart", Icons.Default.BarChart, OfficeTokens.SlideOrange) {
-                                addElement(
-                                    SlideElement(
-                                        kind = SlideElementKind.CHART,
-                                        x = 0.12f, y = 0.25f, width = 0.76f, height = 0.56f,
-                                        text = "Quarterly Trend",
-                                        chartLabels = listOf("Q1", "Q2", "Q3", "Q4"),
-                                        chartValues = listOf(22.0, 48.0, 64.0, 92.0),
-                                        fillColorHex = theme.surfaceHex,
-                                        textColorHex = theme.titleHex
-                                    )
-                                )
-                                rollupMenuOpen = false
-                            }
-                            SubmenuTile("SmartArt: Flow", Icons.Default.AccountTree, OfficeTokens.SlideOrange) {
-                                insertSmartArt("PROCESS"); rollupMenuOpen = false
-                            }
-                            SubmenuTile("SmartArt: KPIs", Icons.Default.ViewCarousel, OfficeTokens.SlideOrange) {
-                                insertSmartArt("KPI"); rollupMenuOpen = false
-                            }
-                        }
+                                    rollupMenuOpen = false
+                                },
+                                RibbonAction("Bar Chart", Icons.Default.BarChart) { insertChart(ChartKind.BAR); rollupMenuOpen = false },
+                                RibbonAction("Line Cht", Icons.Default.ShowChart) { insertChart(ChartKind.LINE); rollupMenuOpen = false },
+                                RibbonAction("Pie Chart", Icons.Default.PieChart) { insertChart(ChartKind.PIE); rollupMenuOpen = false },
+                                RibbonAction("Flow Art", Icons.Default.AccountTree) { insertSmartArt("PROCESS"); rollupMenuOpen = false },
+                                RibbonAction("KPI Art", Icons.Default.ViewCarousel) { insertSmartArt("KPI"); rollupMenuOpen = false },
+                                RibbonAction("Org Art", Icons.Default.Hub) { insertSmartArt("ORG"); rollupMenuOpen = false },
+                                RibbonAction("Compare", Icons.Default.CompareArrows) { insertSmartArt("COMPARE"); rollupMenuOpen = false },
+                                RibbonAction("Footer", Icons.Default.Subtitles) { rollupMenuOpen = false; showHeaderFooterDialog = true }
+                            )
+                        )
                         SubmenuSectionLabel("Vector Shapes")
-                        SubmenuGrid {
-                            ShapeKind.entries.forEach { sk ->
-                                SubmenuTile(sk.label, accent = OfficeTokens.SlideOrange) {
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            items = ShapeKind.entries.map { sk ->
+                                val glyph = when (sk) {
+                                    ShapeKind.RECTANGLE -> "▭"
+                                    ShapeKind.ROUNDED_RECT -> "▢"
+                                    ShapeKind.OVAL -> "◯"
+                                    ShapeKind.TRIANGLE -> "△"
+                                    ShapeKind.ARROW -> "➜"
+                                    ShapeKind.STAR -> "★"
+                                    ShapeKind.DIAMOND -> "◆"
+                                    ShapeKind.CALLOUT -> "💬"
+                                }
+                                RibbonAction(sk.label, glyph = glyph) {
                                     addElement(
                                         SlideElement(
                                             kind = SlideElementKind.SHAPE,
@@ -509,78 +649,81 @@ fun SlidesEditorScreen(
                                     rollupMenuOpen = false
                                 }
                             }
-                        }
+                        )
                     }
                     2 -> {
-                        // DESIGN ROLL-UP SUBMENU: Themes, Custom Slide Background, Grid Guides, Slide Numbers
+                        // DESIGN ROLL-UP SUBMENU: 8 Themes, Gradient/Solid Bg, Aspect Ratio (16:9 / 4:3), Guides & Footer
                         SubmenuSectionLabel("Deck Design Themes")
-                        SubmenuGrid {
-                            SlideThemes.ALL.forEach { preset ->
-                                SubmenuTile(
-                                    label = preset.name,
-                                    accent = OfficeTokens.SlideOrange,
-                                    active = deck.themeId == preset.id,
-                                    colorDot = OfficeTokens.parseHexColor(preset.accentHex, OfficeTokens.SlideOrange)
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            items = SlideThemes.ALL.map { preset ->
+                                RibbonAction(
+                                    label = preset.name.substringBefore(" "),
+                                    colorDot = OfficeTokens.parseHexColor(preset.accentHex, OfficeTokens.SlideOrange),
+                                    active = deck.themeId == preset.id
                                 ) {
                                     onUpdateDeck(true) { it.copy(themeId = preset.id) }
                                 }
                             }
-                        }
-                        SubmenuSectionLabel("Slide Background & Guides")
-                        SubmenuGrid {
-                            SubmenuTile("Custom Bg", Icons.Default.FormatColorFill, OfficeTokens.SlideOrange) {
-                                rollupMenuOpen = false; showSlideBgDialog = true
-                            }
-                            SubmenuTile("Grid Guides", Icons.Default.GridOn, OfficeTokens.SlideOrange, active = showGridGuides) {
-                                showGridGuides = !showGridGuides
-                            }
-                            SubmenuTile("Slide #", Icons.Default.Numbers, OfficeTokens.SlideOrange, active = currentSlide.showSlideNumber) {
-                                mutateActiveSlide(true) { it.copy(showSlideNumber = !it.showSlideNumber) }
-                            }
-                        }
+                        )
+                        SubmenuSectionLabel("Slide Size, Background & Layout")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            items = listOf(
+                                RibbonAction("Bg/Grad", Icons.Default.Gradient) { rollupMenuOpen = false; showSlideBgDialog = true },
+                                RibbonAction("16:9", Icons.Default.Crop169, active = deck.aspectRatio == SlideAspectRatio.WIDE_16_9) {
+                                    onUpdateDeck(true) { it.copy(aspectRatio = SlideAspectRatio.WIDE_16_9) }
+                                },
+                                RibbonAction("4:3", Icons.Default.CropLandscape, active = deck.aspectRatio == SlideAspectRatio.STD_4_3) {
+                                    onUpdateDeck(true) { it.copy(aspectRatio = SlideAspectRatio.STD_4_3) }
+                                },
+                                RibbonAction("Guides", Icons.Default.GridOn, active = showGridGuides) { showGridGuides = !showGridGuides },
+                                RibbonAction("Slide #", Icons.Default.Numbers, active = currentSlide.showSlideNumber) {
+                                    mutateActiveSlide(true) { it.copy(showSlideNumber = !it.showSlideNumber) }
+                                },
+                                RibbonAction("Footer", Icons.Default.Subtitles, active = deck.footerText.isNotBlank() || deck.showDateFooter) {
+                                    rollupMenuOpen = false; showHeaderFooterDialog = true
+                                }
+                            )
+                        )
                     }
                     3 -> {
                         // TRANSITIONS & ANIMATIONS ROLL-UP SUBMENU
-                        SubmenuSectionLabel("Slide Transitions & Speed")
-                        SubmenuGrid {
-                            SlideTransition.entries.forEach { tr ->
-                                SubmenuTile(
-                                    label = tr.label,
-                                    accent = OfficeTokens.SlideOrange,
-                                    active = currentSlide.transition == tr
-                                ) {
+                        val speedLabel = when {
+                            currentSlide.transitionDurationMs <= 260 -> "Fast"
+                            currentSlide.transitionDurationMs >= 700 -> "Slow"
+                            else -> "Normal"
+                        }
+                        SubmenuSectionLabel("Slide Transitions & Timing")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            items = SlideTransition.entries.map { tr ->
+                                RibbonAction(tr.label, Icons.Default.AutoAwesomeMotion, active = currentSlide.transition == tr) {
                                     mutateActiveSlide(true) { it.copy(transition = tr) }
                                 }
-                            }
-                            val speedLabel = when {
-                                currentSlide.transitionDurationMs <= 260 -> "Speed: Fast"
-                                currentSlide.transitionDurationMs >= 700 -> "Speed: Slow"
-                                else -> "Speed: Normal"
-                            }
-                            SubmenuTile(speedLabel, Icons.Default.Speed, OfficeTokens.SlideOrange) {
-                                val nextMs = when {
-                                    currentSlide.transitionDurationMs <= 260 -> 450
-                                    currentSlide.transitionDurationMs >= 700 -> 220
-                                    else -> 750
+                            } + listOf(
+                                RibbonAction(speedLabel, Icons.Default.Speed) {
+                                    val nextMs = when {
+                                        currentSlide.transitionDurationMs <= 260 -> 450
+                                        currentSlide.transitionDurationMs >= 700 -> 220
+                                        else -> 750
+                                    }
+                                    mutateActiveSlide(true) { it.copy(transitionDurationMs = nextMs) }
+                                },
+                                RibbonAction("All Slides", Icons.Default.DoneAll) {
+                                    val chosen = currentSlide.transition
+                                    val dur = currentSlide.transitionDurationMs
+                                    onUpdateDeck(true) { d -> d.copy(slides = d.slides.map { it.copy(transition = chosen, transitionDurationMs = dur) }) }
+                                    rollupMenuOpen = false
                                 }
-                                mutateActiveSlide(true) { it.copy(transitionDurationMs = nextMs) }
-                            }
-                            SubmenuTile("Apply to All", Icons.Default.DoneAll, OfficeTokens.SlideOrange) {
-                                val chosen = currentSlide.transition
-                                val dur = currentSlide.transitionDurationMs
-                                onUpdateDeck(true) { d -> d.copy(slides = d.slides.map { it.copy(transition = chosen, transitionDurationMs = dur) }) }
-                                rollupMenuOpen = false
-                            }
-                        }
+                            )
+                        )
 
                         SubmenuSectionLabel("Object Entrance Animation")
-                        SubmenuGrid {
-                            ElementAnimation.entries.forEach { anim ->
-                                SubmenuTile(
-                                    label = anim.label,
-                                    accent = OfficeTokens.SlideOrange,
-                                    active = selectedElement?.animation == anim
-                                ) {
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            items = ElementAnimation.entries.map { anim ->
+                                RibbonAction(anim.label, Icons.Default.Animation, active = selectedElement?.animation == anim) {
                                     if (selectedElement != null) {
                                         mutateSelectedElement { it.copy(animation = anim) }
                                     } else {
@@ -588,28 +731,33 @@ fun SlidesEditorScreen(
                                     }
                                 }
                             }
-                        }
+                        )
                     }
                     else -> {
-                        // SLIDE SHOW ROLL-UP SUBMENU: Presenter Modes, Auto-Play, Slide Sorter, Speaker Notes
-                        SubmenuSectionLabel("Slideshow, Sorter & Notes")
-                        SubmenuGrid {
-                            SubmenuTile("From Beginning", Icons.Default.PlayCircle, OfficeTokens.SlideOrange) {
-                                rollupMenuOpen = false; presentStartIdx = 0; presentAutoPlay = false; isPresenting = true
-                            }
-                            SubmenuTile("From Current", Icons.Default.PlayArrow, OfficeTokens.SlideOrange) {
-                                rollupMenuOpen = false; presentStartIdx = activeIdx; presentAutoPlay = false; isPresenting = true
-                            }
-                            SubmenuTile("Auto-Play (5s)", Icons.Default.SlowMotionVideo, OfficeTokens.SlideOrange) {
-                                rollupMenuOpen = false; presentStartIdx = activeIdx; presentAutoPlay = true; isPresenting = true
-                            }
-                            SubmenuTile("Slide Sorter", Icons.Default.GridView, OfficeTokens.SlideOrange) {
-                                rollupMenuOpen = false; showSlideSorter = true
-                            }
-                            SubmenuTile("Speaker Notes", Icons.Default.SpeakerNotes, OfficeTokens.SlideOrange) {
-                                rollupMenuOpen = false; showNotesDialog = true
-                            }
-                        }
+                        // SLIDE SHOW ROLL-UP SUBMENU: Presenter, Auto-Play, Slide Sorter, Notes, Find & Hide
+                        SubmenuSectionLabel("Slideshow, Review & Presenter")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            items = listOf(
+                                RibbonAction("From Start", Icons.Default.PlayCircle) {
+                                    rollupMenuOpen = false; presentStartIdx = 0; presentAutoPlay = false; isPresenting = true
+                                },
+                                RibbonAction("Current", Icons.Default.PlayArrow) {
+                                    rollupMenuOpen = false; presentStartIdx = activeIdx; presentAutoPlay = false; isPresenting = true
+                                },
+                                RibbonAction("Auto 5s", Icons.Default.SlowMotionVideo) {
+                                    rollupMenuOpen = false; presentStartIdx = activeIdx; presentAutoPlay = true; isPresenting = true
+                                },
+                                RibbonAction("Sorter", Icons.Default.GridView) { rollupMenuOpen = false; showSlideSorter = true },
+                                RibbonAction("Notes", Icons.Default.SpeakerNotes, active = currentSlide.speakerNotes.isNotBlank()) {
+                                    rollupMenuOpen = false; showNotesDialog = true
+                                },
+                                RibbonAction("Find/Rep", Icons.Default.FindReplace) { rollupMenuOpen = false; showFindReplaceDialog = true },
+                                RibbonAction(if (currentSlide.isHidden) "Unhide" else "Hide", if (currentSlide.isHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff, active = currentSlide.isHidden) {
+                                    mutateActiveSlide(true) { it.copy(isHidden = !it.isHidden) }
+                                }
+                            )
+                        )
                     }
                 }
             }
@@ -641,16 +789,22 @@ fun SlidesEditorScreen(
         )
     }
 
-    // Edit Bar Chart Data Dialog
+    // Edit Chart Data & Type (Bar / Line / Pie) Dialog
     if (showEditChartDialog && selectedElement != null && selectedElement.kind == SlideElementKind.CHART) {
         var titleDraft by remember(selectedElement.id) { mutableStateOf(selectedElement.text) }
+        var kindDraft by remember(selectedElement.id) { mutableStateOf(selectedElement.chartKind) }
         var labelsDraft by remember(selectedElement.id) { mutableStateOf(selectedElement.chartLabels.joinToString(", ")) }
         var valuesDraft by remember(selectedElement.id) { mutableStateOf(selectedElement.chartValues.joinToString(", ")) }
         AlertDialog(
             onDismissRequest = { showEditChartDialog = false },
-            title = { Text("Edit Slide Chart Data") },
+            title = { Text("Edit Slide Chart") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SubmenuGrid {
+                        ChartKind.entries.forEach { ck ->
+                            SubmenuTile(ck.label, accent = OfficeTokens.SlideOrange, active = kindDraft == ck) { kindDraft = ck }
+                        }
+                    }
                     OutlinedTextField(value = titleDraft, onValueChange = { titleDraft = it }, label = { Text("Chart title") }, singleLine = true)
                     OutlinedTextField(value = labelsDraft, onValueChange = { labelsDraft = it }, label = { Text("Labels (comma separated)") }, singleLine = true)
                     OutlinedTextField(value = valuesDraft, onValueChange = { valuesDraft = it }, label = { Text("Values (comma separated numbers)") }, singleLine = true)
@@ -660,11 +814,22 @@ fun SlidesEditorScreen(
                 Button(onClick = {
                     val lbs = labelsDraft.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("Q1", "Q2", "Q3", "Q4") }
                     val vals = valuesDraft.split(",").mapNotNull { it.trim().toDoubleOrNull() }.ifEmpty { listOf(25.0, 50.0, 75.0, 90.0) }
-                    mutateSelectedElement(true) { it.copy(text = titleDraft, chartLabels = lbs, chartValues = vals) }
+                    mutateSelectedElement(true) { it.copy(text = titleDraft, chartKind = kindDraft, chartLabels = lbs, chartValues = vals) }
                     showEditChartDialog = false
                 }) { Text("Update Chart") }
             },
             dismissButton = { TextButton(onClick = { showEditChartDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    // Edit Table Cells & Structure Dialog
+    if (showEditTableDialog && selectedElement != null && selectedElement.kind == SlideElementKind.TABLE) {
+        SlideTableEditorDialog(
+            initialRows = selectedElement.tableRows,
+            onDismiss = { showEditTableDialog = false },
+            onSave = { updatedGrid ->
+                mutateSelectedElement(true) { it.copy(tableRows = updatedGrid) }
+            }
         )
     }
 
@@ -693,32 +858,68 @@ fun SlidesEditorScreen(
         )
     }
 
-    // Custom Slide Background Dialog
+    // Solid / 2-Stop Gradient Slide Background Dialog
     if (showSlideBgDialog) {
-        var bgHex by remember(currentSlide.id) { mutableStateOf(currentSlide.backgroundHex.orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { showSlideBgDialog = false },
-            title = { Text("Slide Background") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Pick a custom background color (or reset to theme default):", fontSize = 12.sp)
-                    ColorSwatchRow(selectedHex = bgHex, onSelectHex = { bgHex = it })
-                }
+        SlideBackgroundDialog(
+            currentStartHex = currentSlide.backgroundHex,
+            currentEndHex = currentSlide.backgroundEndHex,
+            onDismiss = { showSlideBgDialog = false },
+            onApplyThisSlide = { sHex, eHex ->
+                mutateActiveSlide(true) { it.copy(backgroundHex = sHex, backgroundEndHex = eHex) }
             },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = {
-                        val chosen = bgHex.ifBlank { null }
-                        onUpdateDeck(true) { d -> d.copy(slides = d.slides.map { it.copy(backgroundHex = chosen) }) }
-                        showSlideBgDialog = false
-                    }) { Text("All Slides") }
-                    Button(onClick = {
-                        mutateActiveSlide(true) { it.copy(backgroundHex = bgHex.ifBlank { null }) }
-                        showSlideBgDialog = false
-                    }) { Text("This Slide") }
+            onApplyAllSlides = { sHex, eHex ->
+                onUpdateDeck(true) { d -> d.copy(slides = d.slides.map { it.copy(backgroundHex = sHex, backgroundEndHex = eHex) }) }
+            }
+        )
+    }
+
+    // Header / Footer & Slide Numbers Dialog
+    if (showHeaderFooterDialog) {
+        SlideHeaderFooterDialog(
+            footerText = deck.footerText,
+            showDate = deck.showDateFooter,
+            showSlideNumbers = currentSlide.showSlideNumber,
+            onDismiss = { showHeaderFooterDialog = false },
+            onSave = { footer, showDate, showNums ->
+                onUpdateDeck(true) { d ->
+                    d.copy(
+                        footerText = footer,
+                        showDateFooter = showDate,
+                        slides = d.slides.map { it.copy(showSlideNumber = showNums) }
+                    )
                 }
-            },
-            dismissButton = { TextButton(onClick = { showSlideBgDialog = false }) { Text("Cancel") } }
+            }
+        )
+    }
+
+    // Deck-Wide Find & Replace Dialog
+    if (showFindReplaceDialog) {
+        SlideFindReplaceDialog(
+            deck = deck,
+            onDismiss = { showFindReplaceDialog = false },
+            onReplaceAll = { find, rep ->
+                val regex = Regex(Regex.escape(find), RegexOption.IGNORE_CASE)
+                onUpdateDeck(true) { d ->
+                    d.copy(slides = d.slides.map { slide ->
+                        slide.copy(elements = slide.elements.map { el ->
+                            if (el.text.contains(find, ignoreCase = true)) el.copy(text = regex.replace(el.text, rep)) else el
+                        })
+                    })
+                }
+                Toast.makeText(context, "Replaced across presentation", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // Object Action Hyperlink Dialog
+    if (showActionLinkDialog && selectedElement != null) {
+        SlideActionLinkDialog(
+            slideCount = deck.slides.size,
+            currentTargetIndex = selectedElement.actionSlideIndex,
+            onDismiss = { showActionLinkDialog = false },
+            onSelectTarget = { targetIdx ->
+                mutateSelectedElement(true) { it.copy(actionSlideIndex = targetIdx) }
+            }
         )
     }
 
@@ -739,6 +940,7 @@ fun SlidesEditorScreen(
                         Column(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
+                                .alpha(if (s.isHidden) 0.5f else 1f)
                                 .border(if (isCur) 2.dp else 1.dp, if (isCur) OfficeTokens.SlideOrange else colors.outline.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
                                 .clickable {
                                     onUpdateDeck(false) { it.copy(activeSlideIndex = idx) }
@@ -753,10 +955,16 @@ fun SlidesEditorScreen(
                                 theme = theme,
                                 selectedElementId = null,
                                 interactive = false,
+                                aspectRatio = deck.aspectRatio.ratio,
                                 scaleFontFactor = 0.28f,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Text("Slide ${idx + 1} • ${s.transition.label}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (isCur) OfficeTokens.SlideOrange else colors.onSurfaceVariant)
+                            Text(
+                                text = "Slide ${idx + 1} • ${if (s.isHidden) "Hidden" else s.transition.label}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isCur) OfficeTokens.SlideOrange else colors.onSurfaceVariant
+                            )
                         }
                     }
                 }

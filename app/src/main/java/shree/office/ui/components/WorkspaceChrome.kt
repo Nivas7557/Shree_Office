@@ -224,7 +224,7 @@ fun BoxScope.HomeCreateRollupOverlay(
             )
             RollupCreateItem(
                 title = "Excel Workbook",
-                subtitle = ".xlsx • 75+ Formulas",
+                subtitle = ".xlsx • 100+ Formulas",
                 icon = Icons.Default.TableChart,
                 accent = OfficeTokens.SheetGreen,
                 tag = "rollup_create_excel",
@@ -519,30 +519,30 @@ fun OverlayThumbRibbonHost(
             // 2) FLOATING GLOSSY TRANSLUCENT MS OFFICE ROLL-UP RIBBON PANEL
             androidx.compose.animation.AnimatedVisibility(
                 visible = isMenuOpen,
-                enter = slideInVertically(tween(160, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(130)),
-                exit = slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(100)),
+                enter = slideInVertically(tween(150, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(120)),
+                exit = slideOutVertically(tween(115, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(95)),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 560.dp)
-                        .heightIn(max = 315.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                        .widthIn(max = 680.dp)
+                        .heightIn(max = 380.dp)
+                        .clip(RoundedCornerShape(20.dp))
                         .background(glassSurfaceBrush)
-                        .border(1.2.dp, glassRimBrush, RoundedCornerShape(22.dp))
+                        .border(1.2.dp, glassRimBrush, RoundedCornerShape(20.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {}
                         )
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
                 ) {
-                    // Glossy header strip showing active MS Office Ribbon title & roll-down button
+                    // Compact glossy header strip showing active MS Office Ribbon title & roll-down button
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -572,12 +572,12 @@ fun OverlayThumbRibbonHost(
                         }
                     }
 
-                    // Vertically scrollable grid content — ZERO horizontal scroll lag
+                    // Vertically scrollable dynamic multi-column grid content — ZERO horizontal scroll lag
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         content = rollupMenuContent
                     )
                 }
@@ -727,15 +727,152 @@ private fun MiniQuickNewPill(label: String, accent: Color, onClick: () -> Unit) 
 fun SubmenuSectionLabel(text: String) {
     Text(
         text = text.uppercase(),
-        fontSize = 10.sp,
+        fontSize = 9.5.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 0.6.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
+        modifier = Modifier.padding(start = 2.dp, top = 1.dp)
     )
 }
 
-// Zero-horizontal-scroll wrapping grid of tiles inside glossy roll-up submenus
+// Declarative descriptor for a single compact command cell inside the dynamic multi-column ribbon grid
+data class RibbonAction(
+    val label: String,
+    val icon: ImageVector? = null,
+    val glyph: String? = null,
+    val accent: Color? = null,
+    val active: Boolean = false,
+    val colorDot: Color? = null,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit
+)
+
+// Dynamic adaptive column grid (4 to 8 columns) computed from real available container width (never fixed!)
+// Keeps every option compact, breathable, and properly aligned without giant pills or cramped squishing
+@Composable
+fun SubmenuActionGrid(
+    items: List<RibbonAction>,
+    defaultAccent: Color = MaterialTheme.colorScheme.primary,
+    minTileWidthDp: Float = 46f,
+    maxColumns: Int = 8
+) {
+    if (items.isEmpty()) return
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val gapDp = 3.dp
+        val availableWidth = maxWidth.value
+        // Compute dynamic column count from real width: ~6 on narrow phones, 7-8 on standard/large phones & tablets
+        val dynamicCols = ((availableWidth + gapDp.value) / (minTileWidthDp + gapDp.value))
+            .toInt()
+            .coerceIn(4, maxColumns)
+        val rows = items.chunked(dynamicCols)
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            rows.forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gapDp)
+                ) {
+                    rowItems.forEach { action ->
+                        CompactRibbonGridTile(
+                            action = action,
+                            accent = action.accent ?: defaultAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    // Trailing spacers preserve crisp column alignment across uneven final rows
+                    val trailing = dynamicCols - rowItems.size
+                    if (trailing > 0) {
+                        repeat(trailing) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Compact vertical icon-above-label ribbon button sized comfortably for dynamic 4-to-8 column layouts
+@Composable
+private fun CompactRibbonGridTile(
+    action: RibbonAction,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val contentAlpha = if (action.enabled) 1f else 0.36f
+    val fgColor = (if (action.active) accent else colors.onSurface).copy(alpha = contentAlpha)
+
+    Column(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    !action.enabled -> colors.surfaceVariant.copy(alpha = 0.35f)
+                    action.active -> accent.copy(alpha = 0.22f)
+                    else -> colors.surfaceVariant.copy(alpha = 0.65f)
+                }
+            )
+            .border(
+                width = if (action.active) 1.2.dp else 0.7.dp,
+                color = if (action.active) accent else colors.outline.copy(alpha = 0.36f),
+                shape = RoundedCornerShape(10.dp)
+            )
+            .clickable(enabled = action.enabled, onClick = action.onClick)
+            .padding(horizontal = 2.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        when {
+            action.colorDot != null && action.colorDot != Color.Transparent -> {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(action.colorDot)
+                        .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                )
+            }
+            action.icon != null -> {
+                Icon(
+                    imageVector = action.icon,
+                    contentDescription = action.label,
+                    tint = fgColor,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            action.glyph != null -> {
+                Text(
+                    text = action.glyph,
+                    color = fgColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip
+                )
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = action.label,
+            color = if (action.active) accent else colors.onSurfaceVariant.copy(alpha = contentAlpha),
+            fontSize = 8.5.sp,
+            lineHeight = 10.sp,
+            letterSpacing = (-0.2).sp,
+            fontWeight = if (action.active) FontWeight.Bold else FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// Compact wrapping grid for dialog chips and inline mini-toolbars
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SubmenuGrid(
@@ -743,14 +880,14 @@ fun SubmenuGrid(
 ) {
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         content()
     }
 }
 
-// Glossy tactile grid button for roll-up submenus (guaranteed 48dp accessible touch target)
+// Compact tactile chip button used inside dialogs and inline mini-toolbars (accessible 48dp touch target)
 @Composable
 fun SubmenuTile(
     label: String,
@@ -764,19 +901,19 @@ fun SubmenuTile(
     Row(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .heightIn(min = 42.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(
-                if (active) accent.copy(alpha = 0.24f)
-                else colors.surfaceVariant.copy(alpha = 0.72f)
+                if (active) accent.copy(alpha = 0.22f)
+                else colors.surfaceVariant.copy(alpha = 0.70f)
             )
             .border(
                 width = 1.dp,
-                color = if (active) accent else colors.outline.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(12.dp)
+                color = if (active) accent else colors.outline.copy(alpha = 0.42f),
+                shape = RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
@@ -784,24 +921,24 @@ fun SubmenuTile(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) accent else colors.onSurface,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(14.dp)
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
         }
         if (colorDot != null && colorDot != Color.Transparent) {
             Box(
                 modifier = Modifier
-                    .size(12.dp)
+                    .size(10.dp)
                     .clip(CircleShape)
                     .background(colorDot)
                     .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
         }
         Text(
             text = label,
             color = if (active) accent else colors.onSurface,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 1
@@ -809,7 +946,7 @@ fun SubmenuTile(
     }
 }
 
-// Accessible 48dp touch-target icon toggle button used inside roll-up submenus
+// Accessible 48dp touch-target compact icon toggle button
 @Composable
 fun RibbonToggleBtn(
     icon: ImageVector,
@@ -822,10 +959,10 @@ fun RibbonToggleBtn(
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(42.dp)
-            .clip(RoundedCornerShape(11.dp))
-            .background(if (active) accent.copy(alpha = 0.24f) else colors.surfaceVariant.copy(alpha = 0.72f))
-            .border(1.dp, if (active) accent else colors.outline.copy(alpha = 0.45f), RoundedCornerShape(11.dp))
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) accent.copy(alpha = 0.24f) else colors.surfaceVariant.copy(alpha = 0.70f))
+            .border(1.dp, if (active) accent else colors.outline.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -833,7 +970,7 @@ fun RibbonToggleBtn(
             imageVector = icon,
             contentDescription = description,
             tint = if (active) accent else colors.onSurface,
-            modifier = Modifier.size(19.dp)
+            modifier = Modifier.size(18.dp)
         )
     }
 }

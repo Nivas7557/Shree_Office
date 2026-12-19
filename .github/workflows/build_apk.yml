@@ -1,36 +1,73 @@
-name: Build OmniOffice C++ & Kotlin APK
+# GitHub Actions CI workflow to test and build the full Shree Office Android APK
+name: Build Shree Office APK
 
 on:
   push:
+    branches: [ main, master ]
+  pull_request:
     branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
+    steps:
+      # Check out repository source code
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # Install JDK 17 required by AGP 8.5.2 and Kotlin 2.0.20
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
+      # Configure Android SDK 34 using the runner's preinstalled cmdline-tools
+      # Avoids android-actions/setup-android@v3 requesting the removed legacy 'tools' package
+      - name: Setup Android SDK (API 34)
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
+      # Ensure debug.keystore exists on the GitHub runner so app/build.gradle.kts signingConfig succeeds
+      - name: Provision Signing Keystore
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 --decode debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      # Setup Gradle 8.9 (compatible with AGP 8.5.2) with automatic dependency caching
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build Ultra-Light Release APK
-        run: gradle assembleRelease --no-daemon
+      # Run unit tests (Formula Engine, etc.) and build the minified Release APK
+      - name: Test and Build Release APK
+        run: gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Upload OmniOffice APK
+      # Upload the compiled signed Release APK as a downloadable workflow artifact
+      - name: Upload Shree Office Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: OmniOffice-CppKotlin-APK
+          name: ShreeOffice-Release-APK
           path: app/build/outputs/apk/release/app-release.apk
-
+          if-no-files-found: error

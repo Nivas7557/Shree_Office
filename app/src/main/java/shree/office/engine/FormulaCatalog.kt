@@ -236,6 +236,33 @@ object FormulaCatalog {
         FormulaFunctionInfo("FV", "Financial", "FV(0.08/12,60,-5000)", "Calculates future value of investment"),
         FormulaFunctionInfo("PV", "Financial", "PV(0.08/12,60,-2000)", "Calculates present value of annuity"),
         FormulaFunctionInfo("NPV", "Financial", "NPV(0.1,B2:B6)", "Calculates net present value of cash flows"),
-        FormulaFunctionInfo("SLN", "Financial", "SLN(100000,10000,5)", "Straight-line depreciation per period")
+        FormulaFunctionInfo("IRR", "Financial", "IRR(B2:B6)", "Internal rate of return for cash flows"),
+        FormulaFunctionInfo("NPER", "Financial", "NPER(0.08/12,-2500,100000)", "Number of payment periods for a loan"),
+        FormulaFunctionInfo("SLN", "Financial", "SLN(100000,10000,5)", "Straight-line depreciation per period"),
+
+        // Extended Desktop Math, Stats, Date & Text (100+ Catalog)
+        FormulaFunctionInfo("DEGREES", "Math", "DEGREES(PI())", "Converts radians to degrees"),
+        FormulaFunctionInfo("RADIANS", "Math", "RADIANS(180)", "Converts degrees to radians"),
+        FormulaFunctionInfo("FACT", "Math", "FACT(5)", "Returns factorial of a number"),
+        FormulaFunctionInfo("COMBIN", "Math", "COMBIN(10,3)", "Number of combinations for k items from n"),
+        FormulaFunctionInfo("GCD", "Math", "GCD(24,36)", "Greatest common divisor"),
+        FormulaFunctionInfo("LCM", "Math", "LCM(12,18)", "Least common multiple"),
+        FormulaFunctionInfo("MROUND", "Math", "MROUND(13,5)", "Rounds to nearest specified multiple"),
+        FormulaFunctionInfo("EVEN", "Math", "EVEN(3.2)", "Rounds up to nearest even integer"),
+        FormulaFunctionInfo("ODD", "Math", "ODD(2.4)", "Rounds up to nearest odd integer"),
+        FormulaFunctionInfo("SUMSQ", "Math", "SUMSQ(3,4)", "Returns sum of squares of arguments"),
+        FormulaFunctionInfo("ROMAN", "Math", "ROMAN(2026)", "Converts Arabic numeral to Roman"),
+        FormulaFunctionInfo("DEC2BIN", "Math", "DEC2BIN(42)", "Converts decimal number to binary"),
+        FormulaFunctionInfo("BIN2DEC", "Math", "BIN2DEC(\"101010\")", "Converts binary string to decimal"),
+        FormulaFunctionInfo("PERCENTILE", "Stats", "PERCENTILE(A1:A10,0.9)", "Returns k-th percentile of values"),
+        FormulaFunctionInfo("CORREL", "Stats", "CORREL(A1:A10,B1:B10)", "Pearson correlation coefficient"),
+        FormulaFunctionInfo("DAYS", "Date", "DAYS(B2,A2)", "Number of days between two dates"),
+        FormulaFunctionInfo("EDATE", "Date", "EDATE(TODAY(),3)", "Date N months before or after start date"),
+        FormulaFunctionInfo("EOMONTH", "Date", "EOMONTH(TODAY(),1)", "Last day of the month N months away"),
+        FormulaFunctionInfo("NETWORKDAYS", "Date", "NETWORKDAYS(A2,B2)", "Working weekdays between two dates"),
+        FormulaFunctionInfo("REPLACE", "Text", "REPLACE(A1,1,3,\"NEW\")", "Replaces part of text by position"),
+        FormulaFunctionInfo("CHAR", "Text", "CHAR(65)", "Returns character from ASCII code"),
+        FormulaFunctionInfo("CODE", "Text", "CODE(\"A\")", "Returns numeric code for first character"),
+        FormulaFunctionInfo("FIXED", "Text", "FIXED(1234.567,2)", "Formats number as text with fixed decimals")
     )
 }

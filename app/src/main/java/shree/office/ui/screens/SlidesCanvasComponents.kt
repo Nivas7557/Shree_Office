@@ -22,19 +22,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -47,28 +49,45 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import shree.office.model.*
 import shree.office.ui.theme.OfficeTokens
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// Interactive 16:9 Slide Canvas supporting draggable positioned Text, Shapes, Images, Tables, Bar Charts,
-// Rotation, Opacity, Alignment Grid Guides, Slide Number footer, and Element Entrance Animations
+// Interactive Slide Canvas supporting 16:9 or 4:3 aspect ratios, solid & gradient backgrounds,
+// draggable positioned Text/WordArt/Shapes/Images/Tables/Bar-Line-Pie Charts, Rotation, Flip H/V,
+// Shadow, Lock guard, Opacity, Alignment Grid Guides, Footer/Date/Slide #, Action Links & Animations
 @Composable
 fun SlideSurfaceCanvas(
     slide: SlidePage,
     theme: SlideThemePreset,
     selectedElementId: String?,
     interactive: Boolean,
+    aspectRatio: Float = 16f / 9f,
     scaleFontFactor: Float = 1f,
     slideNumberDisplay: Int? = null,
+    footerText: String = "",
+    showDateFooter: Boolean = false,
     showGridGuides: Boolean = false,
     playEntranceAnimations: Boolean = false,
     modifier: Modifier = Modifier,
     onSelectElement: (String?) -> Unit = {},
-    onMoveElement: (elementId: String, newX: Float, newY: Float) -> Unit = { _, _, _ -> }
+    onMoveElement: (elementId: String, newX: Float, newY: Float) -> Unit = { _, _, _ -> },
+    onActionLinkJump: ((Int) -> Unit)? = null
 ) {
-    val bgColor = OfficeTokens.parseHexColor(slide.backgroundHex ?: theme.bgHex, OfficeTokens.DarkSurface)
+    val bgStart = OfficeTokens.parseHexColor(slide.backgroundHex ?: theme.bgHex, OfficeTokens.DarkSurface)
+    val bgEndHex = slide.backgroundEndHex
+    val bgBrush = remember(slide.backgroundHex, bgEndHex, theme.bgHex) {
+        if (!bgEndHex.isNullOrBlank()) {
+            Brush.verticalGradient(listOf(bgStart, OfficeTokens.parseHexColor(bgEndHex, bgStart)))
+        } else {
+            null
+        }
+    }
     val density = LocalDensity.current
+    val todayLabel = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date()) }
 
     // Entrance progress (0 -> 1) driven only during Slideshow playback
     val entranceProgress = remember(slide.id, playEntranceAnimations) { Animatable(if (playEntranceAnimations) 0f else 1f) }
@@ -83,9 +102,11 @@ fun SlideSurfaceCanvas(
 
     BoxWithConstraints(
         modifier = modifier
-            .aspectRatio(16f / 9f)
+            .aspectRatio(aspectRatio)
             .clip(RoundedCornerShape(12.dp))
-            .background(bgColor)
+            .let { mod ->
+                if (bgBrush != null) mod.background(bgBrush) else mod.background(bgStart)
+            }
             .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
             .let { mod ->
                 if (interactive) mod.clickable { onSelectElement(null) } else mod
@@ -134,43 +155,94 @@ fun SlideSurfaceCanvas(
                     .size(width = elWidthDp, height = elHeightDp)
                     .graphicsLayer {
                         rotationZ = el.rotationDeg
-                        scaleX = animScale
-                        scaleY = animScale
+                        scaleX = animScale * (if (el.flipH) -1f else 1f)
+                        scaleY = animScale * (if (el.flipV) -1f else 1f)
                         translationY = animTranslateY
+                        shadowElevation = if (el.shadowEnabled) 10f else 0f
                     }
                     .alpha((el.opacity * animAlpha).coerceIn(0f, 1f))
                     .let { m ->
-                        if (isSelected) m.border(2.dp, OfficeTokens.SlideOrange, RoundedCornerShape(6.dp)) else m
+                        if (isSelected) {
+                            val borderColor = if (el.locked) Color(0xFFFACC15) else OfficeTokens.SlideOrange
+                            m.border(2.dp, borderColor, RoundedCornerShape(6.dp))
+                        } else m
                     }
                     .let { m ->
-                        if (!interactive) m
-                        else m
-                            .clickable { onSelectElement(el.id) }
-                            .pointerInput(el.id, canvasWpx, canvasHpx) {
-                                detectDragGestures(
-                                    onDragStart = { onSelectElement(el.id) },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        dragOffsetX += dragAmount.x
-                                        dragOffsetY += dragAmount.y
-                                    },
-                                    onDragEnd = {
-                                        val finalX = ((el.x * canvasWpx + dragOffsetX) / canvasWpx).coerceIn(0f, 1f - el.width)
-                                        val finalY = ((el.y * canvasHpx + dragOffsetY) / canvasHpx).coerceIn(0f, 1f - el.height)
-                                        dragOffsetX = 0f
-                                        dragOffsetY = 0f
-                                        onMoveElement(el.id, finalX, finalY)
-                                    }
-                                )
+                        when {
+                            interactive -> {
+                                val clickMod = m.clickable { onSelectElement(el.id) }
+                                if (el.locked) clickMod
+                                else clickMod.pointerInput(el.id, canvasWpx, canvasHpx) {
+                                    detectDragGestures(
+                                        onDragStart = { onSelectElement(el.id) },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragOffsetX += dragAmount.x
+                                            dragOffsetY += dragAmount.y
+                                        },
+                                        onDragEnd = {
+                                            val finalX = ((el.x * canvasWpx + dragOffsetX) / canvasWpx).coerceIn(0f, 1f - el.width)
+                                            val finalY = ((el.y * canvasHpx + dragOffsetY) / canvasHpx).coerceIn(0f, 1f - el.height)
+                                            dragOffsetX = 0f
+                                            dragOffsetY = 0f
+                                            onMoveElement(el.id, finalX, finalY)
+                                        }
+                                    )
+                                }
                             }
+                            onActionLinkJump != null && el.actionSlideIndex != null -> {
+                                m.clickable { onActionLinkJump(el.actionSlideIndex) }
+                            }
+                            else -> m
+                        }
                     },
                 contentAlignment = Alignment.Center
             ) {
                 SlideElementContent(el = el, theme = theme, scaleFontFactor = scaleFontFactor)
+
+                // Subtle lock / hyperlink indicator badges when selected in editor mode
+                if (isSelected && (el.locked || el.actionSlideIndex != null)) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(2.dp)
+                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 3.dp, vertical = 1.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (el.locked) {
+                            Icon(Icons.Default.Lock, contentDescription = "Locked", tint = Color(0xFFFACC15), modifier = Modifier.size(10.dp))
+                        }
+                        if (el.actionSlideIndex != null) {
+                            Icon(Icons.Default.Link, contentDescription = "Action Link", tint = OfficeTokens.AccentCyan, modifier = Modifier.size(10.dp))
+                        }
+                    }
+                }
             }
         }
 
-        // Slide Number Footer badge
+        // Optional Deck Footer & Date label (bottom-left)
+        val combinedFooter = remember(footerText, showDateFooter, todayLabel) {
+            listOfNotNull(
+                footerText.takeIf { it.isNotBlank() },
+                todayLabel.takeIf { showDateFooter }
+            ).joinToString(" • ")
+        }
+        if (combinedFooter.isNotBlank() && scaleFontFactor >= 0.45f) {
+            Text(
+                text = combinedFooter,
+                fontSize = (9f * scaleFontFactor).coerceAtLeast(6f).sp,
+                color = OfficeTokens.parseHexColor(theme.bodyHex, Color.White).copy(alpha = 0.55f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+
+        // Slide Number Footer badge (bottom-right)
         if (slide.showSlideNumber && slideNumberDisplay != null) {
             Text(
                 text = "$slideNumberDisplay",
@@ -183,7 +255,7 @@ fun SlideSurfaceCanvas(
     }
 }
 
-// Draws the visual interior of a single SlideElement (Shape vector, Text, Image, Table, or Mini Bar Chart)
+// Draws the visual interior of a single SlideElement (Shape vector, Text/WordArt, Image, Table, or Bar/Line/Pie Chart)
 @Composable
 private fun SlideElementContent(
     el: SlideElement,
@@ -221,7 +293,7 @@ private fun SlideElementContent(
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .border(0.5.dp, Color.White.copy(alpha = 0.2f))
-                                    .background(if (rIdx == 0) OfficeTokens.SlideOrange.copy(alpha = 0.25f) else Color.Transparent)
+                                    .background(if (rIdx == 0) OfficeTokens.SlideOrange.copy(alpha = 0.28f) else Color.Transparent)
                                     .padding(2.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -242,7 +314,7 @@ private fun SlideElementContent(
         SlideElementKind.CHART -> {
             val values = el.chartValues.ifEmpty { listOf(20.0, 45.0, 35.0, 75.0) }
             val labels = el.chartLabels.ifEmpty { listOf("Q1", "Q2", "Q3", "Q4") }
-            val palette = listOf(OfficeTokens.AccentCyan, OfficeTokens.SheetGreen, OfficeTokens.SlideOrange, OfficeTokens.AccentViolet)
+            val palette = listOf(OfficeTokens.AccentCyan, OfficeTokens.SheetGreen, OfficeTokens.SlideOrange, OfficeTokens.AccentViolet, Color(0xFFFACC15))
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -251,25 +323,72 @@ private fun SlideElementContent(
                     .padding(8.dp)
             ) {
                 if (el.text.isNotBlank()) {
-                    Text(el.text, color = textCol, fontSize = (11f * scaleFontFactor).coerceAtLeast(5f).sp, fontWeight = FontWeight.Bold)
+                    Text(el.text, color = textCol, fontSize = (11f * scaleFontFactor).coerceAtLeast(5f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 Canvas(modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp)) {
-                    val maxV = (values.maxOrNull() ?: 1.0).coerceAtLeast(1.0)
-                    val slot = size.width / values.size
-                    val bw = slot * 0.56f
-                    values.forEachIndexed { idx, v ->
-                        val h = (v / maxV).toFloat() * size.height * 0.88f
-                        drawRoundRect(
-                            color = palette[idx % palette.size],
-                            topLeft = Offset(idx * slot + (slot - bw) / 2f, size.height - h),
-                            size = Size(bw, h),
-                            cornerRadius = CornerRadius(6f, 6f)
-                        )
+                    when (el.chartKind) {
+                        ChartKind.BAR -> {
+                            val maxV = (values.maxOrNull() ?: 1.0).coerceAtLeast(1.0)
+                            val slot = size.width / values.size
+                            val bw = slot * 0.56f
+                            values.forEachIndexed { idx, v ->
+                                val h = (v / maxV).toFloat().coerceAtLeast(0.02f) * size.height * 0.88f
+                                drawRoundRect(
+                                    color = palette[idx % palette.size],
+                                    topLeft = Offset(idx * slot + (slot - bw) / 2f, size.height - h),
+                                    size = Size(bw, h),
+                                    cornerRadius = CornerRadius(6f, 6f)
+                                )
+                            }
+                        }
+                        ChartKind.LINE -> {
+                            val maxV = (values.maxOrNull() ?: 1.0).coerceAtLeast(1.0)
+                            val minV = (values.minOrNull() ?: 0.0).coerceAtMost(0.0)
+                            val span = (maxV - minV).coerceAtLeast(1.0)
+                            val stepX = if (values.size > 1) size.width / (values.size - 1) else size.width / 2f
+                            val pts = values.mapIndexed { idx, v ->
+                                val x = if (values.size > 1) idx * stepX else size.width / 2f
+                                val y = size.height - (((v - minV) / span).toFloat() * size.height * 0.84f) - size.height * 0.08f
+                                Offset(x, y)
+                            }
+                            if (pts.size > 1) {
+                                val linePath = Path().apply {
+                                    pts.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
+                                }
+                                drawPath(linePath, color = OfficeTokens.AccentCyan, style = Stroke(width = 4f, cap = StrokeCap.Round))
+                            }
+                            pts.forEachIndexed { idx, p ->
+                                drawCircle(color = palette[idx % palette.size], radius = 6f, center = p)
+                            }
+                        }
+                        ChartKind.PIE -> {
+                            val sum = values.sumOf { it.coerceAtLeast(0.0) }.coerceAtLeast(1.0)
+                            val diameter = minOf(size.width, size.height) * 0.9f
+                            val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+                            var startAngle = -90f
+                            values.forEachIndexed { idx, v ->
+                                val sweep = ((v.coerceAtLeast(0.0) / sum) * 360.0).toFloat()
+                                drawArc(
+                                    color = palette[idx % palette.size],
+                                    startAngle = startAngle,
+                                    sweepAngle = sweep,
+                                    useCenter = true,
+                                    topLeft = topLeft,
+                                    size = Size(diameter, diameter)
+                                )
+                                startAngle += sweep
+                            }
+                        }
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-                    labels.take(values.size).forEach { lbl ->
-                        Text(lbl, color = textCol.copy(alpha = 0.8f), fontSize = (9f * scaleFontFactor).coerceAtLeast(4f).sp)
+                    labels.take(values.size).forEachIndexed { idx, lbl ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (el.chartKind == ChartKind.PIE) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(palette[idx % palette.size]))
+                            }
+                            Text(lbl, color = textCol.copy(alpha = 0.85f), fontSize = (8.5f * scaleFontFactor).coerceAtLeast(4f).sp, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -347,15 +466,35 @@ private fun SlideElementContent(
                 }
 
                 if (el.text.isNotBlank()) {
+                    val combinedDeco = when {
+                        el.underline && el.strikethrough -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+                        el.underline -> TextDecoration.Underline
+                        el.strikethrough -> TextDecoration.LineThrough
+                        else -> TextDecoration.None
+                    }
+                    val wordArtStyle = if (el.isWordArt) {
+                        val accent = OfficeTokens.parseHexColor(theme.accentHex, OfficeTokens.SlideOrange)
+                        TextStyle(
+                            brush = Brush.horizontalGradient(listOf(textCol, accent, OfficeTokens.AccentCyan)),
+                            shadow = Shadow(color = Color.Black.copy(alpha = 0.45f), offset = Offset(3f, 4f), blurRadius = 6f),
+                            letterSpacing = 1.2.sp
+                        )
+                    } else if (el.shadowEnabled) {
+                        TextStyle(shadow = Shadow(color = Color.Black.copy(alpha = 0.5f), offset = Offset(2f, 3f), blurRadius = 4f))
+                    } else {
+                        TextStyle.Default
+                    }
+
                     Text(
                         text = el.text,
-                        color = textCol,
+                        color = if (el.isWordArt) Color.Unspecified else textCol,
+                        style = wordArtStyle,
                         fontFamily = OfficeTokens.resolveFontFamily(el.fontFamily),
                         fontSize = scaledSp,
                         lineHeight = (el.fontSizeSp * scaleFontFactor * 1.25f).coerceAtLeast(6f).sp,
-                        fontWeight = if (el.bold) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = if (el.bold || el.isWordArt) FontWeight.ExtraBold else FontWeight.Normal,
                         fontStyle = if (el.italic) FontStyle.Italic else FontStyle.Normal,
-                        textDecoration = if (el.underline) TextDecoration.Underline else TextDecoration.None,
+                        textDecoration = combinedDeco,
                         textAlign = when (el.align) {
                             HorizontalAlign.CENTER -> TextAlign.Center
                             HorizontalAlign.RIGHT -> TextAlign.End
@@ -371,7 +510,8 @@ private fun SlideElementContent(
 }
 
 // Full-screen Desktop PowerPoint Presenter Mode with Slide Transitions, Element Animations,
-// Live Presenter Timer, Auto-Play, Laser Pointer, Freehand Pen Annotation & Speaker Notes
+// Hidden Slide Skipping, Clickable Action Links, Blackout/Whiteout Screen, Live Timer,
+// Auto-Play, Laser Pointer, Freehand Pen Annotation & Speaker Notes
 @Composable
 fun SlideshowPresenterOverlay(
     deck: SlideDeck,
@@ -379,12 +519,25 @@ fun SlideshowPresenterOverlay(
     initialAutoPlay: Boolean = false,
     onExit: () -> Unit
 ) {
-    var currentIdx by remember { mutableIntStateOf(startSlideIndex.coerceIn(0, (deck.slides.size - 1).coerceAtLeast(0))) }
+    // Respect hidden slides during presentation unless every single slide is hidden
+    val visibleSlideIndices = remember(deck.slides) {
+        deck.slides.indices.filter { !deck.slides[it].isHidden }.ifEmpty { deck.slides.indices.toList() }
+    }
+    val initialVisiblePos = remember(startSlideIndex, visibleSlideIndices) {
+        visibleSlideIndices.indexOf(startSlideIndex).takeIf { it >= 0 }
+            ?: visibleSlideIndices.indexOfFirst { it >= startSlideIndex }.takeIf { it >= 0 }
+            ?: 0
+    }
+
+    var visiblePos by remember { mutableIntStateOf(initialVisiblePos) }
+    val currentSlideDeckIdx = visibleSlideIndices.getOrElse(visiblePos) { 0 }
+
     var showNotes by remember { mutableStateOf(false) }
     var autoPlay by remember { mutableStateOf(initialAutoPlay) }
     var penMode by remember { mutableStateOf(false) }
+    var screenBlankMode by remember { mutableIntStateOf(0) } // 0 = Normal, 1 = Blackout, 2 = Whiteout
     var laserPoint by remember { mutableStateOf<Offset?>(null) }
-    val inkStrokes = remember(currentIdx) { mutableStateListOf<List<Offset>>() }
+    val inkStrokes = remember(currentSlideDeckIdx) { mutableStateListOf<List<Offset>>() }
     var activeStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var elapsedSec by remember { mutableIntStateOf(0) }
     val theme = SlideThemes.byId(deck.themeId)
@@ -398,11 +551,11 @@ fun SlideshowPresenterOverlay(
     }
 
     // Optional Auto-Play advance every 5 seconds
-    LaunchedEffect(autoPlay, currentIdx) {
-        if (autoPlay && currentIdx < deck.slides.lastIndex) {
+    LaunchedEffect(autoPlay, visiblePos) {
+        if (autoPlay && visiblePos < visibleSlideIndices.lastIndex) {
             delay(5000L)
-            currentIdx++
-        } else if (autoPlay && currentIdx >= deck.slides.lastIndex) {
+            visiblePos++
+        } else if (autoPlay && visiblePos >= visibleSlideIndices.lastIndex) {
             autoPlay = false
         }
     }
@@ -415,37 +568,39 @@ fun SlideshowPresenterOverlay(
             .background(Color.Black)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .pointerInput(penMode, currentIdx) {
-                detectDragGestures(
-                    onDragStart = { pos ->
-                        if (penMode) activeStroke = listOf(pos)
-                        else laserPoint = pos
-                    },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        if (penMode) activeStroke = activeStroke + change.position
-                        else laserPoint = change.position
-                    },
-                    onDragEnd = {
-                        if (penMode && activeStroke.size > 1) {
-                            inkStrokes.add(activeStroke)
+            .pointerInput(penMode, currentSlideDeckIdx, screenBlankMode) {
+                if (screenBlankMode == 0) {
+                    detectDragGestures(
+                        onDragStart = { pos ->
+                            if (penMode) activeStroke = listOf(pos)
+                            else laserPoint = pos
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            if (penMode) activeStroke = activeStroke + change.position
+                            else laserPoint = change.position
+                        },
+                        onDragEnd = {
+                            if (penMode && activeStroke.size > 1) {
+                                inkStrokes.add(activeStroke)
+                            }
+                            activeStroke = emptyList()
+                            laserPoint = null
+                        },
+                        onDragCancel = {
+                            activeStroke = emptyList()
+                            laserPoint = null
                         }
-                        activeStroke = emptyList()
-                        laserPoint = null
-                    },
-                    onDragCancel = {
-                        activeStroke = emptyList()
-                        laserPoint = null
-                    }
-                )
+                    )
+                }
             }
     ) {
         // Animated Slide Transition Renderer
-        val currentSlide = deck.slides.getOrElse(currentIdx) { SlidePage() }
+        val currentSlide = deck.slides.getOrElse(currentSlideDeckIdx) { SlidePage() }
         val dur = currentSlide.transitionDurationMs.coerceIn(150, 1200)
         Box(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
             AnimatedContent(
-                targetState = currentIdx,
+                targetState = currentSlideDeckIdx,
                 transitionSpec = {
                     when (currentSlide.transition) {
                         SlideTransition.SLIDE -> (slideInHorizontally(tween(dur)) { it } + fadeIn())
@@ -466,10 +621,17 @@ fun SlideshowPresenterOverlay(
                     theme = theme,
                     selectedElementId = null,
                     interactive = false,
+                    aspectRatio = deck.aspectRatio.ratio,
                     scaleFontFactor = 1.05f,
                     slideNumberDisplay = idx + 1,
+                    footerText = deck.footerText,
+                    showDateFooter = deck.showDateFooter,
                     playEntranceAnimations = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    onActionLinkJump = { targetDeckIdx ->
+                        val nextPos = visibleSlideIndices.indexOf(targetDeckIdx)
+                        if (nextPos >= 0) visiblePos = nextPos
+                    }
                 )
             }
         }
@@ -491,17 +653,34 @@ fun SlideshowPresenterOverlay(
             }
         }
 
-        // Top Presenter Controls with Live Timer, Pen/Laser Toggle, AutoPlay, Notes & Exit
+        // Optional Desktop PowerPoint Blackout (B) / Whiteout (W) Pause Screen
+        if (screenBlankMode != 0) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (screenBlankMode == 1) Color.Black else Color.White)
+                    .clickable { screenBlankMode = 0 },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (screenBlankMode == 1) "Screen Blacked Out • Tap to Resume" else "Whiteboard Screen • Tap to Resume",
+                    color = if (screenBlankMode == 1) Color.White.copy(alpha = 0.4f) else Color.Black.copy(alpha = 0.4f),
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        // Top Presenter Controls with Live Timer, Pen/Laser, Black/White Screen, AutoPlay, Notes & Exit
         Row(
             modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(color = Color.Black.copy(alpha = 0.7f), shape = CircleShape) {
+            Surface(color = Color.Black.copy(alpha = 0.72f), shape = CircleShape) {
                 val mins = elapsedSec / 60
                 val secs = elapsedSec % 60
                 Text(
-                    text = "${currentIdx + 1}/${deck.slides.size} • %02d:%02d • %s".format(mins, secs, if (penMode) "Pen" else "Laser"),
+                    text = "${visiblePos + 1}/${visibleSlideIndices.size} • %02d:%02d • %s".format(mins, secs, if (penMode) "Pen" else "Laser"),
                     color = Color.White,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -519,6 +698,13 @@ fun SlideshowPresenterOverlay(
                     IconButton(onClick = { inkStrokes.clear() }) {
                         Icon(Icons.Default.CleaningServices, contentDescription = "Clear Pen Ink", tint = Color.White)
                     }
+                }
+                IconButton(onClick = { screenBlankMode = (screenBlankMode + 1) % 3 }) {
+                    Icon(
+                        Icons.Default.DesktopAccessDisabled,
+                        contentDescription = "Cycle Blackout or Whiteout Screen",
+                        tint = if (screenBlankMode != 0) OfficeTokens.AccentCyan else Color.White
+                    )
                 }
                 IconButton(onClick = { autoPlay = !autoPlay }) {
                     Icon(
@@ -557,16 +743,16 @@ fun SlideshowPresenterOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FilledTonalButton(
-                    enabled = currentIdx > 0,
-                    onClick = { if (currentIdx > 0) currentIdx-- }
+                    enabled = visiblePos > 0,
+                    onClick = { if (visiblePos > 0) visiblePos-- }
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous Slide")
                     Spacer(Modifier.width(6.dp))
                     Text("Prev")
                 }
                 FilledTonalButton(
-                    enabled = currentIdx < deck.slides.lastIndex,
-                    onClick = { if (currentIdx < deck.slides.lastIndex) currentIdx++ }
+                    enabled = visiblePos < visibleSlideIndices.lastIndex,
+                    onClick = { if (visiblePos < visibleSlideIndices.lastIndex) visiblePos++ }
                 ) {
                     Text("Next")
                     Spacer(Modifier.width(6.dp))

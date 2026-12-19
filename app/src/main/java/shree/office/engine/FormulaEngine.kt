@@ -290,14 +290,26 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
                         peek().type == TokType.LPAREN -> parseFunctionCall(word)
                         word == "TRUE" -> EvalValue.Bool(true)
                         word == "FALSE" -> EvalValue.Bool(false)
-                        else -> EvalValue.Err("#NAME?")
+                        else -> resolveNamedScalar(word)
                     }
                 }
                 else -> EvalValue.Empty
             }
         }
 
-        // Parses a function call argument list, recognizing A1:C10 range arguments natively
+        // Resolves a workbook Named Range (e.g., TAXRATE -> B2) as a scalar value
+        private fun resolveNamedScalar(name: String): EvalValue {
+            val target = workbook.namedRanges.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+                ?: return EvalValue.Err("#NAME?")
+            return if (target.contains(":")) {
+                val parts = target.split(":")
+                resolveRange(parts[0].trim(), parts[1].trim()).flatten().firstOrNull() ?: EvalValue.Empty
+            } else {
+                resolveSingleRef(target.trim())
+            }
+        }
+
+        // Parses a function call argument list, recognizing A1:C10 range arguments and Named Ranges natively
         private fun parseFunctionCall(fnName: String): EvalValue {
             consume() // '('
             val args = mutableListOf<Arg>()
@@ -315,13 +327,22 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
             return executeFunction(fnName, args, currentSheetIdx)
         }
 
-        // Parses a single argument, expanding `REF:REF` into a 2D Arg.Range matrix
+        // Parses a single argument, expanding `REF:REF` or a Named Range into a 2D Arg.Range matrix
         private fun parseArgument(): Arg {
             if (peek().type == TokType.REF && pos + 2 < tokens.size && tokens[pos + 1].type == TokType.COLON && tokens[pos + 2].type == TokType.REF) {
                 val startRef = consume().text
                 consume() // ':'
                 val endRef = consume().text
                 return resolveRange(startRef, endRef)
+            }
+            // Check if a standalone identifier matches a workbook Named Range pointing to a range (e.g., SUM(SALES))
+            if (peek().type == TokType.IDENT && (pos + 1 >= tokens.size || tokens[pos + 1].type in listOf(TokType.COMMA, TokType.RPAREN))) {
+                val candidate = workbook.namedRanges.entries.firstOrNull { it.key.equals(peek().text, ignoreCase = true) }?.value
+                if (candidate != null && candidate.contains(":")) {
+                    consume()
+                    val parts = candidate.split(":")
+                    return resolveRange(parts[0].trim(), parts[1].trim())
+                }
             }
             return Arg.Scalar(parseComparison())
         }
@@ -950,6 +971,199 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
                 val salvage = scalarAt(args, 1).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
                 val life = scalarAt(args, 2).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
                 if (life == 0.0) EvalValue.Err("#DIV/0!") else EvalValue.Num((cost - salvage) / life)
+            }
+
+            // ---------- EXTENDED DESKTOP EXCEL FORMULAS (100+ SUITE) ----------
+            "DEGREES" -> scalarAt(args, 0).toDoubleOrNull()?.let { EvalValue.Num(Math.toDegrees(it)) } ?: EvalValue.Err("#VALUE!")
+            "RADIANS" -> scalarAt(args, 0).toDoubleOrNull()?.let { EvalValue.Num(Math.toRadians(it)) } ?: EvalValue.Err("#VALUE!")
+            "FACT" -> {
+                val n = scalarAt(args, 0).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
+                if (n < 0 || n > 170) EvalValue.Err("#NUM!") else {
+                    var r = 1.0; for (k in 2..n) r *= k; EvalValue.Num(r)
+                }
+            }
+            "COMBIN" -> {
+                val n = scalarAt(args, 0).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
+                val k = scalarAt(args, 1).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
+                if (k < 0 || n < 0 || k > n) EvalValue.Err("#NUM!") else {
+                    val m = min(k, n - k)
+                    var res = 1.0
+                    for (i in 1..m) res = res * (n - m + i) / i
+                    EvalValue.Num(res)
+                }
+            }
+            "GCD" -> {
+                val (nums, err) = collectNumbers(args)
+                if (err != null) return err
+                fun gcd(a: Long, b: Long): Long = if (b == 0L) abs(a) else gcd(b, a % b)
+                val ints = nums.map { abs(it.toLong()) }
+                if (ints.isEmpty()) EvalValue.Err("#VALUE!") else EvalValue.Num(ints.reduce { acc, v -> gcd(acc, v) }.toDouble())
+            }
+            "LCM" -> {
+                val (nums, err) = collectNumbers(args)
+                if (err != null) return err
+                fun gcd(a: Long, b: Long): Long = if (b == 0L) abs(a) else gcd(b, a % b)
+                val ints = nums.map { abs(it.toLong()) }
+                if (ints.isEmpty()) EvalValue.Err("#VALUE!")
+                else if (ints.any { it == 0L }) EvalValue.Num(0.0)
+                else EvalValue.Num(ints.reduce { acc, v -> (acc / gcd(acc, v)) * v }.toDouble())
+            }
+            "MROUND" -> {
+                val v = scalarAt(args, 0).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                val m = scalarAt(args, 1).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                if (m == 0.0) EvalValue.Num(0.0) else EvalValue.Num(round(v / m) * m)
+            }
+            "EVEN" -> {
+                val v = scalarAt(args, 0).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                val c = ceil(abs(v) / 2.0) * 2.0
+                EvalValue.Num(if (v < 0) -c else c)
+            }
+            "ODD" -> {
+                val v = scalarAt(args, 0).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                if (v == 0.0) EvalValue.Num(1.0) else {
+                    var i = ceil(abs(v)).toLong()
+                    if (i % 2L == 0L) i++
+                    EvalValue.Num(if (v < 0) -i.toDouble() else i.toDouble())
+                }
+            }
+            "SUMSQ" -> {
+                val (nums, err) = collectNumbers(args)
+                if (err != null) return err
+                EvalValue.Num(nums.sumOf { it * it })
+            }
+            "DEC2BIN" -> {
+                val n = scalarAt(args, 0).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
+                EvalValue.Str(Integer.toBinaryString(n))
+            }
+            "BIN2DEC" -> {
+                val s = scalarAt(args, 0).asPlainString().trim()
+                s.toIntOrNull(2)?.let { EvalValue.Num(it.toDouble()) } ?: EvalValue.Err("#NUM!")
+            }
+            "ROMAN" -> {
+                var n = scalarAt(args, 0).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
+                if (n !in 1..3999) EvalValue.Err("#VALUE!") else {
+                    val vals = intArrayOf(1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1)
+                    val syms = arrayOf("M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I")
+                    val sb = StringBuilder()
+                    for (i in vals.indices) { while (n >= vals[i]) { n -= vals[i]; sb.append(syms[i]) } }
+                    EvalValue.Str(sb.toString())
+                }
+            }
+            "DAYS" -> {
+                val end = scalarAt(args, 0).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                val start = scalarAt(args, 1).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                EvalValue.Num(floor(end) - floor(start))
+            }
+            "EDATE" -> {
+                val start = scalarAt(args, 0).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                val months = scalarAt(args, 1).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
+                val cal = serialToCalendar(start).apply { add(Calendar.MONTH, months) }
+                EvalValue.Num(floor(calendarToSerial(cal)))
+            }
+            "EOMONTH" -> {
+                val start = scalarAt(args, 0).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                val months = scalarAt(args, 1).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
+                val cal = serialToCalendar(start).apply {
+                    add(Calendar.MONTH, months)
+                    set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
+                }
+                EvalValue.Num(floor(calendarToSerial(cal)))
+            }
+            "NETWORKDAYS" -> {
+                val s = scalarAt(args, 0).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                val e = scalarAt(args, 1).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                val startDay = floor(min(s, e)).toInt()
+                val endDay = floor(max(s, e)).toInt()
+                var work = 0
+                for (d in startDay..endDay) {
+                    val dow = serialToCalendar(d.toDouble()).get(Calendar.DAY_OF_WEEK)
+                    if (dow != Calendar.SATURDAY && dow != Calendar.SUNDAY) work++
+                }
+                EvalValue.Num(if (e >= s) work.toDouble() else -work.toDouble())
+            }
+            "PERCENTILE" -> {
+                val (nums, err) = collectNumbers(listOfNotNull(args.getOrNull(0)))
+                if (err != null) return err
+                val k = scalarAt(args, 1).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                if (nums.isEmpty() || k < 0.0 || k > 1.0) EvalValue.Err("#NUM!") else {
+                    val sorted = nums.sorted()
+                    val posIdx = k * (sorted.size - 1)
+                    val lo = floor(posIdx).toInt()
+                    val hi = ceil(posIdx).toInt()
+                    val frac = posIdx - lo
+                    EvalValue.Num(sorted[lo] + frac * (sorted[hi] - sorted[lo]))
+                }
+            }
+            "CORREL" -> {
+                val (xs, e1) = collectNumbers(listOfNotNull(args.getOrNull(0)))
+                val (ys, e2) = collectNumbers(listOfNotNull(args.getOrNull(1)))
+                if (e1 != null) return e1; if (e2 != null) return e2
+                val len = min(xs.size, ys.size)
+                if (len < 2) EvalValue.Err("#DIV/0!") else {
+                    val mx = xs.take(len).average(); val my = ys.take(len).average()
+                    var num = 0.0; var dx = 0.0; var dy = 0.0
+                    for (i in 0 until len) {
+                        val ax = xs[i] - mx; val ay = ys[i] - my
+                        num += ax * ay; dx += ax * ax; dy += ay * ay
+                    }
+                    val denom = sqrt(dx * dy)
+                    if (denom == 0.0) EvalValue.Err("#DIV/0!") else EvalValue.Num(num / denom)
+                }
+            }
+            "IRR" -> {
+                val (flows, err) = collectNumbers(listOfNotNull(args.getOrNull(0)))
+                if (err != null) return err
+                var guess = scalarAt(args, 1).toDoubleOrNull() ?: 0.1
+                if (flows.size < 2) return EvalValue.Err("#NUM!")
+                // Newton-Raphson solver for Internal Rate of Return
+                for (iter in 0 until 80) {
+                    var npv = 0.0; var dNpv = 0.0
+                    flows.forEachIndexed { t, cf ->
+                        val denom = (1.0 + guess).pow(t)
+                        npv += cf / denom
+                        if (t > 0) dNpv -= t * cf / (1.0 + guess).pow(t + 1)
+                    }
+                    if (abs(dNpv) < 1e-12) break
+                    val next = guess - npv / dNpv
+                    if (abs(next - guess) < 1e-7) { guess = next; break }
+                    guess = next
+                }
+                if (guess.isNaN() || guess.isInfinite()) EvalValue.Err("#NUM!") else EvalValue.Num(guess)
+            }
+            "NPER" -> {
+                val rate = scalarAt(args, 0).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                val pmt = scalarAt(args, 1).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                val pv = scalarAt(args, 2).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                val fv = scalarAt(args, 3).toDoubleOrNull() ?: 0.0
+                if (rate == 0.0) {
+                    if (pmt == 0.0) EvalValue.Err("#DIV/0!") else EvalValue.Num(-(pv + fv) / pmt)
+                } else {
+                    val num = pmt - fv * rate
+                    val den = pv * rate + pmt
+                    if (num / den <= 0.0) EvalValue.Err("#NUM!") else EvalValue.Num(ln(num / den) / ln(1.0 + rate))
+                }
+            }
+            "REPLACE" -> {
+                val old = scalarAt(args, 0).asPlainString()
+                val start = ((scalarAt(args, 1).toDoubleOrNull()?.toInt() ?: 1) - 1).coerceIn(0, old.length)
+                val count = (scalarAt(args, 2).toDoubleOrNull()?.toInt() ?: 0).coerceAtLeast(0)
+                val rep = scalarAt(args, 3).asPlainString()
+                val end = (start + count).coerceAtMost(old.length)
+                EvalValue.Str(old.substring(0, start) + rep + old.substring(end))
+            }
+            "CHAR" -> {
+                val code = scalarAt(args, 0).toDoubleOrNull()?.toInt() ?: return EvalValue.Err("#VALUE!")
+                if (code !in 1..255) EvalValue.Err("#VALUE!") else EvalValue.Str(code.toChar().toString())
+            }
+            "CODE" -> {
+                val s = scalarAt(args, 0).asPlainString()
+                if (s.isEmpty()) EvalValue.Err("#VALUE!") else EvalValue.Num(s[0].code.toDouble())
+            }
+            "FIXED" -> {
+                val v = scalarAt(args, 0).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
+                val dec = (scalarAt(args, 1).toDoubleOrNull()?.toInt() ?: 2).coerceIn(0, 6)
+                val pattern = if (dec > 0) "#,##0." + "0".repeat(dec) else "#,##0"
+                EvalValue.Str(java.text.DecimalFormat(pattern).format(v))
             }
 
             else -> EvalValue.Err("#NAME?")

@@ -90,10 +90,13 @@ enum class DocBlockType(val label: String) {
     PAGE_BREAK("Page Break"),
     IMAGE("Image"),
     FOOTNOTE("Footnote"),
-    TOC("Table of Contents")
+    TOC("Table of Contents"),
+    EQUATION("Equation"),
+    CODE_BLOCK("Code"),
+    SIGNATURE("Signature")
 }
 
-// Per-block typography & paragraph styling attributes (includes desktop Word superscript, subscript, shading & border)
+// Per-block typography & paragraph styling attributes (includes desktop Word superscript, subscript, drop cap, all caps, spacing & border)
 @Serializable
 data class TextFormatStyle(
     val fontFamily: String = "Jakarta",
@@ -104,15 +107,18 @@ data class TextFormatStyle(
     val strikethrough: Boolean = false,
     val superscript: Boolean = false,
     val subscript: Boolean = false,
+    val allCaps: Boolean = false,
+    val dropCap: Boolean = false,
     val textColorHex: String = "",
     val highlightColorHex: String = "",
     val paragraphBorder: Boolean = false,
     val align: HorizontalAlign = HorizontalAlign.LEFT,
     val lineSpacing: Float = 1.4f,
+    val spaceAfterDp: Int = 6,
     val indentLevel: Int = 0
 )
 
-// A single structural block (paragraph, heading, list item, table, image, TOC, footnote, or page break) in a Document
+// A single structural block (paragraph, heading, list item, table, image, TOC, footnote, equation, signature, or page break) in a Document
 @Serializable
 data class DocBlock(
     val id: String = newUid("blk"),
@@ -122,8 +128,10 @@ data class DocBlock(
     val style: TextFormatStyle = TextFormatStyle(),
     val tableRows: List<List<String>> = emptyList(),
     val tableHeaderStyled: Boolean = true,
+    val tableBandedRows: Boolean = true,
     val imageUri: String? = null,
-    val hyperlinkUrl: String? = null
+    val hyperlinkUrl: String? = null,
+    val bookmarkName: String? = null
 )
 
 // Review annotation comment attached to a specific document block
@@ -166,8 +174,10 @@ enum class PaperTheme(val label: String) {
 data class PageSetup(
     val isLandscape: Boolean = false,
     val margin: PageMarginPreset = PageMarginPreset.NORMAL,
-    val paperSize: String = "A4", // A4, Letter, Legal
+    val paperSize: String = "A4", // A4, Letter, Legal, A5
     val paperTheme: PaperTheme = PaperTheme.CRISP,
+    val columnCount: Int = 1, // 1, 2, or 3 newspaper-style columns
+    val showLineNumbers: Boolean = false,
     val headerText: String = "",
     val footerText: String = "",
     val showPageNumbers: Boolean = true,
@@ -200,6 +210,22 @@ enum class NumberFormatType(val label: String) {
     SCIENTIFIC("Scientific")
 }
 
+@Serializable
+enum class VerticalAlign(val label: String) {
+    TOP("Top"),
+    MIDDLE("Mid"),
+    BOTTOM("Bot")
+}
+
+@Serializable
+enum class CellBorderStyle(val label: String) {
+    DEFAULT("Grid"),
+    ALL("All"),
+    THICK_BOX("Thick"),
+    BOTTOM_DOUBLE("Total"),
+    NONE("None")
+}
+
 // Visual and number formatting rules for an individual spreadsheet cell
 @Serializable
 data class CellStyle(
@@ -211,8 +237,11 @@ data class CellStyle(
     val textColorHex: String = "",
     val bgColorHex: String = "",
     val align: HorizontalAlign = HorizontalAlign.LEFT,
+    val vAlign: VerticalAlign = VerticalAlign.MIDDLE,
+    val textRotationDeg: Float = 0f,
     val wrapText: Boolean = false,
     val borderEnabled: Boolean = true,
+    val borderStyle: CellBorderStyle = CellBorderStyle.DEFAULT,
     val numberFormat: NumberFormatType = NumberFormatType.GENERAL,
     val decimals: Int = 2
 )
@@ -283,9 +312,14 @@ data class Worksheet(
     val colCount: Int = 16,
     val cells: Map<String, SheetCell> = emptyMap(),
     val colWidthsDp: Map<Int, Float> = emptyMap(),
+    val rowHeightsDp: Map<Int, Float> = emptyMap(),
     val frozenRows: Int = 1,
     val frozenCols: Int = 0,
     val showGridlines: Boolean = true,
+    val isProtected: Boolean = false,
+    val hiddenRows: Set<Int> = emptySet(),
+    val hiddenCols: Set<Int> = emptySet(),
+    val sparklines: Map<String, String> = emptyMap(), // cellKey -> source range e.g. "B2:E2"
     val merges: List<CellMerge> = emptyList(),
     val conditionalRules: List<ConditionalRule> = emptyList(),
     val filterCol: Int? = null,
@@ -297,7 +331,8 @@ data class Worksheet(
 @Serializable
 data class SheetWorkbook(
     val sheets: List<Worksheet> = listOf(Worksheet(name = "Sheet1")),
-    val activeSheetIndex: Int = 0
+    val activeSheetIndex: Int = 0,
+    val namedRanges: Map<String, String> = emptyMap() // e.g. "TAXRATE" -> "B2" or "SALES" -> "B2:B10"
 )
 
 // ============================================================================
@@ -348,7 +383,13 @@ enum class ShapeKind(val label: String) {
     CALLOUT("Callout")
 }
 
-// A positioned visual object on a 16:9 slide canvas using normalized 0..1 coordinates
+@Serializable
+enum class SlideAspectRatio(val label: String, val ratio: Float) {
+    WIDE_16_9("16:9", 16f / 9f),
+    STD_4_3("4:3", 4f / 3f)
+}
+
+// A positioned visual object on a slide canvas using normalized 0..1 coordinates
 @Serializable
 data class SlideElement(
     val id: String = newUid("el"),
@@ -358,6 +399,11 @@ data class SlideElement(
     val width: Float = 0.84f,
     val height: Float = 0.22f,
     val rotationDeg: Float = 0f,
+    val flipH: Boolean = false,
+    val flipV: Boolean = false,
+    val locked: Boolean = false,
+    val shadowEnabled: Boolean = false,
+    val isWordArt: Boolean = false,
     val opacity: Float = 1f,
     val animation: ElementAnimation = ElementAnimation.NONE,
     val text: String = "",
@@ -367,12 +413,15 @@ data class SlideElement(
     val bold: Boolean = false,
     val italic: Boolean = false,
     val underline: Boolean = false,
+    val strikethrough: Boolean = false,
     val textColorHex: String = "#F8FAFC",
     val fillColorHex: String = "",
     val borderColorHex: String = "",
     val align: HorizontalAlign = HorizontalAlign.LEFT,
+    val actionSlideIndex: Int? = null,
     val imageUri: String? = null,
     val tableRows: List<List<String>> = emptyList(),
+    val chartKind: ChartKind = ChartKind.BAR,
     val chartLabels: List<String> = emptyList(),
     val chartValues: List<Double> = emptyList()
 )
@@ -388,15 +437,17 @@ data class SlideThemePreset(
     val accentHex: String
 )
 
-// A single slide page with its elements, layout, transition, duration, footer, and speaker notes
+// A single slide page with its elements, layout, gradient/solid background, transition, hide flag & speaker notes
 @Serializable
 data class SlidePage(
     val id: String = newUid("sld"),
     val layout: SlideLayout = SlideLayout.TITLE,
     val backgroundHex: String? = null,
+    val backgroundEndHex: String? = null,
     val transition: SlideTransition = SlideTransition.FADE,
     val transitionDurationMs: Int = 350,
     val showSlideNumber: Boolean = true,
+    val isHidden: Boolean = false,
     val speakerNotes: String = "",
     val elements: List<SlideElement> = emptyList()
 )
@@ -405,6 +456,9 @@ data class SlidePage(
 @Serializable
 data class SlideDeck(
     val themeId: String = "obsidian_glass",
+    val aspectRatio: SlideAspectRatio = SlideAspectRatio.WIDE_16_9,
+    val footerText: String = "",
+    val showDateFooter: Boolean = false,
     val slides: List<SlidePage> = emptyList(),
     val activeSlideIndex: Int = 0
 )
