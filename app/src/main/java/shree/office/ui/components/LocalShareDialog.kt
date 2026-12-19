@@ -77,6 +77,8 @@ fun LocalShareDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val sheetAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SheetGreen, crystal.isDark)
+                val dangerAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DangerRed, crystal.isDark)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -86,14 +88,14 @@ fun LocalShareDialog(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(OfficeTokens.SheetGreen.copy(alpha = 0.18f)),
+                            .background(sheetAccent.copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.WifiTethering, contentDescription = null, tint = OfficeTokens.SheetGreen, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.WifiTethering, contentDescription = null, tint = sheetAccent, modifier = Modifier.size(20.dp))
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Wi-Fi P2P Share", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.onSurface)
-                        Text("Zero internet • Instant QR transfer", fontSize = 11.sp, color = OfficeTokens.SheetGreen)
+                        Text("Zero internet • Instant QR transfer", fontSize = 11.sp, color = sheetAccent)
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
@@ -108,7 +110,7 @@ fun LocalShareDialog(
                 )
 
                 if (errorMsg != null) {
-                    Text(errorMsg.orEmpty(), color = OfficeTokens.DangerRed, fontSize = 12.sp, textAlign = TextAlign.Center)
+                    Text(errorMsg.orEmpty(), color = dangerAccent, fontSize = 12.sp, textAlign = TextAlign.Center)
                 } else if (serverUrl.isNotEmpty()) {
                     Box(
                         modifier = Modifier
@@ -121,7 +123,7 @@ fun LocalShareDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .crystalAuraSurface(shape = RoundedCornerShape(14.dp), accent = OfficeTokens.SheetGreen, selected = true)
+                            .crystalAuraSurface(shape = RoundedCornerShape(14.dp), accent = sheetAccent, selected = true)
                             .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -130,7 +132,7 @@ fun LocalShareDialog(
                             fontSize = 12.5.sp,
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Bold,
-                            color = OfficeTokens.SheetGreen,
+                            color = sheetAccent,
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(onClick = {
@@ -138,7 +140,7 @@ fun LocalShareDialog(
                             cm.setPrimaryClip(ClipData.newPlainText("Wi-Fi Share URL", serverUrl))
                             Toast.makeText(context, "Copied URL", Toast.LENGTH_SHORT).show()
                         }) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy URL", tint = OfficeTokens.SheetGreen, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy URL", tint = sheetAccent, modifier = Modifier.size(18.dp))
                         }
                     }
                     Text(
@@ -148,13 +150,13 @@ fun LocalShareDialog(
                         textAlign = TextAlign.Center
                     )
                 } else {
-                    CircularProgressIndicator(color = OfficeTokens.SheetGreen, modifier = Modifier.padding(24.dp))
+                    CircularProgressIndicator(color = sheetAccent, modifier = Modifier.padding(24.dp))
                 }
 
                 Button(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DangerRed),
+                    colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DangerRed, contentColor = Color.White),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) { Text("Stop Sharing", fontWeight = FontWeight.Bold) }
             }

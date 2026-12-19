@@ -1544,7 +1544,7 @@ class FormulaEngine(
                 val v = scalarAt(args, 0).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
                 val dec = (scalarAt(args, 1).toDoubleOrNull()?.toInt() ?: 2).coerceIn(0, 6)
                 val pattern = if (dec > 0) "#,##0." + "0".repeat(dec) else "#,##0"
-                EvalValue.Str(java.text.DecimalFormat(pattern).format(v))
+                EvalValue.Str(java.text.DecimalFormat(pattern, java.text.DecimalFormatSymbols(Locale.US)).format(v))
             }
             "COUNTUNIQUE" -> {
                 val count = flattenAll(args)
@@ -1613,8 +1613,15 @@ class FormulaEngine(
             val sheet = workbook.sheets.getOrNull(sheetIndex) ?: return WorksheetEvalResult()
             val prefix = "$sheetIndex!"
 
-            // Pass 1: Evaluate all authored cells so dynamic array anchors register their spill rectangles
-            for (key in sheet.cells.keys.sorted()) {
+            // Pass 1: Evaluate all authored cells in numeric (row, col) order so C9 always registers spills before C10+
+            val orderedKeys = sheet.cells.keys.sortedWith(
+                compareBy(
+                    { SpreadsheetUtils.parseCellKey(it)?.first ?: Int.MAX_VALUE },
+                    { SpreadsheetUtils.parseCellKey(it)?.second ?: Int.MAX_VALUE },
+                    { it }
+                )
+            )
+            for (key in orderedKeys) {
                 engine.evaluateCellRaw(sheetIndex, key)
             }
 

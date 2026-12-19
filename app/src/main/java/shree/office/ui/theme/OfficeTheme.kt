@@ -16,11 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -175,26 +178,27 @@ private fun buildCrystalTokens(palette: AppThemePalette, isDark: Boolean): Cryst
         Brush.verticalGradient(listOf(solid, solid))
     }
 
-    // Real glossy translucent glass layers
-    val cardBg = if (isDark) Color(0xFF1A2234).copy(alpha = 0.66f) else Color.White.copy(alpha = 0.80f)
-    val cardElevatedBg = if (isDark) Color(0xFF1B253A).copy(alpha = 0.86f) else Color.White.copy(alpha = 0.94f)
-    val popoverBg = if (isDark) Color(0xFF111927).copy(alpha = 0.96f) else Color(0xFFFFFFFF).copy(alpha = 0.97f)
-    val dockBg = if (isDark) Color(0xFF111827).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.90f)
+    // Crisp translucent glass base with zero milky white fog
+    val cardBg = if (isDark) Color(0xFF0A0F1A).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.54f)
+    val cardElevatedBg = if (isDark) Color(0xFF0D1526).copy(alpha = 0.38f) else Color.White.copy(alpha = 0.74f)
+    val popoverBg = if (isDark) Color(0xFF0A101D).copy(alpha = 0.92f) else Color(0xFFF8FAFC).copy(alpha = 0.95f)
+    val dockBg = if (isDark) Color(0xFF0A101D).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.80f)
 
+    // Subtle vertical optical depth (no white wash across the face)
     val cardGradient = if (isDark) {
         Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.14f),
-                accent.copy(alpha = 0.07f),
-                Color(0xFF0A0F1A).copy(alpha = 0.42f)
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = 0.045f),
+                0.35f to Color.Transparent,
+                1.0f to Color.Black.copy(alpha = 0.18f)
             )
         )
     } else {
         Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.96f),
-                Color.White.copy(alpha = 0.78f),
-                accent.copy(alpha = 0.06f)
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = 0.22f),
+                0.45f to Color.Transparent,
+                1.0f to Color(0xFF0F172A).copy(alpha = 0.035f)
             )
         )
     }
@@ -205,24 +209,25 @@ private fun buildCrystalTokens(palette: AppThemePalette, isDark: Boolean): Cryst
         Color(0xFF0F172A).copy(alpha = 0.10f)
     }
 
-    // Top-lit 3D specular glass rim catchlight
-    val specularRim = Brush.verticalGradient(
+    // Diagonal cut-crystal specular outer rim (bright top-left lip, clear mid, faint bounce bottom-right)
+    val specularRim = Brush.linearGradient(
         if (isDark) {
             listOf(
-                Color.White.copy(alpha = 0.36f),
-                accent.copy(alpha = 0.28f),
-                Color.White.copy(alpha = 0.07f)
+                Color.White.copy(alpha = 0.44f),
+                Color.White.copy(alpha = 0.10f),
+                accent.copy(alpha = 0.24f)
             )
         } else {
             listOf(
-                Color.White,
-                accent.copy(alpha = 0.20f),
-                Color(0xFF0F172A).copy(alpha = 0.12f)
+                Color.White.copy(alpha = 0.96f),
+                Color(0xFF0F172A).copy(alpha = 0.08f),
+                accent.copy(alpha = 0.22f)
             )
         }
     )
 
-    val glossTopHighlight = if (isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.65f)
+    // Razor-thin edge catchlight color used strictly on the top inner hairline
+    val glossTopHighlight = if (isDark) Color.White.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.92f)
 
     return CrystalPaletteTokens(
         palette = palette,
@@ -246,7 +251,7 @@ fun Modifier.crystalBackground(): Modifier = composed {
     this.background(crystal.backgroundBrush)
 }
 
-// Renders a real glossy glassmorphic surface with layered frosted gradient, upper specular sheen, and 3D catchlight rim
+// Renders true static optical glass using crisp edge bevels and depth gradient (zero shimmer, zero white paint wash)
 fun Modifier.glossySurface(
     shape: Shape,
     elevated: Boolean = false,
@@ -255,144 +260,211 @@ fun Modifier.glossySurface(
 ): Modifier = composed {
     val crystal = LocalCrystalTheme.current
     val baseFill = when {
-        accentTint != null && crystal.isDark -> accentTint.copy(alpha = 0.18f)
-        accentTint != null && !crystal.isDark -> accentTint.copy(alpha = 0.12f)
+        accentTint != null && crystal.isDark -> lerp(Color(0xFF090E19), accentTint, 0.22f).copy(alpha = 0.56f)
+        accentTint != null && !crystal.isDark -> accentTint.copy(alpha = 0.10f)
         elevated -> crystal.cardElevatedBg
         else -> crystal.cardBg
     }
     val rimBrush = if (accentTint != null) {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             if (crystal.isDark) {
-                listOf(Color.White.copy(alpha = 0.40f), accentTint.copy(alpha = 0.55f), accentTint.copy(alpha = 0.18f))
+                listOf(Color.White.copy(alpha = 0.46f), accentTint.copy(alpha = 0.40f), accentTint.copy(alpha = 0.18f))
             } else {
-                listOf(Color.White, accentTint.copy(alpha = 0.42f), accentTint.copy(alpha = 0.16f))
+                listOf(Color.White, accentTint.copy(alpha = 0.42f), Color(0xFF0F172A).copy(alpha = 0.08f))
             }
         )
     } else {
         crystal.specularRim
     }
-    val topGloss = crystal.glossTopHighlight
+    val topEdgeColor = crystal.glossTopHighlight
 
     this
         .clip(shape)
         .background(baseFill)
         .background(crystal.cardGradient)
         .drawWithCache {
-            val sheenBrush = Brush.verticalGradient(
-                colors = listOf(topGloss, Color.Transparent),
-                startY = 0f,
-                endY = size.height * 0.48f
+            val strokePx = 1.dp.toPx()
+            val inset = borderWidth.toPx() + strokePx * 0.5f
+            val innerSize = Size(
+                width = (size.width - inset * 2f).coerceAtLeast(1f),
+                height = (size.height - inset * 2f).coerceAtLeast(1f)
             )
-            val diagBrush = Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (crystal.isDark) 0.08f else 0.30f),
-                    Color.Transparent
+            val innerOutline = shape.createOutline(innerSize, layoutDirection, this)
+            // Tight inner edge bevel: bright crisp top lip fading cleanly into transparent sides and faint bottom bounce
+            val innerBevelBrush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to topEdgeColor,
+                    0.18f to Color.White.copy(alpha = if (crystal.isDark) 0.05f else 0.18f),
+                    0.78f to Color.Transparent,
+                    1.0f to if (crystal.isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.05f)
                 ),
-                start = Offset.Zero,
-                end = Offset(size.width * 0.65f, size.height * 0.55f)
+                startY = 0f,
+                endY = innerSize.height
             )
             onDrawBehind {
-                drawRect(brush = sheenBrush, size = Size(size.width, size.height * 0.48f))
-                drawRect(brush = diagBrush)
+                translate(left = inset, top = inset) {
+                    drawOutline(
+                        outline = innerOutline,
+                        brush = innerBevelBrush,
+                        style = Stroke(width = strokePx)
+                    )
+                }
             }
         }
         .border(width = borderWidth, brush = rimBrush, shape = shape)
 }
 
-// Renders a real glossy frosted-crystal surface (delegates to glossySurface for cohesive real-glossy polish)
+// Renders a pure clear crystal glass surface (delegates to glossySurface for cohesive optical clarity)
 fun Modifier.crystalSurface(
     shape: Shape,
     elevated: Boolean = false,
     accentTint: Color? = null
 ): Modifier = glossySurface(shape = shape, elevated = elevated, accentTint = accentTint)
 
-// Renders a vibrant glossy pill / active button with rich gradient fill, top specular highlight, and luminous rim
+// Renders a polished 3D jewel pill/button with rich convex gradient, razor-thin inner bevel, and zero white wash
 fun Modifier.glossyPill(
     shape: Shape,
     colors: List<Color>,
-    borderColor: Color = Color.White.copy(alpha = 0.48f),
+    borderColor: Color = Color.White.copy(alpha = 0.52f),
     borderWidth: Dp = 1.dp
-): Modifier = this
-    .clip(shape)
-    .background(Brush.linearGradient(colors))
-    .drawWithCache {
-        val topSpec = Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.06f), Color.Transparent),
-            startY = 0f,
-            endY = size.height * 0.54f
-        )
-        onDrawBehind {
-            drawRect(brush = topSpec, size = Size(size.width, size.height * 0.54f))
+): Modifier = composed {
+    val enriched = remember(colors) {
+        if (colors.isEmpty()) listOf(OfficeTokens.DocBlue, Color(0xFF0F2D5C))
+        else {
+            val top = lerp(colors.first(), Color.White, 0.10f)
+            val bottom = lerp(colors.last(), Color.Black, 0.18f)
+            if (colors.size == 1) listOf(top, bottom)
+            else listOf(top) + colors.subList(1, colors.lastIndex) + listOf(bottom)
         }
     }
-    .border(width = borderWidth, color = borderColor, shape = shape)
+    this
+        .clip(shape)
+        .background(Brush.verticalGradient(enriched))
+        .drawWithCache {
+            val strokePx = 1.15.dp.toPx()
+            val inset = borderWidth.toPx() + strokePx * 0.4f
+            val innerSize = Size(
+                width = (size.width - inset * 2f).coerceAtLeast(1f),
+                height = (size.height - inset * 2f).coerceAtLeast(1f)
+            )
+            val innerOutline = shape.createOutline(innerSize, layoutDirection, this)
+            // Razor-sharp optical lip reflection along the inner rim (no wide white paint band)
+            val innerBevelBrush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.White.copy(alpha = 0.58f),
+                    0.22f to Color.White.copy(alpha = 0.08f),
+                    0.72f to Color.Transparent,
+                    1.0f to Color.Black.copy(alpha = 0.22f)
+                ),
+                startY = 0f,
+                endY = innerSize.height
+            )
+            // Tiny convex top specular crescent strictly inside the upper 16% lip
+            val lipGloss = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.White.copy(alpha = 0.20f),
+                    1.0f to Color.Transparent
+                ),
+                startY = 0f,
+                endY = size.height * 0.18f
+            )
+            onDrawBehind {
+                drawRect(brush = lipGloss, size = Size(size.width, size.height * 0.18f))
+                translate(left = inset, top = inset) {
+                    drawOutline(
+                        outline = innerOutline,
+                        brush = innerBevelBrush,
+                        style = Stroke(width = strokePx)
+                    )
+                }
+            }
+        }
+        .border(width = borderWidth, color = borderColor, shape = shape)
+}
 
-// Renders a luminous glossy soft-aura crystal tile using a diagonal wash + top specular reflection
+// Renders a crisp tinted glass tile with razor-sharp specular bevel (no shimmer, no milky white wash)
 fun Modifier.crystalAuraSurface(
     shape: Shape,
     accent: Color,
     selected: Boolean = false
 ): Modifier = composed {
     val crystal = LocalCrystalTheme.current
-    val brush = if (crystal.isDark) {
-        Brush.linearGradient(
+    val fillBrush = if (crystal.isDark) {
+        Brush.verticalGradient(
             listOf(
-                accent.copy(alpha = if (selected) 0.34f else 0.17f),
-                Color.White.copy(alpha = if (selected) 0.11f else 0.05f),
-                Color(0xFF0A0F1A).copy(alpha = 0.25f)
+                lerp(Color(0xFF0A0F1A), accent, if (selected) 0.30f else 0.14f).copy(alpha = if (selected) 0.62f else 0.36f),
+                lerp(Color(0xFF070B14), accent, if (selected) 0.16f else 0.06f).copy(alpha = if (selected) 0.68f else 0.42f)
             )
         )
     } else {
-        Brush.linearGradient(
+        Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = if (selected) 0.98f else 0.88f),
-                accent.copy(alpha = if (selected) 0.22f else 0.10f)
+                Color.White.copy(alpha = if (selected) 0.80f else 0.56f),
+                accent.copy(alpha = if (selected) 0.16f else 0.07f)
             )
         )
     }
     val rimBrush = if (selected) {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             listOf(
-                Color.White.copy(alpha = if (crystal.isDark) 0.55f else 0.95f),
-                accent.copy(alpha = 0.78f),
-                accent.copy(alpha = 0.32f)
+                Color.White.copy(alpha = if (crystal.isDark) 0.68f else 0.96f),
+                accent.copy(alpha = 0.82f),
+                accent.copy(alpha = 0.40f)
             )
         )
     } else {
         crystal.specularRim
     }
+    val borderW = if (selected) 1.3.dp else 0.85.dp
+
     this
         .clip(shape)
-        .background(brush)
+        .background(fillBrush)
         .drawWithCache {
-            val sheen = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (crystal.isDark) 0.12f else 0.52f),
-                    Color.Transparent
+            val strokePx = 1.dp.toPx()
+            val inset = borderW.toPx() + strokePx * 0.4f
+            val innerSize = Size(
+                width = (size.width - inset * 2f).coerceAtLeast(1f),
+                height = (size.height - inset * 2f).coerceAtLeast(1f)
+            )
+            val innerOutline = shape.createOutline(innerSize, layoutDirection, this)
+            val innerBevel = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.White.copy(alpha = if (crystal.isDark) 0.40f else 0.90f),
+                    0.20f to Color.Transparent,
+                    0.80f to Color.Transparent,
+                    1.0f to if (crystal.isDark) accent.copy(alpha = 0.22f) else Color(0xFF0F172A).copy(alpha = 0.05f)
                 ),
                 startY = 0f,
-                endY = size.height * 0.45f
+                endY = innerSize.height
             )
             onDrawBehind {
-                drawRect(brush = sheen, size = Size(size.width, size.height * 0.45f))
+                translate(left = inset, top = inset) {
+                    drawOutline(
+                        outline = innerOutline,
+                        brush = innerBevel,
+                        style = Stroke(width = strokePx)
+                    )
+                }
             }
         }
-        .border(width = if (selected) 1.3.dp else 0.8.dp, brush = rimBrush, shape = shape)
+        .border(width = borderW, brush = rimBrush, shape = shape)
 }
 
 // Centralized color & layout design tokens for the Shree Office suite
 object OfficeTokens {
     // Suite signature accent colors (Docs = Cobalt Blue, Sheets = Emerald, Slides = Coral Orange)
     val DocBlue = Color(0xFF185ABD)
-    val DocBlueSoft = Color(0xFF4F8AE8)
+    val DocBlueSoft = Color(0xFF60A5FA)
     val SheetGreen = Color(0xFF107C41)
-    val SheetGreenSoft = Color(0xFF2EA866)
+    val SheetGreenSoft = Color(0xFF34D399)
     val SlideOrange = Color(0xFFF97316)
     val SlideOrangeSoft = Color(0xFFFB923C)
     val FolderAmber = Color(0xFFF59E0B)
     val AccentCyan = Color(0xFF38BDF8)
-    val AccentViolet = Color(0xFF8B5CF6)
+    val AccentViolet = Color(0xFFA78BFA)
     val DangerRed = Color(0xFFEF4444)
+    val DangerRedSoft = Color(0xFFF87171)
 
     // Obsidian glass dark defaults
     val DarkBg = Color(0xFF0A0D14)
@@ -462,6 +534,24 @@ object OfficeTokens {
     // Guarantees readable high-contrast foreground ink over any glossy surface or paper color
     fun contrastInkOn(background: Color): Color =
         if (background.luminance() > 0.44f) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+
+    // Shifts deep suite accents to luminous high-contrast tones on dark glass surfaces
+    fun adaptiveAccent(base: Color, isDark: Boolean): Color {
+        if (!isDark) return base
+        return when (base) {
+            DocBlue -> DocBlueSoft
+            SheetGreen -> SheetGreenSoft
+            SlideOrange -> SlideOrangeSoft
+            DangerRed -> DangerRedSoft
+            else -> if (base.luminance() < 0.28f) lerp(base, Color.White, 0.42f) else base
+        }
+    }
+}
+
+@Composable
+fun rememberAdaptiveAccent(base: Color): Color {
+    val isDark = LocalCrystalTheme.current.isDark
+    return remember(base, isDark) { OfficeTokens.adaptiveAccent(base, isDark) }
 }
 
 // Builds a guaranteed high-contrast Material 3 ColorScheme for any of the 8 palettes in Dark or Light mode
@@ -486,7 +576,7 @@ private fun buildColorScheme(palette: AppThemePalette, isDark: Boolean): ColorSc
             surfaceVariant = Color(0xFF1E293B),
             onSurfaceVariant = Color(0xFFDDE5F0),
             outline = Color(0xFF64748B),
-            error = OfficeTokens.DangerRed
+            error = OfficeTokens.DangerRedSoft
         )
     } else {
         val baseBg = palette.previewColorsLight.first()
@@ -579,7 +669,9 @@ fun ShreeOfficeTheme(
     val colorScheme = remember(palette, darkTheme) { buildColorScheme(palette, darkTheme) }
     val crystalTokens = remember(palette, darkTheme) { buildCrystalTokens(palette, darkTheme) }
 
-    CompositionLocalProvider(LocalCrystalTheme provides crystalTokens) {
+    CompositionLocalProvider(
+        LocalCrystalTheme provides crystalTokens
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = OfficeTypography,

@@ -385,16 +385,28 @@ fun ToolsScreen(
                                                     .clip(RoundedCornerShape(13.dp))
                                                     .background(pageBg)
                                                     .drawWithCache {
-                                                        val gloss = Brush.verticalGradient(
-                                                            colors = listOf(
-                                                                Color.White.copy(alpha = if (paperInk == Color(0xFFF8FAFC)) 0.16f else 0.65f),
-                                                                Color.Transparent
+                                                        val strokePx = 1.dp.toPx()
+                                                        val corner = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                                                        val innerBevel = Brush.verticalGradient(
+                                                            colorStops = arrayOf(
+                                                                0.0f to Color.White.copy(alpha = if (paperInk == Color(0xFFF8FAFC)) 0.34f else 0.90f),
+                                                                0.24f to Color.Transparent,
+                                                                1.0f to Color.Black.copy(alpha = 0.08f)
                                                             ),
                                                             startY = 0f,
-                                                            endY = size.height * 0.50f
+                                                            endY = size.height
                                                         )
                                                         onDrawBehind {
-                                                            drawRect(brush = gloss, size = Size(size.width, size.height * 0.50f))
+                                                            drawRoundRect(
+                                                                brush = innerBevel,
+                                                                topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
+                                                                size = Size(
+                                                                    (size.width - 2.dp.toPx()).coerceAtLeast(1f),
+                                                                    (size.height - 2.dp.toPx()).coerceAtLeast(1f)
+                                                                ),
+                                                                cornerRadius = corner,
+                                                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx)
+                                                            )
                                                         }
                                                     }
                                                     .border(
@@ -475,7 +487,12 @@ fun ToolsScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Icon(Icons.Default.Memory, contentDescription = null, tint = OfficeTokens.SheetGreen, modifier = Modifier.size(18.dp))
+                                            Icon(
+                                                Icons.Default.Memory,
+                                                contentDescription = null,
+                                                tint = OfficeTokens.adaptiveAccent(OfficeTokens.SheetGreen, crystal.isDark),
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                             Column {
                                                 Text("Active Windows", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colors.onSurface)
                                                 Text(
@@ -487,15 +504,16 @@ fun ToolsScreen(
                                             }
                                         }
                                         if (state.openTabs.isNotEmpty()) {
+                                            val freeRamAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DangerRed, crystal.isDark)
                                             Text(
                                                 text = "Free RAM",
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = OfficeTokens.DangerRed,
+                                                color = freeRamAccent,
                                                 modifier = Modifier
                                                     .minimumInteractiveComponentSize()
                                                     .clip(CircleShape)
-                                                    .background(OfficeTokens.DangerRed.copy(alpha = 0.14f))
+                                                    .background(freeRamAccent.copy(alpha = 0.14f))
                                                     .clickable(onClick = onCloseAllTabs)
                                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                                                     .testTag("tools_close_all_tabs")
@@ -786,6 +804,7 @@ fun ToolsScreen(
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant)
                         }
                     }
+                    val sheetAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SheetGreen, crystal.isDark)
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
@@ -796,7 +815,7 @@ fun ToolsScreen(
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = crystal.cardBg,
                             unfocusedContainerColor = crystal.cardBg,
-                            focusedBorderColor = OfficeTokens.SheetGreen,
+                            focusedBorderColor = sheetAccent,
                             unfocusedBorderColor = crystal.hairlineBorder
                         ),
                         modifier = Modifier.fillMaxWidth()
@@ -814,7 +833,7 @@ fun ToolsScreen(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Text(fn.name, fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = OfficeTokens.SheetGreen)
+                                    Text(fn.name, fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = sheetAccent)
                                     Text(fn.category, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
                                 }
                                 Text(fn.syntax, fontSize = 10.5.sp, fontFamily = JetBrainsMonoFamily, color = colors.onSurface)
@@ -926,25 +945,37 @@ private fun CompactPaletteChip(
             .clip(RoundedCornerShape(14.dp))
             .background(swatchBrush)
             .drawWithCache {
-                val topGloss = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.08f), Color.Transparent),
+                val strokePx = 1.1.dp.toPx()
+                val inset = 1.1.dp.toPx()
+                val corner = androidx.compose.ui.geometry.CornerRadius(12.8.dp.toPx(), 12.8.dp.toPx())
+                // Razor-thin top specular rim for true lacquered glass feel without white paint wash
+                val innerBevel = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.White.copy(alpha = 0.68f),
+                        0.22f to Color.White.copy(alpha = 0.10f),
+                        0.68f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.24f)
+                    ),
                     startY = 0f,
-                    endY = size.height * 0.52f
-                )
-                val diagCatchlight = Brush.linearGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.26f), Color.Transparent),
-                    start = Offset.Zero,
-                    end = Offset(size.width * 0.75f, size.height * 0.55f)
+                    endY = size.height
                 )
                 val bottomScrim = Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.46f)),
-                    startY = size.height * 0.38f,
+                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f)),
+                    startY = size.height * 0.46f,
                     endY = size.height
                 )
                 onDrawBehind {
-                    drawRect(brush = topGloss, size = Size(size.width, size.height * 0.52f))
-                    drawRect(brush = diagCatchlight)
                     drawRect(brush = bottomScrim)
+                    drawRoundRect(
+                        brush = innerBevel,
+                        topLeft = Offset(inset, inset),
+                        size = Size(
+                            (size.width - inset * 2f).coerceAtLeast(1f),
+                            (size.height - inset * 2f).coerceAtLeast(1f)
+                        ),
+                        cornerRadius = corner,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx)
+                    )
                 }
             }
             .border(

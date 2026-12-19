@@ -3,10 +3,13 @@ package shree.office.engine
 import shree.office.model.CellStyle
 import shree.office.model.NumberFormatType
 import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+
+private val US_DECIMAL_SYMBOLS: DecimalFormatSymbols by lazy { DecimalFormatSymbols(Locale.US) }
 
 // Describes an Excel function entry shown in the interactive `fx` Function Picker dialog
 data class FormulaFunctionInfo(
@@ -63,7 +66,7 @@ sealed class EvalValue {
         is Num -> {
             if (s.value.isNaN() || s.value.isInfinite()) "#NUM!"
             else if (s.value == s.value.toLong().toDouble() && abs(s.value) < 1e12) s.value.toLong().toString()
-            else DecimalFormat("0.######").format(s.value)
+            else DecimalFormat("0.######", US_DECIMAL_SYMBOLS).format(s.value)
         }
         is Str -> s.value
         is Bool -> if (s.value) "TRUE" else "FALSE"
@@ -145,11 +148,11 @@ object SpreadsheetUtils {
 
         return when (style.numberFormat) {
             NumberFormatType.GENERAL -> scalar.asPlainString()
-            NumberFormatType.NUMBER -> DecimalFormat("#,##0$decPattern").format(num)
-            NumberFormatType.CURRENCY_INR -> "₹" + DecimalFormat("#,##0$decPattern").format(num)
-            NumberFormatType.CURRENCY_USD -> "$" + DecimalFormat("#,##0$decPattern").format(num)
-            NumberFormatType.PERCENT -> DecimalFormat("0$decPattern").format(num * 100.0) + "%"
-            NumberFormatType.SCIENTIFIC -> DecimalFormat("0.${"0".repeat(dec.coerceAtLeast(1))}E0").format(num)
+            NumberFormatType.NUMBER -> DecimalFormat("#,##0$decPattern", US_DECIMAL_SYMBOLS).format(num)
+            NumberFormatType.CURRENCY_INR -> "₹" + DecimalFormat("#,##0$decPattern", US_DECIMAL_SYMBOLS).format(num)
+            NumberFormatType.CURRENCY_USD -> "$" + DecimalFormat("#,##0$decPattern", US_DECIMAL_SYMBOLS).format(num)
+            NumberFormatType.PERCENT -> DecimalFormat("0$decPattern", US_DECIMAL_SYMBOLS).format(num * 100.0) + "%"
+            NumberFormatType.SCIENTIFIC -> DecimalFormat("0.${"0".repeat(dec.coerceAtLeast(1))}E0", US_DECIMAL_SYMBOLS).format(num)
             NumberFormatType.DATE -> {
                 // Excel serial date epoch offset (days since 1899-12-30)
                 val millis = ((num - 25569.0) * 86400000.0).toLong()

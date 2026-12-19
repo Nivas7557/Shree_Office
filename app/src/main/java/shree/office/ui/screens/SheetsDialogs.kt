@@ -31,6 +31,10 @@ import shree.office.model.*
 import shree.office.ui.components.ColorSwatchRow
 import shree.office.ui.theme.JetBrainsMonoFamily
 import shree.office.ui.theme.OfficeTokens
+import shree.office.ui.theme.rememberAdaptiveAccent
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 
 // Searchable & categorized fx Function Picker dialog covering all 75+ built-in Excel formulas
 @Composable
@@ -93,7 +97,8 @@ fun FunctionPickerDialog(
                                 .padding(10.dp)
                         ) {
                             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                Text(fn.name, fontWeight = FontWeight.Bold, color = OfficeTokens.SheetGreen, fontFamily = JetBrainsMonoFamily)
+                                val sheetAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
+                                Text(fn.name, fontWeight = FontWeight.Bold, color = sheetAccent, fontFamily = JetBrainsMonoFamily)
                                 Text(fn.category, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(fn.syntax, fontSize = 11.sp, fontFamily = JetBrainsMonoFamily, color = MaterialTheme.colorScheme.primary)
@@ -163,9 +168,28 @@ fun SheetChartDialog(
                         )
                     }
                 }
+                val sheetAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Label Col: ${SpreadsheetUtils.colIndexToName(labelCol)}", fontSize = 12.sp, modifier = Modifier.clickable { labelCol = (labelCol + 1) % 6 })
-                    Text("Value Col: ${SpreadsheetUtils.colIndexToName(valueCol)}", fontSize = 12.sp, color = OfficeTokens.SheetGreen, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { valueCol = (valueCol + 1) % 6 })
+                    Text(
+                        "Label Col: ${SpreadsheetUtils.colIndexToName(labelCol)}",
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { labelCol = (labelCol + 1) % 6 }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                    Text(
+                        "Value Col: ${SpreadsheetUtils.colIndexToName(valueCol)}",
+                        fontSize = 12.sp,
+                        color = sheetAccent,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { valueCol = (valueCol + 1) % 6 }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
                 }
 
                 if (dataPoints.isEmpty()) {
@@ -205,7 +229,7 @@ fun SheetChartDialog(
                                         if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
                                         drawCircle(color = OfficeTokens.AccentCyan, radius = 7f, center = Offset(x, y))
                                     }
-                                    drawPath(path = path, color = OfficeTokens.SheetGreen, style = Stroke(width = 5f))
+                                    drawPath(path = path, color = OfficeTokens.SheetGreenSoft, style = Stroke(width = 5f))
                                 }
                                 ChartKind.PIE -> {
                                     val sum = dataPoints.sumOf { kotlin.math.abs(it.second) }.coerceAtLeast(1.0)
@@ -230,12 +254,13 @@ fun SheetChartDialog(
                     }
 
                     // Chart Legend
+                    val legendFmt = remember { DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US)) }
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         dataPoints.take(6).forEachIndexed { idx, (lbl, value) ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(10.dp).clip(CircleShape).background(chartColors[idx % chartColors.size]))
                                 Spacer(Modifier.width(6.dp))
-                                Text("$lbl: ${EvalValue.Num(value).asPlainString()}", fontSize = 11.sp)
+                                Text("$lbl: ${legendFmt.format(value)}", fontSize = 11.sp)
                             }
                         }
                     }

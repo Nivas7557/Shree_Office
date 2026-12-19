@@ -332,6 +332,7 @@ fun DocsAiCopilotDialog(
                 Text("Convert Doc → Slides Auto-Deck", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
             }
         }
+        val docAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, crystal.isDark)
         OutlinedTextField(
             value = prompt,
             onValueChange = { prompt = it },
@@ -341,7 +342,7 @@ fun DocsAiCopilotDialog(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = crystal.cardBg,
                 unfocusedContainerColor = crystal.cardBg,
-                focusedBorderColor = OfficeTokens.DocBlue,
+                focusedBorderColor = docAccent,
                 unfocusedBorderColor = crystal.hairlineBorder
             ),
             modifier = Modifier.fillMaxWidth()
@@ -350,7 +351,7 @@ fun DocsAiCopilotDialog(
             onClick = { runPrompt(prompt) },
             enabled = !busy && prompt.isNotBlank(),
             shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DocBlue),
+            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DocBlue, contentColor = Color.White),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) {
             if (busy) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
@@ -360,11 +361,11 @@ fun DocsAiCopilotDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .crystalAuraSurface(shape = RoundedCornerShape(16.dp), accent = OfficeTokens.DocBlue, selected = true)
+                    .crystalAuraSurface(shape = RoundedCornerShape(16.dp), accent = docAccent, selected = true)
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = OfficeTokens.DocBlue)
+                Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = docAccent)
                 Text(r.text, fontSize = 12.5.sp, color = colors.onSurface)
                 Button(
                     onClick = { onInsertText(r.text); onDismiss() },
@@ -407,6 +408,11 @@ fun AiEngineInteractivePanel(
         AiSettingsStore.save(context, next)
         onConfigChanged?.invoke(next)
     }
+
+    val sheetAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SheetGreen, crystal.isDark)
+    val docAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, crystal.isDark)
+    val slideAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SlideOrange, crystal.isDark)
+    val dangerAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DangerRed, crystal.isDark)
 
     val tierTabs = listOf("Zero-RAM", "Local", "Private API")
     val tierColors = listOf(OfficeTokens.SheetGreen, OfficeTokens.DocBlue, OfficeTokens.SlideOrange)
@@ -472,7 +478,7 @@ fun AiEngineInteractivePanel(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .crystalAuraSurface(shape = RoundedCornerShape(20.dp), accent = OfficeTokens.SheetGreen, selected = active)
+                            .crystalAuraSurface(shape = RoundedCornerShape(20.dp), accent = sheetAccent, selected = active)
                             .clickable { persist(config.copy(activeTier = AiTier.ZERO_RAM)) }
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -482,17 +488,17 @@ fun AiEngineInteractivePanel(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(OfficeTokens.SheetGreen.copy(alpha = 0.20f)),
+                                    .background(sheetAccent.copy(alpha = 0.20f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Bolt, contentDescription = null, tint = OfficeTokens.SheetGreen, modifier = Modifier.size(24.dp))
+                                Icon(Icons.Default.Bolt, contentDescription = null, tint = sheetAccent, modifier = Modifier.size(24.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(AiTier.ZERO_RAM.label, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.onSurface)
-                                Text(AiTier.ZERO_RAM.badge, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = OfficeTokens.SheetGreen)
+                                Text(AiTier.ZERO_RAM.badge, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = sheetAccent)
                             }
                             if (active) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = OfficeTokens.SheetGreen, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = sheetAccent, modifier = Modifier.size(22.dp))
                             }
                         }
                         Text(AiTier.ZERO_RAM.description, fontSize = 12.sp, color = colors.onSurfaceVariant, lineHeight = 17.sp)
@@ -502,10 +508,10 @@ fun AiEngineInteractivePanel(
                                     text = tag,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = OfficeTokens.SheetGreen,
+                                    color = sheetAccent,
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(OfficeTokens.SheetGreen.copy(alpha = 0.14f))
+                                        .background(sheetAccent.copy(alpha = 0.14f))
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
@@ -514,7 +520,7 @@ fun AiEngineInteractivePanel(
                             Button(
                                 onClick = { persist(config.copy(activeTier = AiTier.ZERO_RAM)) },
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SheetGreen),
+                                colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SheetGreen, contentColor = Color.White),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) { Text("Activate Zero-RAM AI", fontWeight = FontWeight.Bold) }
                         }
@@ -533,7 +539,7 @@ fun AiEngineInteractivePanel(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .crystalAuraSurface(shape = RoundedCornerShape(20.dp), accent = OfficeTokens.DocBlue, selected = isActive)
+                                    .crystalAuraSurface(shape = RoundedCornerShape(20.dp), accent = docAccent, selected = isActive)
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -542,10 +548,10 @@ fun AiEngineInteractivePanel(
                                         modifier = Modifier
                                             .size(38.dp)
                                             .clip(CircleShape)
-                                            .background(OfficeTokens.DocBlue.copy(alpha = 0.18f)),
+                                            .background(docAccent.copy(alpha = 0.18f)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Default.Memory, contentDescription = null, tint = OfficeTokens.DocBlue, modifier = Modifier.size(20.dp))
+                                        Icon(Icons.Default.Memory, contentDescription = null, tint = docAccent, modifier = Modifier.size(20.dp))
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(spec.displayName, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colors.onSurface)
@@ -553,21 +559,21 @@ fun AiEngineInteractivePanel(
                                             if (isDownloaded) "Ready Offline • $sizeText" else "One-time Wi-Fi • ${spec.approxSizeLabel}",
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (isDownloaded) OfficeTokens.SheetGreen else OfficeTokens.DocBlue
+                                            color = if (isDownloaded) sheetAccent else docAccent
                                         )
                                     }
-                                    if (isActive) Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = OfficeTokens.DocBlue, modifier = Modifier.size(20.dp))
+                                    if (isActive) Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = docAccent, modifier = Modifier.size(20.dp))
                                 }
                                 Text(spec.instructions, fontSize = 11.5.sp, color = colors.onSurfaceVariant, lineHeight = 16.sp)
                                 if (pct != null) {
                                     LinearProgressIndicator(
                                         progress = { pct / 100f },
-                                        color = OfficeTokens.DocBlue,
+                                        color = docAccent,
                                         modifier = Modifier.fillMaxWidth().clip(CircleShape)
                                     )
-                                    Text(status ?: "Downloading $pct%...", fontSize = 10.5.sp, color = OfficeTokens.DocBlue)
+                                    Text(status ?: "Downloading $pct%...", fontSize = 10.5.sp, color = docAccent)
                                 } else if (!status.isNullOrBlank()) {
-                                    Text(status, fontSize = 10.5.sp, color = if (status.startsWith("Failed")) OfficeTokens.DangerRed else OfficeTokens.SheetGreen)
+                                    Text(status, fontSize = 10.5.sp, color = if (status.startsWith("Failed")) dangerAccent else sheetAccent)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     if (isDownloaded) {
@@ -585,7 +591,7 @@ fun AiEngineInteractivePanel(
                                                 downloadedVersion++
                                             }
                                         ) {
-                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete model", tint = OfficeTokens.DangerRed)
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete model", tint = dangerAccent)
                                         }
                                     } else {
                                         Button(
@@ -608,7 +614,7 @@ fun AiEngineInteractivePanel(
                                                 }
                                             },
                                             shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DocBlue),
+                                            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DocBlue, contentColor = Color.White),
                                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                         ) {
                                             Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -627,7 +633,7 @@ fun AiEngineInteractivePanel(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .crystalAuraSurface(shape = RoundedCornerShape(20.dp), accent = OfficeTokens.SlideOrange, selected = apiSelected)
+                            .crystalAuraSurface(shape = RoundedCornerShape(20.dp), accent = slideAccent, selected = apiSelected)
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -641,12 +647,12 @@ fun AiEngineInteractivePanel(
                                     text = preset.displayName,
                                     fontSize = 11.sp,
                                     fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (picked) OfficeTokens.SlideOrange else colors.onSurface,
+                                    color = if (picked) slideAccent else colors.onSurface,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .clip(CircleShape)
-                                        .background(if (picked) OfficeTokens.SlideOrange.copy(alpha = 0.20f) else crystal.cardBg)
-                                        .border(0.7.dp, if (picked) OfficeTokens.SlideOrange else crystal.hairlineBorder, CircleShape)
+                                        .background(if (picked) slideAccent.copy(alpha = 0.20f) else crystal.cardBg)
+                                        .border(0.7.dp, if (picked) slideAccent else crystal.hairlineBorder, CircleShape)
                                         .clickable {
                                             config = config.copy(
                                                 preset = preset,
@@ -662,7 +668,7 @@ fun AiEngineInteractivePanel(
                         val fieldColors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = crystal.cardBg,
                             unfocusedContainerColor = crystal.cardBg,
-                            focusedBorderColor = OfficeTokens.SlideOrange,
+                            focusedBorderColor = slideAccent,
                             unfocusedBorderColor = crystal.hairlineBorder
                         )
                         OutlinedTextField(
@@ -715,7 +721,7 @@ fun AiEngineInteractivePanel(
                             ) { Text(if (testingApi) "Testing..." else "Test API", fontSize = 12.sp) }
                             Button(
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SlideOrange),
+                                colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SlideOrange, contentColor = Color.White),
                                 onClick = {
                                     persist(config.copy(activeTier = AiTier.CUSTOM_API))
                                     Toast.makeText(context, "Custom AI activated", Toast.LENGTH_SHORT).show()
@@ -728,7 +734,7 @@ fun AiEngineInteractivePanel(
                                 it,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (it.startsWith("Connected")) OfficeTokens.SheetGreen else OfficeTokens.DangerRed
+                                color = if (it.startsWith("Connected")) sheetAccent else dangerAccent
                             )
                         }
                     }

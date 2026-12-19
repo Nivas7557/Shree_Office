@@ -180,6 +180,7 @@ object AiSettingsStore {
         try {
             var currentUrl = spec.downloadUrl
             var redirects = 0
+            var verifiedConn: HttpURLConnection? = null
             while (redirects < 5) {
                 conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
@@ -191,14 +192,16 @@ object AiSettingsStore {
                 if (code in listOf(301, 302, 303, 307, 308)) {
                     val loc = conn.getHeaderField("Location") ?: error("Redirect missing Location header")
                     conn.disconnect()
+                    conn = null
                     currentUrl = if (loc.startsWith("http")) loc else URL(URL(currentUrl), loc).toString()
                     redirects++
                     continue
                 }
                 if (code !in 200..299) error("HTTP $code downloading model")
+                verifiedConn = conn
                 break
             }
-            val activeConn = conn ?: error("Connection failed")
+            val activeConn = verifiedConn ?: error("Too many HTTP redirects downloading model")
             val totalBytes = activeConn.contentLengthLong.coerceAtLeast(1L)
             activeConn.inputStream.use { input ->
                 FileOutputStream(tmp).use { output ->

@@ -1,5 +1,6 @@
 package shree.office.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -37,14 +38,21 @@ import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
+import shree.office.ui.theme.rememberAdaptiveAccent
 
-// Returns the signature brand color for a given office suite file type
-fun suiteAccentColor(type: OfficeFileType): Color = when (type) {
+// Returns the raw signature brand color for solid button fills (with white foreground ink)
+fun suiteBrandColor(type: OfficeFileType): Color = when (type) {
     OfficeFileType.DOC -> OfficeTokens.DocBlue
     OfficeFileType.SHEET -> OfficeTokens.SheetGreen
     OfficeFileType.SLIDE -> OfficeTokens.SlideOrange
     OfficeFileType.PDF -> OfficeTokens.DangerRed
 }
+
+// Returns the high-contrast adaptive suite accent color for text, icons, and borders in both Dark and Light modes
+@Composable
+@ReadOnlyComposable
+fun suiteAccentColor(type: OfficeFileType): Color =
+    OfficeTokens.adaptiveAccent(suiteBrandColor(type), LocalCrystalTheme.current.isDark)
 
 // Returns the primary Material Symbol icon for a given office suite file type
 fun suiteIcon(type: OfficeFileType): ImageVector = when (type) {
@@ -97,10 +105,12 @@ fun EditorTopActionBar(
     onOpenRibbonSettings: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+    val resolvedAccent = rememberAdaptiveAccent(accentColor)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.surface.copy(alpha = 0.96f))
+            .background(crystal.dockBg)
             .statusBarsPadding()
             .padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -116,7 +126,7 @@ fun EditorTopActionBar(
             )
             Text(
                 text = subtitle,
-                color = accentColor,
+                color = resolvedAccent,
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -148,21 +158,21 @@ fun EditorTopActionBar(
                 Icon(
                     Icons.Default.Tune,
                     contentDescription = "Ribbon & Workspace Settings${ribbonModeBadge?.let { " ($it)" } ?: ""}",
-                    tint = accentColor,
+                    tint = resolvedAccent,
                     modifier = Modifier.size(20.dp)
                 )
             }
         }
         if (extraActionIcon != null && onExtraAction != null) {
             IconButton(onClick = onExtraAction, modifier = Modifier.testTag("editor_extra_btn")) {
-                Icon(extraActionIcon, contentDescription = extraActionDesc ?: "Action", tint = accentColor, modifier = Modifier.size(20.dp))
+                Icon(extraActionIcon, contentDescription = extraActionDesc ?: "Action", tint = resolvedAccent, modifier = Modifier.size(20.dp))
             }
         }
         IconButton(onClick = onSave, modifier = Modifier.testTag("editor_save_btn")) {
             Icon(Icons.Default.Save, contentDescription = "Save Document", tint = colors.onSurface, modifier = Modifier.size(20.dp))
         }
         IconButton(onClick = onExport, modifier = Modifier.testTag("editor_export_btn")) {
-            Icon(Icons.Default.IosShare, contentDescription = "Export or Share", tint = accentColor, modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.IosShare, contentDescription = "Export or Share", tint = resolvedAccent, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -348,12 +358,19 @@ fun OverlayThumbRibbonHost(
 ) {
     val colors = MaterialTheme.colorScheme
     val isDark = colors.background.luminance() < 0.5f
-    val (glassSurfaceBrush, glassRimBrush) = rememberGlassBrushes(accentColor)
+    val adaptiveAccent = rememberAdaptiveAccent(accentColor)
+    val (glassSurfaceBrush, glassRimBrush) = rememberGlassBrushes(adaptiveAccent)
     val isImeVisible = WindowInsets.isImeVisible
 
     // Independent toggle for the WPS bottom-left Window Switcher roll-up stack
     var windowSwitcherOpen by remember { mutableStateOf(false) }
     val anyOverlayOpen = isMenuOpen || windowSwitcherOpen
+
+    // Hardware Back dismisses open ribbon/window switcher overlays before leaving the editor
+    BackHandler(enabled = anyOverlayOpen) {
+        if (windowSwitcherOpen) windowSwitcherOpen = false
+        if (isMenuOpen) onDismissMenu()
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Stable full-height canvas container — neither Ribbon Roll-Up nor Window Switcher shrinks or reflows the pane
@@ -800,7 +817,7 @@ fun OverlayThumbRibbonHost(
                                     Box(
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(if (windowSwitcherOpen) colors.primary else accentColor.copy(alpha = 0.20f))
+                                            .background(if (windowSwitcherOpen) colors.primary else adaptiveAccent.copy(alpha = 0.20f))
                                             .padding(horizontal = 4.dp, vertical = 1.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -808,7 +825,7 @@ fun OverlayThumbRibbonHost(
                                             text = "${openTabs.size}",
                                             fontSize = 8.5.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = if (windowSwitcherOpen) Color.White else accentColor,
+                                            color = if (windowSwitcherOpen) OfficeTokens.contrastInkOn(colors.primary) else adaptiveAccent,
                                             maxLines = 1
                                         )
                                     }
@@ -841,7 +858,7 @@ fun OverlayThumbRibbonHost(
                                     title = title,
                                     icon = icon,
                                     active = active,
-                                    accentColor = accentColor,
+                                    accentColor = adaptiveAccent,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         windowSwitcherOpen = false
@@ -863,7 +880,7 @@ fun OverlayThumbRibbonHost(
                                         title = title,
                                         icon = icon,
                                         active = active,
-                                        accentColor = accentColor,
+                                        accentColor = adaptiveAccent,
                                         modifier = Modifier.widthIn(min = 58.dp),
                                         onClick = {
                                             windowSwitcherOpen = false
@@ -919,17 +936,25 @@ private fun RibbonDockTabItem(
 
 @Composable
 private fun MiniQuickNewPill(label: String, accent: Color, onClick: () -> Unit) {
+    val adaptiveAccent = rememberAdaptiveAccent(accent)
+    // Reserve full 48dp touch target around the compact visual pill
     Box(
         modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(30.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(accent.copy(alpha = 0.20f))
-            .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text("+$label", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = accent)
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(adaptiveAccent.copy(alpha = 0.20f))
+                .border(1.dp, adaptiveAccent.copy(alpha = 0.6f), RoundedCornerShape(9.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("+$label", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = adaptiveAccent)
+        }
     }
 }
 
@@ -1083,11 +1108,12 @@ private fun CompactRibbonGridTile(
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
+    val adaptiveAccent = rememberAdaptiveAccent(accent)
     val contentAlpha = if (action.enabled) 1f else 0.36f
     val hasBubble = !action.bubbleOptions.isNullOrEmpty()
     var bubbleOpen by remember { mutableStateOf(false) }
     val isHighlighted = action.active || bubbleOpen
-    val fgColor = (if (isHighlighted) accent else colors.onSurface).copy(alpha = contentAlpha)
+    val fgColor = (if (isHighlighted) adaptiveAccent else colors.onSurface).copy(alpha = contentAlpha)
 
     val crystal = LocalCrystalTheme.current
     Box(modifier = modifier) {
@@ -1100,13 +1126,13 @@ private fun CompactRibbonGridTile(
                 .background(
                     when {
                         !action.enabled -> Color.Transparent
-                        isHighlighted -> accent.copy(alpha = if (crystal.isDark) 0.22f else 0.14f)
+                        isHighlighted -> adaptiveAccent.copy(alpha = if (crystal.isDark) 0.22f else 0.14f)
                         else -> if (crystal.isDark) Color.White.copy(alpha = 0.05f) else Color(0xFF0F172A).copy(alpha = 0.038f)
                     }
                 )
                 .then(
                     if (isHighlighted) {
-                        Modifier.border(1.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(11.dp))
+                        Modifier.border(1.dp, adaptiveAccent.copy(alpha = 0.65f), RoundedCornerShape(11.dp))
                     } else Modifier
                 )
                 .clickable(enabled = action.enabled) {
@@ -1148,7 +1174,7 @@ private fun CompactRibbonGridTile(
             Spacer(Modifier.height(2.dp))
             Text(
                 text = if (hasBubble) "${action.label}▾" else action.label,
-                color = if (isHighlighted) accent else colors.onSurfaceVariant.copy(alpha = contentAlpha),
+                color = if (isHighlighted) adaptiveAccent else colors.onSurfaceVariant.copy(alpha = contentAlpha),
                 fontSize = 8.5.sp,
                 lineHeight = 10.sp,
                 letterSpacing = (-0.2).sp,
@@ -1165,7 +1191,7 @@ private fun CompactRibbonGridTile(
                 onDismissRequest = { bubbleOpen = false },
                 title = action.bubbleTitle ?: action.label,
                 options = action.bubbleOptions.orEmpty(),
-                accentColor = accent,
+                accentColor = adaptiveAccent,
                 direction = BubbleDirection.AUTO,
                 layoutMode = action.bubbleLayout
             )
@@ -1259,22 +1285,30 @@ fun RibbonToggleBtn(
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
+    val adaptiveAccent = rememberAdaptiveAccent(accent)
+    // Maintain 48dp interactive target while keeping the visual button tile 38dp
     Box(
         modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(38.dp)
-            .clip(RoundedCornerShape(11.dp))
-            .background(if (active) accent.copy(alpha = if (crystal.isDark) 0.24f else 0.16f) else crystal.cardBg)
-            .border(if (active) 1.dp else 0.6.dp, if (active) accent.copy(alpha = 0.7f) else crystal.hairlineBorder, RoundedCornerShape(11.dp))
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = if (active) accent else colors.onSurface,
-            modifier = Modifier.size(18.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(if (active) adaptiveAccent.copy(alpha = if (crystal.isDark) 0.24f else 0.16f) else crystal.cardBg)
+                .border(if (active) 1.dp else 0.6.dp, if (active) adaptiveAccent.copy(alpha = 0.7f) else crystal.hairlineBorder, RoundedCornerShape(11.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = if (active) adaptiveAccent else colors.onSurface,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
@@ -1289,42 +1323,54 @@ fun ColorSwatchRow(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (allowClear) {
             Box(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(32.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(
-                        width = if (selectedHex.isBlank()) 2.dp else 1.dp,
-                        color = if (selectedHex.isBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                        shape = CircleShape
-                    )
                     .clickable { onSelectHex("") },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.FormatColorReset, contentDescription = "Reset Color", modifier = Modifier.size(16.dp))
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(
+                            width = if (selectedHex.isBlank()) 2.dp else 1.dp,
+                            color = if (selectedHex.isBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.FormatColorReset, contentDescription = "Reset Color", modifier = Modifier.size(16.dp))
+                }
             }
         }
         OfficeTokens.ColorPaletteHex.forEach { hex ->
             val selected = selectedHex.equals(hex, ignoreCase = true)
             Box(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(32.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(OfficeTokens.parseHexColor(hex, Color.Gray))
-                    .border(
-                        width = if (selected) 3.dp else 1.dp,
-                        color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f),
-                        shape = CircleShape
-                    )
-                    .clickable { onSelectHex(hex) }
-            )
+                    .clickable { onSelectHex(hex) },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(OfficeTokens.parseHexColor(hex, Color.Gray))
+                        .border(
+                            width = if (selected) 3.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f),
+                            shape = CircleShape
+                        )
+                )
+            }
         }
     }
 }
@@ -1350,6 +1396,8 @@ fun FileBackstageRibbonContent(
     onCloseTab: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val resolvedAccent = rememberAdaptiveAccent(accentColor)
+    val greenAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
     val nativeExtLabel = ".${tab.type.ooxmlExt}"
 
     // Compact live document summary banner inside File Backstage
@@ -1357,12 +1405,12 @@ fun FileBackstageRibbonContent(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(accentColor.copy(alpha = 0.12f))
-            .border(1.dp, accentColor.copy(alpha = 0.36f), RoundedCornerShape(12.dp))
+            .background(resolvedAccent.copy(alpha = 0.12f))
+            .border(1.dp, resolvedAccent.copy(alpha = 0.36f), RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(suiteIcon(tab.type), contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
+        Icon(suiteIcon(tab.type), contentDescription = null, tint = resolvedAccent, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1384,14 +1432,14 @@ fun FileBackstageRibbonContent(
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(if (tab.isDirty) OfficeTokens.FolderAmber.copy(alpha = 0.2f) else OfficeTokens.SheetGreen.copy(alpha = 0.2f))
+                .background(if (tab.isDirty) OfficeTokens.FolderAmber.copy(alpha = 0.2f) else greenAccent.copy(alpha = 0.2f))
                 .padding(horizontal = 8.dp, vertical = 3.dp)
         ) {
             Text(
                 text = if (tab.isDirty) "Edited" else "Saved",
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (tab.isDirty) OfficeTokens.FolderAmber else OfficeTokens.SheetGreen
+                color = if (tab.isDirty) OfficeTokens.FolderAmber else greenAccent
             )
         }
     }

@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -432,7 +433,8 @@ fun DocsEditorScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("${docStats.first} words • Focus Mode", fontSize = 11.sp, color = OfficeTokens.DocBlue, fontWeight = FontWeight.SemiBold)
+                val focusAccent = shree.office.ui.theme.rememberAdaptiveAccent(OfficeTokens.DocBlue)
+                Text("${docStats.first} words • Focus Mode", fontSize = 11.sp, color = focusAccent, fontWeight = FontWeight.SemiBold)
                 TextButton(onClick = { focusMode = false }) { Text("Exit Focus") }
             }
         }
@@ -674,14 +676,15 @@ fun DocsEditorScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Box(Modifier.weight(1f).height(1.dp).background(OfficeTokens.DocBlue.copy(alpha = 0.55f)))
+                                    val pageMarkAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, paperInk.luminance() > 0.5f)
+                                    Box(Modifier.weight(1f).height(1.dp).background(pageMarkAccent.copy(alpha = 0.55f)))
                                     Text(
                                         text = "Page ${(rowIdx / 8) + 1}",
                                         fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = OfficeTokens.DocBlue
+                                        color = pageMarkAccent
                                     )
-                                    Box(Modifier.weight(1f).height(1.dp).background(OfficeTokens.DocBlue.copy(alpha = 0.55f)))
+                                    Box(Modifier.weight(1f).height(1.dp).background(pageMarkAccent.copy(alpha = 0.55f)))
                                 }
                             }
                             Row(
@@ -850,7 +853,7 @@ fun DocsEditorScreen(
                                         .padding(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = "Add Paragraph", tint = OfficeTokens.DocBlue, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.Add, contentDescription = "Add Paragraph", tint = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, paperInk.luminance() > 0.5f), modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Tap to add paragraph...", color = paperInk.copy(alpha = 0.45f), fontSize = 13.sp)
                                 }
@@ -1328,6 +1331,11 @@ private fun DocBlockRenderer(
                 .clickable(enabled = !readingMode, onClick = onSelect)
                 .padding(4.dp)
         ) {
+            val isDarkPaper = paperInk.luminance() > 0.5f
+            val docPaperAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, isDarkPaper)
+            val sheetPaperAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SheetGreen, isDarkPaper)
+            val dangerPaperAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DangerRed, isDarkPaper)
+
             // Mini block action bar when selected in edit mode (tap block type to open dynamic style bubble!)
             if (isSelected) {
                 Row(
@@ -1342,19 +1350,20 @@ private fun DocBlockRenderer(
                                 (if (commentCount > 0) " • $commentCount note" else ""),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = OfficeTokens.DocBlue,
+                            color = docPaperAccent,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(5.dp))
                                 .clickable(enabled = block.type != DocBlockType.TABLE && block.type != DocBlockType.IMAGE) {
                                     blockTypeBubbleOpen = true
                                 }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
                         )
                         ContextualBubbleMenu(
                             expanded = blockTypeBubbleOpen,
                             onDismissRequest = { blockTypeBubbleOpen = false },
                             title = "Block Style",
-                            accentColor = OfficeTokens.DocBlue,
+                            accentColor = docPaperAccent,
                             direction = BubbleDirection.AUTO,
                             options = listOf(
                                 DocBlockType.PARAGRAPH, DocBlockType.TITLE, DocBlockType.SUBTITLE,
@@ -1366,16 +1375,16 @@ private fun DocBlockRenderer(
                             }
                         )
                     }
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         if (block.type == DocBlockType.TABLE) {
-                            Text("+R", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = OfficeTokens.SheetGreen, modifier = Modifier.clickable(onClick = onAddTableRow).padding(horizontal = 4.dp))
-                            Text("-R", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = OfficeTokens.DangerRed, modifier = Modifier.clickable(onClick = onRemoveTableRow).padding(horizontal = 4.dp))
-                            Text("+C", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = OfficeTokens.SheetGreen, modifier = Modifier.clickable(onClick = onAddTableCol).padding(horizontal = 4.dp))
-                            Text("-C", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = OfficeTokens.DangerRed, modifier = Modifier.clickable(onClick = onRemoveTableCol).padding(horizontal = 4.dp))
+                            Text("+R", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = sheetPaperAccent, modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onAddTableRow).padding(horizontal = 6.dp, vertical = 4.dp))
+                            Text("-R", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = dangerPaperAccent, modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onRemoveTableRow).padding(horizontal = 6.dp, vertical = 4.dp))
+                            Text("+C", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = sheetPaperAccent, modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onAddTableCol).padding(horizontal = 6.dp, vertical = 4.dp))
+                            Text("-C", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = dangerPaperAccent, modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onRemoveTableCol).padding(horizontal = 6.dp, vertical = 4.dp))
                         }
-                        Text("↑", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = paperInk.copy(alpha = 0.65f), modifier = Modifier.clickable(onClick = onMoveUp).padding(horizontal = 5.dp))
-                        Text("↓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = paperInk.copy(alpha = 0.65f), modifier = Modifier.clickable(onClick = onMoveDown).padding(horizontal = 5.dp))
-                        Text("×", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OfficeTokens.DangerRed, modifier = Modifier.clickable(onClick = onDelete).padding(horizontal = 5.dp))
+                        Text("↑", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = paperInk.copy(alpha = 0.72f), modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onMoveUp).padding(horizontal = 7.dp, vertical = 4.dp))
+                        Text("↓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = paperInk.copy(alpha = 0.72f), modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onMoveDown).padding(horizontal = 7.dp, vertical = 4.dp))
+                        Text("×", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = dangerPaperAccent, modifier = Modifier.minimumInteractiveComponentSize().clickable(onClick = onDelete).padding(horizontal = 7.dp, vertical = 4.dp))
                     }
                 }
             }
@@ -1386,9 +1395,9 @@ private fun DocBlockRenderer(
                 }
                 DocBlockType.PAGE_BREAK -> {
                     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = OfficeTokens.DocBlue.copy(alpha = 0.4f))
-                        Text(" PAGE BREAK ", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = OfficeTokens.DocBlue)
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = OfficeTokens.DocBlue.copy(alpha = 0.4f))
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = docPaperAccent.copy(alpha = 0.45f))
+                        Text(" PAGE BREAK ", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = docPaperAccent)
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = docPaperAccent.copy(alpha = 0.45f))
                     }
                 }
                 DocBlockType.IMAGE -> {
@@ -1405,7 +1414,7 @@ private fun DocBlockRenderer(
                         onValueChange = onTextChange,
                         readOnly = readingMode,
                         textStyle = TextStyle(color = paperInk.copy(alpha = 0.7f), fontSize = (12f * zoomScale).sp, fontStyle = FontStyle.Italic, textAlign = TextAlign.Center),
-                        cursorBrush = SolidColor(OfficeTokens.DocBlue),
+                        cursorBrush = SolidColor(docPaperAccent),
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                     )
                 }
@@ -1418,7 +1427,7 @@ private fun DocBlockRenderer(
                     ) {
                         block.tableRows.forEachIndexed { rIdx, row ->
                             val rowBg = when {
-                                rIdx == 0 && block.tableHeaderStyled -> OfficeTokens.DocBlue.copy(alpha = 0.16f)
+                                rIdx == 0 && block.tableHeaderStyled -> docPaperAccent.copy(alpha = 0.16f)
                                 block.tableBandedRows && rIdx % 2 == 1 -> paperInk.copy(alpha = 0.04f)
                                 else -> Color.Transparent
                             }
@@ -1441,7 +1450,7 @@ private fun DocBlockRenderer(
                                                 fontSize = (12f * zoomScale).sp,
                                                 fontWeight = if (rIdx == 0 && block.tableHeaderStyled) FontWeight.Bold else FontWeight.Normal
                                             ),
-                                            cursorBrush = SolidColor(OfficeTokens.DocBlue),
+                                            cursorBrush = SolidColor(docPaperAccent),
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
@@ -1468,10 +1477,10 @@ private fun DocBlockRenderer(
                     }
                     val containerBg = when {
                         block.style.paragraphShadingHex.isNotBlank() -> OfficeTokens.parseHexColor(block.style.paragraphShadingHex, Color.Transparent).copy(alpha = 0.28f)
-                        block.type == DocBlockType.CALLOUT -> OfficeTokens.DocBlue.copy(alpha = 0.10f)
-                        block.type == DocBlockType.TEXT_BOX -> OfficeTokens.DocBlue.copy(alpha = 0.09f)
+                        block.type == DocBlockType.CALLOUT -> docPaperAccent.copy(alpha = 0.10f)
+                        block.type == DocBlockType.TEXT_BOX -> docPaperAccent.copy(alpha = 0.09f)
                         block.type == DocBlockType.CITATION -> paperInk.copy(alpha = 0.05f)
-                        block.type == DocBlockType.TOC -> OfficeTokens.DocBlue.copy(alpha = 0.08f)
+                        block.type == DocBlockType.TOC -> docPaperAccent.copy(alpha = 0.08f)
                         block.type == DocBlockType.EQUATION -> OfficeTokens.AccentCyan.copy(alpha = 0.10f)
                         block.type == DocBlockType.CODE_BLOCK -> paperInk.copy(alpha = 0.08f)
                         block.type == DocBlockType.SIGNATURE -> paperInk.copy(alpha = 0.03f)
@@ -1500,26 +1509,34 @@ private fun DocBlockRenderer(
                             block.style.dropCap && block.text.isNotEmpty() -> {
                                 Text(
                                     text = block.text.first().uppercase(),
-                                    color = OfficeTokens.DocBlue,
+                                    color = docPaperAccent,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = (36f * zoomScale).sp,
                                     lineHeight = (36f * zoomScale).sp,
                                     modifier = Modifier.padding(end = 6.dp)
                                 )
                             }
-                            block.type == DocBlockType.BULLET -> Text("•  ", color = OfficeTokens.DocBlue, fontWeight = FontWeight.Bold, fontSize = fontSize.sp)
-                            block.type == DocBlockType.NUMBERED -> Text("$numberedOrdinal. ", color = OfficeTokens.DocBlue, fontWeight = FontWeight.Bold, fontSize = fontSize.sp)
+                            block.type == DocBlockType.BULLET -> Text("•  ", color = docPaperAccent, fontWeight = FontWeight.Bold, fontSize = fontSize.sp)
+                            block.type == DocBlockType.NUMBERED -> Text("$numberedOrdinal. ", color = docPaperAccent, fontWeight = FontWeight.Bold, fontSize = fontSize.sp)
                             block.type == DocBlockType.CHECKLIST -> {
-                                Icon(
-                                    imageVector = if (block.checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                                    contentDescription = "Toggle checklist item",
-                                    tint = if (block.checked) OfficeTokens.SheetGreen else paperInk.copy(alpha = 0.55f),
-                                    modifier = Modifier.minimumInteractiveComponentSize().size(20.dp).clickable(onClick = onToggleCheck)
-                                )
-                                Spacer(Modifier.width(6.dp))
+                                // Reserve 48dp interactive target around the 20dp checkbox icon
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable(onClick = onToggleCheck),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (block.checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                        contentDescription = "Toggle checklist item",
+                                        tint = if (block.checked) sheetPaperAccent else paperInk.copy(alpha = 0.55f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(4.dp))
                             }
                             block.type == DocBlockType.QUOTE -> {
-                                Box(modifier = Modifier.width(3.dp).height(22.dp).background(OfficeTokens.DocBlue))
+                                Box(modifier = Modifier.width(3.dp).height(22.dp).background(docPaperAccent))
                                 Spacer(Modifier.width(8.dp))
                             }
                             block.type == DocBlockType.EQUATION -> {
@@ -1542,7 +1559,7 @@ private fun DocBlockRenderer(
                                 },
                                 readOnly = readingMode,
                                 visualTransformation = highlightTransform,
-                                cursorBrush = SolidColor(OfficeTokens.DocBlue),
+                                cursorBrush = SolidColor(docPaperAccent),
                                 textStyle = TextStyle(
                                     color = resolvedColor,
                                     background = highlightBg,
@@ -1573,7 +1590,7 @@ private fun DocBlockRenderer(
                                         }
                                         inner()
                                         if (showFormattingMarks) {
-                                            Text("¶", color = OfficeTokens.DocBlue.copy(alpha = 0.45f), fontSize = 11.sp, modifier = Modifier.align(Alignment.TopEnd))
+                                            Text("¶", color = docPaperAccent.copy(alpha = 0.55f), fontSize = 11.sp, modifier = Modifier.align(Alignment.TopEnd))
                                         }
                                     }
                                 },
@@ -1584,15 +1601,16 @@ private fun DocBlockRenderer(
                                 Spacer(Modifier.height(4.dp))
                                 Row(
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(OfficeTokens.DocBlue.copy(alpha = 0.12f))
+                                        .background(docPaperAccent.copy(alpha = 0.14f))
                                         .clickable { onOpenLink(block.hyperlinkUrl) }
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Link, contentDescription = "Open Link", tint = OfficeTokens.DocBlue, modifier = Modifier.size(13.dp))
+                                    Icon(Icons.Default.Link, contentDescription = "Open Link", tint = docPaperAccent, modifier = Modifier.size(13.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(block.hyperlinkUrl, color = OfficeTokens.DocBlue, fontSize = 11.sp, textDecoration = TextDecoration.Underline, maxLines = 1)
+                                    Text(block.hyperlinkUrl, color = docPaperAccent, fontSize = 11.sp, textDecoration = TextDecoration.Underline, maxLines = 1)
                                 }
                             }
                         }

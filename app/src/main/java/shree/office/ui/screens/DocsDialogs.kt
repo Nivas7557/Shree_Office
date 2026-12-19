@@ -281,8 +281,7 @@ fun DocSymbolsDialog(
                 symbols.forEach { sym ->
                     Box(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(10.dp))

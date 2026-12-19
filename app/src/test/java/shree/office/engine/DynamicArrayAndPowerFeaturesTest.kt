@@ -4,10 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import shree.office.model.CellStyle
 import shree.office.model.ConditionalRule
+import shree.office.model.NumberFormatType
 import shree.office.model.SheetCell
 import shree.office.model.SheetWorkbook
 import shree.office.model.Worksheet
+import java.util.Locale
 
 class DynamicArrayAndPowerFeaturesTest {
 
@@ -177,5 +180,71 @@ class DynamicArrayAndPowerFeaturesTest {
         assertTrue(matrix[6][0])
         assertTrue(matrix[6][6])
         assertTrue(matrix[3][3])
+    }
+
+    @Test
+    fun spillEvaluatesInNumericRowOrderAcrossRow9AndRow10() {
+        // Ensures C9 is evaluated before C10 (numeric row order rather than lexicographical "C10" < "C9")
+        val ws = Worksheet(
+            name = "Budget",
+            cells = linkedMapOf(
+                "C10" to SheetCell("=UNIQUE(C2:C4)"),
+                "C2" to SheetCell("25000"),
+                "C3" to SheetCell("12000"),
+                "C4" to SheetCell("6000"),
+                "C9" to SheetCell("=UNIQUE(C2:C3)")
+            )
+        )
+        val res = eval(ws)
+        assertEquals("#SPILL!", res.values["C9"]?.asPlainString())
+        assertEquals("25000", res.values["C10"]?.asPlainString())
+        assertEquals("12000", res.values["C11"]?.asPlainString())
+        assertEquals("6000", res.values["C12"]?.asPlainString())
+        assertEquals("C10", res.spillOwners["C11"])
+        assertEquals("C10", res.spillOwners["C12"])
+
+        val cleanWs = Worksheet(
+            name = "BudgetClean",
+            cells = mapOf(
+                "C2" to SheetCell("25000"),
+                "C3" to SheetCell("12000"),
+                "C4" to SheetCell("6000"),
+                "C9" to SheetCell("=UNIQUE(C2:C4)")
+            )
+        )
+        val cleanRes = eval(cleanWs)
+        assertEquals("25000", cleanRes.values["C9"]?.asPlainString())
+        assertEquals("12000", cleanRes.values["C10"]?.asPlainString())
+        assertEquals("6000", cleanRes.values["C11"]?.asPlainString())
+        assertEquals("C9", cleanRes.spillOwners["C10"])
+    }
+
+    @Test
+    fun numericAndCurrencyFormattingAlwaysUsesLocaleUs() {
+        val prev = Locale.getDefault()
+        Locale.setDefault(Locale.FRANCE)
+        try {
+            val ws = Worksheet(
+                name = "Fmt",
+                cells = mapOf(
+                    "A1" to SheetCell("=FIXED(1234.567, 2)"),
+                    "A2" to SheetCell("=DOLLAR(1234.5, 2)"),
+                    "A3" to SheetCell("=TEXT(1234.5, \"#,##0.00\")")
+                )
+            )
+            val res = eval(ws)
+            assertEquals("1,234.57", res.values["A1"]?.asPlainString())
+            assertEquals("$1,234.50", res.values["A2"]?.asPlainString())
+            assertEquals("1,234.50", res.values["A3"]?.asPlainString())
+            assertEquals(
+                "₹1,234.50",
+                SpreadsheetUtils.formatValue(
+                    EvalValue.Num(1234.5),
+                    CellStyle(numberFormat = NumberFormatType.CURRENCY_INR, decimals = 2)
+                )
+            )
+        } finally {
+            Locale.setDefault(prev)
+        }
     }
 }

@@ -194,12 +194,26 @@ class OfficeRepository(private val context: Context) {
         return entries.sortedWith(compareByDescending<FileEntry> { it.isFolder }.thenByDescending { it.lastModified })
     }
 
-    // Resolves a relative folder path safely inside workspaceRoot (prevents path traversal)
+    // Resolves a relative folder path safely inside workspaceRoot using canonical boundary checks
     fun resolveFolder(relativeFolder: String): File {
-        val clean = relativeFolder.trim('/').replace("..", "")
-        val target = if (clean.isEmpty()) workspaceRoot else File(workspaceRoot, clean)
+        val rootCanonical = workspaceRoot.canonicalFile
+        val segments = relativeFolder
+            .replace('\\', '/')
+            .split('/')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "." && it != ".." }
+        val candidate = if (segments.isEmpty()) rootCanonical else File(rootCanonical, segments.joinToString(File.separator)).canonicalFile
+        val inside = candidate.path == rootCanonical.path || candidate.path.startsWith(rootCanonical.path + File.separator)
+        val target = if (inside) candidate else rootCanonical
         if (!target.exists()) target.mkdirs()
         return target
+    }
+
+    private fun isInsideWorkspace(file: File): Boolean {
+        val rootCanonical = workspaceRoot.canonicalFile
+        val targetCanonical = file.canonicalFile
+        return targetCanonical.path == rootCanonical.path ||
+            targetCanonical.path.startsWith(rootCanonical.path + File.separator)
     }
 
     // Creates a new subfolder inside the current File Manager folder
@@ -254,9 +268,10 @@ class OfficeRepository(private val context: Context) {
     // Renames a file or folder inside the File Manager
     fun renameEntry(path: String, newTitle: String): FileEntry? {
         val src = File(path)
-        if (!src.exists()) return null
+        if (!src.exists() || !isInsideWorkspace(src)) return null
         val safe = sanitizeName(newTitle).ifBlank { return null }
         val dst = if (src.isDirectory) File(src.parentFile, safe) else File(src.parentFile, "$safe.${src.extension}")
+        if (!isInsideWorkspace(dst)) return null
         if (src.renameTo(dst)) {
             return toFileEntry(dst, relativeFolderOf(dst))
         }
@@ -266,7 +281,7 @@ class OfficeRepository(private val context: Context) {
     // Duplicates an existing office file in the same directory
     fun duplicateFile(path: String): FileEntry? {
         val src = File(path)
-        if (!src.exists() || src.isDirectory) return null
+        if (!src.exists() || src.isDirectory || !isInsideWorkspace(src)) return null
         var copy = File(src.parentFile, "${src.nameWithoutExtension} Copy.${src.extension}")
         var n = 2
         while (copy.exists()) {
@@ -280,14 +295,16 @@ class OfficeRepository(private val context: Context) {
     // Moves a file to another relative folder inside workspaceRoot
     fun moveFile(path: String, targetRelativeFolder: String): Boolean {
         val src = File(path)
-        if (!src.exists() || src.isDirectory) return false
+        if (!src.exists() || src.isDirectory || !isInsideWorkspace(src)) return false
         val dst = File(resolveFolder(targetRelativeFolder), src.name)
+        if (!isInsideWorkspace(dst)) return false
         return src.renameTo(dst)
     }
 
-    // Deletes a file or recursively deletes a folder
+    // Deletes a file or recursively deletes a folder inside workspaceRoot (never deletes workspaceRoot itself)
     fun deleteEntry(path: String): Boolean {
         val f = File(path)
+        if (!isInsideWorkspace(f) || f.canonicalFile == workspaceRoot.canonicalFile) return false
         return if (f.isDirectory) f.deleteRecursively() else f.delete()
     }
 
@@ -550,9 +567,14 @@ class OfficeRepository(private val context: Context) {
 
     // Computes relative folder path under workspaceRoot for any File
     private fun relativeFolderOf(file: File): String {
-        val parentPath = file.parentFile?.absolutePath ?: return ""
-        val rootPath = workspaceRoot.absolutePath
-        return if (parentPath.startsWith(rootPath)) parentPath.removePrefix(rootPath).trim('/') else ""
+        val parentPath = file.parentFile?.canonicalPath ?: return ""
+        val rootPath = workspaceRoot.canonicalPath
+        return when {
+            parentPath == rootPath -> ""
+            parentPath.startsWith(rootPath + File.separator) ->
+                parentPath.removePrefix(rootPath + File.separator).replace(File.separatorChar, '/')
+            else -> ""
+        }
     }
 
     // Lightning-fast deep content search across ALL local Word, Excel, and PowerPoint files (using in-memory openTabs when available)

@@ -799,8 +799,8 @@ internal object FormulaEngine2021 {
                             val javaFmt = fmt.replace("mm", "MM").replace("mmmm", "MMMM").replace("mmm", "MMM")
                             runCatching { SimpleDateFormat(javaFmt, Locale.US).format(Date(millis)) }.getOrElse { v.asPlainString() }
                         }
-                        fmt.contains("%") -> DecimalFormat(fmt).format(n)
-                        else -> runCatching { DecimalFormat(fmt).format(n) }.getOrElse { v.asPlainString() }
+                        fmt.contains("%") -> DecimalFormat(fmt, java.text.DecimalFormatSymbols(Locale.US)).format(n)
+                        else -> runCatching { DecimalFormat(fmt, java.text.DecimalFormatSymbols(Locale.US)).format(n) }.getOrElse { v.asPlainString() }
                     }.let { EvalValue.Str(it) }
                 }
             }
@@ -816,7 +816,7 @@ internal object FormulaEngine2021 {
                 val v = scalarAt(0).toDoubleOrNull() ?: return EvalValue.Err("#VALUE!")
                 val dec = (scalarAt(1).toDoubleOrNull()?.toInt() ?: 2).coerceIn(0, 6)
                 val pattern = if (dec > 0) "#,##0." + "0".repeat(dec) else "#,##0"
-                EvalValue.Str("$" + DecimalFormat(pattern).format(v))
+                EvalValue.Str("$" + DecimalFormat(pattern, java.text.DecimalFormatSymbols(Locale.US)).format(v))
             }
             "T" -> when (val v = scalarAt(0)) {
                 is EvalValue.Str -> v

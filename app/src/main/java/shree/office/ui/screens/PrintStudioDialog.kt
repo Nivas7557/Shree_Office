@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -338,7 +339,10 @@ fun PrintStudioDialog(
                 ) {
                     Button(
                         onClick = { launchSystemPrint() },
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = OfficeTokens.contrastInkOn(accent)
+                        ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -864,7 +868,11 @@ private fun PrintPreviewTabContent(
                         contentDescription = "Print preview page ${currentPageIdx + 1}",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .fillMaxSize(zoomScale.coerceIn(0.6f, 1.0f))
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = zoomScale
+                                scaleY = zoomScale
+                            }
                             .padding(10.dp)
                             .shadow(6.dp, RoundedCornerShape(4.dp))
                             .background(Color.White)

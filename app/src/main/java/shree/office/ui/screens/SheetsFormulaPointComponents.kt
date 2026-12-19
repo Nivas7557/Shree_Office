@@ -39,6 +39,7 @@ import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.theme.JetBrainsMonoFamily
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
+import shree.office.ui.theme.rememberAdaptiveAccent
 
 // Isolated mutable state holder for Formula Bar & Dynamic Point-Mode selection across same sheet,
 // other sheets in the workbook, and other open Excel files — zero unnecessary grid recompositions while typing.
@@ -46,6 +47,9 @@ import shree.office.ui.theme.OfficeTokens
 internal class FormulaDraftState(initialText: String = "") {
     var text by mutableStateOf(initialText)
     var cursor by mutableIntStateOf(initialText.length)
+
+    // True only when the user modified text/points explicitly; prevents spilled child display previews from auto-committing
+    var isDirtyByUser by mutableStateOf(false)
 
     // True while user is actively building/editing a `=...` formula so sheet switches & cell taps pick refs dynamically
     var isFormulaMode by mutableStateOf(false)
@@ -60,9 +64,19 @@ internal class FormulaDraftState(initialText: String = "") {
     var lastRefAnchorKey by mutableStateOf<String?>(null)
     var rangeBuildArmed by mutableStateOf(false)
 
+    // Synchronizes draft bar with selected cell without flagging user dirty state
     fun set(newText: String, newCursor: Int = newText.length) {
         text = newText
         cursor = newCursor.coerceIn(0, newText.length)
+        isDirtyByUser = false
+        clearPointAnchor()
+    }
+
+    // Applies an explicit user edit (e.g. typing or picking an autocomplete suggestion)
+    fun applyUserEdit(newText: String, newCursor: Int = newText.length) {
+        text = newText
+        cursor = newCursor.coerceIn(0, newText.length)
+        isDirtyByUser = true
         clearPointAnchor()
     }
 
@@ -86,6 +100,7 @@ internal class FormulaDraftState(initialText: String = "") {
 
     fun exitFormulaMode() {
         isFormulaMode = false
+        isDirtyByUser = false
         clearPointAnchor()
     }
 
@@ -121,6 +136,7 @@ internal class FormulaDraftState(initialText: String = "") {
             val newEnd = lastInsertedRefStart + refToken.length
             text = updated
             cursor = newEnd
+            isDirtyByUser = true
             lastInsertedRefEnd = newEnd
             rangeBuildArmed = false
             return true
@@ -134,6 +150,7 @@ internal class FormulaDraftState(initialText: String = "") {
             val newEnd = safeCursor + cellKey.length
             text = updated
             cursor = newEnd
+            isDirtyByUser = true
             lastInsertedRefEnd = newEnd
             rangeBuildArmed = false
             return true
@@ -146,6 +163,7 @@ internal class FormulaDraftState(initialText: String = "") {
             val newEnd = lastInsertedRefStart + refToken.length
             text = updated
             cursor = newEnd
+            isDirtyByUser = true
             lastInsertedRefEnd = newEnd
             lastRefPrefix = prefix
             lastRefAnchorKey = cellKey
@@ -159,6 +177,7 @@ internal class FormulaDraftState(initialText: String = "") {
             val newEnd = safeCursor + refToken.length
             text = updated
             cursor = newEnd
+            isDirtyByUser = true
             lastInsertedRefStart = safeCursor
             lastInsertedRefEnd = newEnd
             lastRefPrefix = prefix
@@ -182,6 +201,7 @@ internal class FormulaDraftState(initialText: String = "") {
         val newEnd = start + refToken.length
         text = updated
         cursor = newEnd
+        isDirtyByUser = true
         lastInsertedRefStart = start
         lastInsertedRefEnd = newEnd
         rangeBuildArmed = false
@@ -264,6 +284,8 @@ internal fun FormulaPointModeBanner(
     onCancelFormula: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val sheetAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
+    val dangerAccent = rememberAdaptiveAccent(OfficeTokens.DangerRed)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -318,19 +340,19 @@ internal fun FormulaPointModeBanner(
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .clip(RoundedCornerShape(8.dp))
-                .background(OfficeTokens.SheetGreen.copy(alpha = 0.18f))
+                .background(sheetAccent.copy(alpha = 0.18f))
                 .clickable(onClick = onOpenExternalPicker)
                 .padding(horizontal = 8.dp, vertical = 4.dp)
                 .testTag("formula_other_xl_btn"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(Icons.Default.FileOpen, contentDescription = "Pick from another Excel file", tint = OfficeTokens.SheetGreen, modifier = Modifier.size(13.dp))
+            Icon(Icons.Default.FileOpen, contentDescription = "Pick from another Excel file", tint = sheetAccent, modifier = Modifier.size(13.dp))
             Text(
                 text = if (otherExcelCount > 0) "Other XL ($otherExcelCount)" else "Other XL",
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = OfficeTokens.SheetGreen
+                color = sheetAccent
             )
         }
 
@@ -351,7 +373,7 @@ internal fun FormulaPointModeBanner(
             onClick = onCancelFormula,
             modifier = Modifier.testTag("formula_cancel_btn")
         ) {
-            Icon(Icons.Default.Close, contentDescription = "Cancel Formula", tint = OfficeTokens.DangerRed, modifier = Modifier.size(16.dp))
+            Icon(Icons.Default.Close, contentDescription = "Cancel Formula", tint = dangerAccent, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -375,20 +397,21 @@ internal fun BoxScope.FormulaSuggestionsRollupOverlay(
     }
 
     val crystal = LocalCrystalTheme.current
+    val sheetAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
     // Translucent frosted crystal backdrop harmonized with active theme palette while keeping crisp text contrast
     val glassListBrush = remember(crystal.popoverBg, isDark) {
         Brush.verticalGradient(
             listOf(
-                crystal.popoverBg.copy(alpha = if (isDark) 0.80f else 0.86f),
-                crystal.popoverBg.copy(alpha = if (isDark) 0.88f else 0.92f)
+                crystal.popoverBg.copy(alpha = if (isDark) 0.84f else 0.88f),
+                crystal.popoverBg.copy(alpha = if (isDark) 0.90f else 0.94f)
             )
         )
     }
-    val rimBrush = remember(isDark) {
+    val rimBrush = remember(isDark, sheetAccent) {
         Brush.verticalGradient(
             listOf(
                 Color.White.copy(alpha = if (isDark) 0.24f else 0.72f),
-                OfficeTokens.SheetGreen.copy(alpha = if (isDark) 0.36f else 0.28f)
+                sheetAccent.copy(alpha = if (isDark) 0.42f else 0.28f)
             )
         )
     }
@@ -416,7 +439,7 @@ internal fun BoxScope.FormulaSuggestionsRollupOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(OfficeTokens.SheetGreen.copy(alpha = if (isDark) 0.14f else 0.10f))
+                    .background(sheetAccent.copy(alpha = if (isDark) 0.14f else 0.10f))
                     .padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -426,7 +449,7 @@ internal fun BoxScope.FormulaSuggestionsRollupOverlay(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.8.sp,
-                    color = OfficeTokens.SheetGreen
+                    color = sheetAccent
                 )
                 Text(
                     text = "${currentSuggest.suggestions.size} matches",
@@ -455,7 +478,7 @@ internal fun BoxScope.FormulaSuggestionsRollupOverlay(
                                 val before = draftText.substring(0, currentSuggest.tokenStart)
                                 val after = draftText.substring(currentSuggest.tokenEnd)
                                 val inserted = "${fn.name}("
-                                formulaState.set(before + inserted + after, (before + inserted).length)
+                                formulaState.applyUserEdit(before + inserted + after, (before + inserted).length)
                             }
                             .padding(horizontal = 12.dp, vertical = 7.dp)
                             .testTag("formula_suggest_${fn.name}")
@@ -642,17 +665,18 @@ internal fun ExternalWorkbookRefPickerDialog(
                         modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val sheetAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
                         targetWb.sheets.forEachIndexed { idx, ws ->
                             val active = idx == targetSheetIdx
                             Text(
                                 text = ws.name,
                                 fontSize = 11.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) OfficeTokens.SheetGreen else colors.onSurfaceVariant,
+                                color = if (active) sheetAccent else colors.onSurfaceVariant,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(if (active) OfficeTokens.SheetGreen.copy(alpha = 0.16f) else colors.surfaceVariant)
+                                    .background(if (active) sheetAccent.copy(alpha = 0.16f) else colors.surfaceVariant)
                                     .clickable { targetSheetIdx = idx }
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             )

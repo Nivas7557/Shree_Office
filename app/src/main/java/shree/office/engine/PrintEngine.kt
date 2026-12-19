@@ -116,7 +116,8 @@ object PrintEngine {
         outFile: File
     ) {
         val pdf = PdfDocument()
-        val (pageW, pageH) = pageDimensions(settings)
+        try {
+            val (pageW, pageH) = pageDimensions(settings)
         val mTop = settings.marginTopPt.coerceIn(10f, 96f)
         val mBottom = settings.marginBottomPt.coerceIn(10f, 96f)
         val mLeft = settings.marginLeftPt.coerceIn(10f, 96f)
@@ -300,8 +301,10 @@ object PrintEngine {
             }
         }
 
-        FileOutputStream(outFile).use { pdf.writeTo(it) }
-        pdf.close()
+            FileOutputStream(outFile).use { pdf.writeTo(it) }
+        } finally {
+            pdf.close()
+        }
     }
 
     // Re-renders any source PDF applying chosen paper size, orientation, margins, page range, grayscale, and N-up layout
@@ -309,11 +312,11 @@ object PrintEngine {
         if (!srcFile.exists() || srcFile.length() == 0L) return 0
         val outPdf = PdfDocument()
         var outPageCount = 0
-
-        ParcelFileDescriptor.open(srcFile, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-            PdfRenderer(fd).use { renderer ->
-                val srcTotal = renderer.pageCount
-                if (srcTotal == 0) return 0
+        try {
+            ParcelFileDescriptor.open(srcFile, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                PdfRenderer(fd).use { renderer ->
+                    val srcTotal = renderer.pageCount
+                    if (srcTotal == 0) return 0
                 val fromIdx = (settings.pageRangeFrom.coerceAtLeast(1) - 1).coerceIn(0, srcTotal - 1)
                 val toIdx = if (settings.pageRangeTo <= 0) srcTotal - 1 else (settings.pageRangeTo - 1).coerceIn(fromIdx, srcTotal - 1)
                 val indices = (fromIdx..toIdx).toList()
@@ -350,24 +353,38 @@ object PrintEngine {
                         val top = mTop + row * (cellH + gap)
 
                         val srcPage = renderer.openPage(srcIdx)
-                        val renderW = (srcPage.width * 1.5f).roundToInt().coerceIn(480, 1400)
-                        val renderH = (srcPage.height * 1.5f).roundToInt().coerceIn(480, 1400)
-                        val bmp = Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888)
-                        bmp.eraseColor(Color.WHITE)
-                        srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                        srcPage.close()
-
-                        val fitScale = min(cellW / bmp.width.toFloat(), cellH / bmp.height.toFloat())
-                        val drawW = bmp.width * fitScale
-                        val drawH = bmp.height * fitScale
-                        val dx = left + (cellW - drawW) / 2f
-                        val dy = top + (cellH - drawH) / 2f
-                        val dst = RectF(dx, dy, dx + drawW, dy + drawH)
-                        canvas.drawBitmap(bmp, Rect(0, 0, bmp.width, bmp.height), dst, bmpPaint)
-                        if (nUp > 1 || settings.pageBreakPreview) {
-                            canvas.drawRect(dst, slotBorder)
+                        val renderW: Int
+                        val renderH: Int
+                        val bmp: Bitmap
+                        try {
+                            renderW = (srcPage.width * 1.5f).roundToInt().coerceIn(480, 1400)
+                            renderH = (srcPage.height * 1.5f).roundToInt().coerceIn(480, 1400)
+                            bmp = Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888)
+                            try {
+                                bmp.eraseColor(Color.WHITE)
+                                srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                            } catch (t: Throwable) {
+                                bmp.recycle()
+                                throw t
+                            }
+                        } finally {
+                            srcPage.close()
                         }
-                        bmp.recycle()
+
+                        try {
+                            val fitScale = min(cellW / bmp.width.toFloat(), cellH / bmp.height.toFloat())
+                            val drawW = bmp.width * fitScale
+                            val drawH = bmp.height * fitScale
+                            val dx = left + (cellW - drawW) / 2f
+                            val dy = top + (cellH - drawH) / 2f
+                            val dst = RectF(dx, dy, dx + drawW, dy + drawH)
+                            canvas.drawBitmap(bmp, Rect(0, 0, bmp.width, bmp.height), dst, bmpPaint)
+                            if (nUp > 1 || settings.pageBreakPreview) {
+                                canvas.drawRect(dst, slotBorder)
+                            }
+                        } finally {
+                            bmp.recycle()
+                        }
                     }
 
                     if (settings.showHeaderFooter && (settings.headerText.isNotBlank() || settings.footerText.isNotBlank())) {
@@ -383,9 +400,11 @@ object PrintEngine {
             }
         }
 
-        FileOutputStream(outFile).use { outPdf.writeTo(it) }
-        outPdf.close()
-        return outPageCount
+            FileOutputStream(outFile).use { outPdf.writeTo(it) }
+            return outPageCount
+        } finally {
+            outPdf.close()
+        }
     }
 
     // Launches the real Android System Print dialog (printer selection, Wi-Fi/USB printers, or Save as PDF)

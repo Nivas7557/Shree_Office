@@ -13,6 +13,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -25,7 +26,7 @@ class LocalWifiShareServer(
     private val onFilesChanged: () -> Unit = {}
 ) {
     private var serverSocket: ServerSocket? = null
-    private val executor = Executors.newCachedThreadPool()
+    private var executor: ExecutorService? = null
     private val running = AtomicBoolean(false)
 
     var activeUrl: String = ""
@@ -37,6 +38,11 @@ class LocalWifiShareServer(
     fun start(preferredPort: Int = 8080): Result<String> {
         if (running.get() && activeUrl.isNotEmpty()) return Result.success(activeUrl)
         return try {
+            // Recreate executor on each start so stop() -> start() cleanly restarts the pool
+            executor?.shutdownNow()
+            val pool = Executors.newCachedThreadPool()
+            executor = pool
+
             val socket = bindAvailablePort(preferredPort)
             serverSocket = socket
             activePort = socket.localPort
@@ -44,11 +50,11 @@ class LocalWifiShareServer(
             activeUrl = "http://$ip:$activePort"
             running.set(true)
 
-            executor.execute {
+            pool.execute {
                 while (running.get()) {
                     try {
                         val client = socket.accept()
-                        executor.execute { handleClient(client) }
+                        pool.execute { handleClient(client) }
                     } catch (_: Exception) {
                         if (!running.get()) break
                     }
@@ -56,7 +62,7 @@ class LocalWifiShareServer(
             }
             Result.success(activeUrl)
         } catch (e: Exception) {
-            running.set(false)
+            stop()
             Result.failure(e)
         }
     }
@@ -65,6 +71,8 @@ class LocalWifiShareServer(
         running.set(false)
         try { serverSocket?.close() } catch (_: Exception) {}
         serverSocket = null
+        try { executor?.shutdownNow() } catch (_: Exception) {}
+        executor = null
         activeUrl = ""
     }
 
@@ -137,12 +145,13 @@ class LocalWifiShareServer(
         }
     }
 
-    // Strictly validates requested path stays inside ShreeWorkspace root (prevents path traversal attacks)
+    // Strictly validates requested path stays inside ShreeWorkspace root using separator-safe canonical prefix check
     private fun resolveSafeWorkspaceFile(requestedPath: String): File? {
         if (requestedPath.isBlank()) return null
         val root = File(context.filesDir, "ShreeWorkspace").canonicalFile
         val candidate = File(requestedPath).canonicalFile
-        return if (candidate.path.startsWith(root.path)) candidate else null
+        val isChild = candidate.path == root.path || candidate.path.startsWith(root.path + File.separator)
+        return if (isChild) candidate else null
     }
 
     private fun saveMultipartUpload(contentType: String, body: ByteArray): String? {
@@ -169,9 +178,20 @@ class LocalWifiShareServer(
         if (fileBytes.isEmpty()) return null
 
         val inbox = File(context.filesDir, "ShreeWorkspace/SharedInbox").apply { mkdirs() }
-        val outFile = File(inbox, rawFileName)
+        // Prevent overwriting an existing file on duplicate upload names
+        var outFile = File(inbox, rawFileName)
+        if (outFile.exists()) {
+            val base = outFile.nameWithoutExtension
+            val ext = outFile.extension
+            var suffix = 1
+            while (outFile.exists()) {
+                val indexedName = if (ext.isNotEmpty()) "${base}_$suffix.$ext" else "${base}_$suffix"
+                outFile = File(inbox, indexedName)
+                suffix++
+            }
+        }
         outFile.writeBytes(fileBytes)
-        return rawFileName
+        return outFile.name
     }
 
     private fun readUntilDoubleCrlf(input: BufferedInputStream): ByteArray? {
