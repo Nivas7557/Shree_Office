@@ -59,7 +59,7 @@ fun Modifier.twoFingerPinchZoom(
     }
 }
 
-// Compact Normal / Page Break View toggle icon button docked in the bottom status bar beside Undo/Redo
+// Transparent floating Normal / Page Break View toggle icon button (zero solid pill background)
 @Composable
 fun EditorViewModeButton(
     icon: ImageVector,
@@ -77,13 +77,21 @@ fun EditorViewModeButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (active) accentColor else colors.onSurfaceVariant,
-            modifier = Modifier.size(18.dp)
+            tint = if (active) accentColor else colors.onSurface.copy(alpha = 0.56f),
+            modifier = Modifier
+                .size(20.dp)
+                .then(
+                    if (active) Modifier
+                        .clip(CircleShape)
+                        .border(0.85.dp, accentColor.copy(alpha = 0.65f), CircleShape)
+                        .padding(1.dp)
+                    else Modifier
+                )
         )
     }
 }
 
-// Sleek Reset Zoom pill shown strictly when zoomScale != 100% (tapping restores 100% immediately)
+// Transparent Reset Zoom chip shown strictly when zoomScale != 100% (tapping restores 100% immediately)
 @Composable
 fun EditorResetZoomChip(
     zoomScale: Float,
@@ -96,17 +104,17 @@ fun EditorResetZoomChip(
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
-            .background(accentColor.copy(alpha = 0.16f))
-            .border(0.8.dp, accentColor.copy(alpha = 0.45f), CircleShape)
+            .background(Color.Transparent)
+            .border(0.8.dp, accentColor.copy(alpha = 0.65f), CircleShape)
             .clickable(onClick = onReset)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = 7.dp, vertical = 3.dp)
             .testTag("editor_reset_zoom_btn"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = "$pct%",
-            fontSize = 10.5.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             color = accentColor
         )

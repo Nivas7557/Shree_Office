@@ -56,7 +56,12 @@ data class ExcelRibbonCallbacks(
     val onToggleHeadings: () -> Unit,
     val onOpenAiCopilot: () -> Unit,
     val onDuplicateSheet: () -> Unit,
-    val onInsertFormulaText: (String) -> Unit
+    val onInsertFormulaText: (String) -> Unit,
+    val onSetPrintArea: () -> Unit = {},
+    val onClearPrintArea: () -> Unit = {},
+    val onToggleManualRowBreak: () -> Unit = {},
+    val onToggleManualColBreak: () -> Unit = {},
+    val onResetPageBreaks: () -> Unit = {}
 )
 
 data class ExcelRibbonStateSnapshot(
@@ -266,35 +271,158 @@ fun buildExcelRibbonGroups(
             }
         )
 
-        "Page Layout" -> listOf(
-            group("Themes") {
-                if (has("x_pl_themes")) add(RibbonAction("Themes", Icons.Default.Palette) { cb.onApplyQuickStyle("HEADER") })
-                if (has("x_pl_colors")) add(RibbonAction("Colors", Icons.Default.ColorLens) { cb.onCloseMenu(); cb.onOpenColors() })
-                if (has("x_pl_fonts")) add(RibbonAction("Fonts", Icons.Default.FontDownload) { cb.onToast("Workbook font set applied") })
-                if (has("x_pl_effects")) add(RibbonAction("Effects", Icons.Default.AutoAwesome) { cb.onToast("Table style effects applied") })
-            },
-            group("Page Setup") {
-                if (has("x_pl_margins")) add(RibbonAction("Margins", Icons.Default.Padding) { cb.onCloseMenu(); cb.onOpenPrint() })
-                if (has("x_pl_orientation")) add(RibbonAction("Orient.", Icons.Default.StayCurrentLandscape) { cb.onCloseMenu(); cb.onOpenPrint() })
-                if (has("x_pl_size")) add(RibbonAction("Size", Icons.Default.AspectRatio) { cb.onCloseMenu(); cb.onOpenPrint() })
-                if (has("x_pl_print_area")) add(RibbonAction("Prt Area", Icons.Default.Crop) { cb.onCloseMenu(); cb.onOpenPrint() })
-                if (has("x_pl_breaks")) add(RibbonAction("Breaks", Icons.Default.InsertPageBreak) { cb.onTogglePageBreakView(); cb.onCloseMenu() })
-                if (has("x_pl_background")) add(RibbonAction("Bg", Icons.Default.Wallpaper) { cb.onCloseMenu(); cb.onOpenColors() })
-                if (has("x_pl_print_titles")) add(RibbonAction("Prt Title", Icons.Default.Title) { cb.onCloseMenu(); cb.onOpenPrint() })
-            },
-            group("Scale to Fit") {
-                if (has("x_pl_scale_fit")) add(RibbonAction("Fit 1 Pg", Icons.Default.FitScreen) { cb.onCloseMenu(); cb.onOpenPrint() })
-            },
-            group("Sheet Options") {
-                if (has("x_pl_sheet_opts")) add(RibbonAction("Gridlines", Icons.Default.GridOn, active = sheet.showGridlines) { cb.onMutateSheet(true) { it.copy(showGridlines = !it.showGridlines) } })
-            },
-            group("Arrange") {
-                if (has("x_pl_sel_pane")) add(RibbonAction("Sel Pane", Icons.Default.Layers) { cb.onToast("Selection Pane ready") })
-                if (has("x_pl_align")) add(RibbonAction("Align", Icons.Default.AlignHorizontalCenter) { cb.onMutateStyle { it.copy(align = HorizontalAlign.CENTER) } })
-                if (has("x_pl_group")) add(RibbonAction("Group", Icons.Default.GroupWork) { cb.onToast("Range grouped") })
-                if (has("x_pl_rotate")) add(RibbonAction("Rotate", Icons.Default.RotateRight) { cb.onMutateStyle { it.copy(textRotationDeg = if (it.textRotationDeg == 0f) -45f else 0f) } })
-            }
-        )
+        "Page Layout" -> {
+            val setup = sheet.pageSetup
+            listOf(
+                group("Themes") {
+                    if (has("x_pl_themes")) add(RibbonAction("Themes", Icons.Default.Palette) { cb.onApplyQuickStyle("HEADER") })
+                    if (has("x_pl_colors")) add(RibbonAction("Colors", Icons.Default.ColorLens) { cb.onCloseMenu(); cb.onOpenColors() })
+                    if (has("x_pl_fonts")) add(RibbonAction("Fonts", Icons.Default.FontDownload) { cb.onToast("Workbook font set applied") })
+                    if (has("x_pl_effects")) add(RibbonAction("Effects", Icons.Default.AutoAwesome) { cb.onToast("Table style effects applied") })
+                },
+                group("Page Setup") {
+                    if (has("x_pl_margins")) add(
+                        RibbonAction(
+                            label = "Margins",
+                            icon = Icons.Default.Padding,
+                            active = setup.marginPreset != "NORMAL",
+                            bubbleTitle = "Page Margins",
+                            bubbleOptions = listOf("NORMAL" to "Normal", "NARROW" to "Narrow", "WIDE" to "Wide").map { (key, lbl) ->
+                                BubbleOption(lbl, selected = setup.marginPreset == key) {
+                                    cb.onMutateSheet(true) { it.copy(pageSetup = it.pageSetup.copy(marginPreset = key)) }
+                                    cb.onToast("Margins set to $lbl")
+                                }
+                            }
+                        )
+                    )
+                    if (has("x_pl_orientation")) add(
+                        RibbonAction(
+                            label = if (setup.isLandscape) "Landscape" else "Portrait",
+                            icon = if (setup.isLandscape) Icons.Default.StayCurrentLandscape else Icons.Default.StayCurrentPortrait,
+                            active = setup.isLandscape,
+                            bubbleTitle = "Orientation",
+                            bubbleOptions = listOf(false to "Portrait", true to "Landscape").map { (land, lbl) ->
+                                BubbleOption(lbl, selected = setup.isLandscape == land) {
+                                    cb.onMutateSheet(true) { it.copy(pageSetup = it.pageSetup.copy(isLandscape = land)) }
+                                    cb.onToast("Orientation: $lbl")
+                                }
+                            }
+                        )
+                    )
+                    if (has("x_pl_size")) add(
+                        RibbonAction(
+                            label = setup.paperSize,
+                            icon = Icons.Default.AspectRatio,
+                            bubbleTitle = "Paper Size",
+                            bubbleOptions = PrintPaperSize.entries.map { sz ->
+                                BubbleOption(sz.label, selected = setup.paperSize.equals(sz.name, ignoreCase = true)) {
+                                    cb.onMutateSheet(true) { it.copy(pageSetup = it.pageSetup.copy(paperSize = sz.name)) }
+                                    cb.onToast("Paper size: ${sz.label}")
+                                }
+                            }
+                        )
+                    )
+                    if (has("x_pl_print_area")) add(
+                        RibbonAction(
+                            label = if (setup.printArea != null) "Area ✓" else "Prt Area",
+                            icon = Icons.Default.Crop,
+                            active = setup.printArea != null,
+                            bubbleTitle = "Print Area",
+                            bubbleOptions = buildList {
+                                add(BubbleOption("Set Selection as Area", icon = Icons.Default.Crop) {
+                                    cb.onSetPrintArea()
+                                })
+                                if (setup.printArea != null) {
+                                    add(BubbleOption("Clear (${setup.printArea})", icon = Icons.Default.Close, accent = OfficeTokens.DangerRed) {
+                                        cb.onClearPrintArea()
+                                    })
+                                }
+                            }
+                        )
+                    )
+                    if (has("x_pl_breaks")) add(
+                        RibbonAction(
+                            label = "Breaks",
+                            icon = Icons.Default.InsertPageBreak,
+                            active = st.isPageBreakView || setup.manualRowBreaks.isNotEmpty() || setup.manualColBreaks.isNotEmpty(),
+                            bubbleTitle = "Page Breaks",
+                            bubbleOptions = listOf(
+                                BubbleOption(
+                                    label = if (st.isPageBreakView) "Hide Break View" else "Show Break View",
+                                    icon = Icons.Default.ViewModule,
+                                    selected = st.isPageBreakView
+                                ) { cb.onTogglePageBreakView() },
+                                BubbleOption("Toggle Break Below Row", icon = Icons.Default.HorizontalRule) { cb.onToggleManualRowBreak() },
+                                BubbleOption("Toggle Break After Col", icon = Icons.Default.VerticalAlignCenter) { cb.onToggleManualColBreak() },
+                                BubbleOption("Reset All Breaks", icon = Icons.Default.RestartAlt, accent = OfficeTokens.DangerRed) { cb.onResetPageBreaks() }
+                            )
+                        )
+                    )
+                    if (has("x_pl_background")) add(
+                        RibbonAction(
+                            label = "Bg Tint",
+                            icon = Icons.Default.Wallpaper,
+                            active = setup.bgTintHex.isNotBlank(),
+                            bubbleTitle = "Sheet Background",
+                            bubbleOptions = listOf(
+                                "" to ("None" to Color.Transparent),
+                                "#0F2922" to ("Emerald" to Color(0xFF0F2922)),
+                                "#0F2138" to ("Ocean" to Color(0xFF0F2138)),
+                                "#261B12" to ("Warm" to Color(0xFF261B12)),
+                                "#F8F2E4" to ("Sepia" to Color(0xFFF8F2E4)),
+                                "#F1F5F9" to ("Soft Gray" to Color(0xFFF1F5F9))
+                            ).map { (hex, info) ->
+                                BubbleOption(info.first, colorDot = info.second, selected = setup.bgTintHex == hex) {
+                                    cb.onMutateSheet(true) { it.copy(pageSetup = it.pageSetup.copy(bgTintHex = hex)) }
+                                }
+                            }
+                        )
+                    )
+                    if (has("x_pl_print_titles")) add(
+                        RibbonAction(
+                            label = "Repeat Hdr",
+                            icon = Icons.Default.Title,
+                            active = setup.repeatHeaderRow
+                        ) {
+                            cb.onMutateSheet(true) { it.copy(pageSetup = it.pageSetup.copy(repeatHeaderRow = !it.pageSetup.repeatHeaderRow)) }
+                            cb.onToast(if (!setup.repeatHeaderRow) "Row 1 will repeat on every page" else "Header repeat cleared")
+                        }
+                    )
+                    add(
+                        RibbonAction(
+                            label = "Print Studio",
+                            icon = Icons.Default.Print,
+                            accent = OfficeTokens.DocBlue
+                        ) { cb.onCloseMenu(); cb.onOpenPrint() }
+                    )
+                },
+                group("Scale to Fit") {
+                    if (has("x_pl_scale_fit")) add(
+                        RibbonAction(
+                            label = "Fit 1 Pg",
+                            icon = Icons.Default.FitScreen,
+                            active = setup.fitToOnePage
+                        ) {
+                            val next = !setup.fitToOnePage
+                            cb.onMutateSheet(true) { it.copy(pageSetup = it.pageSetup.copy(fitToOnePage = next)) }
+                            cb.onToast(if (next) "Sheet scaled to fit 1 page" else "Auto pagination restored")
+                        }
+                    )
+                },
+                group("Sheet Options") {
+                    if (has("x_pl_sheet_opts")) {
+                        add(RibbonAction("Gridlines", Icons.Default.GridOn, active = sheet.showGridlines) { cb.onMutateSheet(true) { it.copy(showGridlines = !it.showGridlines) } })
+                        add(RibbonAction("Headings", Icons.Default.ViewColumn, active = st.showHeadings) { cb.onToggleHeadings() })
+                    }
+                },
+                group("Arrange") {
+                    if (has("x_pl_sel_pane")) add(RibbonAction("Sel Pane", Icons.Default.Layers) { cb.onToast("Selection Pane ready") })
+                    if (has("x_pl_align")) add(RibbonAction("Align", Icons.Default.AlignHorizontalCenter) { cb.onMutateStyle { it.copy(align = HorizontalAlign.CENTER) } })
+                    if (has("x_pl_group")) add(RibbonAction("Group", Icons.Default.GroupWork) { cb.onToast("Range grouped") })
+                    if (has("x_pl_rotate")) add(RibbonAction("Rotate", Icons.Default.RotateRight) { cb.onMutateStyle { it.copy(textRotationDeg = if (it.textRotationDeg == 0f) -45f else 0f) } })
+                }
+            )
+        }
 
         "Formulas" -> listOf(
             group("Function Library") {
@@ -384,7 +512,7 @@ fun buildExcelRibbonGroups(
         "View" -> listOf(
             group("Workbook Views") {
                 if (has("x_view_page_break")) add(RibbonAction("Pg Break", Icons.Default.ViewModule, active = st.isPageBreakView) { cb.onTogglePageBreakView(); cb.onCloseMenu() })
-                if (has("x_view_page_layout")) add(RibbonAction("Pg Layout", Icons.Default.Print) { cb.onCloseMenu(); cb.onOpenPrint() })
+                if (has("x_view_page_layout")) add(RibbonAction("Print Studio", Icons.Default.Print) { cb.onCloseMenu(); cb.onOpenPrint() })
                 if (has("x_view_custom")) add(RibbonAction("Custom Vw", Icons.Default.Bookmark) { cb.onToast("Saved current view preset") })
             },
             group("Show") {

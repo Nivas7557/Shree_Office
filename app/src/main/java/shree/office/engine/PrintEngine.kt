@@ -38,9 +38,164 @@ import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+// Computed dynamic page-break layout shared between live Page Break View and PDF/Print output.
+// Always uses unzoomed logical dp dimensions converted to PDF points so breaks stay invariant across pinch zoom.
+data class SheetPageBreakPlan(
+    val colBreakAfter: Set<Int>,
+    val rowBreakAfter: Set<Int>,
+    val colChunks: List<IntRange>,
+    val rowChunks: List<IntRange>,
+    val printMinRow: Int,
+    val printMaxRow: Int,
+    val printMinCol: Int,
+    val printMaxCol: Int,
+    val colsPerPage: Int,
+    val rowsPerPage: Int,
+    val totalPages: Int,
+    val pageLabel: String
+) {
+    fun pageNumberFor(row: Int, col: Int): Int? {
+        if (row < printMinRow || row > printMaxRow || col < printMinCol || col > printMaxCol) return null
+        val rIdx = rowChunks.indexOfFirst { row in it }.takeIf { it >= 0 } ?: return null
+        val cIdx = colChunks.indexOfFirst { col in it }.takeIf { it >= 0 } ?: return null
+        return rIdx * colChunks.size + cIdx + 1
+    }
+
+    fun isPrintAreaEdgeTop(row: Int, col: Int): Boolean =
+        row == printMinRow && col in printMinCol..printMaxCol
+    fun isPrintAreaEdgeBottom(row: Int, col: Int): Boolean =
+        row == printMaxRow && col in printMinCol..printMaxCol
+    fun isPrintAreaEdgeLeft(row: Int, col: Int): Boolean =
+        col == printMinCol && row in printMinRow..printMaxRow
+    fun isPrintAreaEdgeRight(row: Int, col: Int): Boolean =
+        col == printMaxCol && row in printMinRow..printMaxRow
+}
+
 // Real PDF imposition + rendering + Android PrintManager bridge honoring every PrintSettings control
 // across Excel, Word, PowerPoint, and PDF files.
 object PrintEngine {
+
+    private fun resolvePaperSize(key: String): PrintPaperSize =
+        PrintPaperSize.entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: PrintPaperSize.A4
+
+    private fun resolveMarginPreset(key: String): shree.office.model.PrintMarginPreset =
+        shree.office.model.PrintMarginPreset.entries.firstOrNull { it.name.equals(key, ignoreCase = true) }
+            ?: shree.office.model.PrintMarginPreset.NORMAL
+
+    // Parses an optional "A1:D18" print area string into (minRow, maxRow, minCol, maxCol)
+    fun parsePrintAreaBounds(printArea: String?): IntArray? {
+        if (printArea.isNullOrBlank()) return null
+        val parts = printArea.trim().split(":")
+        val p1 = SpreadsheetUtils.parseCellKey(parts.getOrNull(0)?.trim().orEmpty()) ?: return null
+        val p2 = if (parts.size >= 2) SpreadsheetUtils.parseCellKey(parts[1].trim()) ?: p1 else p1
+        return intArrayOf(
+            minOf(p1.first, p2.first),
+            maxOf(p1.first, p2.first),
+            minOf(p1.second, p2.second),
+            maxOf(p1.second, p2.second)
+        )
+    }
+
+    // Computes exact dynamic horizontal and vertical page breaks from real paper size, orientation,
+    // margins, fit-to-1-page scaling, manual breaks, and print area. Independent of viewport zoom!
+    fun computeSheetPageBreakPlan(
+        sheet: shree.office.model.Worksheet,
+        baseColWidthDp: Float = 94f,
+        baseRowHeightDp: Float = 34f,
+        effectiveRowCount: Int = sheet.rowCount,
+        scaleFactor: Float = 1f
+    ): SheetPageBreakPlan {
+        val setup = sheet.pageSetup
+        val paper = resolvePaperSize(setup.paperSize)
+        val margin = resolveMarginPreset(setup.marginPreset)
+        val pageW = (if (setup.isLandscape) paper.heightPt else paper.widthPt).toFloat()
+        val pageH = (if (setup.isLandscape) paper.widthPt else paper.heightPt).toFloat()
+        val usableW = (pageW - margin.leftPt - margin.rightPt).coerceAtLeast(120f)
+        val usableH = (pageH - margin.topPt - margin.bottomPt - 36f).coerceAtLeast(120f)
+
+        val explicitBounds = parsePrintAreaBounds(setup.printArea)
+        val populatedMaxRow = sheet.cells.keys.mapNotNull { SpreadsheetUtils.parseCellKey(it)?.first }.maxOrNull() ?: 11
+        val populatedMaxCol = sheet.cells.keys.mapNotNull { SpreadsheetUtils.parseCellKey(it)?.second }.maxOrNull() ?: 5
+
+        val minRow = (explicitBounds?.get(0) ?: 0).coerceIn(0, (effectiveRowCount - 1).coerceAtLeast(0))
+        val maxRow = (explicitBounds?.get(1) ?: maxOf(populatedMaxRow, 5)).coerceIn(minRow, (effectiveRowCount - 1).coerceAtLeast(minRow))
+        val minCol = (explicitBounds?.get(2) ?: 0).coerceIn(0, (sheet.colCount - 1).coerceAtLeast(0))
+        val maxCol = (explicitBounds?.get(3) ?: maxOf(populatedMaxCol, 3)).coerceIn(minCol, (sheet.colCount - 1).coerceAtLeast(minCol))
+
+        // Logical unzoomed cell dimensions converted to PDF points (96dp ~ 72pt => factor 0.75 pt/dp)
+        val dpToPt = 0.75f * scaleFactor.coerceIn(0.45f, 2.0f)
+        val safeColPt = (baseColWidthDp * dpToPt).coerceAtLeast(36f)
+        val safeRowPt = (baseRowHeightDp * dpToPt).coerceAtLeast(14f)
+
+        val colChunks: List<IntRange> = if (setup.fitToOnePage) {
+            listOf(minCol..maxCol)
+        } else {
+            val chunks = mutableListOf<IntRange>()
+            var chunkStart = minCol
+            var accW = 0f
+            for (c in minCol..maxCol) {
+                if (c in sheet.hiddenCols) continue
+                val colW = ((sheet.colWidthsDp[c] ?: baseColWidthDp) * dpToPt).coerceAtLeast(30f)
+                val hitsManual = c > chunkStart && (c - 1) in setup.manualColBreaks
+                if (hitsManual || (c > chunkStart && accW + colW > usableW)) {
+                    chunks.add(chunkStart until c)
+                    chunkStart = c
+                    accW = colW
+                } else {
+                    accW += colW
+                }
+            }
+            if (chunkStart <= maxCol) chunks.add(chunkStart..maxCol)
+            chunks.ifEmpty { listOf(minCol..maxCol) }
+        }
+
+        val headerRowPt = if (setup.repeatHeaderRow) safeRowPt else 0f
+        val rowChunks: List<IntRange> = if (setup.fitToOnePage) {
+            listOf(minRow..maxRow)
+        } else {
+            val chunks = mutableListOf<IntRange>()
+            var chunkStart = minRow
+            var accH = 0f
+            for (r in minRow..maxRow) {
+                if (r in sheet.hiddenRows) continue
+                val rowH = ((sheet.rowHeightsDp[r] ?: baseRowHeightDp) * dpToPt).coerceAtLeast(12f)
+                val pageBudget = if (chunks.isEmpty() || !setup.repeatHeaderRow) usableH else (usableH - headerRowPt).coerceAtLeast(60f)
+                val hitsManual = r > chunkStart && (r - 1) in setup.manualRowBreaks
+                if (hitsManual || (r > chunkStart && accH + rowH > pageBudget)) {
+                    chunks.add(chunkStart until r)
+                    chunkStart = r
+                    accH = rowH
+                } else {
+                    accH += rowH
+                }
+            }
+            if (chunkStart <= maxRow) chunks.add(chunkStart..maxRow)
+            chunks.ifEmpty { listOf(minRow..maxRow) }
+        }
+
+        val colBreakAfter = if (colChunks.size <= 1) emptySet() else colChunks.dropLast(1).map { it.last }.toSet()
+        val rowBreakAfter = if (rowChunks.size <= 1) emptySet() else rowChunks.dropLast(1).map { it.last }.toSet()
+        val orientShort = if (setup.isLandscape) "Land" else "Port"
+        val marginShort = margin.label.take(4)
+        val totalPages = (rowChunks.size * colChunks.size).coerceAtLeast(1)
+        val fitTag = if (setup.fitToOnePage) " • Fit 1 Pg" else ""
+        val lbl = "${paper.label} $orientShort • $marginShort • ${totalPages}pg$fitTag"
+
+        return SheetPageBreakPlan(
+            colBreakAfter = colBreakAfter,
+            rowBreakAfter = rowBreakAfter,
+            colChunks = colChunks,
+            rowChunks = rowChunks,
+            printMinRow = minRow,
+            printMaxRow = maxRow,
+            printMinCol = minCol,
+            printMaxCol = maxCol,
+            colsPerPage = ((usableW / safeColPt).toInt()).coerceAtLeast(1),
+            rowsPerPage = ((usableH / safeRowPt).toInt()).coerceAtLeast(1),
+            totalPages = totalPages,
+            pageLabel = lbl
+        )
+    }
 
     private fun pageDimensions(settings: PrintSettings): Pair<Int, Int> {
         val baseW = settings.paperSize.widthPt
@@ -141,36 +296,43 @@ object PrintEngine {
         targetSheetIndices.forEach { sIdx ->
             val sheet = workbook.sheets.getOrNull(sIdx) ?: return@forEach
             val evaluated = FormulaEngine.evaluateWorksheet(workbook, sIdx)
+            val areaBounds = parsePrintAreaBounds(sheet.pageSetup.printArea)
 
-            var maxRow = 5
-            var maxCol = 5
-            sheet.cells.keys.forEach { k ->
-                SpreadsheetUtils.parseCellKey(k)?.let { (r, c) ->
-                    if (r > maxRow) maxRow = r
-                    if (c > maxCol) maxCol = c
+            val minRow = (areaBounds?.get(0) ?: 0).coerceIn(0, 199)
+            val minCol = (areaBounds?.get(2) ?: 0).coerceIn(0, 19)
+            var maxRow = areaBounds?.get(1) ?: 5
+            var maxCol = areaBounds?.get(3) ?: 5
+            if (areaBounds == null) {
+                sheet.cells.keys.forEach { k ->
+                    SpreadsheetUtils.parseCellKey(k)?.let { (r, c) ->
+                        if (r > maxRow) maxRow = r
+                        if (c > maxCol) maxCol = c
+                    }
                 }
             }
-            val totalCols = (maxCol + 1).coerceIn(1, 20)
-            val totalRows = (maxRow + 1).coerceIn(1, 200)
+            val safeMaxCol = maxCol.coerceIn(minCol, 19)
+            val safeMaxRow = maxRow.coerceIn(minRow, 199)
+            val totalCols = (safeMaxCol - minCol + 1).coerceAtLeast(1)
+            val totalRows = (safeMaxRow - minRow + 1).coerceAtLeast(1)
 
             val headerReserve = if (settings.showHeaderFooter) 22f else 4f
             val footerReserve = if (settings.showHeaderFooter) 18f else 4f
             val bodyH = (usableH - headerReserve - footerReserve).coerceAtLeast(80f)
 
             val colChunks: List<IntRange> = when (settings.scalingMode) {
-                PrintScalingMode.FIT_SHEET, PrintScalingMode.FIT_COLUMNS -> listOf(0 until totalCols)
+                PrintScalingMode.FIT_SHEET, PrintScalingMode.FIT_COLUMNS -> listOf(minCol..safeMaxCol)
                 else -> {
-                    val colsPerPage = ((usableW / (76f * scaleFactor)).toInt()).coerceIn(2, totalCols)
-                    (0 until totalCols step colsPerPage).map { start -> start until (start + colsPerPage).coerceAtMost(totalCols) }
+                    val colsPerPage = ((usableW / (70.5f * scaleFactor)).toInt()).coerceIn(2, totalCols)
+                    (minCol..safeMaxCol step colsPerPage).map { start -> start..(start + colsPerPage - 1).coerceAtMost(safeMaxCol) }
                 }
             }
 
-            val baseRowH = (20f * scaleFactor).coerceIn(11f, 32f)
+            val baseRowH = (25.5f * scaleFactor).coerceIn(11f, 34f)
             val bodyRowChunks: List<IntRange> = when (settings.scalingMode) {
-                PrintScalingMode.FIT_SHEET, PrintScalingMode.FIT_ROWS -> listOf(0 until totalRows)
+                PrintScalingMode.FIT_SHEET, PrintScalingMode.FIT_ROWS -> listOf(minRow..safeMaxRow)
                 else -> {
                     val maxRowsFit = ((bodyH - baseRowH) / baseRowH).toInt().coerceAtLeast(3)
-                    (0 until totalRows step maxRowsFit).map { start -> start until (start + maxRowsFit).coerceAtMost(totalRows) }
+                    (minRow..safeMaxRow step maxRowsFit).map { start -> start..(start + maxRowsFit - 1).coerceAtMost(safeMaxRow) }
                 }
             }
 

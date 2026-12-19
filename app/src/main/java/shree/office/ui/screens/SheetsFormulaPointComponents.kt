@@ -289,30 +289,22 @@ internal fun FormulaPointModeBanner(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(OfficeTokens.AccentCyan.copy(alpha = 0.14f))
-            .border(0.5.dp, OfficeTokens.AccentCyan.copy(alpha = 0.42f))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .background(OfficeTokens.AccentCyan.copy(alpha = 0.10f))
+            .border(0.5.dp, OfficeTokens.AccentCyan.copy(alpha = 0.36f))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Formula → $originSheetName!$originCellKey",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = JetBrainsMonoFamily,
-                color = OfficeTokens.AccentCyan,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = if (rangeBuildArmed) "Tap end cell to complete range" else "Tap cell • Long-press cell for range • Switch tabs freely",
-                fontSize = 9.5.sp,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = "fx → $originSheetName!$originCellKey",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = JetBrainsMonoFamily,
+            color = OfficeTokens.AccentCyan,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
 
         // Dynamic Range (:) extender toggle
         if (hasAnchorRef) {

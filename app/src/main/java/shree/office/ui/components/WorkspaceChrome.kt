@@ -380,8 +380,7 @@ fun OverlayThumbRibbonHost(
             val hasUndoRedo = onUndo != null && onRedo != null
             val hasStatusStrip = !statusBarText.isNullOrBlank() || statusTrailingActions != null || hasUndoRedo
 
-            // Ergonomic L-shaped Bottom Thumb Cluster:
-            // Left: live status text pill | Right (reverse-L): vertical Undo/Redo stacked above horizontal View/Zoom buttons
+            // Pure transparent floating bottom thumb cluster — ZERO solid pill slabs blocking the workspace!
             if (hasStatusStrip) {
                 androidx.compose.animation.AnimatedVisibility(
                     visible = !anyOverlayOpen && !(hideBottomDockWhenImeVisible && isImeVisible),
@@ -390,30 +389,34 @@ fun OverlayThumbRibbonHost(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                         .gpuAcceleratedLayer()
                 ) {
+                    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.92f)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Left: compact glassy live status summary (Sum/Avg/Count or Page/Words)
+                        // Left: bare floating status text with crisp readability shadow (no opaque pill slab!)
                         if (!statusBarText.isNullOrBlank()) {
                             Box(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
-                                    .padding(end = 8.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(glassSurfaceBrush)
-                                    .border(0.9.dp, glassRimBrush, RoundedCornerShape(14.dp))
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .padding(end = 8.dp, bottom = 6.dp)
                             ) {
                                 Text(
                                     text = statusBarText,
                                     fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDark) Color.White.copy(alpha = 0.90f) else Color(0xFF0F172A).copy(alpha = 0.90f),
+                                    style = LocalTextStyle.current.copy(
+                                        shadow = androidx.compose.ui.graphics.Shadow(
+                                            color = shadowColor,
+                                            offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+                                            blurRadius = 6f
+                                        )
+                                    ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.testTag("editor_bottom_status_text")
@@ -423,18 +426,21 @@ fun OverlayThumbRibbonHost(
                             Spacer(Modifier.weight(1f))
                         }
 
-                        // Right: reverse-L (┘) cluster — Vertical Undo/Redo stacked above Horizontal View & Reset Zoom row
+                        // Right: reverse-L transparent glass floating controls (clear crisp icons, zero hard pill fill)
                         Column(
                             horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             if (hasUndoRedo) {
                                 Column(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(glassSurfaceBrush)
-                                        .border(1.dp, glassRimBrush, CircleShape)
-                                        .padding(vertical = 2.dp),
+                                        .background(Color.Transparent)
+                                        .border(
+                                            width = 0.65.dp,
+                                            color = if (isDark) Color.White.copy(alpha = 0.20f) else Color(0xFF0F172A).copy(alpha = 0.14f),
+                                            shape = CircleShape
+                                        ),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     IconButton(
@@ -445,15 +451,15 @@ fun OverlayThumbRibbonHost(
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.Undo,
                                             contentDescription = "Undo",
-                                            tint = if (canUndo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.34f),
-                                            modifier = Modifier.size(18.dp)
+                                            tint = if (canUndo) colors.onSurface else colors.onSurface.copy(alpha = 0.28f),
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                     Box(
                                         modifier = Modifier
-                                            .width(18.dp)
-                                            .height(1.dp)
-                                            .background(colors.outline.copy(alpha = 0.35f))
+                                            .width(16.dp)
+                                            .height(0.6.dp)
+                                            .background(if (isDark) Color.White.copy(alpha = 0.16f) else Color(0xFF0F172A).copy(alpha = 0.12f))
                                     )
                                     IconButton(
                                         onClick = onRedo!!,
@@ -463,8 +469,8 @@ fun OverlayThumbRibbonHost(
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.Redo,
                                             contentDescription = "Redo",
-                                            tint = if (canRedo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.34f),
-                                            modifier = Modifier.size(18.dp)
+                                            tint = if (canRedo) colors.onSurface else colors.onSurface.copy(alpha = 0.28f),
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }
@@ -474,9 +480,13 @@ fun OverlayThumbRibbonHost(
                                 Row(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(glassSurfaceBrush)
-                                        .border(1.dp, glassRimBrush, CircleShape)
-                                        .padding(horizontal = 4.dp),
+                                        .background(Color.Transparent)
+                                        .border(
+                                            width = 0.65.dp,
+                                            color = if (isDark) Color.White.copy(alpha = 0.20f) else Color(0xFF0F172A).copy(alpha = 0.14f),
+                                            shape = CircleShape
+                                        )
+                                        .padding(horizontal = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(0.dp),
                                     content = statusTrailingActions
@@ -783,23 +793,24 @@ fun OverlayThumbRibbonHost(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Far-Left WPS Window/Tab Switcher Button (rolls up Active Windows + 🏠 Home)
+                        // Far-Left WPS Window/Tab Switcher Button (transparent glass — rolls up Active Windows + Home)
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (windowSwitcherOpen) colors.primary.copy(alpha = 0.22f)
-                                    else colors.surfaceVariant.copy(alpha = 0.55f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Transparent)
+                                .then(
+                                    if (windowSwitcherOpen) Modifier.border(0.85.dp, colors.primary.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                    else Modifier
                                 )
                                 .clickable {
                                     if (!windowSwitcherOpen) onDismissMenu()
                                     windowSwitcherOpen = !windowSwitcherOpen
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
                                 .testTag("editor_window_switcher_btn"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -910,10 +921,14 @@ private fun RibbonDockTabItem(
     Column(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Transparent)
+            .then(
+                if (active) Modifier.border(0.85.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                else Modifier
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 5.dp),
+            .padding(horizontal = 6.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(

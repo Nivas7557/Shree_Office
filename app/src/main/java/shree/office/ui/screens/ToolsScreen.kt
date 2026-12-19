@@ -381,7 +381,7 @@ fun ToolsScreen(
                                                     .weight(1f)
                                                     .scale(tileScale)
                                                     .minimumInteractiveComponentSize()
-                                                    .height(54.dp)
+                                                    .height(48.dp)
                                                     .clip(RoundedCornerShape(13.dp))
                                                     .background(pageBg)
                                                     .drawWithCache {
@@ -941,7 +941,7 @@ private fun CompactPaletteChip(
         modifier = modifier
             .scale(scale)
             .minimumInteractiveComponentSize()
-            .height(58.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(swatchBrush)
             .drawWithCache {

@@ -34,8 +34,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -60,8 +62,10 @@ import shree.office.engine.CompiledPattern
 import shree.office.engine.EvalValue
 import shree.office.engine.FormulaCatalog
 import shree.office.engine.FormulaEngine
+import shree.office.engine.PrintEngine
 import shree.office.engine.SearchEngine
 import shree.office.engine.SearchOptions
+import shree.office.engine.SheetPageBreakPlan
 import shree.office.engine.SpreadsheetUtils
 import shree.office.model.*
 import shree.office.ui.components.*
@@ -203,14 +207,29 @@ fun SheetsEditorScreen(
         if (activeCell.rawValue.isNotEmpty() || spillOwnerKey == null) activeCell.rawValue
         else sheet.cells[spillOwnerKey]?.rawValue.orEmpty()
     }
-    LaunchedEffect(activeSheetIdx, activeKey, spillDisplayRaw, formulaState.isFormulaMode) {
-        if (!formulaState.isFormulaMode) {
+    LaunchedEffect(activeSheetIdx, activeKey, spillDisplayRaw, formulaState.isFormulaMode, formulaState.isDirtyByUser) {
+        // Never resurrect a formula the user just cleared or edited with Backspace
+        if (!formulaState.isFormulaMode && !formulaState.isDirtyByUser) {
             formulaState.set(spillDisplayRaw)
         }
     }
     val spillRects = evalResult.spillRects
     val spillMaxRow = remember(spillRects) { spillRects.values.maxOfOrNull { it.endRow + 2 } ?: 0 }
     val effectiveRowCount = maxOf(sheet.rowCount, spillMaxRow).coerceAtMost(200)
+
+    // Zoom-invariant dynamic Page Break Plan computed from real paper size, orientation, margins, scaling & print area
+    val pageBreakPlan = remember(sheet, sheet.pageSetup, colWidthScale, rowHeightScale, effectiveRowCount, isPageBreakView) {
+        if (!isPageBreakView) null
+        else PrintEngine.computeSheetPageBreakPlan(
+            sheet = sheet,
+            baseColWidthDp = colWidthScale,
+            baseRowHeightDp = rowHeightScale,
+            effectiveRowCount = effectiveRowCount
+        )
+    }
+    val sheetBgTint = remember(sheet.pageSetup.bgTintHex) {
+        OfficeTokens.parseHexColor(sheet.pageSetup.bgTintHex, Color.Transparent)
+    }
 
     // Live Cyan highlight on cells/ranges referenced while actively building a formula (same sheet OR other sheet)
     val liveFormulaRefCells = remember(formulaState.isFormulaMode, formulaState.text, sheet.name, activeSheetIdx, formulaState.originSheetIdx) {
@@ -265,8 +284,13 @@ fun SheetsEditorScreen(
         val targetSheetIdx = if (formulaState.isFormulaMode) {
             formulaState.originSheetIdx.coerceIn(0, (workbook.sheets.size - 1).coerceAtLeast(0))
         } else activeSheetIdx
-        val targetKey = if (formulaState.isFormulaMode) formulaState.originCellKey else activeKey
         val targetSheet = workbook.sheets.getOrElse(targetSheetIdx) { sheet }
+        val rawTargetKey = if (formulaState.isFormulaMode) formulaState.originCellKey else activeKey
+        // If user clears a formula shown on a spilled child cell, delete its spill owner formula too so it never persists!
+        val resolvedSpillOwner = if (value.isEmpty() && targetSheet.cells[rawTargetKey]?.rawValue.isNullOrEmpty()) {
+            spillOwners[rawTargetKey]
+        } else null
+        val targetKey = resolvedSpillOwner ?: rawTargetKey
         if (targetSheet.isProtected) {
             Toast.makeText(context, "Sheet is protected — unlock in View ribbon", Toast.LENGTH_SHORT).show()
             return
@@ -292,6 +316,7 @@ fun SheetsEditorScreen(
         }
         val wasFormulaMode = formulaState.isFormulaMode
         formulaState.exitFormulaMode()
+        formulaState.set(value)
         onUpdateWorkbook(true) { wb ->
             val updatedSheets = wb.sheets.mapIndexed { idx, ws ->
                 if (idx != targetSheetIdx) ws
@@ -304,6 +329,9 @@ fun SheetsEditorScreen(
                 }
             }
             wb.copy(sheets = updatedSheets, activeSheetIndex = if (wasFormulaMode) targetSheetIdx else wb.activeSheetIndex)
+        }
+        if (resolvedSpillOwner != null) {
+            Toast.makeText(context, "Cleared formula at $resolvedSpillOwner", Toast.LENGTH_SHORT).show()
         }
         if (wasFormulaMode) {
             SpreadsheetUtils.parseCellKey(targetKey)?.let { (r, c) ->
@@ -546,10 +574,11 @@ fun SheetsEditorScreen(
         }
     }
 
-    // Live Excel Status Bar summary (shows cleanly rounded Sum, Avg & Count for multi-cell range or active column)
-    val liveStatusSummary = remember(evaluatedMap, minSelRow, maxSelRow, minSelCol, maxSelCol, isMultiRange, sheet.rowCount, sheet.isProtected) {
-        val nums = mutableListOf<Double>()
+    // Concise status summary: single cell stays clean; multi-cell range shows rounded Sum/Avg/Cnt
+    val liveStatusSummary = remember(evaluatedMap, minSelRow, maxSelRow, minSelCol, maxSelCol, isMultiRange, activeKey, spillOwnerKey, sheet.isProtected, pageBreakPlan) {
+        val lockTag = if (sheet.isProtected) "🔒 " else ""
         if (isMultiRange) {
+            val nums = mutableListOf<Double>()
             for (r in minSelRow..maxSelRow) {
                 for (c in minSelCol..maxSelCol) {
                     (evaluatedMap[SpreadsheetUtils.toCellKey(r, c)] as? EvalValue.Num)?.let { nums.add(it.value) }
@@ -558,18 +587,14 @@ fun SheetsEditorScreen(
             if (nums.isNotEmpty()) {
                 val sum = nums.sum()
                 val avg = sum / nums.size
-                "$rangeLabel • Sum ${SHEET_STATUS_FORMAT.format(sum)} • Avg ${SHEET_STATUS_FORMAT.format(avg)} • Cnt ${nums.size}"
-            } else "$rangeLabel • ${(maxSelRow - minSelRow + 1) * (maxSelCol - minSelCol + 1)} cells"
+                "${lockTag}$rangeLabel • Sum ${SHEET_STATUS_FORMAT.format(sum)} • Avg ${SHEET_STATUS_FORMAT.format(avg)} • Cnt ${nums.size}"
+            } else "${lockTag}$rangeLabel • ${(maxSelRow - minSelRow + 1) * (maxSelCol - minSelCol + 1)} cells"
+        } else if (pageBreakPlan != null) {
+            "${lockTag}${pageBreakPlan.pageLabel}"
+        } else if (spillOwnerKey != null) {
+            "${lockTag}$activeKey (from $spillOwnerKey)"
         } else {
-            for (r in 0 until sheet.rowCount) {
-                (evaluatedMap[SpreadsheetUtils.toCellKey(r, selectedCol)] as? EvalValue.Num)?.let { nums.add(it.value) }
-            }
-            val lockTag = if (sheet.isProtected) "🔒 " else ""
-            if (nums.isNotEmpty()) {
-                val sum = nums.sum()
-                val avg = sum / nums.size
-                "${lockTag}Col ${SpreadsheetUtils.colIndexToName(selectedCol)}: Sum ${SHEET_STATUS_FORMAT.format(sum)} • Avg ${SHEET_STATUS_FORMAT.format(avg)}"
-            } else "${lockTag}${sheet.name} • Cell $activeKey"
+            "${lockTag}$activeKey"
         }
     }
 
@@ -769,9 +794,6 @@ fun SheetsEditorScreen(
             onRedo = onRedo,
             onSave = onSave,
             onExport = onExportClick,
-            extraActionIcon = Icons.Default.AutoAwesome,
-            extraActionDesc = "AI Copilot",
-            onExtraAction = { showAiCopilotDialog = true },
             ribbonModeBadge = excelRibbonConfig.mode.label,
             onOpenRibbonSettings = onOpenRibbonSettings
         )
@@ -835,7 +857,7 @@ fun SheetsEditorScreen(
                                         onUpdateWorkbook(false) { it.copy(activeSheetIndex = idx) }
                                     }
                                 }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                                .padding(horizontal = 10.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -1011,7 +1033,7 @@ fun SheetsEditorScreen(
             canRedo = tab.redoStack.isNotEmpty(),
             onUndo = onUndo,
             onRedo = onRedo,
-            statusBarText = if (isPageBreakView) "Page Break • $liveStatusSummary" else liveStatusSummary,
+            statusBarText = liveStatusSummary,
             statusTrailingActions = {
                 EditorResetZoomChip(
                     zoomScale = zoomScale,
@@ -1038,7 +1060,7 @@ fun SheetsEditorScreen(
             hideBottomDockWhenImeVisible = true,
             bottomAccessoryBar = {
                 if (showFormulaBar) {
-                    // Scoped composable reading formulaState — zero grid recompositions while typing!
+                    // Scoped composable reading formulaState — AI Copilot placed cleanly in bottom thumb zone
                     SheetsFormulaBarDock(
                         formulaState = formulaState,
                         activeSheetIdx = activeSheetIdx,
@@ -1054,12 +1076,19 @@ fun SheetsEditorScreen(
                             } else if (activeCell.validation?.type == "LIST" && activeCell.validation.allowedValues.isNotEmpty()) {
                                 showValidationPicker = true
                             } else {
-                                rangeSelecting = !rangeSelecting
+                                rangeSelecting = false
                                 rangeEndRow = selectedRow; rangeEndCol = selectedCol
-                                Toast.makeText(context, if (rangeSelecting) "Range mode ON: tap end cell" else "Single cell mode", Toast.LENGTH_SHORT).show()
+                                scope.launch { gridListState.animateScrollToItem(selectedRow.coerceAtLeast(0)) }
                             }
                         },
                         onOpenFxPicker = { showFxPicker = true },
+                        onOpenAiCopilot = { showAiCopilotDialog = true },
+                        onClearCell = {
+                            if (ensureEditable()) {
+                                commitFormula("")
+                                focusManager.clearFocus()
+                            }
+                        },
                         onCommit = { text ->
                             commitFormula(text)
                             focusManager.clearFocus()
@@ -1071,6 +1100,7 @@ fun SheetsEditorScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .let { if (sheetBgTint != Color.Transparent) it.background(sheetBgTint.copy(alpha = 0.22f)) else it }
                         .twoFingerPinchZoom { factor ->
                             zoomScale = (zoomScale * factor).coerceIn(0.6f, 2.2f)
                         }
@@ -1144,42 +1174,52 @@ fun SheetsEditorScreen(
                         )
                     }
 
-                    // Sticky Column Header Row (A, B, C...) respecting hiddenCols & frozenCols
-                    Row(modifier = Modifier.fillMaxWidth().background(colors.surfaceVariant)) {
-                        Box(
-                            modifier = Modifier.width(40.dp).height(26.dp).border(0.5.dp, colors.outline.copy(alpha = 0.5f)),
-                            contentAlignment = Alignment.Center
-                        ) { Text("#", fontSize = 10.sp, color = colors.onSurfaceVariant, fontWeight = FontWeight.Bold) }
-                        if (sheet.frozenCols > 0 && 0 !in sheet.hiddenCols) {
-                            val isCol0Sel = 0 in minSelCol..maxSelCol
+                    // Sticky Column Header Row (A, B, C...) respecting showHeadings, hiddenCols, frozenCols & dynamic page breaks
+                    if (showHeadings) {
+                        Row(modifier = Modifier.fillMaxWidth().background(colors.surfaceVariant.copy(alpha = 0.85f))) {
                             Box(
-                                modifier = Modifier
-                                    .width(zoomedColWidth.dp).height(26.dp)
-                                    .background(if (isCol0Sel) sheetAccent.copy(alpha = 0.24f) else colors.surfaceVariant)
-                                    .border(1.dp, sheetAccent.copy(alpha = 0.5f))
-                                    .clickable { selectedCol = 0; rangeEndCol = 0 },
+                                modifier = Modifier.width(38.dp).height(24.dp).border(0.5.dp, colors.outline.copy(alpha = 0.45f)),
                                 contentAlignment = Alignment.Center
-                            ) { Text("A", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isCol0Sel) sheetAccent else colors.onSurfaceVariant) }
-                        }
-                        Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                            val startCol = if (sheet.frozenCols > 0) 1 else 0
-                            val docBlueAccent = rememberAdaptiveAccent(OfficeTokens.DocBlue)
-                            for (c in startCol until sheet.colCount) {
-                                if (c in sheet.hiddenCols) continue
-                                val isColSelected = c in minSelCol..maxSelCol
-                                val isPageBreakColEdge = isPageBreakView && (c + 1) % 6 == 0
+                            ) { Text("#", fontSize = 10.sp, color = colors.onSurfaceVariant, fontWeight = FontWeight.Bold) }
+                            if (sheet.frozenCols > 0 && 0 !in sheet.hiddenCols) {
+                                val isCol0Sel = 0 in minSelCol..maxSelCol
                                 Box(
                                     modifier = Modifier
-                                        .width(zoomedColWidth.dp).height(26.dp)
-                                        .background(if (isColSelected) sheetAccent.copy(alpha = 0.22f) else Color.Transparent)
-                                        .border(
-                                            width = if (isPageBreakColEdge) 1.5.dp else 0.5.dp,
-                                            color = if (isPageBreakColEdge) docBlueAccent else colors.outline.copy(alpha = 0.45f)
-                                        )
-                                        .clickable { selectedCol = c; rangeEndCol = c },
+                                        .width(zoomedColWidth.dp).height(24.dp)
+                                        .background(if (isCol0Sel) sheetAccent.copy(alpha = 0.24f) else Color.Transparent)
+                                        .border(0.8.dp, sheetAccent.copy(alpha = 0.5f))
+                                        .clickable { selectedCol = 0; rangeEndCol = 0; rangeSelecting = false },
                                     contentAlignment = Alignment.Center
-                                ) {
-                                    Text(SpreadsheetUtils.colIndexToName(c), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isColSelected) sheetAccent else colors.onSurfaceVariant)
+                                ) { Text("A", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isCol0Sel) sheetAccent else colors.onSurfaceVariant) }
+                            }
+                            Row(modifier = Modifier.horizontalScroll(hScroll)) {
+                                val startCol = if (sheet.frozenCols > 0) 1 else 0
+                                val docBlueAccent = rememberAdaptiveAccent(OfficeTokens.DocBlue)
+                                for (c in startCol until sheet.colCount) {
+                                    if (c in sheet.hiddenCols) continue
+                                    val isColSelected = c in minSelCol..maxSelCol
+                                    val isPageBreakColEdge = pageBreakPlan != null && c in pageBreakPlan.colBreakAfter
+                                    Box(
+                                        modifier = Modifier
+                                            .width(zoomedColWidth.dp).height(24.dp)
+                                            .background(if (isColSelected) sheetAccent.copy(alpha = 0.22f) else Color.Transparent)
+                                            .drawBehind {
+                                                if (isPageBreakColEdge) {
+                                                    drawLine(
+                                                        color = docBlueAccent,
+                                                        start = Offset(size.width - 1f, 0f),
+                                                        end = Offset(size.width - 1f, size.height),
+                                                        strokeWidth = 2.5f,
+                                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
+                                                    )
+                                                }
+                                            }
+                                            .border(width = 0.5.dp, color = colors.outline.copy(alpha = 0.35f))
+                                            .clickable { selectedCol = c; rangeEndCol = c; rangeSelecting = false },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(SpreadsheetUtils.colIndexToName(c), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isColSelected) sheetAccent else colors.onSurfaceVariant)
+                                    }
                                 }
                             }
                         }
@@ -1272,7 +1312,8 @@ fun SheetsEditorScreen(
                             selectedRow = selectedRow, selectedCol = selectedCol,
                             minSelRow = minSelRow, maxSelRow = maxSelRow, minSelCol = minSelCol, maxSelCol = maxSelCol,
                             colWidthDp = zoomedColWidth, baseRowHeightDp = zoomedRowHeight,
-                            showFormulas = showFormulasMode, hScroll = hScroll, isFrozen = true,
+                            showFormulas = showFormulasMode, showHeadings = showHeadings,
+                            pageBreakPlan = pageBreakPlan, hScroll = hScroll, isFrozen = true,
                             onSelectCell = handleSelectCell,
                             onLongPressCell = handleLongPressCell,
                             onRightClickCell = handleRightClickCell,
@@ -1286,25 +1327,6 @@ fun SheetsEditorScreen(
                         modifier = Modifier.weight(1f).fillMaxWidth().gpu120HzScrollLayer()
                     ) {
                         items(bodyRowList, key = { it }, contentType = { "grid_row" }) { r ->
-                            if (isPageBreakView && r > 0 && r % 12 == 0) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(OfficeTokens.DocBlue.copy(alpha = 0.14f))
-                                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(Modifier.weight(1f).height(1.dp).background(OfficeTokens.DocBlue.copy(alpha = 0.7f)))
-                                    Text(
-                                        text = "Page ${(r / 12) + 1}",
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = OfficeTokens.DocBlue
-                                    )
-                                    Box(Modifier.weight(1f).height(1.dp).background(OfficeTokens.DocBlue.copy(alpha = 0.7f)))
-                                }
-                            }
                             SpreadsheetGridRow(
                                 rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
                                 precedentCells = precedentCells, dependentCells = dependentCells,
@@ -1312,7 +1334,8 @@ fun SheetsEditorScreen(
                                 selectedRow = selectedRow, selectedCol = selectedCol,
                                 minSelRow = minSelRow, maxSelRow = maxSelRow, minSelCol = minSelCol, maxSelCol = maxSelCol,
                                 colWidthDp = zoomedColWidth, baseRowHeightDp = zoomedRowHeight,
-                                showFormulas = showFormulasMode, hScroll = hScroll, isFrozen = false,
+                                showFormulas = showFormulasMode, showHeadings = showHeadings,
+                                pageBreakPlan = pageBreakPlan, hScroll = hScroll, isFrozen = false,
                                 onSelectCell = handleSelectCell,
                                 onLongPressCell = handleLongPressCell,
                                 onRightClickCell = handleRightClickCell,
@@ -1320,8 +1343,8 @@ fun SheetsEditorScreen(
                                 onFillHandleDragEnd = ::performFillHandleDrag
                             )
                         }
-                        // Bottom breathing space so the last rows never sit behind the bottom status bar
-                        item(key = "grid_spacer", contentType = "spacer") { Spacer(Modifier.height(68.dp)) }
+                        // Bottom breathing space so last rows never sit behind the floating transparent icons
+                        item(key = "grid_spacer", contentType = "spacer") { Spacer(Modifier.height(64.dp)) }
                     }
                 }
 
@@ -1508,6 +1531,36 @@ fun SheetsEditorScreen(
                                     formulaState.set(expr)
                                     commitFormula(expr)
                                 }
+                            },
+                            onSetPrintArea = {
+                                val nextArea = if (isMultiRange) rangeLabel else "A1:${SpreadsheetUtils.toCellKey(maxOf(selectedRow, 10), maxOf(selectedCol, 4))}"
+                                mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(printArea = nextArea)) }
+                                isPageBreakView = true
+                                Toast.makeText(context, "Print area set to $nextArea", Toast.LENGTH_SHORT).show()
+                            },
+                            onClearPrintArea = {
+                                mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(printArea = null)) }
+                                Toast.makeText(context, "Print area cleared", Toast.LENGTH_SHORT).show()
+                            },
+                            onToggleManualRowBreak = {
+                                mutateActiveSheet(true) { ws ->
+                                    val next = ws.pageSetup.manualRowBreaks.toMutableSet()
+                                    if (!next.add(selectedRow)) next.remove(selectedRow)
+                                    ws.copy(pageSetup = ws.pageSetup.copy(manualRowBreaks = next))
+                                }
+                                isPageBreakView = true
+                            },
+                            onToggleManualColBreak = {
+                                mutateActiveSheet(true) { ws ->
+                                    val next = ws.pageSetup.manualColBreaks.toMutableSet()
+                                    if (!next.add(selectedCol)) next.remove(selectedCol)
+                                    ws.copy(pageSetup = ws.pageSetup.copy(manualColBreaks = next))
+                                }
+                                isPageBreakView = true
+                            },
+                            onResetPageBreaks = {
+                                mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(manualRowBreaks = emptySet(), manualColBreaks = emptySet())) }
+                                Toast.makeText(context, "Manual page breaks reset", Toast.LENGTH_SHORT).show()
                             }
                         )
                     )
@@ -1891,7 +1944,7 @@ private fun extractSparklineSpec(rawSpec: String, evaluated: Map<String, EvalVal
 }
 
 // Renders a single synchronized spreadsheet row supporting Frozen Col A, Hidden Cols, Merged Spans,
-// Dynamic Spilled Arrays, Drag Range Selection, Fill Handle, Right-Click, Data Bars, Heatmaps & Sparklines
+// Dynamic Spilled Arrays, Zoom-Invariant Page Breaks, Fill Handle, Right-Click, Data Bars & Sparklines
 @Composable
 private fun SpreadsheetGridRow(
     rowIndex: Int,
@@ -1911,6 +1964,8 @@ private fun SpreadsheetGridRow(
     colWidthDp: Float,
     baseRowHeightDp: Float,
     showFormulas: Boolean,
+    showHeadings: Boolean,
+    pageBreakPlan: SheetPageBreakPlan?,
     hScroll: androidx.compose.foundation.ScrollState,
     isFrozen: Boolean,
     onSelectCell: (row: Int, col: Int) -> Unit,
@@ -1921,21 +1976,36 @@ private fun SpreadsheetGridRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val sheetAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
+    val docBlueAccent = rememberAdaptiveAccent(OfficeTokens.DocBlue)
     val isRowSelected = rowIndex in minSelRow..maxSelRow
+    val isRowBreakAfter = pageBreakPlan != null && rowIndex in pageBreakPlan.rowBreakAfter
     val rowHeightDp = remember(rowIndex, sheet.cells, baseRowHeightDp) {
         val anyWrapped = (0 until sheet.colCount).any { c -> sheet.cells[SpreadsheetUtils.toCellKey(rowIndex, c)]?.style?.wrapText == true }
         if (anyWrapped) (baseRowHeightDp + 18f).dp else baseRowHeightDp.dp
     }
 
     Row(modifier = Modifier.fillMaxWidth().background(if (isFrozen) colors.surfaceVariant.copy(alpha = 0.35f) else Color.Transparent)) {
-        Box(
-            modifier = Modifier
-                .width(40.dp).height(rowHeightDp)
-                .background(if (isRowSelected) sheetAccent.copy(alpha = 0.22f) else colors.surfaceVariant)
-                .border(0.5.dp, colors.outline.copy(alpha = 0.45f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("${rowIndex + 1}", fontSize = 11.sp, fontWeight = if (isRowSelected) FontWeight.Bold else FontWeight.Normal, color = if (isRowSelected) sheetAccent else colors.onSurfaceVariant)
+        if (showHeadings) {
+            Box(
+                modifier = Modifier
+                    .width(38.dp).height(rowHeightDp)
+                    .background(if (isRowSelected) sheetAccent.copy(alpha = 0.22f) else colors.surfaceVariant.copy(alpha = 0.85f))
+                    .drawBehind {
+                        if (isRowBreakAfter) {
+                            drawLine(
+                                color = docBlueAccent,
+                                start = Offset(0f, size.height - 1f),
+                                end = Offset(size.width, size.height - 1f),
+                                strokeWidth = 2.5f,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
+                            )
+                        }
+                    }
+                    .border(0.5.dp, colors.outline.copy(alpha = 0.35f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("${rowIndex + 1}", fontSize = 11.sp, fontWeight = if (isRowSelected) FontWeight.Bold else FontWeight.Normal, color = if (isRowSelected) sheetAccent else colors.onSurfaceVariant)
+            }
         }
 
         if (sheet.frozenCols > 0 && 0 !in sheet.hiddenCols) {
@@ -1947,7 +2017,7 @@ private fun SpreadsheetGridRow(
                 selectedRow = selectedRow, selectedCol = selectedCol,
                 inRange = rowIndex in minSelRow..maxSelRow && 0 in minSelCol..maxSelCol,
                 isFillCorner = rowIndex == maxSelRow && 0 == maxSelCol,
-                showFormulas = showFormulas,
+                showFormulas = showFormulas, pageBreakPlan = pageBreakPlan,
                 onSelectCell = onSelectCell, onLongPressCell = onLongPressCell,
                 onRightClickCell = onRightClickCell, onDragRangeStep = onDragRangeStep,
                 onFillHandleDragEnd = onFillHandleDragEnd
@@ -1968,7 +2038,7 @@ private fun SpreadsheetGridRow(
                     selectedRow = selectedRow, selectedCol = selectedCol,
                     inRange = rowIndex in minSelRow..maxSelRow && c in minSelCol..maxSelCol,
                     isFillCorner = rowIndex == maxSelRow && c == maxSelCol,
-                    showFormulas = showFormulas,
+                    showFormulas = showFormulas, pageBreakPlan = pageBreakPlan,
                     onSelectCell = onSelectCell, onLongPressCell = onLongPressCell,
                     onRightClickCell = onRightClickCell, onDragRangeStep = onDragRangeStep,
                     onFillHandleDragEnd = onFillHandleDragEnd
@@ -1999,6 +2069,7 @@ private fun SpreadsheetCellBox(
     inRange: Boolean,
     isFillCorner: Boolean,
     showFormulas: Boolean,
+    pageBreakPlan: SheetPageBreakPlan?,
     onSelectCell: (row: Int, col: Int) -> Unit,
     onLongPressCell: (row: Int, col: Int) -> Unit,
     onRightClickCell: (row: Int, col: Int) -> Unit,
@@ -2009,6 +2080,8 @@ private fun SpreadsheetCellBox(
     val density = LocalDensity.current
     val sheetAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
     val dangerAccent = rememberAdaptiveAccent(OfficeTokens.DangerRed)
+    val docBlueAccent = rememberAdaptiveAccent(OfficeTokens.DocBlue)
+    val isDark = colors.background.luminance() < 0.5f
     val key = SpreadsheetUtils.toCellKey(rowIndex, colIndex)
     val cell = sheet.cells[key]
     val evalVal = evaluatedMap[key] ?: EvalValue.Empty
@@ -2020,6 +2093,17 @@ private fun SpreadsheetCellBox(
     val isActiveFindMatch = key == activeFindCellKey
     val isFindMatch = key in findMatchedCells
     val sparkSpec = sheet.sparklines[key]
+
+    val insidePrintArea = pageBreakPlan == null ||
+        (rowIndex in pageBreakPlan.printMinRow..pageBreakPlan.printMaxRow && colIndex in pageBreakPlan.printMinCol..pageBreakPlan.printMaxCol)
+    val pageCornerLabel = remember(pageBreakPlan, rowIndex, colIndex) {
+        if (pageBreakPlan == null) null
+        else {
+            val rIdx = pageBreakPlan.rowChunks.indexOfFirst { it.first == rowIndex }
+            val cIdx = pageBreakPlan.colChunks.indexOfFirst { it.first == colIndex }
+            if (rIdx >= 0 && cIdx >= 0) "P${rIdx * pageBreakPlan.colChunks.size + cIdx + 1}" else null
+        }
+    }
 
     val condVisual = remember(sheet.conditionalRules, rowIndex, colIndex, evalVal, evaluatedMap) {
         if (evalVal !is EvalValue.Empty) FormulaEngine.evaluateConditionalVisual(sheet, rowIndex, colIndex, evalVal, evaluatedMap) else null
@@ -2033,10 +2117,13 @@ private fun SpreadsheetCellBox(
         isPrecedent -> OfficeTokens.AccentCyan.copy(alpha = 0.14f)
         isDependent -> OfficeTokens.SlideOrange.copy(alpha = 0.14f)
         isSpilledChild -> OfficeTokens.AccentCyan.copy(alpha = 0.08f)
+        pageBreakPlan != null && !insidePrintArea -> if (isDark) Color.Black.copy(alpha = 0.26f) else Color(0xFF0F172A).copy(alpha = 0.08f)
         else -> Color.Transparent
     }
     val defaultInk = if (evalVal is EvalValue.Err) dangerAccent else colors.onSurface
-    val ink = OfficeTokens.parseHexColor(condVisual?.textHex ?: style.textColorHex, defaultInk)
+    val ink = OfficeTokens.parseHexColor(condVisual?.textHex ?: style.textColorHex, defaultInk).let {
+        if (pageBreakPlan != null && !insidePrintArea) it.copy(alpha = 0.45f) else it
+    }
 
     val display = if (showFormulas && cell?.rawValue?.startsWith("=") == true) cell.rawValue else SpreadsheetUtils.formatValue(evalVal, style)
     val decorations = buildList {
@@ -2063,7 +2150,7 @@ private fun SpreadsheetCellBox(
         isDependent -> OfficeTokens.SlideOrange
         isSpilledChild -> OfficeTokens.AccentCyan.copy(alpha = 0.55f)
         style.borderStyle in listOf(CellBorderStyle.ALL, CellBorderStyle.THICK_BOX) -> colors.onSurface.copy(alpha = 0.7f)
-        sheet.showGridlines -> colors.outline.copy(alpha = 0.35f)
+        sheet.showGridlines -> colors.outline.copy(alpha = 0.32f)
         else -> Color.Transparent
     }
 
@@ -2105,6 +2192,30 @@ private fun SpreadsheetCellBox(
                     val y2 = size.height - 6f
                     drawLine(OfficeTokens.SheetGreen, Offset(0f, y1), Offset(size.width, y1), strokeWidth = 1.6f)
                     drawLine(OfficeTokens.SheetGreen, Offset(0f, y2), Offset(size.width, y2), strokeWidth = 1.6f)
+                }
+                // Zoom-invariant dynamic Page Break & Print Area boundary lines (zero row height shift!)
+                if (pageBreakPlan != null) {
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 5f))
+                    val rightBreak = (colIndex + colSpan - 1) in pageBreakPlan.colBreakAfter
+                    val bottomBreak = rowIndex in pageBreakPlan.rowBreakAfter
+                    if (rightBreak) {
+                        drawLine(docBlueAccent, Offset(size.width - 1f, 0f), Offset(size.width - 1f, size.height), strokeWidth = 2.6f, pathEffect = dash)
+                    }
+                    if (bottomBreak) {
+                        drawLine(docBlueAccent, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2.6f, pathEffect = dash)
+                    }
+                    if (pageBreakPlan.isPrintAreaEdgeTop(rowIndex, colIndex)) {
+                        drawLine(docBlueAccent, Offset(0f, 1f), Offset(size.width, 1f), strokeWidth = 2.6f)
+                    }
+                    if (pageBreakPlan.isPrintAreaEdgeBottom(rowIndex, colIndex)) {
+                        drawLine(docBlueAccent, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2.6f)
+                    }
+                    if (pageBreakPlan.isPrintAreaEdgeLeft(rowIndex, colIndex)) {
+                        drawLine(docBlueAccent, Offset(1f, 0f), Offset(1f, size.height), strokeWidth = 2.6f)
+                    }
+                    if (pageBreakPlan.isPrintAreaEdgeRight(rowIndex, colIndex + colSpan - 1)) {
+                        drawLine(docBlueAccent, Offset(size.width - 1f, 0f), Offset(size.width - 1f, size.height), strokeWidth = 2.6f)
+                    }
                 }
             }
             .onRightClick { onRightClickCell(rowIndex, colIndex) }
@@ -2181,21 +2292,32 @@ private fun SpreadsheetCellBox(
             )
         }
 
+        // Tiny transparent floating Page number marker (P1, P2...) anchored to top-left of each page chunk
+        if (pageCornerLabel != null) {
+            Text(
+                text = pageCornerLabel,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = docBlueAccent,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(1.dp)
+            )
+        }
+
         if (!cell?.note.isNullOrBlank()) {
             Box(modifier = Modifier.align(Alignment.TopEnd).size(6.dp).background(OfficeTokens.SlideOrange))
         }
 
-        // Real Draggable Excel Corner Fill Handle (auto-fills shifted formulas OR series across dragged cells!)
+        // Desktop-style Corner Fill / Range Handle with generous 30dp invisible grab target and crisp cross dot
         if (isFillCorner) {
             var dragAccX by remember(rowIndex, colIndex) { mutableFloatStateOf(0f) }
             var dragAccY by remember(rowIndex, colIndex) { mutableFloatStateOf(0f) }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(OfficeTokens.SheetGreen)
-                    .border(1.dp, Color.White, CircleShape)
+                    .offset(x = 6.dp, y = 4.dp)
+                    .size(30.dp)
                     .pointerInput(rowIndex, colIndex, cellWPx, cellHPx) {
                         detectDragGestures(
                             onDragStart = { dragAccX = 0f; dragAccY = 0f },
@@ -2214,13 +2336,31 @@ private fun SpreadsheetCellBox(
                                 dragAccX = 0f; dragAccY = 0f
                             }
                         )
-                    }
-            )
+                    },
+                contentAlignment = Alignment.BottomEnd
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(end = 5.dp, bottom = 3.dp)
+                        .size(11.dp)
+                        .clip(CircleShape)
+                        .background(OfficeTokens.SheetGreen)
+                        .border(1.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Drag to fill or extend range",
+                        tint = Color.White,
+                        modifier = Modifier.size(8.dp)
+                    )
+                }
+            }
         }
     }
 }
 
-// Clean keyboard-attached bottom Formula Bar (Formula suggestions float smoothly in translucent roll-up over canvas)
+// Compact keyboard-attached bottom Formula Bar with thumb-zone AI Copilot & quick Clear cell button
 @Composable
 private fun SheetsFormulaBarDock(
     formulaState: FormulaDraftState,
@@ -2233,6 +2373,8 @@ private fun SheetsFormulaBarDock(
     isProtected: Boolean,
     onTapCellRefChip: () -> Unit,
     onOpenFxPicker: () -> Unit,
+    onOpenAiCopilot: () -> Unit,
+    onClearCell: () -> Unit,
     onCommit: (String) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -2244,25 +2386,24 @@ private fun SheetsFormulaBarDock(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.surfaceVariant)
-            .border(0.5.dp, if (isFormulaActive) OfficeTokens.AccentCyan.copy(alpha = 0.65f) else colors.outline.copy(alpha = 0.5f))
-            .padding(horizontal = 6.dp, vertical = 3.dp),
+            .background(colors.surfaceVariant.copy(alpha = 0.86f))
+            .border(0.5.dp, if (isFormulaActive) OfficeTokens.AccentCyan.copy(alpha = 0.65f) else colors.outline.copy(alpha = 0.35f))
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Box(
             modifier = Modifier
                 .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(8.dp))
-                .background(
-                    when {
-                        formulaState.rangeBuildArmed || rangeSelecting -> OfficeTokens.AccentCyan.copy(alpha = 0.24f)
-                        isFormulaActive -> OfficeTokens.AccentCyan.copy(alpha = 0.16f)
-                        else -> sheetAccent.copy(alpha = 0.18f)
-                    }
+                .clip(RoundedCornerShape(7.dp))
+                .background(Color.Transparent)
+                .border(
+                    width = 0.8.dp,
+                    color = if (rangeSelecting || isFormulaActive) OfficeTokens.AccentCyan.copy(alpha = 0.65f) else sheetAccent.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(7.dp)
                 )
                 .clickable(onClick = onTapCellRefChip)
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .padding(horizontal = 7.dp, vertical = 4.dp)
         ) {
             Text(
                 text = rangeLabel + if (hasListValidation && !isFormulaActive) " ▾" else "",
@@ -2273,55 +2414,76 @@ private fun SheetsFormulaBarDock(
             )
         }
 
+        IconButton(onClick = onOpenAiCopilot, modifier = Modifier.testTag("sheets_bottom_ai_btn")) {
+            Icon(Icons.Default.AutoAwesome, contentDescription = "AI Copilot", tint = sheetAccent, modifier = Modifier.size(18.dp))
+        }
+
         IconButton(onClick = onOpenFxPicker, modifier = Modifier.testTag("sheets_fx_button")) {
             Text("fx", fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic, color = sheetAccent, fontSize = 15.sp)
         }
 
         val safeCursor = cursorPos.coerceIn(0, draftText.length)
         val tfValue = TextFieldValue(text = draftText, selection = TextRange(safeCursor))
-        Box(
+        Row(
             modifier = Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(8.dp))
-                .background(colors.surface)
-                .border(1.dp, if (isFormulaActive) OfficeTokens.AccentCyan.copy(alpha = 0.7f) else colors.outline.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 8.dp, vertical = 7.dp)
+                .background(colors.surface.copy(alpha = 0.85f))
+                .border(0.8.dp, if (isFormulaActive) OfficeTokens.AccentCyan.copy(alpha = 0.7f) else colors.outline.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                .padding(start = 8.dp, end = if (draftText.isNotEmpty() && !isProtected) 0.dp else 8.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            BasicTextField(
-                value = tfValue,
-                onValueChange = { next ->
-                    val nextText = next.text
-                    if (nextText.trimStart().startsWith("=")) {
-                        formulaState.ensureFormulaMode(activeSheetIdx, activeCellKey, activeCellOriginalRaw)
-                    } else if (formulaState.isFormulaMode && nextText.isEmpty()) {
-                        formulaState.exitFormulaMode()
-                    }
-                    // Mark draft explicitly dirty only when the text actually changes so preview taps never auto-commit
-                    if (nextText != formulaState.text) {
-                        formulaState.applyUserEdit(nextText, next.selection.end)
-                    } else {
-                        formulaState.cursor = next.selection.end
-                    }
-                },
-                readOnly = isProtected,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onCommit(formulaState.text) }),
-                cursorBrush = SolidColor(sheetAccent),
-                textStyle = TextStyle(color = colors.onSurface, fontFamily = JetBrainsMonoFamily, fontSize = 12.5.sp),
-                decorationBox = { inner ->
-                    if (draftText.isEmpty()) Text("Value or =FORMULA(...)", color = colors.onSurfaceVariant.copy(alpha = 0.5f), fontSize = 11.5.sp)
-                    inner()
-                },
-                modifier = Modifier.fillMaxWidth().testTag("sheets_formula_input")
-            )
+            Box(modifier = Modifier.weight(1f).padding(vertical = 4.dp)) {
+                BasicTextField(
+                    value = tfValue,
+                    onValueChange = { next ->
+                        val nextText = next.text
+                        if (nextText.trimStart().startsWith("=")) {
+                            formulaState.ensureFormulaMode(activeSheetIdx, activeCellKey, activeCellOriginalRaw)
+                        } else if (formulaState.isFormulaMode && nextText.isEmpty()) {
+                            // Leave formula mode cleanly while keeping dirty=true so Backspace never resurrects old formula!
+                            formulaState.isFormulaMode = false
+                            formulaState.clearPointAnchor()
+                        }
+                        if (nextText != formulaState.text) {
+                            formulaState.applyUserEdit(nextText, next.selection.end)
+                        } else {
+                            formulaState.cursor = next.selection.end
+                        }
+                    },
+                    readOnly = isProtected,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onCommit(formulaState.text) }),
+                    cursorBrush = SolidColor(sheetAccent),
+                    textStyle = TextStyle(color = colors.onSurface, fontFamily = JetBrainsMonoFamily, fontSize = 12.5.sp),
+                    decorationBox = { inner ->
+                        if (draftText.isEmpty()) Text("Value or =FORMULA(...)", color = colors.onSurfaceVariant.copy(alpha = 0.5f), fontSize = 11.5.sp)
+                        inner()
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("sheets_formula_input")
+                )
+            }
+            if (draftText.isNotEmpty() && !isProtected) {
+                IconButton(
+                    onClick = onClearCell,
+                    modifier = Modifier.testTag("sheets_clear_formula_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Backspace,
+                        contentDescription = "Clear cell or formula",
+                        tint = colors.onSurfaceVariant.copy(alpha = 0.78f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
 
         IconButton(
             onClick = { onCommit(formulaState.text) },
             modifier = Modifier.testTag("sheets_commit_formula_btn")
         ) {
-            Icon(Icons.Default.Check, contentDescription = "Apply Formula", tint = sheetAccent)
+            Icon(Icons.Default.Check, contentDescription = "Apply Formula", tint = sheetAccent, modifier = Modifier.size(20.dp))
         }
     }
 }

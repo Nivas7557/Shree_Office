@@ -86,9 +86,28 @@ fun PrintStudioDialog(
     var activeTab by remember { mutableStateOf(PrintStudioTab.SETUP) }
     var settings by remember(tab.tabId) {
         val initialSheet = workbook?.activeSheetIndex ?: 0
+        val ws = workbook?.sheets?.getOrNull(initialSheet)
+        val wsSetup = ws?.pageSetup
+        val resolvedPaper = wsSetup?.paperSize?.let { key ->
+            PrintPaperSize.entries.firstOrNull { it.name.equals(key, ignoreCase = true) }
+        } ?: PrintPaperSize.A4
+        val resolvedMargin = wsSetup?.marginPreset?.let { key ->
+            PrintMarginPreset.entries.firstOrNull { it.name.equals(key, ignoreCase = true) }
+        } ?: PrintMarginPreset.NORMAL
         mutableStateOf(
             PrintSettings(
-                isLandscape = tab.type == OfficeFileType.SLIDE || (tab.docDocument?.pageSetup?.isLandscape == true),
+                paperSize = resolvedPaper,
+                isLandscape = tab.type == OfficeFileType.SLIDE ||
+                    (tab.docDocument?.pageSetup?.isLandscape == true) ||
+                    (wsSetup?.isLandscape == true),
+                marginPreset = resolvedMargin,
+                marginTopPt = resolvedMargin.topPt,
+                marginBottomPt = resolvedMargin.bottomPt,
+                marginLeftPt = resolvedMargin.leftPt,
+                marginRightPt = resolvedMargin.rightPt,
+                scalingMode = if (wsSetup?.fitToOnePage == true) PrintScalingMode.FIT_SHEET else PrintScalingMode.NO_SCALING,
+                showGridlines = ws?.showGridlines ?: true,
+                repeatHeaders = wsSetup?.repeatHeaderRow ?: true,
                 rangeMode = if (isExcel) PrintRangeMode.SELECTED_SHEET else PrintRangeMode.ALL_PAGES,
                 selectedSheetIndices = setOf(initialSheet),
                 headerText = tab.docDocument?.pageSetup?.headerText.orEmpty(),

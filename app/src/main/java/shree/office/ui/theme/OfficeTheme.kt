@@ -179,10 +179,10 @@ private fun buildCrystalTokens(palette: AppThemePalette, isDark: Boolean): Cryst
     }
 
     // Crisp translucent glass base with zero milky white fog
-    val cardBg = if (isDark) Color(0xFF0A0F1A).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.54f)
-    val cardElevatedBg = if (isDark) Color(0xFF0D1526).copy(alpha = 0.38f) else Color.White.copy(alpha = 0.74f)
-    val popoverBg = if (isDark) Color(0xFF0A101D).copy(alpha = 0.92f) else Color(0xFFF8FAFC).copy(alpha = 0.95f)
-    val dockBg = if (isDark) Color(0xFF0A101D).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.80f)
+    val cardBg = if (isDark) Color(0xFF0A0F1A).copy(alpha = 0.26f) else Color.White.copy(alpha = 0.50f)
+    val cardElevatedBg = if (isDark) Color(0xFF0D1526).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.68f)
+    val popoverBg = if (isDark) Color(0xFF0A101D).copy(alpha = 0.80f) else Color(0xFFF8FAFC).copy(alpha = 0.88f)
+    val dockBg = if (isDark) Color(0xFF0A101D).copy(alpha = 0.58f) else Color.White.copy(alpha = 0.68f)
 
     // Subtle vertical optical depth (no white wash across the face)
     val cardGradient = if (isDark) {

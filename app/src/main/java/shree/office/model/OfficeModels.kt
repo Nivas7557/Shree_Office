@@ -317,6 +317,20 @@ data class SheetChart(
     val endRow: Int = 10
 )
 
+// Per-worksheet Page Layout & Print Setup state (drives both live Page Break View and PDF/Print export)
+@Serializable
+data class SheetPageSetup(
+    val isLandscape: Boolean = false,
+    val paperSize: String = "A4", // A4, LETTER, LEGAL, A5, A3
+    val marginPreset: String = "NORMAL", // NORMAL, NARROW, WIDE
+    val printArea: String? = null, // Optional A1:D20 print area range
+    val repeatHeaderRow: Boolean = false, // Print Titles: repeat row 1 across pages
+    val fitToOnePage: Boolean = false,
+    val bgTintHex: String = "",
+    val manualRowBreaks: Set<Int> = emptySet(),
+    val manualColBreaks: Set<Int> = emptySet()
+)
+
 // A single worksheet tab inside a multi-sheet workbook
 @Serializable
 data class Worksheet(
@@ -340,7 +354,8 @@ data class Worksheet(
     val filterQuery: String = "",
     val slicerCols: List<Int> = emptyList(),
     val slicerSelectedValues: Map<Int, Set<String>> = emptyMap(),
-    val charts: List<SheetChart> = emptyList()
+    val charts: List<SheetChart> = emptyList(),
+    val pageSetup: SheetPageSetup = SheetPageSetup()
 )
 
 // Root serializable container for a Shree Sheets workbook (.omnixl)
