@@ -42,6 +42,7 @@ import shree.office.ui.components.HomeCreateRollupOverlay
 import shree.office.ui.components.LocalShareDialog
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.PdfExportStatusOverlay
+import shree.office.ui.components.RibbonSettingsModal
 import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.screens.DocsEditorScreen
 import shree.office.ui.screens.HomeScreen
@@ -143,6 +144,8 @@ class MainActivity : ComponentActivity() {
             var showExportDialog by remember { mutableStateOf(false) }
             var showPrintStudio by remember { mutableStateOf(false) }
             var showLocalShareDialog by remember { mutableStateOf(false) }
+            var showRibbonSettings by remember { mutableStateOf(false) }
+            var ribbonSettingsInitialSuite by remember { mutableStateOf(OfficeFileType.DOC) }
 
             // Helper: creates and immediately opens a blank Word, Excel, or PowerPoint file
             fun quickCreateAndOpen(type: OfficeFileType) {
@@ -217,7 +220,12 @@ class MainActivity : ComponentActivity() {
                                     val deck = AiCopilotEngine.convertDocBlocksToSlideDeck(title, blocks)
                                     vm.createAndOpenSlideDeck("${title}_Slides", deck)
                                 },
-                                onPrintClick = { showPrintStudio = true }
+                                onPrintClick = { showPrintStudio = true },
+                                wordRibbonConfig = state.wordRibbonConfig,
+                                onOpenRibbonSettings = {
+                                    ribbonSettingsInitialSuite = OfficeFileType.DOC
+                                    showRibbonSettings = true
+                                }
                             )
                             OfficeFileType.SHEET -> SheetsEditorScreen(
                                 tab = currentActiveTab,
@@ -236,7 +244,12 @@ class MainActivity : ComponentActivity() {
                                 onRenameTab = { newName -> vm.renameActiveTab(newName) },
                                 onExportClick = { showExportDialog = true },
                                 onOpenLocalShare = { showLocalShareDialog = true },
-                                onPrintClick = { showPrintStudio = true }
+                                onPrintClick = { showPrintStudio = true },
+                                excelRibbonConfig = state.excelRibbonConfig,
+                                onOpenRibbonSettings = {
+                                    ribbonSettingsInitialSuite = OfficeFileType.SHEET
+                                    showRibbonSettings = true
+                                }
                             )
                             OfficeFileType.SLIDE -> SlidesEditorScreen(
                                 tab = currentActiveTab,
@@ -396,7 +409,11 @@ class MainActivity : ComponentActivity() {
                                         onSelectOpenTab = { vm.selectTab(it) },
                                         onCloseOpenTab = { vm.closeTab(it) },
                                         onCloseAllTabs = { vm.closeAllTabs() },
-                                        onOpenLocalShare = { showLocalShareDialog = true }
+                                        onOpenLocalShare = { showLocalShareDialog = true },
+                                        onOpenRibbonSettings = {
+                                            ribbonSettingsInitialSuite = OfficeFileType.DOC
+                                            showRibbonSettings = true
+                                        }
                                     )
                                 }
                             }
@@ -446,6 +463,26 @@ class MainActivity : ComponentActivity() {
                         repository = vm.repository,
                         onFilesChanged = { vm.refreshFiles() },
                         onDismiss = { showLocalShareDialog = false }
+                    )
+                }
+
+                // Dynamic Ribbon & Workspace Settings Modal (independent Word & Excel: Essential | Pro | Custom)
+                if (showRibbonSettings) {
+                    RibbonSettingsModal(
+                        initialSuite = ribbonSettingsInitialSuite,
+                        wordConfig = state.wordRibbonConfig,
+                        excelConfig = state.excelRibbonConfig,
+                        onSetWordMode = { vm.setWordRibbonMode(it) },
+                        onToggleWordProTool = { vm.toggleWordProTool(it) },
+                        onToggleWordProBatch = { ids, en -> vm.toggleWordProToolsBatch(ids, en) },
+                        onSelectAllWordPro = { vm.selectAllWordPro() },
+                        onResetWordToEssential = { vm.resetWordToEssential() },
+                        onSetExcelMode = { vm.setExcelRibbonMode(it) },
+                        onToggleExcelProTool = { vm.toggleExcelProTool(it) },
+                        onToggleExcelProBatch = { ids, en -> vm.toggleExcelProToolsBatch(ids, en) },
+                        onSelectAllExcelPro = { vm.selectAllExcelPro() },
+                        onResetExcelToEssential = { vm.resetExcelToEssential() },
+                        onDismiss = { showRibbonSettings = false }
                     )
                 }
             }

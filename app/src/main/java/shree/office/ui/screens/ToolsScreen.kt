@@ -76,7 +76,8 @@ fun ToolsScreen(
     onSelectOpenTab: (String) -> Unit,
     onCloseOpenTab: (String) -> Unit,
     onCloseAllTabs: () -> Unit,
-    onOpenLocalShare: (() -> Unit)? = null
+    onOpenLocalShare: (() -> Unit)? = null,
+    onOpenRibbonSettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -171,6 +172,36 @@ fun ToolsScreen(
                                     switchTag = "settings_theme_switch",
                                     onToggle = onToggleTheme
                                 )
+                            }
+
+                            // 1b) Compact Ribbon & Workspace Settings launcher (Word & Excel independent modes + Custom Builder)
+                            if (onOpenRibbonSettings != null) {
+                                item(key = "ribbon_settings_row") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .crystalSurface(shape = RoundedCornerShape(16.dp))
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(onClick = onOpenRibbonSettings)
+                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                            .testTag("settings_ribbon_workspace_row"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(Icons.Default.Tune, contentDescription = null, tint = OfficeTokens.DocBlue, modifier = Modifier.size(20.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Ribbon & Workspace", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = colors.onSurface)
+                                            Text(
+                                                "Word: ${state.wordRibbonConfig.mode.label} • Excel: ${state.excelRibbonConfig.mode.label}",
+                                                fontSize = 10.5.sp,
+                                                color = colors.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                    }
+                                }
                             }
 
                             // 2) Compact Palette Swatch Strip (Solid 4 / Gradient 4)

@@ -268,10 +268,10 @@ fun Modifier.crystalAuraSurface(
 // Centralized color & layout design tokens for the Shree Office suite
 object OfficeTokens {
     // Suite signature accent colors (Docs = Cobalt Blue, Sheets = Emerald, Slides = Coral Orange)
-    val DocBlue = Color(0xFF3B82F6)
-    val DocBlueSoft = Color(0xFF60A5FA)
-    val SheetGreen = Color(0xFF10B981)
-    val SheetGreenSoft = Color(0xFF34D399)
+    val DocBlue = Color(0xFF185ABD)
+    val DocBlueSoft = Color(0xFF4F8AE8)
+    val SheetGreen = Color(0xFF107C41)
+    val SheetGreenSoft = Color(0xFF2EA866)
     val SlideOrange = Color(0xFFF97316)
     val SlideOrangeSoft = Color(0xFFFB923C)
     val FolderAmber = Color(0xFFF59E0B)

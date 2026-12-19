@@ -92,7 +92,9 @@ fun EditorTopActionBar(
     showTopUndoRedo: Boolean = false,
     extraActionIcon: ImageVector? = null,
     extraActionDesc: String? = null,
-    onExtraAction: (() -> Unit)? = null
+    onExtraAction: (() -> Unit)? = null,
+    ribbonModeBadge: String? = null,
+    onOpenRibbonSettings: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -134,6 +136,19 @@ fun EditorTopActionBar(
                     Icons.AutoMirrored.Filled.Redo,
                     contentDescription = "Redo",
                     tint = if (canRedo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        if (onOpenRibbonSettings != null) {
+            IconButton(
+                onClick = onOpenRibbonSettings,
+                modifier = Modifier.testTag("editor_ribbon_settings_btn")
+            ) {
+                Icon(
+                    Icons.Default.Tune,
+                    contentDescription = "Ribbon & Workspace Settings${ribbonModeBadge?.let { " ($it)" } ?: ""}",
+                    tint = accentColor,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -761,12 +776,7 @@ fun OverlayThumbRibbonHost(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(
                                     if (windowSwitcherOpen) colors.primary.copy(alpha = 0.22f)
-                                    else colors.surfaceVariant.copy(alpha = 0.72f)
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (windowSwitcherOpen) colors.primary else colors.outline.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(14.dp)
+                                    else colors.surfaceVariant.copy(alpha = 0.55f)
                                 )
                                 .clickable {
                                     if (!windowSwitcherOpen) onDismissMenu()
@@ -777,19 +787,31 @@ fun OverlayThumbRibbonHost(
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.FilterNone,
                                         contentDescription = "Open Windows & Home",
                                         tint = if (windowSwitcherOpen) colors.primary else colors.onSurface,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
-                                    Text(
-                                        text = "${openTabs.size}",
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (windowSwitcherOpen) colors.primary else accentColor
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (windowSwitcherOpen) colors.primary else accentColor.copy(alpha = 0.20f))
+                                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "${openTabs.size}",
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (windowSwitcherOpen) Color.White else accentColor,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                                 Spacer(Modifier.height(2.dp))
                                 Text(
@@ -842,7 +864,7 @@ fun OverlayThumbRibbonHost(
                                         icon = icon,
                                         active = active,
                                         accentColor = accentColor,
-                                        modifier = Modifier.widthIn(min = 52.dp),
+                                        modifier = Modifier.widthIn(min = 58.dp),
                                         onClick = {
                                             windowSwitcherOpen = false
                                             if (active) onDismissMenu() else onSelectTab(idx)
@@ -871,15 +893,10 @@ private fun RibbonDockTabItem(
     Column(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(13.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent)
-            .border(
-                width = 1.dp,
-                color = if (active) accentColor.copy(alpha = 0.72f) else Color.Transparent,
-                shape = RoundedCornerShape(13.dp)
-            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .padding(horizontal = 7.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
@@ -895,7 +912,7 @@ private fun RibbonDockTabItem(
             fontSize = 9.5.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
-            overflow = TextOverflow.Clip
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -951,14 +968,14 @@ data class RibbonAction(
 fun SubmenuActionGrid(
     items: List<RibbonAction>,
     defaultAccent: Color = MaterialTheme.colorScheme.primary,
-    minTileWidthDp: Float = 46f,
-    maxColumns: Int = 8
+    minTileWidthDp: Float = 54f,
+    maxColumns: Int = 7
 ) {
     if (items.isEmpty()) return
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val gapDp = 3.dp
+        val gapDp = 5.dp
         val availableWidth = maxWidth.value
-        // Compute dynamic column count from real width: ~6 on narrow phones, 7-8 on standard/large phones & tablets
+        // Compute clean adaptive column count so labels & icons always breathe without crowding
         val dynamicCols = ((availableWidth + gapDp.value) / (minTileWidthDp + gapDp.value))
             .toInt()
             .coerceIn(4, maxColumns)
@@ -966,7 +983,7 @@ fun SubmenuActionGrid(
 
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             rows.forEach { rowItems ->
                 Row(
@@ -980,7 +997,6 @@ fun SubmenuActionGrid(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    // Trailing spacers preserve crisp column alignment across uneven final rows
                     val trailing = dynamicCols - rowItems.size
                     if (trailing > 0) {
                         repeat(trailing) {
@@ -993,8 +1009,73 @@ fun SubmenuActionGrid(
     }
 }
 
-// Compact vertical icon-above-label ribbon button sized comfortably for dynamic 4-to-8 column layouts.
-// Automatically anchors a dynamic ContextualBubbleMenu when action.bubbleOptions is supplied!
+// Authentic MS Office Ribbon Group model with subtle vertical divider and bottom group caption
+data class RibbonUiGroup(
+    val name: String,
+    val items: List<RibbonAction>
+)
+
+// Horizontal MS Office-style grouped ribbon strip with clean vertical dividers and bottom group labels.
+// Zero double borders — crisp translucent tiles inside the roll-up glass surface.
+@Composable
+fun GroupedRibbonStrip(
+    groups: List<RibbonUiGroup>,
+    defaultAccent: Color = MaterialTheme.colorScheme.primary
+) {
+    val nonEmpty = remember(groups) { groups.filter { it.items.isNotEmpty() } }
+    if (nonEmpty.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        nonEmpty.forEachIndexed { idx, group ->
+            if (idx > 0) {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .width(1.dp)
+                        .height(66.dp)
+                        .background(crystal.hairlineBorder.copy(alpha = 0.7f))
+                )
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    group.items.forEach { action ->
+                        CompactRibbonGridTile(
+                            action = action,
+                            accent = action.accent ?: defaultAccent,
+                            modifier = Modifier.width(56.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = group.name,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.2.sp,
+                    color = colors.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+// Clean borderless-by-default icon-above-label tile (single accent ring only when active)
+// to eliminate double-border noise inside translucent glass ribbon sheets.
 @Composable
 private fun CompactRibbonGridTile(
     action: RibbonAction,
@@ -1014,24 +1095,24 @@ private fun CompactRibbonGridTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .minimumInteractiveComponentSize()
-                .heightIn(min = 48.dp)
+                .heightIn(min = 50.dp)
                 .clip(RoundedCornerShape(11.dp))
                 .background(
                     when {
                         !action.enabled -> Color.Transparent
-                        isHighlighted -> accent.copy(alpha = if (crystal.isDark) 0.24f else 0.16f)
-                        else -> if (crystal.isDark) Color.White.copy(alpha = 0.055f) else Color(0xFF0F172A).copy(alpha = 0.04f)
+                        isHighlighted -> accent.copy(alpha = if (crystal.isDark) 0.22f else 0.14f)
+                        else -> if (crystal.isDark) Color.White.copy(alpha = 0.05f) else Color(0xFF0F172A).copy(alpha = 0.038f)
                     }
                 )
-                .border(
-                    width = if (isHighlighted) 1.dp else 0.55.dp,
-                    color = if (isHighlighted) accent.copy(alpha = 0.72f) else crystal.hairlineBorder,
-                    shape = RoundedCornerShape(11.dp)
+                .then(
+                    if (isHighlighted) {
+                        Modifier.border(1.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(11.dp))
+                    } else Modifier
                 )
                 .clickable(enabled = action.enabled) {
                     if (hasBubble) bubbleOpen = true else action.onClick()
                 }
-                .padding(horizontal = 2.dp, vertical = 5.dp),
+                .padding(horizontal = 3.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {

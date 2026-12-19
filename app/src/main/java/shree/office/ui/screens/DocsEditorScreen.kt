@@ -118,7 +118,9 @@ fun DocsEditorScreen(
     onSpeak: (String) -> Unit,
     onOpenLocalShare: (() -> Unit)? = null,
     onGenerateSlidesDeck: ((title: String, blocks: List<DocBlock>) -> Unit)? = null,
-    onPrintClick: (() -> Unit)? = null
+    onPrintClick: (() -> Unit)? = null,
+    wordRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(),
+    onOpenRibbonSettings: (() -> Unit)? = null
 ) {
     val doc = tab.docDocument ?: DocDocument()
     val context = LocalContext.current
@@ -349,19 +351,30 @@ fun DocsEditorScreen(
         PaperTheme.SLATE -> OfficeTokens.PaperSlate to Color(0xFFE2E8F0)
     }
 
-    // Authentic ALL 8 MS Word Desktop Ribbon Tabs (File, Home, Edit, Insert, Design, Layout, Review, View)
-    val wordTabs = remember {
-        listOf(
-            "File" to Icons.Default.FolderOpen,
-            "Home" to Icons.Default.FormatShapes,
-            "Edit" to Icons.Default.EditNote,
-            "Insert" to Icons.Default.AddBox,
-            "Design" to Icons.Default.ColorLens,
-            "Layout" to Icons.Default.DashboardCustomize,
-            "Review" to Icons.Default.RateReview,
-            "View" to Icons.Default.Visibility
-        )
+    // Dynamic MS Word Ribbon Tabs computed live from Essential / Pro / Custom checkbox state
+    val activeWordTabSpecs = remember(wordRibbonConfig) {
+        wordRibbonConfig.activeTabsFor(RibbonRegistry.WORD_TREE)
     }
+    val wordTabs = remember(activeWordTabSpecs) {
+        activeWordTabSpecs.map { spec ->
+            val icon = when (spec.name) {
+                "File" -> Icons.Default.FolderOpen
+                "Home" -> Icons.Default.FormatShapes
+                "Insert" -> Icons.Default.AddBox
+                "Draw" -> Icons.Default.Draw
+                "Design" -> Icons.Default.ColorLens
+                "Layout" -> Icons.Default.DashboardCustomize
+                "References" -> Icons.Default.MenuBook
+                "Mailings" -> Icons.Default.Mail
+                "Review" -> Icons.Default.RateReview
+                "View" -> Icons.Default.Visibility
+                else -> Icons.Default.Apps
+            }
+            spec.name to icon
+        }
+    }
+    val safeWordTabIdx = ribbonTabIndex.coerceIn(0, (wordTabs.size - 1).coerceAtLeast(0))
+    val activeWordTabName = wordTabs.getOrNull(safeWordTabIdx)?.first ?: "Home"
 
     Column(
         modifier = Modifier
@@ -405,7 +418,9 @@ fun DocsEditorScreen(
                         val speechText = doc.blocks.joinToString(". ") { it.text }.ifBlank { "Document is empty" }
                         onSpeak(speechText)
                     }
-                }
+                },
+                ribbonModeBadge = wordRibbonConfig.mode.label,
+                onOpenRibbonSettings = onOpenRibbonSettings
             )
         }
         if (focusMode) {
@@ -522,7 +537,7 @@ fun DocsEditorScreen(
         OverlayThumbRibbonHost(
             modifier = Modifier.weight(1f),
             tabs = wordTabs,
-            selectedTabIndex = ribbonTabIndex,
+            selectedTabIndex = safeWordTabIdx,
             isMenuOpen = rollupMenuOpen,
             accentColor = OfficeTokens.DocBlue,
             openTabs = openTabs,
@@ -859,636 +874,110 @@ fun DocsEditorScreen(
                 }
             },
             rollupMenuContent = {
-                val style = activeBlock?.style ?: TextFormatStyle()
-                when (ribbonTabIndex) {
-                    0 -> {
-                        // FILE BACKSTAGE: Save, Save Copy, Export/Save PDF, DOCX, Rename, Info & Close
-                        FileBackstageRibbonContent(
-                            tab = tab,
-                            accentColor = OfficeTokens.DocBlue,
-                            liveStatsSummary = "${docStats.first} words • ${doc.blocks.size} blocks • ${doc.pageSetup.paperSize}",
-                            onSave = { onSave(); rollupMenuOpen = false },
-                            onSaveCopy = { onSaveCopy(); rollupMenuOpen = false },
-                            onExportPdfShare = { rollupMenuOpen = false; onExportFormat("PDF") },
-                            onSavePdfToDevice = { rollupMenuOpen = false; onSavePdfToDevice() },
-                            onExportNative = { rollupMenuOpen = false; onExportFormat("DOCX") },
-                            onOpenExportDialog = { rollupMenuOpen = false; onExportClick() },
-                            onRenameClick = { renameDocDraft = tab.fileEntry.title; rollupMenuOpen = false; showRenameDocDialog = true },
-                            onPropertiesClick = { rollupMenuOpen = false; showDocPropertiesDialog = true },
-                            onNewSameType = { rollupMenuOpen = false; onQuickCreateTab(OfficeFileType.DOC) },
-                            onLocalShare = onOpenLocalShare?.let { cb -> { rollupMenuOpen = false; cb() } },
-                            onPrintClick = onPrintClick?.let { cb -> { rollupMenuOpen = false; cb() } },
-                            onCloseTab = { rollupMenuOpen = false; onCloseOpenTab(tab.tabId) }
-                        )
-                    }
-                    1 -> {
-                        // HOME: Dynamic 4-to-8 Col MS Word Ribbon with Contextual Bubble Menus on all selectors
-                        SubmenuSectionLabel("Font & Formatting")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.DocBlue,
-                            items = listOf(
-                                RibbonAction(
-                                    label = style.fontFamily.take(7),
-                                    icon = Icons.Default.FontDownload,
-                                    bubbleTitle = "Font Family",
-                                    bubbleOptions = listOf("Jakarta" to "Modern Sans", "Merriweather" to "Classic Serif", "JetBrains" to "Monospace").map { (f, sub) ->
-                                        BubbleOption(f, sub, selected = style.fontFamily == f) {
-                                            mutateSelectedBlock(revNote = "Font $f") { it.copy(style = it.style.copy(fontFamily = f)) }
-                                        }
-                                    }
-                                ),
-                                RibbonAction("AI Copilot", Icons.Default.AutoAwesome, accent = OfficeTokens.AccentViolet) {
-                                    rollupMenuOpen = false; showDocsAiDialog = true
-                                },
-                                RibbonAction(
-                                    label = "${style.fontSizeSp.toInt()}pt",
-                                    glyph = "Aa",
-                                    bubbleTitle = "Font Size",
-                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
-                                    bubbleOptions = listOf(10f, 12f, 14f, 15f, 16f, 18f, 22f, 28f, 36f).map { sz ->
-                                        BubbleOption("${sz.toInt()}pt", glyph = "${sz.toInt()}", selected = style.fontSizeSp.toInt() == sz.toInt()) {
-                                            mutateSelectedBlock { it.copy(style = it.style.copy(fontSizeSp = sz)) }
-                                        }
-                                    }
-                                ),
-                                RibbonAction("Bold", Icons.Default.FormatBold, active = style.bold) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(bold = !it.style.bold)) }
-                                },
-                                RibbonAction("Italic", Icons.Default.FormatItalic, active = style.italic) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(italic = !it.style.italic)) }
-                                },
-                                RibbonAction("Under", Icons.Default.FormatUnderlined, active = style.underline) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(underline = !it.style.underline)) }
-                                },
-                                RibbonAction("Strike", Icons.Default.FormatStrikethrough, active = style.strikethrough) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(strikethrough = !it.style.strikethrough)) }
-                                },
-                                RibbonAction("Super", glyph = "x²", active = style.superscript) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(superscript = !it.style.superscript, subscript = false)) }
-                                },
-                                RibbonAction("Sub", glyph = "x₂", active = style.subscript) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(subscript = !it.style.subscript, superscript = false)) }
-                                },
-                                RibbonAction("CAPS", glyph = "AA", active = style.allCaps) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(allCaps = !it.style.allCaps)) }
-                                },
-                                RibbonAction("Painter", Icons.Default.FormatPaint, active = copiedStyle != null) {
-                                    copiedStyle = if (copiedStyle == null) activeBlock?.style else null
-                                    Toast.makeText(context, if (copiedStyle != null) "Tap any block to paint" else "Painter off", Toast.LENGTH_SHORT).show()
-                                    rollupMenuOpen = false
-                                },
-                                RibbonAction(
-                                    label = "Colors",
-                                    icon = Icons.Default.FormatColorText,
-                                    colorDot = OfficeTokens.parseHexColor(style.textColorHex, Color.Transparent)
-                                ) { rollupMenuOpen = false; showColorDialog = true },
-                                RibbonAction("Clear", Icons.Default.FormatClear) {
-                                    mutateSelectedBlock(revNote = "Cleared formatting") { it.copy(type = DocBlockType.PARAGRAPH, style = TextFormatStyle()) }
+                if (activeWordTabName == "File") {
+                    FileBackstageRibbonContent(
+                        tab = tab,
+                        accentColor = OfficeTokens.DocBlue,
+                        liveStatsSummary = "${docStats.first} words • ${doc.blocks.size} blocks • ${doc.pageSetup.paperSize}",
+                        onSave = { onSave(); rollupMenuOpen = false },
+                        onSaveCopy = { onSaveCopy(); rollupMenuOpen = false },
+                        onExportPdfShare = { rollupMenuOpen = false; onExportFormat("PDF") },
+                        onSavePdfToDevice = { rollupMenuOpen = false; onSavePdfToDevice() },
+                        onExportNative = { rollupMenuOpen = false; onExportFormat("DOCX") },
+                        onOpenExportDialog = { rollupMenuOpen = false; onExportClick() },
+                        onRenameClick = { renameDocDraft = tab.fileEntry.title; rollupMenuOpen = false; showRenameDocDialog = true },
+                        onPropertiesClick = { rollupMenuOpen = false; showDocPropertiesDialog = true },
+                        onNewSameType = { rollupMenuOpen = false; onQuickCreateTab(OfficeFileType.DOC) },
+                        onLocalShare = onOpenLocalShare?.let { cb -> { rollupMenuOpen = false; cb() } },
+                        onPrintClick = onPrintClick?.let { cb -> { rollupMenuOpen = false; cb() } },
+                        onCloseTab = { rollupMenuOpen = false; onCloseOpenTab(tab.tabId) }
+                    )
+                } else {
+                    val groups = buildWordRibbonGroups(
+                        tabName = activeWordTabName,
+                        config = wordRibbonConfig,
+                        st = WordRibbonStateSnapshot(
+                            doc = doc,
+                            activeBlock = activeBlock,
+                            copiedStyleActive = copiedStyle != null,
+                            showFormattingMarks = showFormattingMarks,
+                            showRuler = showRuler,
+                            readingMode = readingMode,
+                            focusMode = focusMode,
+                            zoomScale = zoomScale,
+                            showInlineFind = showInlineFind
+                        ),
+                        cb = WordRibbonCallbacks(
+                            onUpdateDoc = onUpdateDoc,
+                            onMutateSelected = { note, fn -> mutateSelectedBlock(revNote = note, transform = fn) },
+                            onInsertBlock = { blk, note -> insertBlockAfterSelected(blk, note) },
+                            onToast = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
+                            onCloseMenu = { rollupMenuOpen = false },
+                            onCopyBlock = {
+                                activeBlock?.let { blk ->
+                                    copiedBlock = blk; clipboard.setText(AnnotatedString(blk.text))
+                                    Toast.makeText(context, "Copied block", Toast.LENGTH_SHORT).show()
                                 }
-                            )
-                        )
-
-                        SubmenuSectionLabel("Paragraph, Spacing & Lists")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.DocBlue,
-                            items = listOf(
-                                RibbonAction("Left", Icons.AutoMirrored.Filled.FormatAlignLeft, active = style.align == HorizontalAlign.LEFT) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(align = HorizontalAlign.LEFT)) }
-                                },
-                                RibbonAction("Center", Icons.Default.FormatAlignCenter, active = style.align == HorizontalAlign.CENTER) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(align = HorizontalAlign.CENTER)) }
-                                },
-                                RibbonAction("Right", Icons.AutoMirrored.Filled.FormatAlignRight, active = style.align == HorizontalAlign.RIGHT) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(align = HorizontalAlign.RIGHT)) }
-                                },
-                                RibbonAction("Justify", Icons.Default.FormatAlignJustify, active = style.align == HorizontalAlign.JUSTIFY) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(align = HorizontalAlign.JUSTIFY)) }
-                                },
-                                RibbonAction("Bullet", Icons.AutoMirrored.Filled.FormatListBulleted, active = activeBlock?.type == DocBlockType.BULLET) {
-                                    mutateSelectedBlock { it.copy(type = if (it.type == DocBlockType.BULLET) DocBlockType.PARAGRAPH else DocBlockType.BULLET) }
-                                },
-                                RibbonAction("1. List", Icons.Default.FormatListNumbered, active = activeBlock?.type == DocBlockType.NUMBERED) {
-                                    mutateSelectedBlock { it.copy(type = if (it.type == DocBlockType.NUMBERED) DocBlockType.PARAGRAPH else DocBlockType.NUMBERED) }
-                                },
-                                RibbonAction("Check", Icons.Default.CheckBox, active = activeBlock?.type == DocBlockType.CHECKLIST) {
-                                    mutateSelectedBlock { it.copy(type = if (it.type == DocBlockType.CHECKLIST) DocBlockType.PARAGRAPH else DocBlockType.CHECKLIST) }
-                                },
-                                RibbonAction("Outdent", Icons.AutoMirrored.Filled.FormatIndentDecrease) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(indentLevel = (it.style.indentLevel - 1).coerceAtLeast(0))) }
-                                },
-                                RibbonAction("Indent", Icons.AutoMirrored.Filled.FormatIndentIncrease) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(indentLevel = (it.style.indentLevel + 1).coerceAtMost(4))) }
-                                },
-                                RibbonAction(
-                                    label = "Line ${style.lineSpacing}x",
-                                    icon = Icons.Default.FormatLineSpacing,
-                                    bubbleTitle = "Line Spacing",
-                                    bubbleOptions = listOf(1.0f to "Single", 1.15f to "MS Word Default", 1.5f to "1.5 Lines", 1.75f to "Relaxed", 2.0f to "Double").map { (sp, sub) ->
-                                        BubbleOption("${sp}x", sub, selected = kotlin.math.abs(style.lineSpacing - sp) < 0.05f) {
-                                            mutateSelectedBlock { it.copy(style = it.style.copy(lineSpacing = sp)) }
-                                        }
-                                    }
-                                ),
-                                RibbonAction(
-                                    label = "Spc ${style.spaceAfterDp}",
-                                    icon = Icons.Default.Expand,
-                                    bubbleTitle = "Space After Paragraph",
-                                    bubbleOptions = listOf(0 to "None (0pt)", 6 to "Compact (6pt)", 12 to "Standard (12pt)", 20 to "Spacious (20pt)").map { (dpVal, lbl) ->
-                                        BubbleOption(lbl, selected = style.spaceAfterDp == dpVal) {
-                                            mutateSelectedBlock { it.copy(style = it.style.copy(spaceAfterDp = dpVal)) }
-                                        }
-                                    }
-                                ),
-                                RibbonAction("Border", Icons.Default.BorderOuter, active = style.paragraphBorder) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(paragraphBorder = !it.style.paragraphBorder)) }
-                                },
-                                RibbonAction(
-                                    label = "Shade",
-                                    icon = Icons.Default.FormatColorFill,
-                                    active = style.paragraphShadingHex.isNotBlank(),
-                                    bubbleTitle = "Paragraph Shading",
-                                    bubbleOptions = listOf(
-                                        Triple("None", "", Color.Transparent),
-                                        Triple("Ice Blue", "#DBEAFE", Color(0xFFDBEAFE)),
-                                        Triple("Mint Green", "#DCFCE7", Color(0xFFDCFCE7)),
-                                        Triple("Warm Cream", "#FEF9C3", Color(0xFFFEF9C3)),
-                                        Triple("Soft Rose", "#FFE4E6", Color(0xFFFFE4E6)),
-                                        Triple("Cool Slate", "#F1F5F9", Color(0xFFF1F5F9))
-                                    ).map { (lbl, hex, dot) ->
-                                        BubbleOption(lbl, colorDot = dot, selected = style.paragraphShadingHex == hex) {
-                                            mutateSelectedBlock { it.copy(style = it.style.copy(paragraphShadingHex = hex)) }
-                                        }
-                                    }
-                                ),
-                                RibbonAction(
-                                    label = "Track",
-                                    glyph = "AV",
-                                    active = style.letterSpacingSp > 0f,
-                                    bubbleTitle = "Letter Tracking",
-                                    bubbleOptions = listOf(0f to "Normal", 0.8f to "Expanded +0.8", 1.8f to "Wide +1.8", 3.0f to "Display +3.0").map { (sp, lbl) ->
-                                        BubbleOption(lbl, selected = kotlin.math.abs(style.letterSpacingSp - sp) < 0.1f) {
-                                            mutateSelectedBlock { it.copy(style = it.style.copy(letterSpacingSp = sp)) }
-                                        }
-                                    }
-                                )
-                            )
-                        )
-
-                        SubmenuSectionLabel("Styles Gallery")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.DocBlue,
-                            items = listOf(
-                                RibbonAction("Normal", glyph = "Aa", active = activeBlock?.type == DocBlockType.PARAGRAPH) {
-                                    mutateSelectedBlock { it.copy(type = DocBlockType.PARAGRAPH, style = it.style.copy(fontSizeSp = 15f, bold = false, italic = false)) }
-                                },
-                                RibbonAction("Title", glyph = "Tt", active = activeBlock?.type == DocBlockType.TITLE) {
-                                    mutateSelectedBlock(revNote = "Title style") { it.copy(type = DocBlockType.TITLE, style = it.style.copy(fontSizeSp = 24f, bold = true)) }
-                                },
-                                RibbonAction("Sub", glyph = "St", active = activeBlock?.type == DocBlockType.SUBTITLE) {
-                                    mutateSelectedBlock { it.copy(type = DocBlockType.SUBTITLE, style = it.style.copy(fontSizeSp = 16f, italic = true)) }
-                                },
-                                RibbonAction("H1", glyph = "H1", active = activeBlock?.type == DocBlockType.HEADING_1) {
-                                    mutateSelectedBlock(revNote = "Heading 1") { it.copy(type = DocBlockType.HEADING_1, style = it.style.copy(fontSizeSp = 20f, bold = true)) }
-                                },
-                                RibbonAction("H2", glyph = "H2", active = activeBlock?.type == DocBlockType.HEADING_2) {
-                                    mutateSelectedBlock { it.copy(type = DocBlockType.HEADING_2, style = it.style.copy(fontSizeSp = 17.5f, bold = true)) }
-                                },
-                                RibbonAction("H3", glyph = "H3", active = activeBlock?.type == DocBlockType.HEADING_3) {
-                                    mutateSelectedBlock { it.copy(type = DocBlockType.HEADING_3, style = it.style.copy(fontSizeSp = 15.5f, bold = true)) }
-                                },
-                                RibbonAction("Quote", Icons.Default.FormatQuote, active = activeBlock?.type == DocBlockType.QUOTE) {
-                                    mutateSelectedBlock { it.copy(type = DocBlockType.QUOTE, style = it.style.copy(italic = true)) }
-                                },
-                                RibbonAction("Code", Icons.Default.Code, active = activeBlock?.type == DocBlockType.CODE_BLOCK) {
-                                    mutateSelectedBlock { it.copy(type = DocBlockType.CODE_BLOCK, style = it.style.copy(fontFamily = "JetBrains", fontSizeSp = 13f)) }
+                            },
+                            onCutBlock = {
+                                activeBlock?.let { blk ->
+                                    copiedBlock = blk; clipboard.setText(AnnotatedString(blk.text))
+                                    if (doc.blocks.size > 1) onUpdateDoc(true) { d -> d.copy(blocks = d.blocks.filterNot { it.id == blk.id }) }
+                                    else mutateSelectedBlock { it.copy(text = "") }
+                                    Toast.makeText(context, "Cut block", Toast.LENGTH_SHORT).show()
                                 }
-                            )
+                            },
+                            onPasteBlock = {
+                                val pasted = copiedBlock?.copy(id = newUid("blk"))
+                                    ?: clipboard.getText()?.text?.let { DocBlock(type = DocBlockType.PARAGRAPH, text = it) }
+                                if (pasted != null) insertBlockAfterSelected(pasted, "Pasted block")
+                            },
+                            onTogglePainter = {
+                                copiedStyle = if (copiedStyle == null) activeBlock?.style else null
+                                Toast.makeText(context, if (copiedStyle != null) "Tap any block to paint style" else "Format Painter off", Toast.LENGTH_SHORT).show()
+                            },
+                            onOpenColorDialog = { showColorDialog = true },
+                            onOpenInlineFind = { showInlineFind = true },
+                            onOpenFindDialog = { showFindDialog = true },
+                            onOpenTableDialog = { showTableDialog = true },
+                            onPickImage = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            onOpenCoverPage = { showCoverPageDialog = true },
+                            onOpenHyperlink = { showHyperlinkDialog = true },
+                            onOpenBookmark = { showBookmarksDialog = true },
+                            onOpenQuickParts = { showQuickPartsDialog = true },
+                            onOpenSignature = { showSignatureDialog = true },
+                            onOpenEquation = { showEquationDialog = true },
+                            onOpenSymbols = { showSymbolsDialog = true },
+                            onOpenStyleSet = { showStyleSetDialog = true },
+                            onOpenPageSetup = { showPageSetupDialog = true },
+                            onInsertAutoToc = { insertAutoTableOfContents() },
+                            onOpenCitation = { showCitationDialog = true },
+                            onOpenProofing = { showProofingDialog = true },
+                            onOpenWordCount = { showWordCountDialog = true },
+                            onOpenReadability = { showReadabilityDialog = true },
+                            onOpenTrackChanges = { showTrackChangesDialog = true },
+                            onOpenComments = { showCommentsDialog = true },
+                            onOpenOutline = { showOutlineDialog = true },
+                            onSpeakAll = { onSpeak(doc.blocks.joinToString(". ") { it.text }.ifBlank { "Document is empty" }) },
+                            onToggleRuler = { showRuler = !showRuler },
+                            onToggleMarks = { showFormattingMarks = !showFormattingMarks },
+                            onToggleReadMode = { readingMode = !readingMode },
+                            onToggleFocusMode = { focusMode = !focusMode },
+                            onSetZoom = { z -> zoomScale = z },
+                            onOpenAiCopilot = { showDocsAiDialog = true },
+                            onInsertDateTime = {
+                                val dStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
+                                mutateSelectedBlock { it.copy(text = if (it.text.isEmpty()) dStr else "${it.text} $dStr") }
+                            },
+                            onSortBlocks = {
+                                onUpdateDoc(true) { d -> d.copy(blocks = d.blocks.sortedBy { it.text.lowercase(Locale.getDefault()) }) }
+                                Toast.makeText(context, "Blocks sorted A→Z", Toast.LENGTH_SHORT).show()
+                            },
+                            onSmartTypography = { applySmartTypography() },
+                            onSaveDoc = onSave
                         )
-                    }
-                    2 -> {
-                        // EDIT: Authentic MS Office Edit Ribbon (Undo/Redo, Regex Find/Replace, Clipboard, Reorder, Clean)
-                        SubmenuSectionLabel("Edit, Clipboard & Regex Find/Replace")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.DocBlue,
-                            items = listOf(
-                                RibbonAction("Undo", Icons.Default.Undo) { onUndo() },
-                                RibbonAction("Redo", Icons.Default.Redo) { onRedo() },
-                                RibbonAction("Find/Rep", Icons.Default.FindReplace, active = showInlineFind) {
-                                    rollupMenuOpen = false; showInlineFind = true
-                                },
-                                RibbonAction("Cut", Icons.Default.ContentCut) {
-                                    activeBlock?.let { blk ->
-                                        copiedBlock = blk; clipboard.setText(AnnotatedString(blk.text))
-                                        if (doc.blocks.size > 1) onUpdateDoc(true) { d -> d.copy(blocks = d.blocks.filterNot { it.id == blk.id }) }
-                                        else mutateSelectedBlock { it.copy(text = "") }
-                                        Toast.makeText(context, "Block cut", Toast.LENGTH_SHORT).show()
-                                    }
-                                    rollupMenuOpen = false
-                                },
-                                RibbonAction("Copy", Icons.Default.ContentCopy) {
-                                    activeBlock?.let { blk ->
-                                        copiedBlock = blk; clipboard.setText(AnnotatedString(blk.text))
-                                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                                    }
-                                    rollupMenuOpen = false
-                                },
-                                RibbonAction("Paste", Icons.Default.ContentPaste) {
-                                    val pasted = copiedBlock?.copy(id = newUid("blk"))
-                                        ?: clipboard.getText()?.text?.let { DocBlock(type = DocBlockType.PARAGRAPH, text = it) }
-                                    if (pasted != null) insertBlockAfterSelected(pasted, "Pasted block")
-                                    rollupMenuOpen = false
-                                },
-                                RibbonAction("Copy All", Icons.Default.SelectAll) {
-                                    val full = doc.blocks.joinToString("\n\n") { it.text }
-                                    clipboard.setText(AnnotatedString(full))
-                                    Toast.makeText(context, "Full document copied", Toast.LENGTH_SHORT).show()
-                                    rollupMenuOpen = false
-                                },
-                                RibbonAction("Dup Blk", Icons.Default.LibraryAdd) {
-                                    activeBlock?.let { insertBlockAfterSelected(it.copy(id = newUid("blk")), "Duplicated block") }
-                                    rollupMenuOpen = false
-                                },
-                                RibbonAction("Move Up", Icons.Default.ArrowUpward) {
-                                    val idx = doc.blocks.indexOfFirst { it.id == activeBlock?.id }
-                                    if (idx > 0) {
-                                        onUpdateDoc(true) { d ->
-                                            val list = d.blocks.toMutableList()
-                                            val moved = list.removeAt(idx)
-                                            list.add(idx - 1, moved)
-                                            d.copy(blocks = list)
-                                        }
-                                    }
-                                },
-                                RibbonAction("Move Dn", Icons.Default.ArrowDownward) {
-                                    val idx = doc.blocks.indexOfFirst { it.id == activeBlock?.id }
-                                    if (idx in 0 until doc.blocks.lastIndex) {
-                                        onUpdateDoc(true) { d ->
-                                            val list = d.blocks.toMutableList()
-                                            val moved = list.removeAt(idx)
-                                            list.add(idx + 1, moved)
-                                            d.copy(blocks = list)
-                                        }
-                                    }
-                                },
-                                RibbonAction("Smart “”", glyph = "“”") { applySmartTypography(); rollupMenuOpen = false },
-                                RibbonAction("Sort A-Z", Icons.Default.SortByAlpha) {
-                                    onUpdateDoc(true) { d -> d.copy(blocks = d.blocks.sortedBy { it.text.lowercase(Locale.getDefault()) }) }
-                                    Toast.makeText(context, "Blocks sorted A→Z", Toast.LENGTH_SHORT).show()
-                                },
-                                RibbonAction("Date/Tm", Icons.Default.CalendarToday) {
-                                    val dStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
-                                    mutateSelectedBlock { it.copy(text = if (it.text.isEmpty()) dStr else "${it.text} $dStr") }
-                                    rollupMenuOpen = false
-                                },
-                                RibbonAction("Clr Fmt", Icons.Default.FormatClear) {
-                                    mutateSelectedBlock(revNote = "Cleared formatting") { it.copy(type = DocBlockType.PARAGRAPH, style = TextFormatStyle()) }
-                                },
-                                RibbonAction("Del Blk", Icons.Default.DeleteOutline, accent = OfficeTokens.DangerRed) {
-                                    activeBlock?.let { blk ->
-                                        if (doc.blocks.size > 1) {
-                                            onUpdateDoc(true) { d -> d.copy(blocks = d.blocks.filterNot { it.id == blk.id }) }
-                                            rollupMenuOpen = false
-                                        }
-                                    }
-                                }
-                            )
-                        )
-                    }
-                    3 -> {
-                        // INSERT: Dynamic 4-to-8 column grid with ALL MS Word 2021 Desktop Insert tools
-                        SubmenuSectionLabel("Pages, Tables, Quick Parts, Media & References")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.DocBlue,
-                            items = listOf(
-                                RibbonAction("Cover", Icons.Default.AutoStories) { rollupMenuOpen = false; showCoverPageDialog = true },
-                                RibbonAction("Break", Icons.Default.InsertPageBreak) {
-                                    insertBlockAfterSelected(DocBlock(type = DocBlockType.PAGE_BREAK), "Inserted page break"); rollupMenuOpen = false
-                                },
-                                RibbonAction("Para", Icons.Default.Notes) {
-                                    insertBlockAfterSelected(DocBlock(type = DocBlockType.PARAGRAPH, text = ""), "Added paragraph"); rollupMenuOpen = false
-                                },
-                                RibbonAction("Text Box", Icons.Default.CheckBoxOutlineBlank) {
-                                    insertBlockAfterSelected(
-                                        DocBlock(
-                                            type = DocBlockType.TEXT_BOX,
-                                            text = "Highlighted text box...",
-                                            style = TextFormatStyle(paragraphBorder = true, paragraphShadingHex = "#DBEAFE")
-                                        ),
-                                        "Inserted Text Box"
-                                    )
-                                    rollupMenuOpen = false
-                                },
-                                RibbonAction("Quick Prt", Icons.Default.AutoAwesome) { rollupMenuOpen = false; showQuickPartsDialog = true },
-                                RibbonAction("Table", Icons.Default.TableChart) { rollupMenuOpen = false; showTableDialog = true },
-                                RibbonAction("Image", Icons.Default.Image) {
-                                    rollupMenuOpen = false
-                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                                RibbonAction("Equation", Icons.Default.Calculate) { rollupMenuOpen = false; showEquationDialog = true },
-                                RibbonAction("Symbol", glyph = "Ω") { rollupMenuOpen = false; showSymbolsDialog = true },
-                                RibbonAction("Divider", Icons.Default.HorizontalRule) {
-                                    insertBlockAfterSelected(DocBlock(type = DocBlockType.DIVIDER)); rollupMenuOpen = false
-                                },
-                                RibbonAction("Link", Icons.Default.Link, active = !activeBlock?.hyperlinkUrl.isNullOrBlank()) {
-                                    rollupMenuOpen = false; showHyperlinkDialog = true
-                                },
-                                RibbonAction("Bookmark", Icons.Default.Bookmark, active = !activeBlock?.bookmarkName.isNullOrBlank()) {
-                                    rollupMenuOpen = false; showBookmarksDialog = true
-                                },
-                                RibbonAction("Auto TOC", Icons.Default.Toc) { insertAutoTableOfContents(); rollupMenuOpen = false },
-                                RibbonAction("Citation", Icons.Default.MenuBook) { rollupMenuOpen = false; showCitationDialog = true },
-                                RibbonAction("Footnote", Icons.Default.Subject) {
-                                    insertBlockAfterSelected(
-                                        DocBlock(type = DocBlockType.FOOTNOTE, text = "¹ Reference note...", style = TextFormatStyle(fontSizeSp = 12f, italic = true)),
-                                        "Added footnote"
-                                    ); rollupMenuOpen = false
-                                },
-                                RibbonAction("Drop Cap", glyph = "D", active = style.dropCap) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(dropCap = !it.style.dropCap)) }
-                                },
-                                RibbonAction("Sign Line", Icons.Default.Draw) { rollupMenuOpen = false; showSignatureDialog = true },
-                                RibbonAction("Callout", Icons.Default.Info) {
-                                    insertBlockAfterSelected(DocBlock(type = DocBlockType.CALLOUT, text = "Key callout note...")); rollupMenuOpen = false
-                                },
-                                RibbonAction("Date/Time", Icons.Default.CalendarToday) {
-                                    val dStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
-                                    mutateSelectedBlock { it.copy(text = if (it.text.isEmpty()) dStr else "${it.text} $dStr") }
-                                    rollupMenuOpen = false
-                                },
-                                RibbonAction("Comment", Icons.Default.AddComment) { rollupMenuOpen = false; showCommentsDialog = true },
-                                RibbonAction("Hdr/Foot", Icons.Default.ViewAgenda) { rollupMenuOpen = false; showPageSetupDialog = true }
-                            )
-                        )
-                    }
-                    4 -> {
-                        // DESIGN: Authentic MS Word Design Tab (Document Themes, Style Sets, Font Sets, Spacing Presets, Borders, Watermark)
-                        SubmenuSectionLabel("Document Formatting & Page Background")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.DocBlue,
-                            items = listOf(
-                                RibbonAction("Style Set", Icons.Default.AutoFixHigh) { rollupMenuOpen = false; showStyleSetDialog = true },
-                                RibbonAction(
-                                    label = doc.pageSetup.paperTheme.label.take(6),
-                                    icon = Icons.Default.Palette,
-                                    bubbleTitle = "Page Color Theme",
-                                    bubbleOptions = listOf(
-                                        Triple(PaperTheme.CRISP, "Crisp White", OfficeTokens.PaperCrisp),
-                                        Triple(PaperTheme.SEPIA, "Warm Sepia", OfficeTokens.PaperSepia),
-                                        Triple(PaperTheme.DARK, "Midnight Dark", OfficeTokens.PaperDark),
-                                        Triple(PaperTheme.SLATE, "Executive Slate", OfficeTokens.PaperSlate)
-                                    ).map { (t, lbl, dot) ->
-                                        BubbleOption(lbl, colorDot = dot, selected = doc.pageSetup.paperTheme == t) {
-                                            onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(paperTheme = t)) }
-                                        }
-                                    }
-                                ),
-                                RibbonAction(
-                                    label = "Doc Font",
-                                    icon = Icons.Default.FontDownload,
-                                    bubbleTitle = "Apply Document Font Set",
-                                    bubbleOptions = listOf("Jakarta" to "Clean Sans-Serif", "Merriweather" to "Editorial Serif", "JetBrains" to "Technical Mono").map { (f, sub) ->
-                                        BubbleOption(f, sub) {
-                                            onUpdateDoc(true) { d -> d.copy(blocks = d.blocks.map { b -> b.copy(style = b.style.copy(fontFamily = f)) }) }
-                                            Toast.makeText(context, "Applied $f to document", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                ),
-                                RibbonAction(
-                                    label = "Doc Spc",
-                                    icon = Icons.Default.FormatLineSpacing,
-                                    bubbleTitle = "Document Paragraph Spacing",
-                                    bubbleOptions = listOf(
-                                        Triple("Compact", 1.1f, 2),
-                                        Triple("Standard", 1.35f, 8),
-                                        Triple("Relaxed", 1.6f, 14),
-                                        Triple("Double", 2.0f, 18)
-                                    ).map { (lbl, ls, sa) ->
-                                        BubbleOption(lbl, "${ls}x lines • ${sa}pt after") {
-                                            onUpdateDoc(true) { d -> d.copy(blocks = d.blocks.map { b -> b.copy(style = b.style.copy(lineSpacing = ls, spaceAfterDp = sa)) }) }
-                                        }
-                                    }
-                                ),
-                                RibbonAction("Pg Border", Icons.Default.BorderAll, active = doc.pageSetup.showPageBorder) {
-                                    onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(showPageBorder = !it.pageSetup.showPageBorder)) }
-                                },
-                                RibbonAction("Watermark", Icons.Default.Tune, active = doc.pageSetup.watermarkText.isNotBlank()) {
-                                    rollupMenuOpen = false; showPageSetupDialog = true
-                                },
-                                RibbonAction(
-                                    label = "Heading #",
-                                    icon = Icons.Default.Colorize,
-                                    bubbleTitle = "Heading Accent Color",
-                                    bubbleOptions = listOf(
-                                        Triple("Word Blue", "#2563EB", OfficeTokens.DocBlue),
-                                        Triple("Emerald", "#059669", OfficeTokens.SheetGreen),
-                                        Triple("Crimson", "#DC2626", OfficeTokens.DangerRed),
-                                        Triple("Indigo", "#4F46E5", Color(0xFF4F46E5)),
-                                        Triple("Ink Auto", "", Color.Transparent)
-                                    ).map { (lbl, hex, dot) ->
-                                        BubbleOption(lbl, colorDot = dot) {
-                                            onUpdateDoc(true) { d ->
-                                                d.copy(blocks = d.blocks.map { b ->
-                                                    if (b.type in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3)) {
-                                                        b.copy(style = b.style.copy(textColorHex = hex))
-                                                    } else b
-                                                })
-                                            }
-                                        }
-                                    }
-                                )
-                            )
-                        )
-                    }
-                    5 -> {
-                        // LAYOUT: Authentic MS Word Page Layout Tab with Contextual Bubbles for Size, Orientation, Margins, Columns
-                        SubmenuSectionLabel("Page Setup, Columns, Indents & Tables")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.DocBlue,
-                            items = listOf(
-                                RibbonAction(
-                                    label = doc.pageSetup.paperSize,
-                                    icon = Icons.Default.AspectRatio,
-                                    bubbleTitle = "Paper Size",
-                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
-                                    bubbleOptions = listOf("A4" to "210×297", "Letter" to "8.5×11", "Legal" to "8.5×14", "A5" to "148×210").map { (sz, sub) ->
-                                        BubbleOption(sz, sub, glyph = sz.take(2), selected = doc.pageSetup.paperSize == sz) {
-                                            onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(paperSize = sz)) }
-                                        }
-                                    }
-                                ),
-                                RibbonAction(
-                                    label = if (doc.pageSetup.isLandscape) "Land" else "Port",
-                                    icon = if (doc.pageSetup.isLandscape) Icons.Default.StayCurrentLandscape else Icons.Default.StayCurrentPortrait,
-                                    active = doc.pageSetup.isLandscape,
-                                    bubbleTitle = "Orientation",
-                                    bubbleLayout = BubbleLayoutMode.ICON_STRIP,
-                                    bubbleOptions = listOf(
-                                        BubbleOption("Portrait", icon = Icons.Default.StayCurrentPortrait, selected = !doc.pageSetup.isLandscape) {
-                                            onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(isLandscape = false)) }
-                                        },
-                                        BubbleOption("Landscape", icon = Icons.Default.StayCurrentLandscape, selected = doc.pageSetup.isLandscape) {
-                                            onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(isLandscape = true)) }
-                                        }
-                                    )
-                                ),
-                                RibbonAction(
-                                    label = doc.pageSetup.margin.label,
-                                    icon = Icons.Default.Padding,
-                                    bubbleTitle = "Margins",
-                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
-                                    bubbleOptions = PageMarginPreset.entries.map { preset ->
-                                        BubbleOption(preset.label, "${preset.dpValue}dp", icon = Icons.Default.Padding, selected = doc.pageSetup.margin == preset) {
-                                            onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(margin = preset)) }
-                                        }
-                                    }
-                                ),
-                                RibbonAction(
-                                    label = "${doc.pageSetup.columnCount} Col",
-                                    icon = Icons.Default.ViewColumn,
-                                    active = doc.pageSetup.columnCount > 1,
-                                    bubbleTitle = "Columns",
-                                    bubbleLayout = BubbleLayoutMode.ICON_STRIP,
-                                    bubbleOptions = listOf(1 to "1 Col", 2 to "2 Col", 3 to "3 Col").map { (c, lbl) ->
-                                        BubbleOption(lbl, glyph = "$c", selected = doc.pageSetup.columnCount == c) {
-                                            onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(columnCount = c)) }
-                                        }
-                                    }
-                                ),
-                                RibbonAction("Line #", Icons.Default.FormatListNumbered, active = doc.pageSetup.showLineNumbers) {
-                                    onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(showLineNumbers = !it.pageSetup.showLineNumbers)) }
-                                },
-                                RibbonAction("Break", Icons.Default.InsertPageBreak) {
-                                    insertBlockAfterSelected(DocBlock(type = DocBlockType.PAGE_BREAK), "Inserted page break"); rollupMenuOpen = false
-                                },
-                                RibbonAction("1st Ind", Icons.AutoMirrored.Filled.FormatIndentIncrease, active = style.firstLineIndentDp > 0) {
-                                    mutateSelectedBlock { it.copy(style = it.style.copy(firstLineIndentDp = if (it.style.firstLineIndentDp > 0) 0 else 20)) }
-                                },
-                                RibbonAction("Setup", Icons.Default.Tune) { rollupMenuOpen = false; showPageSetupDialog = true }
-                            )
-                        )
-                        if (activeBlock?.type == DocBlockType.TABLE) {
-                            SubmenuSectionLabel("Selected Table Design & Layout")
-                            SubmenuActionGrid(
-                                defaultAccent = OfficeTokens.SheetGreen,
-                                items = listOf(
-                                    RibbonAction("+ Row", Icons.Default.TableRows) {
-                                        mutateSelectedBlock { b ->
-                                            val cols = b.tableRows.firstOrNull()?.size ?: 3
-                                            b.copy(tableRows = b.tableRows + listOf(List(cols) { "" }))
-                                        }
-                                    },
-                                    RibbonAction("- Row", Icons.Default.DeleteSweep, accent = OfficeTokens.DangerRed) {
-                                        mutateSelectedBlock { b -> if (b.tableRows.size > 1) b.copy(tableRows = b.tableRows.dropLast(1)) else b }
-                                    },
-                                    RibbonAction("+ Col", Icons.Default.ViewColumn) {
-                                        mutateSelectedBlock { b -> b.copy(tableRows = b.tableRows.map { it + "" }) }
-                                    },
-                                    RibbonAction("- Col", Icons.Default.DeleteOutline, accent = OfficeTokens.DangerRed) {
-                                        mutateSelectedBlock { b ->
-                                            if ((b.tableRows.firstOrNull()?.size ?: 0) > 1) b.copy(tableRows = b.tableRows.map { it.dropLast(1) }) else b
-                                        }
-                                    },
-                                    RibbonAction("Header", Icons.Default.ViewHeadline, active = activeBlock.tableHeaderStyled) {
-                                        mutateSelectedBlock { it.copy(tableHeaderStyled = !it.tableHeaderStyled) }
-                                    },
-                                    RibbonAction("Banded", Icons.Default.ViewStream, active = activeBlock.tableBandedRows) {
-                                        mutateSelectedBlock { it.copy(tableBandedRows = !it.tableBandedRows) }
-                                    },
-                                    RibbonAction("Sort Tbl", Icons.Default.SortByAlpha) {
-                                        mutateSelectedBlock { b ->
-                                            if (b.tableRows.size <= 2) b
-                                            else b.copy(tableRows = listOf(b.tableRows.first()) + b.tableRows.drop(1).sortedBy { it.firstOrNull()?.lowercase().orEmpty() })
-                                        }
-                                    }
-                                )
-                            )
-                        }
-                    }
-                    6 -> {
-                        // REVIEW: Proofing, Readability, Word Count, Live Regex Find/Replace, Track Changes, Comments, TTS, Case Bubble
-                        SubmenuSectionLabel("Proofing, Tracking, Comments & Text Case")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.DocBlue,
-                            items = listOf(
-                                RibbonAction("Spelling", Icons.Default.Spellcheck) { rollupMenuOpen = false; showProofingDialog = true },
-                                RibbonAction("Readabl.", Icons.Default.Insights) { rollupMenuOpen = false; showReadabilityDialog = true },
-                                RibbonAction("Smart “”", glyph = "“”") { applySmartTypography(); rollupMenuOpen = false },
-                                RibbonAction("Count", Icons.Default.Analytics) { rollupMenuOpen = false; showWordCountDialog = true },
-                                RibbonAction("Find/Rep", Icons.Default.FindReplace, active = showInlineFind) {
-                                    rollupMenuOpen = false; showInlineFind = true
-                                },
-                                RibbonAction("Track (${doc.revisions.size})", Icons.Default.History, active = doc.trackChangesEnabled) {
-                                    rollupMenuOpen = false; showTrackChangesDialog = true
-                                },
-                                RibbonAction("Notes (${doc.comments.size})", Icons.Default.Comment) { rollupMenuOpen = false; showCommentsDialog = true },
-                                RibbonAction("Read", Icons.AutoMirrored.Filled.VolumeUp) {
-                                    rollupMenuOpen = false
-                                    onSpeak(doc.blocks.joinToString(". ") { it.text }.ifBlank { "Document is empty" })
-                                },
-                                RibbonAction(
-                                    label = "Case",
-                                    glyph = "Aa",
-                                    bubbleTitle = "Change Text Case",
-                                    bubbleOptions = listOf(
-                                        BubbleOption("UPPERCASE", glyph = "AA") {
-                                            mutateSelectedBlock(revNote = "UPPERCASE") { it.copy(text = it.text.uppercase(Locale.getDefault())) }
-                                        },
-                                        BubbleOption("lowercase", glyph = "aa") {
-                                            mutateSelectedBlock(revNote = "lowercase") { it.copy(text = it.text.lowercase(Locale.getDefault())) }
-                                        },
-                                        BubbleOption("Title Case", glyph = "Aa") {
-                                            mutateSelectedBlock(revNote = "Title Case") { blk ->
-                                                blk.copy(text = blk.text.split(" ").joinToString(" ") { w ->
-                                                    w.replaceFirstChar { c -> if (c.isLowerCase()) c.titlecase(Locale.getDefault()) else c.toString() }
-                                                })
-                                            }
-                                        },
-                                        BubbleOption("Sentence case", glyph = "Ab") {
-                                            mutateSelectedBlock { blk ->
-                                                val lower = blk.text.lowercase(Locale.getDefault())
-                                                blk.copy(text = lower.replaceFirstChar { c -> c.titlecase(Locale.getDefault()) })
-                                            }
-                                        },
-                                        BubbleOption("tOGGLE cASE", glyph = "aA") {
-                                            mutateSelectedBlock { blk ->
-                                                blk.copy(text = blk.text.map { c -> if (c.isUpperCase()) c.lowercaseChar() else c.uppercaseChar() }.joinToString(""))
-                                            }
-                                        }
-                                    )
-                                )
-                            )
-                        )
-                    }
-                    else -> {
-                        // VIEW: Focus Mode, Reading Mode, Outline, Bookmarks, Ruler, Line #, Marks, Dynamic Zoom Bubble
-                        SubmenuSectionLabel("Views, Focus Mode, Navigation & Zoom")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.DocBlue,
-                            items = listOf(
-                                RibbonAction("Focus", Icons.Default.CenterFocusStrong, active = focusMode) { focusMode = !focusMode; rollupMenuOpen = false },
-                                RibbonAction("Read", Icons.Default.MenuBook, active = readingMode) { readingMode = !readingMode; rollupMenuOpen = false },
-                                RibbonAction("Outline", Icons.Default.Toc) { rollupMenuOpen = false; showOutlineDialog = true },
-                                RibbonAction("Marks", Icons.Default.Bookmark) { rollupMenuOpen = false; showBookmarksDialog = true },
-                                RibbonAction("Ruler", Icons.Default.Straighten, active = showRuler) { showRuler = !showRuler },
-                                RibbonAction("Line #", Icons.Default.FormatListNumbered, active = doc.pageSetup.showLineNumbers) {
-                                    onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(showLineNumbers = !it.pageSetup.showLineNumbers)) }
-                                },
-                                RibbonAction("Marks ¶", glyph = "¶", active = showFormattingMarks) { showFormattingMarks = !showFormattingMarks },
-                                RibbonAction(
-                                    label = "${(zoomScale * 100).toInt()}%",
-                                    icon = Icons.Default.ZoomIn,
-                                    bubbleTitle = "Zoom",
-                                    bubbleLayout = BubbleLayoutMode.ICON_GRID,
-                                    bubbleOptions = listOf(0.75f to "75%", 1.0f to "100%", 1.2f to "120%", 1.4f to "140%", 1.6f to "160%").map { (z, lbl) ->
-                                        BubbleOption(lbl, glyph = lbl, selected = kotlin.math.abs(zoomScale - z) < 0.06f) { zoomScale = z }
-                                    }
-                                ),
-                                RibbonAction("Page #", Icons.Default.Numbers, active = doc.pageSetup.showPageNumbers) {
-                                    onUpdateDoc(true) { it.copy(pageSetup = it.pageSetup.copy(showPageNumbers = !it.pageSetup.showPageNumbers)) }
-                                }
-                            )
-                        )
-                    }
+                    )
+                    GroupedRibbonStrip(groups = groups, defaultAccent = OfficeTokens.DocBlue)
                 }
             }
         )

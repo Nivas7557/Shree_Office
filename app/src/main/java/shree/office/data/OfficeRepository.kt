@@ -43,6 +43,39 @@ class OfficeRepository(private val context: Context) {
     fun getThemePaletteId(): String = prefs.getString("theme_palette_id", "AURORA_MIST") ?: "AURORA_MIST"
     fun setThemePaletteId(id: String) { prefs.edit().putString("theme_palette_id", id).apply() }
 
+    // Persists user choice between Essential (beginner-focused) and Advanced (full desktop ribbon tree)
+    fun getRibbonLayoutMode(): String = prefs.getString("ribbon_layout_mode", "ESSENTIAL") ?: "ESSENTIAL"
+    fun setRibbonLayoutMode(mode: String) { prefs.edit().putString("ribbon_layout_mode", mode).apply() }
+
+    // Persists independent Word & Excel Ribbon modes (Essential / Pro / Custom) and Custom Pro tool IDs
+    fun getWordRibbonConfig(): SuiteRibbonConfig {
+        val mode = WorkspaceRibbonMode.fromId(prefs.getString("word_ribbon_mode", "ESSENTIAL"))
+        val raw = prefs.getString("word_ribbon_pro_ids", "") ?: ""
+        val ids = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        return SuiteRibbonConfig(mode = mode, enabledProToolIds = ids)
+    }
+
+    fun setWordRibbonConfig(config: SuiteRibbonConfig) {
+        prefs.edit()
+            .putString("word_ribbon_mode", config.mode.name)
+            .putString("word_ribbon_pro_ids", config.enabledProToolIds.joinToString(","))
+            .apply()
+    }
+
+    fun getExcelRibbonConfig(): SuiteRibbonConfig {
+        val mode = WorkspaceRibbonMode.fromId(prefs.getString("excel_ribbon_mode", "ESSENTIAL"))
+        val raw = prefs.getString("excel_ribbon_pro_ids", "") ?: ""
+        val ids = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        return SuiteRibbonConfig(mode = mode, enabledProToolIds = ids)
+    }
+
+    fun setExcelRibbonConfig(config: SuiteRibbonConfig) {
+        prefs.edit()
+            .putString("excel_ribbon_mode", config.mode.name)
+            .putString("excel_ribbon_pro_ids", config.enabledProToolIds.joinToString(","))
+            .apply()
+    }
+
     // Returns the set of pinned file absolute paths stored in SharedPreferences
     fun getPinnedPaths(): Set<String> =
         prefs.getStringSet("pinned_paths", emptySet()) ?: emptySet()
