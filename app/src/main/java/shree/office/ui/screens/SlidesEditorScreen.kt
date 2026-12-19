@@ -4,6 +4,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,10 +38,8 @@ import shree.office.model.*
 import shree.office.ui.components.*
 import shree.office.ui.theme.OfficeTokens
 
-// Desktop MS PowerPoint presentation designer with dynamic 4-to-8 column roll-up ribbons,
-// 16:9 & 4:3 stage, WordArt, Bar/Line/Pie Charts, Editable Tables, 4 SmartArt Presets,
-// Format Painter, Flip/Rotate/Shadow/Lock/Align/Z-Order, Gradients, Action Links,
-// Hide Slide, Deck Find & Replace, Header/Footer, Transitions, Slide Sorter & Full Presenter Mode
+// Clean, lightweight MS PowerPoint presentation editor with File Backstage, spring slide transitions,
+// 16:9 & 4:3 stage, Text/WordArt/Charts/Tables/SmartArt/Shapes, Themes, Notes, Sorter & Presenter Mode
 @Composable
 fun SlidesEditorScreen(
     tab: OpenTab,
@@ -52,6 +52,10 @@ fun SlidesEditorScreen(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onSave: () -> Unit,
+    onSaveCopy: () -> Unit,
+    onExportFormat: (String) -> Unit,
+    onSavePdfToDevice: () -> Unit,
+    onRenameTab: (String) -> Unit,
     onExportClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -63,7 +67,7 @@ fun SlidesEditorScreen(
     var selectedElementId by remember(tab.tabId, activeIdx) { mutableStateOf<String?>(null) }
     var copiedElement by remember { mutableStateOf<SlideElement?>(null) }
     var paintedStyleSource by remember { mutableStateOf<SlideElement?>(null) }
-    var ribbonTabIndex by remember { mutableIntStateOf(0) }
+    var ribbonTabIndex by remember { mutableIntStateOf(1) } // 0 = File, 1 = Home
     var rollupMenuOpen by remember { mutableStateOf(false) }
     var showGridGuides by remember { mutableStateOf(false) }
 
@@ -82,6 +86,9 @@ fun SlidesEditorScreen(
     var showHeaderFooterDialog by remember { mutableStateOf(false) }
     var showFindReplaceDialog by remember { mutableStateOf(false) }
     var showActionLinkDialog by remember { mutableStateOf(false) }
+    var showDocPropertiesDialog by remember { mutableStateOf(false) }
+    var showRenameDeckDialog by remember { mutableStateOf(false) }
+    var renameDeckDraft by remember { mutableStateOf("") }
 
     val selectedElement = currentSlide.elements.find { it.id == selectedElementId }
 
@@ -190,13 +197,13 @@ fun SlidesEditorScreen(
         return
     }
 
-    // Authentic MS PowerPoint Desktop Ribbon Titles
+    // Clean, lightweight MS PowerPoint Ribbon with File Backstage (normal focused controls)
     val pptTabs = remember {
         listOf(
+            "File" to Icons.Default.FolderOpen,
             "Home" to Icons.Default.FormatShapes,
             "Insert" to Icons.Default.AddBox,
             "Design" to Icons.Default.Palette,
-            "Transit." to Icons.Default.AutoAwesomeMotion,
             "Show" to Icons.Default.Slideshow
         )
     }
@@ -251,52 +258,63 @@ fun SlidesEditorScreen(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        SlideSurfaceCanvas(
-                            slide = currentSlide,
-                            theme = theme,
-                            selectedElementId = selectedElementId,
-                            interactive = true,
-                            aspectRatio = deck.aspectRatio.ratio,
-                            slideNumberDisplay = activeIdx + 1,
-                            footerText = deck.footerText,
-                            showDateFooter = deck.showDateFooter,
-                            showGridGuides = showGridGuides,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .alpha(if (currentSlide.isHidden) 0.65f else 1f)
-                                .testTag("slides_canvas"),
-                            onSelectElement = { clickedId ->
-                                // If Format Painter is armed, copy style onto clicked element
-                                val painter = paintedStyleSource
-                                if (painter != null && clickedId != null && clickedId != painter.id) {
-                                    mutateActiveSlide(true) { s ->
-                                        s.copy(elements = s.elements.map { el ->
-                                            if (el.id == clickedId) el.copy(
-                                                fontFamily = painter.fontFamily,
-                                                fontSizeSp = painter.fontSizeSp,
-                                                bold = painter.bold,
-                                                italic = painter.italic,
-                                                underline = painter.underline,
-                                                strikethrough = painter.strikethrough,
-                                                textColorHex = painter.textColorHex,
-                                                fillColorHex = painter.fillColorHex,
-                                                borderColorHex = painter.borderColorHex,
-                                                shadowEnabled = painter.shadowEnabled,
-                                                opacity = painter.opacity
-                                            ) else el
-                                        })
-                                    }
-                                    paintedStyleSource = null
-                                    Toast.makeText(context, "Style applied", Toast.LENGTH_SHORT).show()
-                                }
-                                selectedElementId = clickedId
+                        // Hardware-accelerated spring transition between slides for butter-smooth presentation editing
+                        AnimatedContent(
+                            targetState = activeIdx to currentSlide,
+                            contentKey = { it.first },
+                            transitionSpec = {
+                                val forward = targetState.first >= initialState.first
+                                MotionTokens.horizontalTabEnter(forward) togetherWith MotionTokens.horizontalTabExit(forward)
                             },
-                            onMoveElement = { eid, nx, ny ->
-                                mutateActiveSlide(true) { s ->
-                                    s.copy(elements = s.elements.map { if (it.id == eid) it.copy(x = nx, y = ny) else it })
+                            label = "slide_stage_switch",
+                            modifier = Modifier.fillMaxWidth().gpuAcceleratedLayer()
+                        ) { (slideIdx, slideSnapshot) ->
+                            SlideSurfaceCanvas(
+                                slide = slideSnapshot,
+                                theme = theme,
+                                selectedElementId = if (slideIdx == activeIdx) selectedElementId else null,
+                                interactive = true,
+                                aspectRatio = deck.aspectRatio.ratio,
+                                slideNumberDisplay = slideIdx + 1,
+                                footerText = deck.footerText,
+                                showDateFooter = deck.showDateFooter,
+                                showGridGuides = showGridGuides,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .alpha(if (slideSnapshot.isHidden) 0.65f else 1f)
+                                    .testTag("slides_canvas"),
+                                onSelectElement = { clickedId ->
+                                    val painter = paintedStyleSource
+                                    if (painter != null && clickedId != null && clickedId != painter.id) {
+                                        mutateActiveSlide(true) { s ->
+                                            s.copy(elements = s.elements.map { el ->
+                                                if (el.id == clickedId) el.copy(
+                                                    fontFamily = painter.fontFamily,
+                                                    fontSizeSp = painter.fontSizeSp,
+                                                    bold = painter.bold,
+                                                    italic = painter.italic,
+                                                    underline = painter.underline,
+                                                    strikethrough = painter.strikethrough,
+                                                    textColorHex = painter.textColorHex,
+                                                    fillColorHex = painter.fillColorHex,
+                                                    borderColorHex = painter.borderColorHex,
+                                                    shadowEnabled = painter.shadowEnabled,
+                                                    opacity = painter.opacity
+                                                ) else el
+                                            })
+                                        }
+                                        paintedStyleSource = null
+                                        Toast.makeText(context, "Style applied", Toast.LENGTH_SHORT).show()
+                                    }
+                                    selectedElementId = clickedId
+                                },
+                                onMoveElement = { eid, nx, ny ->
+                                    mutateActiveSlide(true) { s ->
+                                        s.copy(elements = s.elements.map { if (it.id == eid) it.copy(x = nx, y = ny) else it })
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
 
                         Spacer(Modifier.height(8.dp))
 
@@ -410,6 +428,24 @@ fun SlidesEditorScreen(
             rollupMenuContent = {
                 when (ribbonTabIndex) {
                     0 -> {
+                        // FILE BACKSTAGE: Save, Save Copy, Convert/Save PDF, PPTX, Rename, Info & Close
+                        FileBackstageRibbonContent(
+                            tab = tab,
+                            accentColor = OfficeTokens.SlideOrange,
+                            liveStatsSummary = "${deck.slides.size} slide(s) • ${deck.aspectRatio.label} • ${theme.name}",
+                            onSave = { onSave(); rollupMenuOpen = false },
+                            onSaveCopy = { onSaveCopy(); rollupMenuOpen = false },
+                            onExportPdfShare = { rollupMenuOpen = false; onExportFormat("PDF") },
+                            onSavePdfToDevice = { rollupMenuOpen = false; onSavePdfToDevice() },
+                            onExportNative = { rollupMenuOpen = false; onExportFormat("PPTX") },
+                            onOpenExportDialog = { rollupMenuOpen = false; onExportClick() },
+                            onRenameClick = { renameDeckDraft = tab.fileEntry.title; rollupMenuOpen = false; showRenameDeckDialog = true },
+                            onPropertiesClick = { rollupMenuOpen = false; showDocPropertiesDialog = true },
+                            onNewSameType = { rollupMenuOpen = false; onQuickCreateTab(OfficeFileType.SLIDE) },
+                            onCloseTab = { rollupMenuOpen = false; onCloseOpenTab(tab.tabId) }
+                        )
+                    }
+                    1 -> {
                         // HOME ROLL-UP SUBMENU: Font, Paragraph, Clipboard, Format Painter & Object Transform
                         val fonts = listOf("Jakarta", "Merriweather", "JetBrains")
                         val hasSel = selectedElement != null
@@ -583,8 +619,8 @@ fun SlidesEditorScreen(
                             }
                         )
                     }
-                    1 -> {
-                        // INSERT ROLL-UP SUBMENU: Text, WordArt, Media, Tables, 3 Charts, 4 SmartArt & 8 Shapes
+                    2 -> {
+                        // INSERT ROLL-UP SUBMENU: Text, WordArt, Media, Tables, Charts, SmartArt & Shapes
                         SubmenuSectionLabel("Text, Media, Charts & SmartArt")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SlideOrange,
@@ -655,8 +691,8 @@ fun SlidesEditorScreen(
                             }
                         )
                     }
-                    2 -> {
-                        // DESIGN ROLL-UP SUBMENU: 8 Themes, Gradient/Solid Bg, Aspect Ratio (16:9 / 4:3), Guides & Footer
+                    3 -> {
+                        // DESIGN ROLL-UP SUBMENU: Themes, Gradient/Solid Bg, Aspect Ratio (16:9 / 4:3), Guides & Footer
                         SubmenuSectionLabel("Deck Design Themes")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SlideOrange,
@@ -691,54 +727,8 @@ fun SlidesEditorScreen(
                             )
                         )
                     }
-                    3 -> {
-                        // TRANSITIONS & ANIMATIONS ROLL-UP SUBMENU
-                        val speedLabel = when {
-                            currentSlide.transitionDurationMs <= 260 -> "Fast"
-                            currentSlide.transitionDurationMs >= 700 -> "Slow"
-                            else -> "Normal"
-                        }
-                        SubmenuSectionLabel("Slide Transitions & Timing")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.SlideOrange,
-                            items = SlideTransition.entries.map { tr ->
-                                RibbonAction(tr.label, Icons.Default.AutoAwesomeMotion, active = currentSlide.transition == tr) {
-                                    mutateActiveSlide(true) { it.copy(transition = tr) }
-                                }
-                            } + listOf(
-                                RibbonAction(speedLabel, Icons.Default.Speed) {
-                                    val nextMs = when {
-                                        currentSlide.transitionDurationMs <= 260 -> 450
-                                        currentSlide.transitionDurationMs >= 700 -> 220
-                                        else -> 750
-                                    }
-                                    mutateActiveSlide(true) { it.copy(transitionDurationMs = nextMs) }
-                                },
-                                RibbonAction("All Slides", Icons.Default.DoneAll) {
-                                    val chosen = currentSlide.transition
-                                    val dur = currentSlide.transitionDurationMs
-                                    onUpdateDeck(true) { d -> d.copy(slides = d.slides.map { it.copy(transition = chosen, transitionDurationMs = dur) }) }
-                                    rollupMenuOpen = false
-                                }
-                            )
-                        )
-
-                        SubmenuSectionLabel("Object Entrance Animation")
-                        SubmenuActionGrid(
-                            defaultAccent = OfficeTokens.SlideOrange,
-                            items = ElementAnimation.entries.map { anim ->
-                                RibbonAction(anim.label, Icons.Default.Animation, active = selectedElement?.animation == anim) {
-                                    if (selectedElement != null) {
-                                        mutateSelectedElement { it.copy(animation = anim) }
-                                    } else {
-                                        Toast.makeText(context, "Select a slide object first", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        )
-                    }
                     else -> {
-                        // SLIDE SHOW ROLL-UP SUBMENU: Presenter, Auto-Play, Slide Sorter, Notes, Find & Hide
+                        // SHOW & TRANSITIONS ROLL-UP SUBMENU: Clean Slideshow, Sorter, Notes, Find & Slide Transitions
                         SubmenuSectionLabel("Slideshow, Review & Presenter")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SlideOrange,
@@ -762,9 +752,55 @@ fun SlidesEditorScreen(
                                 }
                             )
                         )
+
+                        SubmenuSectionLabel("Slide Transition")
+                        SubmenuActionGrid(
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            items = SlideTransition.entries.map { tr ->
+                                RibbonAction(tr.label, Icons.Default.AutoAwesomeMotion, active = currentSlide.transition == tr) {
+                                    mutateActiveSlide(true) { it.copy(transition = tr) }
+                                }
+                            } + listOf(
+                                RibbonAction("All Slides", Icons.Default.DoneAll) {
+                                    val chosen = currentSlide.transition
+                                    onUpdateDeck(true) { d -> d.copy(slides = d.slides.map { it.copy(transition = chosen) }) }
+                                    rollupMenuOpen = false
+                                }
+                            )
+                        )
                     }
                 }
             }
+        )
+    }
+
+    // Presentation Properties & Rename Dialogs (opened from File Backstage)
+    if (showDocPropertiesDialog) {
+        DocumentPropertiesDialog(
+            tab = tab,
+            liveStatsSummary = "${deck.slides.size} slide(s) • ${deck.slides.sumOf { it.elements.size }} object(s) • ${deck.aspectRatio.label}",
+            onDismiss = { showDocPropertiesDialog = false }
+        )
+    }
+    if (showRenameDeckDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDeckDialog = false },
+            title = { Text("Rename Presentation") },
+            text = {
+                OutlinedTextField(
+                    value = renameDeckDraft,
+                    onValueChange = { renameDeckDraft = it },
+                    singleLine = true,
+                    label = { Text("Presentation name") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (renameDeckDraft.isNotBlank()) onRenameTab(renameDeckDraft)
+                    showRenameDeckDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showRenameDeckDialog = false }) { Text("Cancel") } }
         )
     }
 

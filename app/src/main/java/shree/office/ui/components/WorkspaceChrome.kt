@@ -1,17 +1,9 @@
 package shree.office.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,10 +50,6 @@ fun suiteIcon(type: OfficeFileType): ImageVector = when (type) {
     OfficeFileType.SHEET -> Icons.Default.TableChart
     OfficeFileType.SLIDE -> Icons.Default.Slideshow
 }
-
-// Material 3 Emphasized Motion curves for silky-smooth, jitter-free roll-ups & transitions
-private val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-private val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
 
 // Memoized glossy translucent surface & specular rim brushes (zero per-frame allocations)
 @Composable
@@ -195,18 +183,15 @@ fun BoxScope.HomeCreateRollupOverlay(
         )
     }
 
-    // Roll-up card hovering cleanly above the bottom-right `+` button without shifting Home content
+    // Hardware-accelerated spring roll-up card hovering cleanly above the bottom-right `+` FAB
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically(tween(220, easing = EmphasizedDecelerate)) { it / 3 } +
-            scaleIn(tween(220, easing = EmphasizedDecelerate), initialScale = 0.94f) +
-            fadeIn(tween(180)),
-        exit = slideOutVertically(tween(150, easing = EmphasizedAccelerate)) { it / 3 } +
-            scaleOut(tween(150, easing = EmphasizedAccelerate), targetScale = 0.95f) +
-            fadeOut(tween(120)),
+        enter = MotionTokens.rollupEnter(pivotY = 1f),
+        exit = MotionTokens.rollupExit(pivotY = 1f),
         modifier = Modifier
             .align(Alignment.BottomEnd)
             .padding(end = 16.dp, bottom = 84.dp)
+            .gpuAcceleratedLayer()
     ) {
         Column(
             modifier = Modifier
@@ -352,15 +337,16 @@ fun OverlayThumbRibbonHost(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             mainCanvas()
 
-            // Floating bottom-right glossy Undo / Redo thumb capsule (always reachable on right side)
+            // Floating bottom-right glossy Undo / Redo thumb capsule with custom spring physics & GPU layer
             if (onUndo != null && onRedo != null) {
                 androidx.compose.animation.AnimatedVisibility(
                     visible = !anyOverlayOpen,
-                    enter = fadeIn(tween(140)),
-                    exit = fadeOut(tween(100)),
+                    enter = MotionTokens.floatingPillEnter(),
+                    exit = MotionTokens.floatingPillExit(),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 10.dp, bottom = 10.dp)
+                        .gpuAcceleratedLayer()
                 ) {
                     Row(
                         modifier = Modifier
@@ -425,18 +411,15 @@ fun OverlayThumbRibbonHost(
                 )
             }
 
-            // 1) WPS-STYLE BOTTOM-LEFT ROLL-UP WINDOW STACK (Active Windows above, 🏠 Home at bottom-most)
+            // 1) WPS-STYLE BOTTOM-LEFT ROLL-UP WINDOW STACK (Active Windows above, Home at bottom-most)
             androidx.compose.animation.AnimatedVisibility(
                 visible = windowSwitcherOpen,
-                enter = slideInVertically(tween(220, easing = EmphasizedDecelerate)) { it / 3 } +
-                    scaleIn(tween(220, easing = EmphasizedDecelerate), initialScale = 0.95f) +
-                    fadeIn(tween(170)),
-                exit = slideOutVertically(tween(150, easing = EmphasizedAccelerate)) { it / 3 } +
-                    scaleOut(tween(150, easing = EmphasizedAccelerate), targetScale = 0.96f) +
-                    fadeOut(tween(120)),
+                enter = MotionTokens.rollupEnter(pivotY = 1f),
+                exit = MotionTokens.rollupExit(pivotY = 1f),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 10.dp, end = 24.dp, bottom = 8.dp)
+                    .gpuAcceleratedLayer()
             ) {
                 Column(
                     modifier = Modifier
@@ -596,18 +579,15 @@ fun OverlayThumbRibbonHost(
                 }
             }
 
-            // 2) FLOATING GLOSSY TRANSLUCENT MS OFFICE ROLL-UP RIBBON PANEL
+            // 2) FLOATING GLOSSY TRANSLUCENT MS OFFICE ROLL-UP RIBBON PANEL (custom spring + GPU layer)
             androidx.compose.animation.AnimatedVisibility(
                 visible = isMenuOpen,
-                enter = slideInVertically(tween(210, easing = EmphasizedDecelerate)) { it / 3 } +
-                    scaleIn(tween(210, easing = EmphasizedDecelerate), initialScale = 0.96f) +
-                    fadeIn(tween(160)),
-                exit = slideOutVertically(tween(145, easing = EmphasizedAccelerate)) { it / 3 } +
-                    scaleOut(tween(145, easing = EmphasizedAccelerate), targetScale = 0.96f) +
-                    fadeOut(tween(115)),
+                enter = MotionTokens.rollupEnter(pivotY = 1f),
+                exit = MotionTokens.rollupExit(pivotY = 1f),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .gpuAcceleratedLayer()
             ) {
                 Column(
                     modifier = Modifier
@@ -681,8 +661,8 @@ fun OverlayThumbRibbonHost(
             val showRibbonDock = !(hideBottomDockWhenImeVisible && isImeVisible)
             AnimatedVisibility(
                 visible = showRibbonDock,
-                enter = expandVertically(tween(200, easing = EmphasizedDecelerate)) + fadeIn(tween(160)),
-                exit = shrinkVertically(tween(150, easing = EmphasizedAccelerate)) + fadeOut(tween(110))
+                enter = MotionTokens.dockEnter(),
+                exit = MotionTokens.dockExit()
             ) {
                 // Fixed Compact Bottom Thumb-Zone Dock:
                 // [Bottom-Left Tab Switcher Icon (with badge)] | [MS Office Ribbon Titles: Home, Insert, Layout/Formulas/Design, ...]
@@ -1126,24 +1106,197 @@ fun ColorSwatchRow(
     }
 }
 
-// Export dialog offering native OOXML (.docx, .xlsx, .pptx), CSV, and multi-page PDF export
+// Authentic MS Office "File" Ribbon Backstage panel shared seamlessly across Word, Excel, and PowerPoint
+@Composable
+fun FileBackstageRibbonContent(
+    tab: OpenTab,
+    accentColor: Color,
+    liveStatsSummary: String,
+    onSave: () -> Unit,
+    onSaveCopy: () -> Unit,
+    onExportPdfShare: () -> Unit,
+    onSavePdfToDevice: () -> Unit,
+    onExportNative: () -> Unit,
+    onExportCsv: (() -> Unit)? = null,
+    onOpenExportDialog: () -> Unit,
+    onRenameClick: () -> Unit,
+    onPropertiesClick: () -> Unit,
+    onNewSameType: () -> Unit,
+    onCloseTab: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val nativeExtLabel = ".${tab.type.ooxmlExt}"
+
+    // Compact live document summary banner inside File Backstage
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(accentColor.copy(alpha = 0.12f))
+            .border(1.dp, accentColor.copy(alpha = 0.36f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(suiteIcon(tab.type), contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = tab.fileEntry.title,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${tab.fileEntry.relativeFolder} • $liveStatsSummary",
+                fontSize = 10.sp,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (tab.isDirty) OfficeTokens.FolderAmber.copy(alpha = 0.2f) else OfficeTokens.SheetGreen.copy(alpha = 0.2f))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = if (tab.isDirty) "Edited" else "Saved",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (tab.isDirty) OfficeTokens.FolderAmber else OfficeTokens.SheetGreen
+            )
+        }
+    }
+
+    SubmenuSectionLabel("Save, PDF Convert & Export")
+    SubmenuActionGrid(
+        defaultAccent = accentColor,
+        items = buildList {
+            add(RibbonAction("Save", Icons.Default.Save) { onSave() })
+            add(RibbonAction("Save Copy", Icons.Default.FileCopy) { onSaveCopy() })
+            add(RibbonAction("To PDF", Icons.Default.PictureAsPdf, accent = OfficeTokens.DangerRed) { onExportPdfShare() })
+            add(RibbonAction("Save PDF", Icons.Default.Download, accent = OfficeTokens.DangerRed) { onSavePdfToDevice() })
+            add(RibbonAction(nativeExtLabel.uppercase(), Icons.Default.IosShare) { onExportNative() })
+            if (onExportCsv != null) {
+                add(RibbonAction("CSV", Icons.Default.TableView) { onExportCsv() })
+            }
+            add(RibbonAction("Share...", Icons.Default.Share) { onOpenExportDialog() })
+            add(RibbonAction("Rename", Icons.Default.DriveFileRenameOutline) { onRenameClick() })
+            add(RibbonAction("Info", Icons.Default.Info) { onPropertiesClick() })
+            add(RibbonAction("New ${tab.type.shortBadge}", Icons.Default.NoteAdd) { onNewSameType() })
+            add(RibbonAction("Close", Icons.Default.Close, accent = OfficeTokens.DangerRed) { onCloseTab() })
+        }
+    )
+}
+
+// Document Info & Properties dialog opened from the File Backstage tab
+@Composable
+fun DocumentPropertiesDialog(
+    tab: OpenTab,
+    liveStatsSummary: String,
+    onDismiss: () -> Unit
+) {
+    val sizeLabel = if (tab.fileEntry.sizeBytes < 1024) "${tab.fileEntry.sizeBytes} B" else "${tab.fileEntry.sizeBytes / 1024} KB"
+    val modifiedStr = remember(tab.fileEntry.lastModified) {
+        java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault())
+            .format(java.util.Date(tab.fileEntry.lastModified))
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Document Properties") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Title: ${tab.fileEntry.title}", fontWeight = FontWeight.Bold)
+                Text("Format: ${tab.type.displayName} (.${tab.type.ooxmlExt})")
+                Text("Folder: ${tab.fileEntry.relativeFolder}")
+                Text("Size: $sizeLabel")
+                Text("Modified: $modifiedStr")
+                Text("Summary: $liveStatsSummary")
+                Text("Status: ${if (tab.isDirty) "Unsaved changes pending auto-save" else "All changes saved"}")
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
+
+// Non-blocking hardware-accelerated floating pill shown during asynchronous PDF conversion
+@Composable
+fun BoxScope.PdfExportStatusOverlay(message: String?) {
+    val colors = MaterialTheme.colorScheme
+    AnimatedVisibility(
+        visible = message != null,
+        enter = MotionTokens.floatingPillEnter(),
+        exit = MotionTokens.floatingPillExit(),
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .padding(top = 56.dp)
+            .gpuAcceleratedLayer()
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(colors.surface.copy(alpha = 0.95f))
+                .border(1.2.dp, OfficeTokens.DangerRed.copy(alpha = 0.7f), CircleShape)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = OfficeTokens.DangerRed
+            )
+            Text(
+                text = message.orEmpty(),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface
+            )
+        }
+    }
+}
+
+// Export dialog offering Save-As PDF to device, Share PDF, native OOXML (.docx, .xlsx, .pptx), and CSV
 @Composable
 fun ExportDocumentDialog(
     type: OfficeFileType,
     title: String,
     onDismiss: () -> Unit,
-    onExport: (String) -> Unit
+    onExport: (String) -> Unit,
+    onSavePdfAs: (() -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Export \"$title\"") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Choose an export format compatible with Microsoft Office & Google Workspace:", style = MaterialTheme.typography.bodyMedium)
+                Text("Convert to crisp multi-page PDF or Microsoft Office formats:", style = MaterialTheme.typography.bodyMedium)
+                if (onSavePdfAs != null) {
+                    ElevatedCard(
+                        onClick = { onDismiss(); onSavePdfAs() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = OfficeTokens.DangerRed)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text("Save as PDF (.pdf)", fontWeight = FontWeight.Bold)
+                                Text("Save directly to device storage", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
                 val options = when (type) {
-                    OfficeFileType.DOC -> listOf("DOCX" to "Microsoft Word (.docx)", "PDF" to "Multi-Page PDF (.pdf)")
-                    OfficeFileType.SHEET -> listOf("XLSX" to "Microsoft Excel (.xlsx)", "CSV" to "Comma Separated (.csv)", "PDF" to "Tabular PDF (.pdf)")
-                    OfficeFileType.SLIDE -> listOf("PPTX" to "Microsoft PowerPoint (.pptx)", "PDF" to "16:9 Slide Deck PDF (.pdf)")
+                    OfficeFileType.DOC -> listOf("PDF" to "Convert & Share PDF (.pdf)", "DOCX" to "Microsoft Word (.docx)")
+                    OfficeFileType.SHEET -> listOf("PDF" to "Convert & Share PDF (.pdf)", "XLSX" to "Microsoft Excel (.xlsx)", "CSV" to "Comma Separated (.csv)")
+                    OfficeFileType.SLIDE -> listOf("PDF" to "Convert & Share Slides PDF (.pdf)", "PPTX" to "Microsoft PowerPoint (.pptx)")
                 }
                 options.forEach { (fmt, desc) ->
                     ElevatedCard(
@@ -1154,7 +1307,11 @@ fun ExportDocumentDialog(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.IosShare, contentDescription = null, tint = suiteAccentColor(type))
+                            Icon(
+                                if (fmt == "PDF") Icons.Default.PictureAsPdf else Icons.Default.IosShare,
+                                contentDescription = null,
+                                tint = if (fmt == "PDF") OfficeTokens.DangerRed else suiteAccentColor(type)
+                            )
                             Spacer(Modifier.width(12.dp))
                             Text(desc, fontWeight = FontWeight.SemiBold)
                         }
@@ -1167,3 +1324,4 @@ fun ExportDocumentDialog(
         }
     )
 }
+

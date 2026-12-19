@@ -1,5 +1,7 @@
 package shree.office.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
+import shree.office.ui.components.MotionTokens
+import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.components.suiteAccentColor
 import shree.office.ui.components.suiteIcon
 import shree.office.ui.theme.OfficeTokens
@@ -54,7 +58,9 @@ fun HomeScreen(
     onOpenFolder: (String) -> Unit,
     onNavigateUpFolder: () -> Unit,
     onCreateFolder: (String) -> Unit,
-    onMoveFile: (FileEntry, String) -> Unit
+    onMoveFile: (FileEntry, String) -> Unit,
+    onExportPdfShare: (FileEntry) -> Unit,
+    onSavePdfToDevice: (FileEntry) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     var renameTarget by remember { mutableStateOf<FileEntry?>(null) }
@@ -176,28 +182,38 @@ fun HomeScreen(
             }
         }
 
-        // Switch between Recent Files view and Local Folders File Manager inside Home
-        if (state.homeSubView == HomeSubView.FILES) {
-            FileManagerScreen(
-                state = state,
-                embeddedInHome = true,
-                onOpenEntry = onOpenFile,
-                onOpenFolder = onOpenFolder,
-                onNavigateUp = onNavigateUpFolder,
-                onCreateFolder = onCreateFolder,
-                onImportClick = onImportClick,
-                onTogglePin = onTogglePin,
-                onRename = onRenameFile,
-                onDuplicate = onDuplicateFile,
-                onMove = onMoveFile,
-                onDelete = onDeleteFile
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+        // Hardware-accelerated spring switch between Recent Files and Local Folders File Manager
+        AnimatedContent(
+            targetState = state.homeSubView,
+            transitionSpec = {
+                val forward = targetState == HomeSubView.FILES
+                MotionTokens.horizontalTabEnter(forward).togetherWith(MotionTokens.horizontalTabExit(forward))
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth().gpuAcceleratedLayer(),
+            label = "home_subview_spring"
+        ) { subView ->
+            if (subView == HomeSubView.FILES) {
+                FileManagerScreen(
+                    state = state,
+                    embeddedInHome = true,
+                    onOpenEntry = onOpenFile,
+                    onOpenFolder = onOpenFolder,
+                    onNavigateUp = onNavigateUpFolder,
+                    onCreateFolder = onCreateFolder,
+                    onImportClick = onImportClick,
+                    onTogglePin = onTogglePin,
+                    onRename = onRenameFile,
+                    onDuplicate = onDuplicateFile,
+                    onMove = onMoveFile,
+                    onExportPdfShare = onExportPdfShare,
+                    onSavePdfToDevice = onSavePdfToDevice,
+                    onDelete = onDeleteFile
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -338,10 +354,13 @@ fun HomeScreen(
                             onTogglePin = { onTogglePin(entry) },
                             onRename = { renameTarget = entry; renameText = entry.title },
                             onDuplicate = { onDuplicateFile(entry) },
+                            onExportPdfShare = { onExportPdfShare(entry) },
+                            onSavePdfToDevice = { onSavePdfToDevice(entry) },
                             onDelete = { onDeleteFile(entry) }
                         )
                     }
                 }
+            }
             }
         }
     }
@@ -381,6 +400,8 @@ fun OfficeFileRowCard(
     onRename: () -> Unit,
     onDuplicate: (() -> Unit)? = null,
     onMove: (() -> Unit)? = null,
+    onExportPdfShare: (() -> Unit)? = null,
+    onSavePdfToDevice: (() -> Unit)? = null,
     onDelete: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -441,11 +462,39 @@ fun OfficeFileRowCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        // Quick 1-tap Convert to PDF button directly on Word, Excel & PowerPoint file cards
+        if (!entry.isFolder && onExportPdfShare != null) {
+            IconButton(
+                onClick = onExportPdfShare,
+                modifier = Modifier.testTag("file_quick_pdf_${entry.title}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PictureAsPdf,
+                    contentDescription = "Convert ${entry.title} to PDF",
+                    tint = OfficeTokens.DangerRed.copy(alpha = 0.85f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
         Box {
             IconButton(onClick = { menuOpen = true }) {
                 Icon(Icons.Default.MoreVert, contentDescription = "File options for ${entry.title}", tint = colors.onSurfaceVariant)
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                if (!entry.isFolder && onSavePdfToDevice != null) {
+                    DropdownMenuItem(
+                        text = { Text("Save as PDF (.pdf)", fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = OfficeTokens.DangerRed) },
+                        onClick = { menuOpen = false; onSavePdfToDevice() }
+                    )
+                }
+                if (!entry.isFolder && onExportPdfShare != null) {
+                    DropdownMenuItem(
+                        text = { Text("Convert & Share PDF") },
+                        leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = OfficeTokens.DangerRed) },
+                        onClick = { menuOpen = false; onExportPdfShare() }
+                    )
+                }
                 if (!entry.isFolder) {
                     DropdownMenuItem(
                         text = { Text(if (entry.isPinned) "Unpin" else "Pin to Top") },

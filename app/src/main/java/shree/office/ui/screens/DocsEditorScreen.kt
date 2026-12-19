@@ -70,6 +70,10 @@ fun DocsEditorScreen(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onSave: () -> Unit,
+    onSaveCopy: () -> Unit,
+    onExportFormat: (String) -> Unit,
+    onSavePdfToDevice: () -> Unit,
+    onRenameTab: (String) -> Unit,
     onExportClick: () -> Unit,
     onSpeak: (String) -> Unit
 ) {
@@ -81,16 +85,17 @@ fun DocsEditorScreen(
     val listState = rememberLazyListState()
 
     var selectedBlockId by remember(tab.tabId) { mutableStateOf(doc.blocks.firstOrNull()?.id) }
-    var ribbonTabIndex by remember { mutableIntStateOf(0) }
+    var ribbonTabIndex by remember { mutableIntStateOf(1) } // 0 = File, 1 = Home
     var rollupMenuOpen by remember { mutableStateOf(false) }
     var copiedStyle by remember { mutableStateOf<TextFormatStyle?>(null) }
     var copiedBlock by remember { mutableStateOf<DocBlock?>(null) }
 
-    // View modes (MS Word View ribbon)
+    // View modes (MS Word 2021 View ribbon)
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var showRuler by remember { mutableStateOf(false) }
     var showFormattingMarks by remember { mutableStateOf(false) }
     var readingMode by remember { mutableStateOf(false) }
+    var focusMode by remember { mutableStateOf(false) }
 
     // Active dialog toggles
     var showTableDialog by remember { mutableStateOf(false) }
@@ -108,6 +113,13 @@ fun DocsEditorScreen(
     var showSignatureDialog by remember { mutableStateOf(false) }
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showProofingDialog by remember { mutableStateOf(false) }
+    var showStyleSetDialog by remember { mutableStateOf(false) }
+    var showQuickPartsDialog by remember { mutableStateOf(false) }
+    var showCitationDialog by remember { mutableStateOf(false) }
+    var showReadabilityDialog by remember { mutableStateOf(false) }
+    var showDocPropertiesDialog by remember { mutableStateOf(false) }
+    var showRenameDocDialog by remember { mutableStateOf(false) }
+    var renameDocDraft by remember { mutableStateOf("") }
 
     // Zero-permission Android Photo Picker for inserting images directly into the document
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -221,6 +233,30 @@ fun DocsEditorScreen(
         Toast.makeText(context, "Proofing fixes applied", Toast.LENGTH_SHORT).show()
     }
 
+    // Applies Word 2021 Smart Typography (curly quotes, em-dashes, clean extra spacing) across the document
+    fun applySmartTypography() {
+        onUpdateDoc(true) { d ->
+            val updated = d.blocks.map { blk ->
+                if (blk.type == DocBlockType.TABLE || blk.type == DocBlockType.CODE_BLOCK || blk.text.isBlank()) blk
+                else {
+                    var t = blk.text.replace("--", "—").replace("...", "…").replace(Regex(" {2,}"), " ")
+                    var openQuote = true
+                    val sb = StringBuilder()
+                    for (ch in t) {
+                        if (ch == '"') {
+                            sb.append(if (openQuote) '“' else '”')
+                            openQuote = !openQuote
+                        } else sb.append(ch)
+                    }
+                    blk.copy(text = sb.toString())
+                }
+            }
+            val nextRevs = if (d.trackChangesEnabled) d.revisions + DocRevision(summary = "Applied Smart Typography") else d.revisions
+            d.copy(blocks = updated, revisions = nextRevs)
+        }
+        Toast.makeText(context, "Smart Typography applied", Toast.LENGTH_SHORT).show()
+    }
+
     // Paper canvas palette resolved from PageSetup.paperTheme
     val (paperBg, paperInk) = when (doc.pageSetup.paperTheme) {
         PaperTheme.CRISP -> OfficeTokens.PaperCrisp to Color(0xFF0F172A)
@@ -229,9 +265,10 @@ fun DocsEditorScreen(
         PaperTheme.SLATE -> OfficeTokens.PaperSlate to Color(0xFFE2E8F0)
     }
 
-    // Authentic MS Word Desktop Ribbon Titles
+    // Authentic MS Word 2021 Desktop Ribbon Titles (starting with File Backstage)
     val wordTabs = remember {
         listOf(
+            "File" to Icons.Default.FolderOpen,
             "Home" to Icons.Default.FormatShapes,
             "Insert" to Icons.Default.AddBox,
             "Layout" to Icons.Default.DashboardCustomize,
@@ -241,30 +278,49 @@ fun DocsEditorScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // Editor Header with live stats, Undo/Redo, TTS Read Aloud, Save & Export
-        EditorTopActionBar(
-            title = tab.fileEntry.title,
-            subtitle = "${docStats.first} words • ${doc.pageSetup.paperSize}" +
-                (if (doc.pageSetup.columnCount > 1) " • ${doc.pageSetup.columnCount} Col" else "") +
-                (if (doc.trackChangesEnabled) " • Track" else "") +
-                (if (readingMode) " • Read" else " • ${(zoomScale * 100).toInt()}%"),
-            accentColor = OfficeTokens.DocBlue,
-            canUndo = tab.undoStack.isNotEmpty(),
-            canRedo = tab.redoStack.isNotEmpty(),
-            onUndo = onUndo,
-            onRedo = onRedo,
-            onSave = onSave,
-            onExport = onExportClick,
-            extraActionIcon = if (readingMode) Icons.Default.Edit else Icons.AutoMirrored.Filled.VolumeUp,
-            extraActionDesc = if (readingMode) "Exit Reading Mode" else "Read Document Aloud",
-            onExtraAction = {
-                if (readingMode) readingMode = false
-                else {
-                    val speechText = doc.blocks.joinToString(". ") { it.text }.ifBlank { "Document is empty" }
-                    onSpeak(speechText)
+        // Collapsible Editor Header (hidden in Word 2021 Focus Mode for distraction-free writing)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = !focusMode,
+            enter = MotionTokens.dockEnter(),
+            exit = MotionTokens.dockExit()
+        ) {
+            EditorTopActionBar(
+                title = tab.fileEntry.title,
+                subtitle = "${docStats.first} words • ${doc.pageSetup.paperSize}" +
+                    (if (doc.pageSetup.columnCount > 1) " • ${doc.pageSetup.columnCount} Col" else "") +
+                    (if (doc.trackChangesEnabled) " • Track" else "") +
+                    (if (readingMode) " • Read" else " • ${(zoomScale * 100).toInt()}%"),
+                accentColor = OfficeTokens.DocBlue,
+                canUndo = tab.undoStack.isNotEmpty(),
+                canRedo = tab.redoStack.isNotEmpty(),
+                onUndo = onUndo,
+                onRedo = onRedo,
+                onSave = onSave,
+                onExport = onExportClick,
+                extraActionIcon = if (readingMode) Icons.Default.Edit else Icons.AutoMirrored.Filled.VolumeUp,
+                extraActionDesc = if (readingMode) "Exit Reading Mode" else "Read Document Aloud",
+                onExtraAction = {
+                    if (readingMode) readingMode = false
+                    else {
+                        val speechText = doc.blocks.joinToString(". ") { it.text }.ifBlank { "Document is empty" }
+                        onSpeak(speechText)
+                    }
                 }
+            )
+        }
+        if (focusMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("${docStats.first} words • Focus Mode", fontSize = 11.sp, color = OfficeTokens.DocBlue, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { focusMode = false }) { Text("Exit Focus") }
             }
-        )
+        }
 
         // Optional MS Word Horizontal Ruler Bar
         if (showRuler) {
@@ -541,7 +597,25 @@ fun DocsEditorScreen(
                 val style = activeBlock?.style ?: TextFormatStyle()
                 when (ribbonTabIndex) {
                     0 -> {
-                        // HOME: Dynamic up-to-8-column MS Word Ribbon (Clipboard, Font, Paragraph, Styles)
+                        // FILE BACKSTAGE: Save, Save Copy, Export/Save PDF, DOCX, Rename, Info & Close
+                        FileBackstageRibbonContent(
+                            tab = tab,
+                            accentColor = OfficeTokens.DocBlue,
+                            liveStatsSummary = "${docStats.first} words • ${doc.blocks.size} blocks • ${doc.pageSetup.paperSize}",
+                            onSave = { onSave(); rollupMenuOpen = false },
+                            onSaveCopy = { onSaveCopy(); rollupMenuOpen = false },
+                            onExportPdfShare = { rollupMenuOpen = false; onExportFormat("PDF") },
+                            onSavePdfToDevice = { rollupMenuOpen = false; onSavePdfToDevice() },
+                            onExportNative = { rollupMenuOpen = false; onExportFormat("DOCX") },
+                            onOpenExportDialog = { rollupMenuOpen = false; onExportClick() },
+                            onRenameClick = { renameDocDraft = tab.fileEntry.title; rollupMenuOpen = false; showRenameDocDialog = true },
+                            onPropertiesClick = { rollupMenuOpen = false; showDocPropertiesDialog = true },
+                            onNewSameType = { rollupMenuOpen = false; onQuickCreateTab(OfficeFileType.DOC) },
+                            onCloseTab = { rollupMenuOpen = false; onCloseOpenTab(tab.tabId) }
+                        )
+                    }
+                    1 -> {
+                        // HOME: Dynamic up-to-8-column MS Word 2021 Ribbon (Clipboard, Font, Paragraph, Styles)
                         SubmenuSectionLabel("Clipboard & Font")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.DocBlue,
@@ -669,6 +743,22 @@ fun DocsEditorScreen(
                                 RibbonAction("Border", Icons.Default.BorderOuter, active = style.paragraphBorder) {
                                     mutateSelectedBlock { it.copy(style = it.style.copy(paragraphBorder = !it.style.paragraphBorder)) }
                                 },
+                                RibbonAction("Shade", Icons.Default.FormatColorFill, active = style.paragraphShadingHex.isNotBlank()) {
+                                    val shades = listOf("", "#DBEAFE", "#DCFCE7", "#FEF9C3", "#F1F5F9")
+                                    val next = shades[(shades.indexOf(style.paragraphShadingHex) + 1) % shades.size]
+                                    mutateSelectedBlock { it.copy(style = it.style.copy(paragraphShadingHex = next)) }
+                                },
+                                RibbonAction("1st Ind", Icons.Default.FormatIndentIncrease, active = style.firstLineIndentDp > 0) {
+                                    mutateSelectedBlock { it.copy(style = it.style.copy(firstLineIndentDp = if (it.style.firstLineIndentDp > 0) 0 else 20)) }
+                                },
+                                RibbonAction("Track", glyph = "AV", active = style.letterSpacingSp > 0f) {
+                                    val next = when {
+                                        style.letterSpacingSp < 0.4f -> 0.8f
+                                        style.letterSpacingSp < 1.2f -> 1.8f
+                                        else -> 0f
+                                    }
+                                    mutateSelectedBlock { it.copy(style = it.style.copy(letterSpacingSp = next)) }
+                                },
                                 RibbonAction("Sort A-Z", Icons.Default.SortByAlpha) {
                                     onUpdateDoc(true) { d ->
                                         val sorted = d.blocks.sortedBy { it.text.lowercase(Locale.getDefault()) }
@@ -710,9 +800,9 @@ fun DocsEditorScreen(
                             )
                         )
                     }
-                    1 -> {
-                        // INSERT: Dynamic 4-to-8 column grid with ALL MS Word Desktop Insert tools
-                        SubmenuSectionLabel("Pages, Tables, Media & Equations")
+                    2 -> {
+                        // INSERT: Dynamic 4-to-8 column grid with ALL MS Word 2021 Desktop Insert tools
+                        SubmenuSectionLabel("Pages, Tables, Quick Parts, Media & References")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.DocBlue,
                             items = listOf(
@@ -723,6 +813,18 @@ fun DocsEditorScreen(
                                 RibbonAction("Para", Icons.Default.Notes) {
                                     insertBlockAfterSelected(DocBlock(type = DocBlockType.PARAGRAPH, text = ""), "Added paragraph"); rollupMenuOpen = false
                                 },
+                                RibbonAction("Text Box", Icons.Default.CheckBoxOutlineBlank) {
+                                    insertBlockAfterSelected(
+                                        DocBlock(
+                                            type = DocBlockType.TEXT_BOX,
+                                            text = "Highlighted text box...",
+                                            style = TextFormatStyle(paragraphBorder = true, paragraphShadingHex = "#DBEAFE")
+                                        ),
+                                        "Inserted Text Box"
+                                    )
+                                    rollupMenuOpen = false
+                                },
+                                RibbonAction("Quick Prt", Icons.Default.AutoAwesome) { rollupMenuOpen = false; showQuickPartsDialog = true },
                                 RibbonAction("Table", Icons.Default.TableChart) { rollupMenuOpen = false; showTableDialog = true },
                                 RibbonAction("Image", Icons.Default.Image) {
                                     rollupMenuOpen = false
@@ -740,6 +842,7 @@ fun DocsEditorScreen(
                                     rollupMenuOpen = false; showBookmarksDialog = true
                                 },
                                 RibbonAction("Auto TOC", Icons.Default.Toc) { insertAutoTableOfContents(); rollupMenuOpen = false },
+                                RibbonAction("Citation", Icons.Default.MenuBook) { rollupMenuOpen = false; showCitationDialog = true },
                                 RibbonAction("Footnote", Icons.Default.Subject) {
                                     insertBlockAfterSelected(
                                         DocBlock(type = DocBlockType.FOOTNOTE, text = "¹ Reference note...", style = TextFormatStyle(fontSizeSp = 12f, italic = true)),
@@ -763,12 +866,13 @@ fun DocsEditorScreen(
                             )
                         )
                     }
-                    2 -> {
-                        // LAYOUT: Page Setup, Multi-Columns, Line Numbers, Borders & Table Design
-                        SubmenuSectionLabel("Page Setup, Columns & Background")
+                    3 -> {
+                        // LAYOUT & DESIGN: Style Sets, Page Setup, Multi-Columns, Line Numbers, Borders & Table Design
+                        SubmenuSectionLabel("Design Style Sets, Page Setup & Columns")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.DocBlue,
                             items = listOf(
+                                RibbonAction("Style Set", Icons.Default.AutoFixHigh) { rollupMenuOpen = false; showStyleSetDialog = true },
                                 RibbonAction(doc.pageSetup.paperSize, Icons.Default.AspectRatio) {
                                     val sizes = listOf("A4", "Letter", "Legal", "A5")
                                     val next = sizes[(sizes.indexOf(doc.pageSetup.paperSize) + 1) % sizes.size]
@@ -836,13 +940,15 @@ fun DocsEditorScreen(
                             )
                         }
                     }
-                    3 -> {
-                        // REVIEW: Proofing, Word Count, Find/Replace, Track Changes, Comments, TTS, Case Tools
-                        SubmenuSectionLabel("Proofing, Tracking & Case")
+                    4 -> {
+                        // REVIEW: Proofing, Readability, Smart Typography, Word Count, Find/Replace, Track Changes, Comments, TTS, Case Tools
+                        SubmenuSectionLabel("Proofing, Readability, Tracking & Case")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.DocBlue,
                             items = listOf(
                                 RibbonAction("Spelling", Icons.Default.Spellcheck) { rollupMenuOpen = false; showProofingDialog = true },
+                                RibbonAction("Readabl.", Icons.Default.Insights) { rollupMenuOpen = false; showReadabilityDialog = true },
+                                RibbonAction("Smart “”", glyph = "“”") { applySmartTypography(); rollupMenuOpen = false },
                                 RibbonAction("Count", Icons.Default.Analytics) { rollupMenuOpen = false; showWordCountDialog = true },
                                 RibbonAction("Find/Rep", Icons.Default.FindReplace) { rollupMenuOpen = false; showFindDialog = true },
                                 RibbonAction("Track (${doc.revisions.size})", Icons.Default.History, active = doc.trackChangesEnabled) {
@@ -881,11 +987,12 @@ fun DocsEditorScreen(
                         )
                     }
                     else -> {
-                        // VIEW: Reading Mode, Outline, Bookmarks, Ruler, Line #, Marks, Zoom controls
-                        SubmenuSectionLabel("Views, Navigation & Zoom")
+                        // VIEW: Focus Mode, Reading Mode, Outline, Bookmarks, Ruler, Line #, Marks, Zoom controls
+                        SubmenuSectionLabel("Views, Focus Mode, Navigation & Zoom")
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.DocBlue,
                             items = listOf(
+                                RibbonAction("Focus", Icons.Default.CenterFocusStrong, active = focusMode) { focusMode = !focusMode; rollupMenuOpen = false },
                                 RibbonAction("Read", Icons.Default.MenuBook, active = readingMode) { readingMode = !readingMode; rollupMenuOpen = false },
                                 RibbonAction("Outline", Icons.Default.Toc) { rollupMenuOpen = false; showOutlineDialog = true },
                                 RibbonAction("Marks", Icons.Default.Bookmark) { rollupMenuOpen = false; showBookmarksDialog = true },
@@ -1068,6 +1175,93 @@ fun DocsEditorScreen(
             }
         )
     }
+
+    if (showStyleSetDialog) {
+        DocStyleSetDialog(
+            onDismiss = { showStyleSetDialog = false },
+            onApplyStyleSet = { preset ->
+                onUpdateDoc(true) { d ->
+                    val styledBlocks = d.blocks.map { blk ->
+                        val isHeading = blk.type in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3)
+                        blk.copy(
+                            style = blk.style.copy(
+                                fontFamily = if (isHeading) preset.headingFont else preset.bodyFont,
+                                textColorHex = if (isHeading) preset.accentHex else "",
+                                lineSpacing = preset.lineSpacing
+                            )
+                        )
+                    }
+                    d.copy(
+                        blocks = styledBlocks,
+                        pageSetup = d.pageSetup.copy(paperTheme = preset.paperTheme),
+                        revisions = if (d.trackChangesEnabled) d.revisions + DocRevision(summary = "Applied Style Set: ${preset.name}") else d.revisions
+                    )
+                }
+                Toast.makeText(context, "Applied ${preset.name}", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    if (showQuickPartsDialog) {
+        DocQuickPartsDialog(
+            docTitle = tab.fileEntry.title,
+            onDismiss = { showQuickPartsDialog = false },
+            onInsertBlocks = { newBlocks, rev ->
+                onUpdateDoc(true) { d ->
+                    val idx = d.blocks.indexOfFirst { it.id == activeBlock?.id }.let { if (it < 0) d.blocks.size else it + 1 }
+                    val nextRevs = if (d.trackChangesEnabled) d.revisions + DocRevision(summary = rev) else d.revisions
+                    d.copy(blocks = d.blocks.toMutableList().apply { addAll(idx, newBlocks) }, revisions = nextRevs)
+                }
+                newBlocks.firstOrNull()?.let { selectedBlockId = it.id }
+            }
+        )
+    }
+
+    if (showCitationDialog) {
+        DocCitationDialog(
+            onDismiss = { showCitationDialog = false },
+            onInsertCitation = { formatted ->
+                insertBlockAfterSelected(
+                    DocBlock(type = DocBlockType.CITATION, text = formatted, style = TextFormatStyle(fontSizeSp = 12.5f, italic = true, indentLevel = 1)),
+                    "Inserted citation"
+                )
+            }
+        )
+    }
+
+    if (showReadabilityDialog) {
+        DocReadabilityDialog(doc = doc, onDismiss = { showReadabilityDialog = false })
+    }
+
+    if (showDocPropertiesDialog) {
+        DocumentPropertiesDialog(
+            tab = tab,
+            liveStatsSummary = "${docStats.first} words • ${docStats.second} chars • ~${docStats.third} min read • ${doc.blocks.size} blocks",
+            onDismiss = { showDocPropertiesDialog = false }
+        )
+    }
+
+    if (showRenameDocDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDocDialog = false },
+            title = { Text("Rename Document") },
+            text = {
+                OutlinedTextField(
+                    value = renameDocDraft,
+                    onValueChange = { renameDocDraft = it },
+                    singleLine = true,
+                    label = { Text("Document name") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (renameDocDraft.isNotBlank()) onRenameTab(renameDocDraft)
+                    showRenameDocDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showRenameDocDialog = false }) { Text("Cancel") } }
+        )
+    }
 }
 
 // Renders an individual rich document block (Text, Heading, List, Checklist, Table, Equation, Code, Signature, Quote, Callout, TOC, Footnote, Image, Divider, Page Break)
@@ -1242,17 +1436,20 @@ private fun DocBlockRenderer(
                         if (block.style.underline) add(TextDecoration.Underline)
                         if (block.style.strikethrough || (block.type == DocBlockType.CHECKLIST && block.checked)) add(TextDecoration.LineThrough)
                     }
-                    val containerBg = when (block.type) {
-                        DocBlockType.CALLOUT -> OfficeTokens.DocBlue.copy(alpha = 0.10f)
-                        DocBlockType.TOC -> OfficeTokens.DocBlue.copy(alpha = 0.08f)
-                        DocBlockType.EQUATION -> OfficeTokens.AccentCyan.copy(alpha = 0.10f)
-                        DocBlockType.CODE_BLOCK -> paperInk.copy(alpha = 0.08f)
-                        DocBlockType.SIGNATURE -> paperInk.copy(alpha = 0.03f)
-                        DocBlockType.QUOTE, DocBlockType.FOOTNOTE -> paperInk.copy(alpha = 0.04f)
+                    val containerBg = when {
+                        block.style.paragraphShadingHex.isNotBlank() -> OfficeTokens.parseHexColor(block.style.paragraphShadingHex, Color.Transparent).copy(alpha = 0.28f)
+                        block.type == DocBlockType.CALLOUT -> OfficeTokens.DocBlue.copy(alpha = 0.10f)
+                        block.type == DocBlockType.TEXT_BOX -> OfficeTokens.DocBlue.copy(alpha = 0.09f)
+                        block.type == DocBlockType.CITATION -> paperInk.copy(alpha = 0.05f)
+                        block.type == DocBlockType.TOC -> OfficeTokens.DocBlue.copy(alpha = 0.08f)
+                        block.type == DocBlockType.EQUATION -> OfficeTokens.AccentCyan.copy(alpha = 0.10f)
+                        block.type == DocBlockType.CODE_BLOCK -> paperInk.copy(alpha = 0.08f)
+                        block.type == DocBlockType.SIGNATURE -> paperInk.copy(alpha = 0.03f)
+                        block.type == DocBlockType.QUOTE || block.type == DocBlockType.FOOTNOTE -> paperInk.copy(alpha = 0.04f)
                         else -> Color.Transparent
                     }
-                    val isBoxedType = block.type in listOf(
-                        DocBlockType.CALLOUT, DocBlockType.QUOTE, DocBlockType.TOC,
+                    val isBoxedType = block.style.paragraphShadingHex.isNotBlank() || block.type in listOf(
+                        DocBlockType.CALLOUT, DocBlockType.TEXT_BOX, DocBlockType.CITATION, DocBlockType.QUOTE, DocBlockType.TOC,
                         DocBlockType.FOOTNOTE, DocBlockType.EQUATION, DocBlockType.CODE_BLOCK, DocBlockType.SIGNATURE
                     )
 
@@ -1261,7 +1458,12 @@ private fun DocBlockRenderer(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(containerBg)
-                            .padding(horizontal = if (isBoxedType) 10.dp else 2.dp, vertical = if (isBoxedType) 8.dp else 2.dp),
+                            .padding(
+                                start = (if (isBoxedType) 10 else 2) .dp + block.style.firstLineIndentDp.dp,
+                                end = if (isBoxedType) 10.dp else 2.dp,
+                                top = if (isBoxedType) 8.dp else 2.dp,
+                                bottom = if (isBoxedType) 8.dp else 2.dp
+                            ),
                         verticalAlignment = Alignment.Top
                     ) {
                         when {
@@ -1296,10 +1498,18 @@ private fun DocBlockRenderer(
                         }
 
                         Column(modifier = Modifier.weight(1f)) {
-                            val displayText = if (block.style.allCaps) block.text.uppercase(Locale.getDefault()) else block.text
+                            // Local text buffer eliminates cursor jump & typing jitter across fast keystrokes
+                            var localText by remember(block.id) { mutableStateOf(block.text) }
+                            LaunchedEffect(block.text) {
+                                if (localText != block.text) localText = block.text
+                            }
+                            val displayText = if (block.style.allCaps) localText.uppercase(Locale.getDefault()) else localText
                             BasicTextField(
                                 value = displayText,
-                                onValueChange = onTextChange,
+                                onValueChange = { next ->
+                                    localText = next
+                                    onTextChange(next)
+                                },
                                 readOnly = readingMode,
                                 cursorBrush = SolidColor(OfficeTokens.DocBlue),
                                 textStyle = TextStyle(
@@ -1308,9 +1518,10 @@ private fun DocBlockRenderer(
                                     fontFamily = if (block.type in listOf(DocBlockType.CODE_BLOCK, DocBlockType.EQUATION)) JetBrainsMonoFamily
                                     else OfficeTokens.resolveFontFamily(block.style.fontFamily),
                                     fontSize = fontSize.sp,
+                                    letterSpacing = block.style.letterSpacingSp.sp,
                                     lineHeight = (fontSize * block.style.lineSpacing).sp,
                                     fontWeight = if (block.style.bold || block.type in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2)) FontWeight.Bold else FontWeight.Normal,
-                                    fontStyle = if (block.style.italic || block.type == DocBlockType.SUBTITLE || block.type == DocBlockType.FOOTNOTE) FontStyle.Italic else FontStyle.Normal,
+                                    fontStyle = if (block.style.italic || block.type in listOf(DocBlockType.SUBTITLE, DocBlockType.FOOTNOTE, DocBlockType.CITATION)) FontStyle.Italic else FontStyle.Normal,
                                     textDecoration = if (decorations.isEmpty()) TextDecoration.None else TextDecoration.combine(decorations),
                                     baselineShift = when {
                                         block.style.superscript -> BaselineShift.Superscript
@@ -1326,7 +1537,7 @@ private fun DocBlockRenderer(
                                 ),
                                 decorationBox = { inner ->
                                     Box {
-                                        if (block.text.isEmpty() && !readingMode) {
+                                        if (localText.isEmpty() && !readingMode) {
                                             Text("Type ${block.type.label.lowercase()}...", color = paperInk.copy(alpha = 0.35f), fontSize = fontSize.sp)
                                         }
                                         inner()

@@ -55,7 +55,8 @@ data class OfficeUiState(
     val typeFilter: OfficeFileType? = null, // null = All types
     val pinnedOnly: Boolean = false,
     val sortMode: FileSortMode = FileSortMode.DATE_DESC,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val exportingLabel: String? = null
 ) {
     // Returns the currently active OpenTab when in editor mode
     val activeTab: OpenTab?
@@ -395,18 +396,78 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Exports and shares the active window in DOCX, XLSX, PPTX, CSV, or PDF format
+    // Exports and shares the active window in DOCX, XLSX, PPTX, CSV, or PDF format with smooth non-blocking progress
     fun exportActiveTab(format: String) {
         val tab = _uiState.value.activeTab ?: return
         pendingSaveJobs.remove(tab.tabId)?.cancel()
         viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(exportingLabel = "Converting ${tab.fileEntry.title} to ${format.uppercase()}...") }
             try {
                 persistTabSync(tab)
                 repository.exportAndShare(tab, format)
             } catch (e: Exception) {
                 _uiState.update { it.copy(statusBanner = "Export failed: ${e.message}") }
+            } finally {
+                _uiState.update { it.copy(exportingLabel = null) }
             }
         }
+    }
+
+    // Converts any Word, Excel, or PowerPoint file from Home/File Manager directly into a PDF and opens Share Sheet
+    fun exportFileEntryToPdf(entry: FileEntry) {
+        if (entry.isFolder || entry.type == null) return
+        val liveTab = _uiState.value.openTabs.find { it.fileEntry.path == entry.path }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(exportingLabel = "Converting ${entry.title} to PDF...") }
+            try {
+                if (liveTab != null) persistTabSync(liveTab)
+                repository.exportFileEntryToPdfShare(entry, liveTab)
+            } catch (e: Exception) {
+                _uiState.update { it.copy(statusBanner = "PDF conversion failed: ${e.message}") }
+            } finally {
+                _uiState.update { it.copy(exportingLabel = null) }
+            }
+        }
+    }
+
+    // Saves any FileEntry or active tab as a crisp .pdf file directly to a user-chosen SAF destination URI
+    fun saveEntryAsPdfToUri(entry: FileEntry, destinationUri: Uri) {
+        if (entry.isFolder || entry.type == null) return
+        val liveTab = _uiState.value.openTabs.find { it.fileEntry.path == entry.path }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(exportingLabel = "Saving ${entry.title}.pdf...") }
+            try {
+                if (liveTab != null) persistTabSync(liveTab)
+                val ok = repository.exportPdfToUri(entry, destinationUri, liveTab)
+                _uiState.update {
+                    it.copy(statusBanner = if (ok) "Saved ${entry.title}.pdf" else "Could not write PDF file")
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(statusBanner = "PDF save failed: ${e.message}") }
+            } finally {
+                _uiState.update { it.copy(exportingLabel = null) }
+            }
+        }
+    }
+
+    // Duplicates the currently active document and opens the copy (File Backstage -> Save Copy)
+    fun duplicateActiveTab() {
+        val tab = _uiState.value.activeTab ?: return
+        pendingSaveJobs.remove(tab.tabId)?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            persistTabSync(tab)
+            val copy = repository.duplicateFile(tab.fileEntry.path)
+            refreshFilesSync()
+            if (copy != null) {
+                _uiState.update { it.copy(statusBanner = "Saved copy as ${copy.title}") }
+            }
+        }
+    }
+
+    // Renames the currently active document from the File Backstage ribbon tab
+    fun renameActiveTab(newTitle: String) {
+        val tab = _uiState.value.activeTab ?: return
+        renameEntry(tab.fileEntry, newTitle)
     }
 
     // ========================================================================

@@ -10,14 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -35,9 +28,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
 import shree.office.ui.components.ExportDocumentDialog
 import shree.office.ui.components.HomeCreateRollupOverlay
+import shree.office.ui.components.MotionTokens
+import shree.office.ui.components.PdfExportStatusOverlay
+import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.screens.DocsEditorScreen
 import shree.office.ui.screens.HomeScreen
 import shree.office.ui.screens.SheetsEditorScreen
@@ -84,6 +81,22 @@ class MainActivity : ComponentActivity() {
                 if (uri != null) vm.importExternalFile(uri)
             }
 
+            // Zero-permission SAF CreateDocument launcher for saving crisp converted .pdf files directly to device storage
+            var pendingPdfEntry by remember { mutableStateOf<FileEntry?>(null) }
+            val savePdfLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/pdf")
+            ) { destUri ->
+                val target = pendingPdfEntry
+                pendingPdfEntry = null
+                if (destUri != null && target != null) {
+                    vm.saveEntryAsPdfToUri(target, destUri)
+                }
+            }
+            fun launchSavePdfAs(entry: FileEntry) {
+                pendingPdfEntry = entry
+                savePdfLauncher.launch("${entry.title.ifBlank { "ShreeExport" }}.pdf")
+            }
+
             var createRollupOpen by remember { mutableStateOf(false) }
             var showExportDialog by remember { mutableStateOf(false) }
 
@@ -117,16 +130,16 @@ class MainActivity : ComponentActivity() {
 
             ShreeOfficeTheme(darkTheme = state.isDarkTheme) {
                 val activeTab = state.activeTab
-                val navEasing = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f) }
-                // Route key drives smooth AnimatedContent between Home shell and single-mounted Editor windows
+                // Route key drives hardware-accelerated spring transitions between Home shell and single-mounted Editor windows
                 val routeKey = if (state.isViewingEditor && activeTab != null) "editor_${activeTab.tabId}" else "home_shell"
 
+                Box(modifier = Modifier.fillMaxSize()) {
                 AnimatedContent(
                     targetState = routeKey,
                     transitionSpec = {
-                        (fadeIn(tween(220, easing = navEasing)) + scaleIn(tween(220, easing = navEasing), initialScale = 0.97f))
-                            .togetherWith(fadeOut(tween(150)))
+                        MotionTokens.documentWindowEnter().togetherWith(MotionTokens.documentWindowExit())
                     },
+                    modifier = Modifier.fillMaxSize().gpuAcceleratedLayer(),
                     label = "root_navigation_transition"
                 ) { targetRoute ->
                     // Resolve the exact tab matching targetRoute so outgoing windows never flicker during crossfades
@@ -148,6 +161,10 @@ class MainActivity : ComponentActivity() {
                                 onUndo = { vm.undoActiveTab() },
                                 onRedo = { vm.redoActiveTab() },
                                 onSave = { vm.saveActiveTab() },
+                                onSaveCopy = { vm.duplicateActiveTab() },
+                                onExportFormat = { fmt -> vm.exportActiveTab(fmt) },
+                                onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
+                                onRenameTab = { newName -> vm.renameActiveTab(newName) },
                                 onExportClick = { showExportDialog = true },
                                 onSpeak = { text -> tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "shree_tts") }
                             )
@@ -162,6 +179,10 @@ class MainActivity : ComponentActivity() {
                                 onUndo = { vm.undoActiveTab() },
                                 onRedo = { vm.redoActiveTab() },
                                 onSave = { vm.saveActiveTab() },
+                                onSaveCopy = { vm.duplicateActiveTab() },
+                                onExportFormat = { fmt -> vm.exportActiveTab(fmt) },
+                                onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
+                                onRenameTab = { newName -> vm.renameActiveTab(newName) },
                                 onExportClick = { showExportDialog = true }
                             )
                             OfficeFileType.SLIDE -> SlidesEditorScreen(
@@ -175,14 +196,18 @@ class MainActivity : ComponentActivity() {
                                 onUndo = { vm.undoActiveTab() },
                                 onRedo = { vm.redoActiveTab() },
                                 onSave = { vm.saveActiveTab() },
+                                onSaveCopy = { vm.duplicateActiveTab() },
+                                onExportFormat = { fmt -> vm.exportActiveTab(fmt) },
+                                onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
+                                onRenameTab = { newName -> vm.renameActiveTab(newName) },
                                 onExportClick = { showExportDialog = true }
                             )
                         }
                     } else {
-                        // Home Shell: Left = Home 🏠, Right = Tools, plus Bottom-Right `+` FAB with Glossy Roll-Up Menu
+                        // Home Shell: Left = Home, Right = Tools, plus Bottom-Right `+` FAB with Spring Glossy Roll-Up Menu
                         val fabRotation by animateFloatAsState(
                             targetValue = if (createRollupOpen) 45f else 0f,
-                            animationSpec = tween(210, easing = navEasing),
+                            animationSpec = MotionTokens.FloatingPillSpring,
                             label = "fab_rotation"
                         )
 
@@ -247,10 +272,10 @@ class MainActivity : ComponentActivity() {
                             AnimatedContent(
                                 targetState = state.selectedHomeTab,
                                 transitionSpec = {
-                                    val dir = if (targetState == HomeNavTab.TOOLS) 1 else -1
-                                    (slideInHorizontally(tween(220, easing = navEasing)) { dir * it / 6 } + fadeIn(tween(180)))
-                                        .togetherWith(slideOutHorizontally(tween(160)) { -dir * it / 8 } + fadeOut(tween(130)))
+                                    val forward = targetState == HomeNavTab.TOOLS
+                                    MotionTokens.horizontalTabEnter(forward).togetherWith(MotionTokens.horizontalTabExit(forward))
                                 },
+                                modifier = Modifier.fillMaxSize().gpuAcceleratedLayer(),
                                 label = "home_tab_transition"
                             ) { navTab ->
                                 when (navTab) {
@@ -275,7 +300,9 @@ class MainActivity : ComponentActivity() {
                                         onOpenFolder = { vm.openFolder(it) },
                                         onNavigateUpFolder = { vm.navigateUpFolder() },
                                         onCreateFolder = { vm.createFolder(it) },
-                                        onMoveFile = { e, f -> vm.moveFile(e, f) }
+                                        onMoveFile = { e, f -> vm.moveFile(e, f) },
+                                        onExportPdfShare = { vm.exportFileEntryToPdf(it) },
+                                        onSavePdfToDevice = { launchSavePdfAs(it) }
                                     )
                                     HomeNavTab.TOOLS -> ToolsScreen(
                                         state = state,
@@ -311,13 +338,18 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Floating hardware-accelerated progress pill while converting/saving PDFs in background
+                PdfExportStatusOverlay(message = state.exportingLabel)
+                }
+
                 // Export / Share Dialog for the currently active document window
                 if (showExportDialog && activeTab != null) {
                     ExportDocumentDialog(
                         type = activeTab.type,
                         title = activeTab.fileEntry.title,
                         onDismiss = { showExportDialog = false },
-                        onExport = { fmt -> vm.exportActiveTab(fmt) }
+                        onExport = { fmt -> vm.exportActiveTab(fmt) },
+                        onSavePdfAs = { launchSavePdfAs(activeTab.fileEntry) }
                     )
                 }
             }

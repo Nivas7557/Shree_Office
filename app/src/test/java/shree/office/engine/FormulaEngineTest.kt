@@ -127,5 +127,44 @@ class FormulaEngineTest {
         val activeHint = FormulaCatalog.activeFunctionHint("=IF(A1>0,XLOOKUP(B1,", 20)
         assertEquals("XLOOKUP", activeHint?.name)
     }
+
+    @Test
+    fun testCrossWorkbookExternalReferences() {
+        val externalSales = SheetWorkbook(
+            sheets = listOf(
+                Worksheet(
+                    name = "Q1 Sales",
+                    cells = mapOf(
+                        "A1" to SheetCell("Region"), "B1" to SheetCell("100"),
+                        "A2" to SheetCell("South"),  "B2" to SheetCell("250"),
+                        "A3" to SheetCell("West"),   "B3" to SheetCell("150"),
+                        "B4" to SheetCell("=SUM(B1:B3)")
+                    )
+                )
+            )
+        )
+        val masterWb = SheetWorkbook(
+            sheets = listOf(
+                Worksheet(
+                    name = "Master",
+                    cells = mapOf(
+                        "A1" to SheetCell("='[Sales 2026]Q1 Sales'!B4"),
+                        "A2" to SheetCell("=SUM('[Sales 2026]Q1 Sales'!B1:B3)+50"),
+                        "A3" to SheetCell("=[Sales 2026]Q1 Sales!B2*2")
+                    )
+                )
+            )
+        )
+
+        val evaluated = FormulaEngine.evaluateWorksheet(
+            workbook = masterWb,
+            sheetIndex = 0,
+            externalWorkbooks = mapOf("Sales 2026" to externalSales)
+        )
+
+        assertEquals(500.0, (evaluated["A1"] as EvalValue.Num).value, 0.01)
+        assertEquals(550.0, (evaluated["A2"] as EvalValue.Num).value, 0.01)
+        assertEquals(500.0, (evaluated["A3"] as EvalValue.Num).value, 0.01)
+    }
 }
 

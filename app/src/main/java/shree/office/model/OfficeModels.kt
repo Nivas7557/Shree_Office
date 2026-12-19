@@ -93,7 +93,9 @@ enum class DocBlockType(val label: String) {
     TOC("Table of Contents"),
     EQUATION("Equation"),
     CODE_BLOCK("Code"),
-    SIGNATURE("Signature")
+    SIGNATURE("Signature"),
+    TEXT_BOX("Text Box"),
+    CITATION("Citation")
 }
 
 // Per-block typography & paragraph styling attributes (includes desktop Word superscript, subscript, drop cap, all caps, spacing & border)
@@ -111,9 +113,12 @@ data class TextFormatStyle(
     val dropCap: Boolean = false,
     val textColorHex: String = "",
     val highlightColorHex: String = "",
+    val paragraphShadingHex: String = "",
     val paragraphBorder: Boolean = false,
     val align: HorizontalAlign = HorizontalAlign.LEFT,
     val lineSpacing: Float = 1.4f,
+    val letterSpacingSp: Float = 0f,
+    val firstLineIndentDp: Int = 0,
     val spaceAfterDp: Int = 6,
     val indentLevel: Int = 0
 )

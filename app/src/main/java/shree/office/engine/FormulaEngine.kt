@@ -7,11 +7,17 @@ import java.util.Locale
 import kotlin.math.*
 import kotlin.random.Random
 
-// Full desktop-compatible Excel formula evaluator supporting 75+ functions, ranges, and cross-sheet refs
-class FormulaEngine(private val workbook: SheetWorkbook) {
+// Full desktop-compatible Excel formula evaluator supporting 190+ functions, ranges, cross-sheet & cross-workbook refs
+class FormulaEngine(
+    private val workbook: SheetWorkbook,
+    private val externalWorkbooks: Map<String, SheetWorkbook> = emptyMap()
+) {
 
     // Memoization cache per evaluation pass (key = "sheetIndex!CELLKEY") to avoid redundant recomputation
     private val cache = mutableMapOf<String, EvalValue>()
+
+    // Sub-engines for external open workbooks so cross-file formula chains evaluate once and stay cached
+    private val externalEngines = mutableMapOf<SheetWorkbook, FormulaEngine>()
 
     // Active recursion stack used to detect circular references cleanly (#CYCLE!)
     private val evaluating = mutableSetOf<String>()
@@ -65,10 +71,50 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
         return EvalValue.Str(raw)
     }
 
-    // Resolves a sheet name (optional quotes stripped) into its 0-based index in the workbook
+    // Resolves a sheet name (optional quotes stripped) into its 0-based index in the current workbook
     private fun findSheetIndex(name: String): Int {
         val clean = name.trim().removeSurrounding("'")
         return workbook.sheets.indexOfFirst { it.name.equals(clean, ignoreCase = true) }
+    }
+
+    // Normalizes a workbook title by trimming whitespace and optional spreadsheet file extensions
+    private fun normalizeBookName(raw: String): String {
+        return raw.trim()
+            .removeSuffix(".xlsx")
+            .removeSuffix(".XLSX")
+            .removeSuffix(".omnixl")
+            .removeSuffix(".xls")
+            .trim()
+    }
+
+    // Resolves a sheet prefix (either "Sheet2", "'Monthly Budget'", "[Sales]Sheet1", or "'[Sales Report]Q1'")
+    private fun resolveTargetWorkbookAndSheet(prefix: String): Pair<SheetWorkbook, Int>? {
+        val clean = prefix.trim().removeSurrounding("'")
+        if (clean.startsWith("[")) {
+            val closeIdx = clean.indexOf(']')
+            if (closeIdx > 1) {
+                val bookKey = normalizeBookName(clean.substring(1, closeIdx))
+                val sheetName = clean.substring(closeIdx + 1).trim()
+                val extWb = externalWorkbooks.entries.firstOrNull { (title, _) ->
+                    normalizeBookName(title).equals(bookKey, ignoreCase = true)
+                }?.value ?: return null
+                val sIdx = if (sheetName.isEmpty()) {
+                    0
+                } else {
+                    extWb.sheets.indexOfFirst { it.name.equals(sheetName, ignoreCase = true) }
+                }
+                return if (sIdx in extWb.sheets.indices) extWb to sIdx else null
+            }
+        }
+        val localIdx = findSheetIndex(clean)
+        return if (localIdx >= 0) workbook to localIdx else null
+    }
+
+    // Evaluates a cell either in the current workbook or in a referenced external open workbook
+    private fun evaluateTargetCell(targetWb: SheetWorkbook, targetSheetIdx: Int, cellKey: String): EvalValue {
+        if (targetWb === workbook) return evaluateCell(targetSheetIdx, cellKey)
+        val subEngine = externalEngines.getOrPut(targetWb) { FormulaEngine(targetWb, externalWorkbooks) }
+        return subEngine.evaluateCell(targetSheetIdx, cellKey)
     }
 
     // Represents an evaluated argument which may be either a single scalar or a 2D cell range matrix
@@ -112,7 +158,7 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
                     out.add(Token(TokType.STRING, sb.toString()))
                 }
                 c == '\'' -> {
-                    // Quoted cross-sheet reference prefix such as 'Monthly Budget'!B7
+                    // Quoted cross-sheet or cross-workbook prefix such as 'Monthly Budget'!B7 or '[Sales Report]Q1'!B7
                     val start = i++
                     while (i < n && expr[i] != '\'') i++
                     if (i < n) i++ // consume closing quote
@@ -122,6 +168,20 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
                         out.add(Token(TokType.REF, expr.substring(start, i)))
                     } else {
                         out.add(Token(TokType.STRING, expr.substring(start, i)))
+                    }
+                }
+                c == '[' -> {
+                    // Unquoted external workbook reference such as [Budget]Sheet1!B7 or [Sales.xlsx]Q1!A1
+                    val start = i++
+                    while (i < n && expr[i] != ']') i++
+                    if (i < n) i++ // consume ']'
+                    while (i < n && expr[i] != '!' && expr[i] != ',' && expr[i] != ')' && expr[i] != ':') i++
+                    if (i < n && expr[i] == '!') {
+                        i++
+                        while (i < n && (expr[i].isLetterOrDigit() || expr[i] == '$')) i++
+                        out.add(Token(TokType.REF, expr.substring(start, i)))
+                    } else {
+                        out.add(Token(TokType.IDENT, expr.substring(start, i)))
                     }
                 }
                 c.isDigit() || (c == '.' && i + 1 < n && expr[i + 1].isDigit()) -> {
@@ -375,33 +435,35 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
             return Arg.Scalar(parseComparison())
         }
 
-        // Resolves a single cell reference (optionally prefixed with SheetName!)
+        // Resolves a single cell reference (same-sheet, cross-sheet Sheet2!A1, or external '[Book]Sheet1'!A1)
         private fun resolveSingleRef(ref: String): EvalValue {
             val bangIdx = ref.lastIndexOf('!')
             return if (bangIdx >= 0) {
-                val sheetName = ref.substring(0, bangIdx)
-                val targetIdx = findSheetIndex(sheetName)
-                if (targetIdx < 0) EvalValue.Err("#REF!")
-                else evaluateCell(targetIdx, ref.substring(bangIdx + 1))
+                val target = resolveTargetWorkbookAndSheet(ref.substring(0, bangIdx))
+                    ?: return EvalValue.Err("#REF!")
+                evaluateTargetCell(target.first, target.second, ref.substring(bangIdx + 1))
             } else {
                 evaluateCell(currentSheetIdx, ref)
             }
         }
 
-        // Expands an Excel range such as A1:C5 or Sheet2!B2:D6 into a 2D matrix of EvalValues
+        // Expands an Excel range such as A1:C5, Sheet2!B2:D6, or '[Budget]Sheet1'!B2:B6 into a 2D matrix
         private fun resolveRange(startRef: String, endRef: String): Arg.Range {
             val bangIdx = startRef.lastIndexOf('!')
-            val targetSheetIdx = if (bangIdx >= 0) {
-                findSheetIndex(startRef.substring(0, bangIdx))
-            } else currentSheetIdx
+            val targetPair = if (bangIdx >= 0) {
+                resolveTargetWorkbookAndSheet(startRef.substring(0, bangIdx))
+            } else {
+                workbook to currentSheetIdx
+            }
             val startKey = if (bangIdx >= 0) startRef.substring(bangIdx + 1) else startRef
             val endKey = endRef.substringAfterLast('!')
 
             val p1 = SpreadsheetUtils.parseCellKey(startKey)
             val p2 = SpreadsheetUtils.parseCellKey(endKey)
-            if (targetSheetIdx < 0 || p1 == null || p2 == null) {
+            if (targetPair == null || targetPair.second < 0 || p1 == null || p2 == null) {
                 return Arg.Range(listOf(listOf(EvalValue.Err("#REF!"))), currentSheetIdx)
             }
+            val (targetWb, targetSheetIdx) = targetPair
             val rMin = min(p1.first, p2.first)
             val rMax = max(p1.first, p2.first)
             val cMin = min(p1.second, p2.second)
@@ -409,7 +471,7 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
 
             val matrix = (rMin..rMax).map { r ->
                 (cMin..cMax).map { c ->
-                    evaluateCell(targetSheetIdx, SpreadsheetUtils.toCellKey(r, c))
+                    evaluateTargetCell(targetWb, targetSheetIdx, SpreadsheetUtils.toCellKey(r, c))
                 }
             }
             return Arg.Range(matrix, targetSheetIdx)
@@ -1232,8 +1294,9 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
                     resolveIndirect = { refStr ->
                         val bangIdx = refStr.lastIndexOf('!')
                         if (bangIdx >= 0) {
-                            val tIdx = findSheetIndex(refStr.substring(0, bangIdx))
-                            if (tIdx < 0) EvalValue.Err("#REF!") else evaluateCell(tIdx, refStr.substring(bangIdx + 1))
+                            val target = resolveTargetWorkbookAndSheet(refStr.substring(0, bangIdx))
+                            if (target == null) EvalValue.Err("#REF!")
+                            else evaluateTargetCell(target.first, target.second, refStr.substring(bangIdx + 1))
                         } else {
                             evaluateCell(sheetIndex, refStr)
                         }
@@ -1248,8 +1311,12 @@ class FormulaEngine(private val workbook: SheetWorkbook) {
 
     companion object {
         // Evaluates all non-empty cells in a single worksheet into a fast lookup map of (cellKey -> EvalValue)
-        fun evaluateWorksheet(workbook: SheetWorkbook, sheetIndex: Int): Map<String, EvalValue> {
-            val engine = FormulaEngine(workbook)
+        fun evaluateWorksheet(
+            workbook: SheetWorkbook,
+            sheetIndex: Int,
+            externalWorkbooks: Map<String, SheetWorkbook> = emptyMap()
+        ): Map<String, EvalValue> {
+            val engine = FormulaEngine(workbook, externalWorkbooks)
             val sheet = workbook.sheets.getOrNull(sheetIndex) ?: return emptyMap()
             val out = mutableMapOf<String, EvalValue>()
             for (key in sheet.cells.keys) {

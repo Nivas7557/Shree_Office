@@ -37,6 +37,8 @@ fun FileManagerScreen(
     onRename: (FileEntry, String) -> Unit,
     onDuplicate: (FileEntry) -> Unit,
     onMove: (FileEntry, String) -> Unit,
+    onExportPdfShare: (FileEntry) -> Unit,
+    onSavePdfToDevice: (FileEntry) -> Unit,
     onDelete: (FileEntry) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -152,6 +154,8 @@ fun FileManagerScreen(
                         onRename = { renameTarget = entry; renameValue = entry.title },
                         onDuplicate = { onDuplicate(entry) },
                         onMove = { moveTarget = entry },
+                        onExportPdfShare = { onExportPdfShare(entry) },
+                        onSavePdfToDevice = { onSavePdfToDevice(entry) },
                         onDelete = { onDelete(entry) }
                     )
                 }

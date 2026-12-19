@@ -343,6 +343,60 @@ class OfficeRepository(private val context: Context) {
         context.startActivity(chooser)
     }
 
+    // Converts any workspace FileEntry (Word, Excel, or PowerPoint) directly into a crisp PDF and opens Android Share Sheet
+    fun exportFileEntryToPdfShare(entry: FileEntry, openTab: OpenTab? = null) {
+        val fileType = entry.type ?: return
+        val title = sanitizeName(entry.title).ifBlank { "ShreeExport" }
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val outFile = File(exportDir, "$title.pdf")
+        writePdfToStream(fileType, File(entry.path), openTab, outFile.outputStream())
+
+        val uri = FileProvider.getUriForFile(context, "shree.office.fileprovider", outFile)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            this.type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Share ${outFile.name}").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
+    // Writes a crisp PDF for any FileEntry or OpenTab directly to a user-chosen SAF destination URI (zero broad permissions)
+    fun exportPdfToUri(entry: FileEntry, destinationUri: Uri, openTab: OpenTab? = null): Boolean {
+        val type = entry.type ?: return false
+        val out = context.contentResolver.openOutputStream(destinationUri) ?: return false
+        writePdfToStream(type, File(entry.path), openTab, out)
+        return true
+    }
+
+    // Shared internal helper rendering Doc/Sheet/Slide content directly into any OutputStream as multi-page PDF
+    private fun writePdfToStream(
+        type: OfficeFileType,
+        diskFile: File,
+        openTab: OpenTab?,
+        stream: java.io.OutputStream
+    ) {
+        stream.use { out ->
+            when (type) {
+                OfficeFileType.DOC -> {
+                    val doc = openTab?.docDocument ?: loadDoc(diskFile)
+                    OoxmlEngine.exportDocPdf(doc, out)
+                }
+                OfficeFileType.SHEET -> {
+                    val wb = openTab?.sheetWorkbook ?: loadSheet(diskFile)
+                    OoxmlEngine.exportSheetPdf(wb, out)
+                }
+                OfficeFileType.SLIDE -> {
+                    val deck = openTab?.slideDeck ?: loadSlideDeck(diskFile)
+                    OoxmlEngine.exportSlidesPdf(deck, out)
+                }
+            }
+        }
+    }
+
     // Queries the human-readable filename of a SAF Content URI
     private fun queryDisplayName(uri: Uri): String? {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
