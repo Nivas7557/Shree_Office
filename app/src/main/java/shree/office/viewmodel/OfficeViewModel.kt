@@ -1,0 +1,597 @@
+package shree.office.viewmodel
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import shree.office.data.OfficeRepository
+import shree.office.model.*
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+// Top-level bottom navigation destinations inside the Home Shell (Left: Home, Right: Tools)
+enum class HomeNavTab(val label: String) {
+    HOME("Home"),
+    TOOLS("Tools")
+}
+
+// Sub-views inside the Home screen allowing seamless switching between Recent files and local File Manager
+enum class HomeSubView(val label: String) {
+    RECENT("Recent"),
+    FILES("Folders")
+}
+
+// Sort criteria for the Recent & File Manager lists
+enum class FileSortMode(val label: String) {
+    DATE_DESC("Recent First"),
+    NAME_ASC("Name A-Z"),
+    SIZE_DESC("Largest First"),
+    TYPE("By Type")
+}
+
+// Immutable UI state snapshot driving the entire Shree Office workspace
+data class OfficeUiState(
+    val isDarkTheme: Boolean = true,
+    val autoSaveEnabled: Boolean = true,
+    val defaultPaperTheme: PaperTheme = PaperTheme.CRISP,
+    val selectedHomeTab: HomeNavTab = HomeNavTab.HOME,
+    val homeSubView: HomeSubView = HomeSubView.RECENT,
+    val isViewingEditor: Boolean = false,
+    val openTabs: List<OpenTab> = emptyList(),
+    val activeTabId: String? = null,
+    val recentFiles: List<FileEntry> = emptyList(),
+    val currentFolder: String = "",
+    val folderEntries: List<FileEntry> = emptyList(),
+    val allFolders: List<String> = listOf(""),
+    val searchQuery: String = "",
+    val typeFilter: OfficeFileType? = null, // null = All types
+    val pinnedOnly: Boolean = false,
+    val sortMode: FileSortMode = FileSortMode.DATE_DESC,
+    val statusBanner: String? = null
+) {
+    // Returns the currently active OpenTab when in editor mode
+    val activeTab: OpenTab?
+        get() = openTabs.find { it.tabId == activeTabId }
+}
+
+// Central MVVM ViewModel coordinating multi-tab document sessions, debounced low-RAM persistence, undo/redo, and File Manager storage
+class OfficeViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository = OfficeRepository(application.applicationContext)
+
+    private val _uiState = MutableStateFlow(OfficeUiState())
+    val uiState: StateFlow<OfficeUiState> = _uiState.asStateFlow()
+
+    // Debounced per-tab save jobs to prevent disk I/O and folder rescans on every keystroke (zero-lag editing)
+    private val pendingSaveJobs = ConcurrentHashMap<String, Job>()
+
+    companion object {
+        // Bounded undo stack size keeps RAM usage tight even with multiple open documents
+        private const val MAX_HISTORY = 25
+        private const val AUTOSAVE_DEBOUNCE_MS = 750L
+    }
+
+    init {
+        // Seed starter templates on first launch and load initial file listings
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.ensureStarterWorkspace()
+            refreshFilesSync()
+        }
+    }
+
+    // Refreshes recent files and current File Manager folder contents from disk
+    fun refreshFiles() {
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshFilesSync()
+        }
+    }
+
+    private fun refreshFilesSync() {
+        val folder = _uiState.value.currentFolder
+        val recents = repository.listAllRecentFiles()
+        val entries = repository.listFolderContents(folder)
+        val folders = repository.listAllFolders()
+        _uiState.update {
+            it.copy(
+                recentFiles = recents,
+                folderEntries = entries,
+                allFolders = folders
+            )
+        }
+    }
+
+    // Toggles between Obsidian Dark and Crisp Light workspace UI themes
+    fun toggleDarkTheme() {
+        _uiState.update { it.copy(isDarkTheme = !it.isDarkTheme) }
+    }
+
+    // Toggles smart debounced background auto-save
+    fun toggleAutoSave() {
+        _uiState.update { it.copy(autoSaveEnabled = !it.autoSaveEnabled) }
+    }
+
+    // Sets the preferred default paper theme applied to newly created Word documents
+    fun setDefaultPaperTheme(theme: PaperTheme) {
+        _uiState.update { it.copy(defaultPaperTheme = theme) }
+    }
+
+    // Switches the active bottom Home navigation tab (Home or Tools) and returns to the Home shell
+    fun selectHomeNav(tab: HomeNavTab) {
+        flushActiveTabSave()
+        _uiState.update { it.copy(selectedHomeTab = tab, isViewingEditor = false) }
+    }
+
+    // Switches between Recent files and Hierarchical Folders inside the Home tab
+    fun selectHomeSubView(view: HomeSubView) {
+        _uiState.update { it.copy(homeSubView = view) }
+    }
+
+    // Returns from an open editor to the Home dashboard while keeping all open document windows alive
+    fun showDashboard() {
+        flushActiveTabSave()
+        _uiState.update { it.copy(isViewingEditor = false) }
+        refreshFiles()
+    }
+
+    // Updates search text used across Home & File Manager
+    fun setSearchQuery(q: String) {
+        _uiState.update { it.copy(searchQuery = q) }
+    }
+
+    // Filters Home recent list by suite type (null = All)
+    fun setTypeFilter(type: OfficeFileType?) {
+        _uiState.update { it.copy(typeFilter = type, pinnedOnly = false) }
+    }
+
+    // Filters Home recent list to pinned/starred files only
+    fun togglePinnedOnly() {
+        _uiState.update { it.copy(pinnedOnly = !it.pinnedOnly, typeFilter = null) }
+    }
+
+    // Changes sorting order for file lists
+    fun setSortMode(mode: FileSortMode) {
+        _uiState.update { it.copy(sortMode = mode) }
+    }
+
+    // Clears transient status toast/banner message
+    fun clearStatusBanner() {
+        _uiState.update { it.copy(statusBanner = null) }
+    }
+
+    // ========================================================================
+    // FILE MANAGER OPERATIONS
+    // ========================================================================
+
+    // Navigates into a relative folder path inside File Manager
+    fun openFolder(relativeFolder: String) {
+        _uiState.update { it.copy(currentFolder = relativeFolder.trim('/')) }
+        refreshFiles()
+    }
+
+    // Navigates one level up in the File Manager directory hierarchy
+    fun navigateUpFolder() {
+        val cur = _uiState.value.currentFolder
+        if (cur.isEmpty()) return
+        val parent = cur.substringBeforeLast('/', "")
+        openFolder(parent)
+    }
+
+    // Creates a new subfolder in the active File Manager directory
+    fun createFolder(name: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = repository.createFolder(_uiState.value.currentFolder, name)
+            refreshFilesSync()
+            _uiState.update { it.copy(statusBanner = if (ok) "Folder created" else "Folder already exists") }
+        }
+    }
+
+    // Creates a new Word, Excel, or PowerPoint file and opens it immediately as an active window
+    fun createAndOpenFile(
+        title: String,
+        type: OfficeFileType,
+        templateId: String = "",
+        inCurrentFolder: Boolean = false
+    ) {
+        val paperPref = _uiState.value.defaultPaperTheme
+        viewModelScope.launch(Dispatchers.IO) {
+            val targetFolder = if (inCurrentFolder) _uiState.value.currentFolder else ""
+            val entry = repository.createFile(title, type, templateId, targetFolder)
+            // Apply user's default paper theme preference for newly created blank Docs
+            if (type == OfficeFileType.DOC && paperPref != PaperTheme.CRISP) {
+                val f = File(entry.path)
+                val doc = repository.loadDoc(f)
+                repository.saveDoc(f, doc.copy(pageSetup = doc.pageSetup.copy(paperTheme = paperPref)))
+            }
+            refreshFilesSync()
+            openFileEntry(entry)
+        }
+    }
+
+    // Imports an external file (.docx, .xlsx, .pptx, .csv, .txt) via SAF URI and opens it as a window
+    fun importExternalFile(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val imported = repository.importFromUri(uri, _uiState.value.currentFolder)
+            refreshFilesSync()
+            if (imported != null) {
+                openFileEntry(imported)
+                _uiState.update { it.copy(statusBanner = "Imported ${imported.title}") }
+            } else {
+                _uiState.update { it.copy(statusBanner = "Could not import selected file") }
+            }
+        }
+    }
+
+    // Pins or unpins a file in Recents
+    fun togglePin(entry: FileEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.togglePin(entry.path)
+            refreshFilesSync()
+        }
+    }
+
+    // Renames a file or folder and updates any open window referencing it
+    fun renameEntry(entry: FileEntry, newTitle: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val renamed = repository.renameEntry(entry.path, newTitle)
+            if (renamed != null) {
+                _uiState.update { state ->
+                    state.copy(
+                        openTabs = state.openTabs.map { tab ->
+                            if (tab.fileEntry.path == entry.path) tab.copy(fileEntry = renamed) else tab
+                        },
+                        statusBanner = "Renamed to ${renamed.title}"
+                    )
+                }
+                refreshFilesSync()
+            }
+        }
+    }
+
+    // Duplicates a file inside its folder
+    fun duplicateFile(entry: FileEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val copy = repository.duplicateFile(entry.path)
+            refreshFilesSync()
+            if (copy != null) {
+                _uiState.update { it.copy(statusBanner = "Duplicated as ${copy.title}") }
+            }
+        }
+    }
+
+    // Moves a file into another folder
+    fun moveFile(entry: FileEntry, targetFolder: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (repository.moveFile(entry.path, targetFolder)) {
+                closeTabsForPath(entry.path)
+                refreshFilesSync()
+                _uiState.update { it.copy(statusBanner = "Moved to ${targetFolder.ifEmpty { "My Files" }}") }
+            }
+        }
+    }
+
+    // Deletes a file or folder and closes any open windows referencing it
+    fun deleteEntry(entry: FileEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (repository.deleteEntry(entry.path)) {
+                closeTabsForPath(entry.path)
+                refreshFilesSync()
+                _uiState.update { it.copy(statusBanner = "Deleted ${entry.title}") }
+            }
+        }
+    }
+
+    // ========================================================================
+    // MULTI-WINDOW DOCUMENT WORKSPACE OPERATIONS (WPS ROLL-UP WINDOW STACK)
+    // ========================================================================
+
+    // Opens a FileEntry in the active window stack (or activates it if already open)
+    fun openFileEntry(entry: FileEntry) {
+        if (entry.isFolder) {
+            val nextFolder = if (_uiState.value.currentFolder.isEmpty()) entry.name else "${_uiState.value.currentFolder}/${entry.name}"
+            openFolder(nextFolder)
+            return
+        }
+        flushActiveTabSave()
+        val existing = _uiState.value.openTabs.find { it.fileEntry.path == entry.path }
+        if (existing != null) {
+            _uiState.update { it.copy(activeTabId = existing.tabId, isViewingEditor = true) }
+            return
+        }
+        val type = entry.type ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val f = File(entry.path)
+            val newTab = when (type) {
+                OfficeFileType.DOC -> OpenTab(fileEntry = entry, type = type, docDocument = repository.loadDoc(f))
+                OfficeFileType.SHEET -> OpenTab(fileEntry = entry, type = type, sheetWorkbook = repository.loadSheet(f))
+                OfficeFileType.SLIDE -> OpenTab(fileEntry = entry, type = type, slideDeck = repository.loadSlideDeck(f))
+            }
+            _uiState.update { state ->
+                state.copy(
+                    openTabs = state.openTabs + newTab,
+                    activeTabId = newTab.tabId,
+                    isViewingEditor = true
+                )
+            }
+        }
+    }
+
+    // Activates a specific open window from the bottom-left roll-up window stack
+    fun selectTab(tabId: String) {
+        if (tabId == _uiState.value.activeTabId && _uiState.value.isViewingEditor) return
+        flushActiveTabSave()
+        _uiState.update { it.copy(activeTabId = tabId, isViewingEditor = true) }
+    }
+
+    // Closes an open window (auto-saving first) and switches to a neighbor window or Home
+    fun closeTab(tabId: String) {
+        pendingSaveJobs.remove(tabId)?.cancel()
+        val closing = _uiState.value.openTabs.find { it.tabId == tabId }
+        if (closing != null) persistTabImmediately(closing, refreshAfter = true)
+        _uiState.update { state ->
+            val idx = state.openTabs.indexOfFirst { it.tabId == tabId }
+            val remaining = state.openTabs.filterNot { it.tabId == tabId }
+            val nextActive = when {
+                remaining.isEmpty() -> null
+                state.activeTabId != tabId -> state.activeTabId
+                else -> remaining[idx.coerceAtMost(remaining.lastIndex)].tabId
+            }
+            state.copy(
+                openTabs = remaining,
+                activeTabId = nextActive,
+                isViewingEditor = nextActive != null && state.isViewingEditor
+            )
+        }
+    }
+
+    // Saves and closes all open document windows to immediately release editor memory
+    fun closeAllTabs() {
+        val tabsToSave = _uiState.value.openTabs
+        pendingSaveJobs.values.forEach { it.cancel() }
+        pendingSaveJobs.clear()
+        viewModelScope.launch(Dispatchers.IO) {
+            tabsToSave.forEach { persistTabSync(it) }
+            refreshFilesSync()
+        }
+        _uiState.update {
+            it.copy(
+                openTabs = emptyList(),
+                activeTabId = null,
+                isViewingEditor = false,
+                statusBanner = if (tabsToSave.isNotEmpty()) "Closed ${tabsToSave.size} window(s) & freed RAM" else null
+            )
+        }
+    }
+
+    private fun closeTabsForPath(path: String) {
+        _uiState.update { state ->
+            val remaining = state.openTabs.filterNot { it.fileEntry.path == path }
+            val nextActive = if (state.activeTabId in remaining.map { it.tabId }) state.activeTabId else remaining.firstOrNull()?.tabId
+            state.copy(
+                openTabs = remaining,
+                activeTabId = nextActive,
+                isViewingEditor = nextActive != null && state.isViewingEditor
+            )
+        }
+    }
+
+    // Saves the currently active document window immediately and notifies the user
+    fun saveActiveTab() {
+        val tab = _uiState.value.activeTab ?: return
+        pendingSaveJobs.remove(tab.tabId)?.cancel()
+        persistTabImmediately(tab, refreshAfter = true)
+        _uiState.update { state ->
+            state.copy(
+                openTabs = state.openTabs.map { if (it.tabId == tab.tabId) it.copy(isDirty = false) else it },
+                statusBanner = "Saved ${tab.fileEntry.title}"
+            )
+        }
+    }
+
+    // Exports and shares the active window in DOCX, XLSX, PPTX, CSV, or PDF format
+    fun exportActiveTab(format: String) {
+        val tab = _uiState.value.activeTab ?: return
+        pendingSaveJobs.remove(tab.tabId)?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                persistTabSync(tab)
+                repository.exportAndShare(tab, format)
+            } catch (e: Exception) {
+                _uiState.update { it.copy(statusBanner = "Export failed: ${e.message}") }
+            }
+        }
+    }
+
+    // ========================================================================
+    // DOCUMENT / WORKBOOK / DECK MUTATIONS WITH ZERO-LAG DEBOUNCED AUTO-SAVE
+    // ========================================================================
+
+    // Updates the active DocDocument, pushing the previous snapshot onto its bounded undo stack and scheduling debounced save
+    fun updateActiveDoc(recordUndo: Boolean = true, transform: (DocDocument) -> DocDocument) {
+        val tabId = _uiState.value.activeTabId ?: return
+        var updatedTab: OpenTab? = null
+        _uiState.update { state ->
+            val nextTabs = state.openTabs.map { tab ->
+                if (tab.tabId == tabId && tab.docDocument != null) {
+                    val prev = tab.docDocument
+                    val nextDoc = transform(prev)
+                    if (nextDoc == prev) tab
+                    else {
+                        val nextUndo = if (recordUndo) (tab.undoStack + prev).takeLast(MAX_HISTORY) else tab.undoStack
+                        tab.copy(
+                            docDocument = nextDoc,
+                            isDirty = true,
+                            undoStack = nextUndo,
+                            redoStack = if (recordUndo) emptyList() else tab.redoStack
+                        ).also { updatedTab = it }
+                    }
+                } else tab
+            }
+            state.copy(openTabs = nextTabs)
+        }
+        updatedTab?.let { scheduleDebouncedSave(it) }
+    }
+
+    // Updates the active SheetWorkbook, pushing the previous snapshot onto its bounded undo stack and scheduling debounced save
+    fun updateActiveSheet(recordUndo: Boolean = true, transform: (SheetWorkbook) -> SheetWorkbook) {
+        val tabId = _uiState.value.activeTabId ?: return
+        var updatedTab: OpenTab? = null
+        _uiState.update { state ->
+            val nextTabs = state.openTabs.map { tab ->
+                if (tab.tabId == tabId && tab.sheetWorkbook != null) {
+                    val prev = tab.sheetWorkbook
+                    val nextWb = transform(prev)
+                    if (nextWb == prev) tab
+                    else {
+                        val nextUndo = if (recordUndo) (tab.undoStack + prev).takeLast(MAX_HISTORY) else tab.undoStack
+                        tab.copy(
+                            sheetWorkbook = nextWb,
+                            isDirty = true,
+                            undoStack = nextUndo,
+                            redoStack = if (recordUndo) emptyList() else tab.redoStack
+                        ).also { updatedTab = it }
+                    }
+                } else tab
+            }
+            state.copy(openTabs = nextTabs)
+        }
+        updatedTab?.let { scheduleDebouncedSave(it) }
+    }
+
+    // Updates the active SlideDeck, pushing the previous snapshot onto its bounded undo stack and scheduling debounced save
+    fun updateActiveSlides(recordUndo: Boolean = true, transform: (SlideDeck) -> SlideDeck) {
+        val tabId = _uiState.value.activeTabId ?: return
+        var updatedTab: OpenTab? = null
+        _uiState.update { state ->
+            val nextTabs = state.openTabs.map { tab ->
+                if (tab.tabId == tabId && tab.slideDeck != null) {
+                    val prev = tab.slideDeck
+                    val nextDeck = transform(prev)
+                    if (nextDeck == prev) tab
+                    else {
+                        val nextUndo = if (recordUndo) (tab.undoStack + prev).takeLast(MAX_HISTORY) else tab.undoStack
+                        tab.copy(
+                            slideDeck = nextDeck,
+                            isDirty = true,
+                            undoStack = nextUndo,
+                            redoStack = if (recordUndo) emptyList() else tab.redoStack
+                        ).also { updatedTab = it }
+                    }
+                } else tab
+            }
+            state.copy(openTabs = nextTabs)
+        }
+        updatedTab?.let { scheduleDebouncedSave(it) }
+    }
+
+    // Steps backward one state in the active window's Undo stack (uniform across Docs, Sheets, Slides)
+    fun undoActiveTab() {
+        val tabId = _uiState.value.activeTabId ?: return
+        var restoredTab: OpenTab? = null
+        _uiState.update { state ->
+            val nextTabs = state.openTabs.map { tab ->
+                if (tab.tabId == tabId && tab.undoStack.isNotEmpty()) {
+                    val previous = tab.undoStack.last()
+                    val newUndo = tab.undoStack.dropLast(1)
+                    when (tab.type) {
+                        OfficeFileType.DOC -> {
+                            val cur = tab.docDocument ?: return@map tab
+                            val prevDoc = previous as? DocDocument ?: return@map tab
+                            tab.copy(docDocument = prevDoc, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
+                        }
+                        OfficeFileType.SHEET -> {
+                            val cur = tab.sheetWorkbook ?: return@map tab
+                            val prevWb = previous as? SheetWorkbook ?: return@map tab
+                            tab.copy(sheetWorkbook = prevWb, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
+                        }
+                        OfficeFileType.SLIDE -> {
+                            val cur = tab.slideDeck ?: return@map tab
+                            val prevDeck = previous as? SlideDeck ?: return@map tab
+                            tab.copy(slideDeck = prevDeck, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
+                        }
+                    }
+                } else tab
+            }
+            state.copy(openTabs = nextTabs)
+        }
+        restoredTab?.let { scheduleDebouncedSave(it) }
+    }
+
+    // Steps forward one state in the active window's Redo stack
+    fun redoActiveTab() {
+        val tabId = _uiState.value.activeTabId ?: return
+        var restoredTab: OpenTab? = null
+        _uiState.update { state ->
+            val nextTabs = state.openTabs.map { tab ->
+                if (tab.tabId == tabId && tab.redoStack.isNotEmpty()) {
+                    val nextItem = tab.redoStack.last()
+                    val newRedo = tab.redoStack.dropLast(1)
+                    when (tab.type) {
+                        OfficeFileType.DOC -> {
+                            val cur = tab.docDocument ?: return@map tab
+                            val nextDoc = nextItem as? DocDocument ?: return@map tab
+                            tab.copy(docDocument = nextDoc, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
+                        }
+                        OfficeFileType.SHEET -> {
+                            val cur = tab.sheetWorkbook ?: return@map tab
+                            val nextWb = nextItem as? SheetWorkbook ?: return@map tab
+                            tab.copy(sheetWorkbook = nextWb, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
+                        }
+                        OfficeFileType.SLIDE -> {
+                            val cur = tab.slideDeck ?: return@map tab
+                            val nextDeck = nextItem as? SlideDeck ?: return@map tab
+                            tab.copy(slideDeck = nextDeck, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
+                        }
+                    }
+                } else tab
+            }
+            state.copy(openTabs = nextTabs)
+        }
+        restoredTab?.let { scheduleDebouncedSave(it) }
+    }
+
+    // Schedules a debounced background write so rapid typing never causes disk or GC lag
+    private fun scheduleDebouncedSave(tab: OpenTab) {
+        if (!_uiState.value.autoSaveEnabled) return
+        pendingSaveJobs[tab.tabId]?.cancel()
+        pendingSaveJobs[tab.tabId] = viewModelScope.launch(Dispatchers.IO) {
+            delay(AUTOSAVE_DEBOUNCE_MS)
+            persistTabSync(tab)
+            pendingSaveJobs.remove(tab.tabId)
+        }
+    }
+
+    // Immediately flushes any pending debounced write for the active tab (called on tab switch or returning Home)
+    private fun flushActiveTabSave() {
+        val active = _uiState.value.activeTab ?: return
+        val pending = pendingSaveJobs.remove(active.tabId)
+        if (pending != null || active.isDirty) {
+            pending?.cancel()
+            persistTabImmediately(active, refreshAfter = false)
+        }
+    }
+
+    // Writes an OpenTab to disk immediately on Dispatchers.IO
+    private fun persistTabImmediately(tab: OpenTab, refreshAfter: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            persistTabSync(tab)
+            if (refreshAfter) refreshFilesSync()
+        }
+    }
+
+    private fun persistTabSync(tab: OpenTab) {
+        val file = File(tab.fileEntry.path)
+        when (tab.type) {
+            OfficeFileType.DOC -> tab.docDocument?.let { repository.saveDoc(file, it) }
+            OfficeFileType.SHEET -> tab.sheetWorkbook?.let { repository.saveSheet(file, it) }
+            OfficeFileType.SLIDE -> tab.slideDeck?.let { repository.saveSlideDeck(file, it) }
+        }
+    }
+}

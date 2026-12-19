@@ -2,25 +2,48 @@ package shree.office
 
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.*
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import shree.office.data.DocumentRepository
-import shree.office.ui.screens.EditorScreen
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import shree.office.model.OfficeFileType
+import shree.office.ui.components.ExportDocumentDialog
+import shree.office.ui.components.HomeCreateRollupOverlay
+import shree.office.ui.screens.DocsEditorScreen
 import shree.office.ui.screens.HomeScreen
-import shree.office.ui.theme.GlossyTheme
-import java.io.File
-import java.util.*
+import shree.office.ui.screens.SheetsEditorScreen
+import shree.office.ui.screens.SlidesEditorScreen
+import shree.office.ui.screens.ToolsScreen
+import shree.office.ui.theme.ShreeOfficeTheme
+import shree.office.viewmodel.HomeNavTab
+import shree.office.viewmodel.HomeSubView
+import shree.office.viewmodel.OfficeViewModel
+import java.util.Locale
 
+// Entry point Activity hosting Shree Office:
+// - Home Shell with Left "Home 🏠" & Right "Tools" bottom navigation + bottom-right `+` glossy Word/Excel/PPT roll-up menu
+// - Single-mounted active editor (zero RAM waste for background tabs) with WPS bottom-left roll-up Window Stack & MS Office Ribbons
 class MainActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
 
@@ -28,56 +51,241 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val repository = DocumentRepository(applicationContext)
+        // Initialize system Text-To-Speech engine for Docs Read Aloud support
         tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault()
+            if (status == TextToSpeech.SUCCESS) {
+                tts?.language = Locale.getDefault()
+            }
         }
 
         setContent {
-            var activeFile by remember { mutableStateOf<File?>(null) }
-            var documents by remember { mutableStateOf(repository.getAllDocuments()) }
+            val vm: OfficeViewModel = viewModel()
+            val state by vm.uiState.collectAsStateWithLifecycle()
+            val context = LocalContext.current
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(GlossyTheme.AmoledBlack)
-                    .systemBarsPadding()
+            // Show transient status notifications (saved, imported, renamed, RAM freed, etc.)
+            LaunchedEffect(state.statusBanner) {
+                state.statusBanner?.let { msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    vm.clearStatusBanner()
+                }
+            }
+
+            // Zero-permission Android Storage Access Framework document picker for importing .docx/.xlsx/.pptx/.csv/.txt
+            val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) vm.importExternalFile(uri)
+            }
+
+            var createRollupOpen by remember { mutableStateOf(false) }
+            var showExportDialog by remember { mutableStateOf(false) }
+
+            // Helper: creates and immediately opens a blank Word, Excel, or PowerPoint file
+            fun quickCreateAndOpen(type: OfficeFileType) {
+                val tpl = when (type) {
+                    OfficeFileType.DOC -> "doc_blank"
+                    OfficeFileType.SHEET -> "xl_blank"
+                    OfficeFileType.SLIDE -> "ppt_blank"
+                }
+                val inFolder = !state.isViewingEditor &&
+                    state.selectedHomeTab == HomeNavTab.HOME &&
+                    state.homeSubView == HomeSubView.FILES
+                vm.createAndOpenFile("", type, tpl, inCurrentFolder = inFolder)
+            }
+
+            // Smart hardware Back handling: closes create rollup -> returns from editor to Home -> navigates up folders -> returns from Tools to Home
+            BackHandler(
+                enabled = createRollupOpen ||
+                    state.isViewingEditor ||
+                    (state.selectedHomeTab == HomeNavTab.HOME && state.homeSubView == HomeSubView.FILES && state.currentFolder.isNotEmpty()) ||
+                    state.selectedHomeTab == HomeNavTab.TOOLS
             ) {
-                AnimatedContent(
-                    targetState = activeFile,
-                    transitionSpec = {
-                        (fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + slideInHorizontally { it / 4 })
-                            .togetherWith(fadeOut(spring(stiffness = Spring.StiffnessMediumLow)))
-                    },
-                    label = "root_navigation"
-                ) { targetFile ->
-                    if (targetFile == null) {
-                        HomeScreen(
-                            files = documents,
-                            onOpenFile = { activeFile = it },
-                            onCreateNew = { title ->
-                                val created = repository.createDocument(title)
-                                documents = repository.getAllDocuments()
-                                activeFile = created
-                            },
-                            onDeleteFile = { target ->
-                                repository.deleteDocument(target)
-                                documents = repository.getAllDocuments()
-                            }
-                        )
-                    } else {
-                        EditorScreen(
-                            file = targetFile,
-                            repository = repository,
-                            onBack = {
-                                documents = repository.getAllDocuments()
-                                activeFile = null
-                            },
-                            onSpeak = { text ->
-                                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "omni_tts")
-                            }
-                        )
+                when {
+                    createRollupOpen -> createRollupOpen = false
+                    state.isViewingEditor -> vm.showDashboard()
+                    state.selectedHomeTab == HomeNavTab.HOME && state.homeSubView == HomeSubView.FILES && state.currentFolder.isNotEmpty() -> vm.navigateUpFolder()
+                    state.selectedHomeTab == HomeNavTab.TOOLS -> vm.selectHomeNav(HomeNavTab.HOME)
+                }
+            }
+
+            ShreeOfficeTheme(darkTheme = state.isDarkTheme) {
+                val activeTab = state.activeTab
+
+                if (state.isViewingEditor && activeTab != null) {
+                    // Mount ONLY the currently active editor tree in RAM (keyed by tabId for instant clean switching)
+                    key(activeTab.tabId) {
+                        when (activeTab.type) {
+                            OfficeFileType.DOC -> DocsEditorScreen(
+                                tab = activeTab,
+                                openTabs = state.openTabs,
+                                onGoHome = { vm.showDashboard() },
+                                onSelectOpenTab = { vm.selectTab(it) },
+                                onCloseOpenTab = { vm.closeTab(it) },
+                                onQuickCreateTab = { quickCreateAndOpen(it) },
+                                onUpdateDoc = { rec, fn -> vm.updateActiveDoc(rec, fn) },
+                                onUndo = { vm.undoActiveTab() },
+                                onRedo = { vm.redoActiveTab() },
+                                onSave = { vm.saveActiveTab() },
+                                onExportClick = { showExportDialog = true },
+                                onSpeak = { text -> tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "shree_tts") }
+                            )
+                            OfficeFileType.SHEET -> SheetsEditorScreen(
+                                tab = activeTab,
+                                openTabs = state.openTabs,
+                                onGoHome = { vm.showDashboard() },
+                                onSelectOpenTab = { vm.selectTab(it) },
+                                onCloseOpenTab = { vm.closeTab(it) },
+                                onQuickCreateTab = { quickCreateAndOpen(it) },
+                                onUpdateWorkbook = { rec, fn -> vm.updateActiveSheet(rec, fn) },
+                                onUndo = { vm.undoActiveTab() },
+                                onRedo = { vm.redoActiveTab() },
+                                onSave = { vm.saveActiveTab() },
+                                onExportClick = { showExportDialog = true }
+                            )
+                            OfficeFileType.SLIDE -> SlidesEditorScreen(
+                                tab = activeTab,
+                                openTabs = state.openTabs,
+                                onGoHome = { vm.showDashboard() },
+                                onSelectOpenTab = { vm.selectTab(it) },
+                                onCloseOpenTab = { vm.closeTab(it) },
+                                onQuickCreateTab = { quickCreateAndOpen(it) },
+                                onUpdateDeck = { rec, fn -> vm.updateActiveSlides(rec, fn) },
+                                onUndo = { vm.undoActiveTab() },
+                                onRedo = { vm.redoActiveTab() },
+                                onSave = { vm.saveActiveTab() },
+                                onExportClick = { showExportDialog = true }
+                            )
+                        }
                     }
+                } else {
+                    // Home Shell: Left = Home 🏠, Right = Tools, plus Bottom-Right `+` FAB with Glossy Roll-Up Menu (Word, Excel, PPT)
+                    val fabRotation by animateFloatAsState(
+                        targetValue = if (createRollupOpen) 45f else 0f,
+                        animationSpec = tween(160),
+                        label = "fab_rotation"
+                    )
+
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        floatingActionButton = {
+                            FloatingActionButton(
+                                onClick = { createRollupOpen = !createRollupOpen },
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.testTag("home_create_fab")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = if (createRollupOpen) "Close create menu" else "Create Word, Excel, or PowerPoint",
+                                    modifier = Modifier.rotate(fabRotation)
+                                )
+                            }
+                        },
+                        bottomBar = {
+                            NavigationBar(
+                                modifier = Modifier.testTag("home_bottom_nav"),
+                                tonalElevation = 6.dp
+                            ) {
+                                // Left: Home 🏠 (Recent & Folders)
+                                NavigationBarItem(
+                                    selected = state.selectedHomeTab == HomeNavTab.HOME,
+                                    onClick = {
+                                        createRollupOpen = false
+                                        vm.selectHomeNav(HomeNavTab.HOME)
+                                    },
+                                    icon = {
+                                        Icon(
+                                            if (state.selectedHomeTab == HomeNavTab.HOME) Icons.Default.Home else Icons.Outlined.Home,
+                                            contentDescription = "Home"
+                                        )
+                                    },
+                                    label = { Text("Home") },
+                                    modifier = Modifier.testTag("nav_home")
+                                )
+                                // Right: Tools (Settings, Templates, Utilities, RAM Window Manager)
+                                NavigationBarItem(
+                                    selected = state.selectedHomeTab == HomeNavTab.TOOLS,
+                                    onClick = {
+                                        createRollupOpen = false
+                                        vm.selectHomeNav(HomeNavTab.TOOLS)
+                                    },
+                                    icon = {
+                                        Icon(
+                                            if (state.selectedHomeTab == HomeNavTab.TOOLS) Icons.Default.Build else Icons.Outlined.Build,
+                                            contentDescription = "Tools and Settings"
+                                        )
+                                    },
+                                    label = { Text("Tools") },
+                                    modifier = Modifier.testTag("nav_tools")
+                                )
+                            }
+                        }
+                    ) { innerPadding ->
+                        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                            when (state.selectedHomeTab) {
+                                HomeNavTab.HOME -> HomeScreen(
+                                    state = state,
+                                    onSelectSubView = { vm.selectHomeSubView(it) },
+                                    onResumeActiveTab = {
+                                        val targetId = state.activeTabId ?: state.openTabs.lastOrNull()?.tabId
+                                        if (targetId != null) vm.selectTab(targetId)
+                                    },
+                                    onSelectOpenTab = { vm.selectTab(it) },
+                                    onSearchChange = { vm.setSearchQuery(it) },
+                                    onTypeFilterChange = { vm.setTypeFilter(it) },
+                                    onTogglePinnedOnly = { vm.togglePinnedOnly() },
+                                    onSortModeChange = { vm.setSortMode(it) },
+                                    onImportClick = { importLauncher.launch(arrayOf("*/*")) },
+                                    onOpenFile = { vm.openFileEntry(it) },
+                                    onTogglePin = { vm.togglePin(it) },
+                                    onRenameFile = { e, n -> vm.renameEntry(e, n) },
+                                    onDuplicateFile = { vm.duplicateFile(it) },
+                                    onDeleteFile = { vm.deleteEntry(it) },
+                                    onOpenFolder = { vm.openFolder(it) },
+                                    onNavigateUpFolder = { vm.navigateUpFolder() },
+                                    onCreateFolder = { vm.createFolder(it) },
+                                    onMoveFile = { e, f -> vm.moveFile(e, f) }
+                                )
+                                HomeNavTab.TOOLS -> ToolsScreen(
+                                    state = state,
+                                    onToggleTheme = { vm.toggleDarkTheme() },
+                                    onToggleAutoSave = { vm.toggleAutoSave() },
+                                    onSelectDefaultPaper = { vm.setDefaultPaperTheme(it) },
+                                    onImportClick = { importLauncher.launch(arrayOf("*/*")) },
+                                    onOpenFolders = {
+                                        vm.selectHomeSubView(HomeSubView.FILES)
+                                        vm.selectHomeNav(HomeNavTab.HOME)
+                                    },
+                                    onSelectTemplate = { tpl ->
+                                        vm.createAndOpenFile(tpl.title, tpl.type, tpl.id, inCurrentFolder = false)
+                                    },
+                                    onSelectOpenTab = { vm.selectTab(it) },
+                                    onCloseOpenTab = { vm.closeTab(it) },
+                                    onCloseAllTabs = { vm.closeAllTabs() }
+                                )
+                            }
+
+                            // Glossy Translucent Roll-Up Menu hovering directly above the bottom-right `+` FAB
+                            HomeCreateRollupOverlay(
+                                visible = createRollupOpen,
+                                onDismiss = { createRollupOpen = false },
+                                onCreateDoc = { quickCreateAndOpen(OfficeFileType.DOC) },
+                                onCreateSheet = { quickCreateAndOpen(OfficeFileType.SHEET) },
+                                onCreateSlide = { quickCreateAndOpen(OfficeFileType.SLIDE) },
+                                onImportFile = { importLauncher.launch(arrayOf("*/*")) }
+                            )
+                        }
+                    }
+                }
+
+                // Export / Share Dialog for the currently active document window
+                if (showExportDialog && activeTab != null) {
+                    ExportDocumentDialog(
+                        type = activeTab.type,
+                        title = activeTab.fileEntry.title,
+                        onDismiss = { showExportDialog = false },
+                        onExport = { fmt -> vm.exportActiveTab(fmt) }
+                    )
                 }
             }
         }

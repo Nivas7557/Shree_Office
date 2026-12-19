@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Shree Office</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_templates">Templates</string>
+    <string name="action_new_doc">Document</string>
+    <string name="action_new_sheet">Spreadsheet</string>
+    <string name="action_new_slides">Presentation</string>
+    <string name="action_import">Import File</string>
+    <string name="action_export">Export</string>
+    <string name="empty_recent_title">Your workspace is ready</string>
+    <string name="empty_recent_subtitle">Create a Word document, Excel spreadsheet, or PowerPoint presentation below</string>
+</resources>

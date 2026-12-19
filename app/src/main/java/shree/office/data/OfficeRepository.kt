@@ -1,0 +1,377 @@
+package shree.office.data
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import shree.office.engine.OoxmlEngine
+import shree.office.model.*
+import java.io.File
+
+// Local filesystem repository powering the Shree Office File Manager, Recents, Pinning, and Export/Import
+class OfficeRepository(private val context: Context) {
+
+    private val json = Json {
+        prettyPrint = false
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private val prefs = context.getSharedPreferences("shree_office_prefs", Context.MODE_PRIVATE)
+
+    // Root workspace directory inside app-private storage (zero broad storage permissions needed)
+    val workspaceRoot: File
+        get() = File(context.filesDir, "ShreeWorkspace").apply { if (!exists()) mkdirs() }
+
+    // Ensures default starter files exist on first launch so the workspace feels immediately useful
+    fun ensureStarterWorkspace() {
+        if (prefs.getBoolean("seeded_v2", false)) return
+        val docsFolder = File(workspaceRoot, "Work").apply { mkdirs() }
+        saveDoc(File(docsFolder, "Project Proposal.omnidoc"), OfficeTemplates.createDoc("doc_proposal"))
+        saveSheet(File(workspaceRoot, "Monthly Budget.omnixl"), OfficeTemplates.createSheet("xl_budget"))
+        saveSlideDeck(File(workspaceRoot, "Startup Pitch Deck.omnippt"), OfficeTemplates.createSlideDeck("ppt_pitch"))
+        prefs.edit().putBoolean("seeded_v2", true).apply()
+    }
+
+    // Returns the set of pinned file absolute paths stored in SharedPreferences
+    fun getPinnedPaths(): Set<String> =
+        prefs.getStringSet("pinned_paths", emptySet()) ?: emptySet()
+
+    // Toggles pin/favorite status for any workspace file
+    fun togglePin(path: String): Boolean {
+        val next = getPinnedPaths().toMutableSet()
+        val pinned = if (next.contains(path)) {
+            next.remove(path); false
+        } else {
+            next.add(path); true
+        }
+        prefs.edit().putStringSet("pinned_paths", next).apply()
+        return pinned
+    }
+
+    // Lists all office files recursively across all folders sorted by most recently modified
+    fun listAllRecentFiles(): List<FileEntry> {
+        val pinned = getPinnedPaths()
+        val result = mutableListOf<FileEntry>()
+        fun walk(dir: File, rel: String) {
+            dir.listFiles()?.forEach { f ->
+                if (f.isDirectory) {
+                    val sub = if (rel.isEmpty()) f.name else "$rel/${f.name}"
+                    walk(f, sub)
+                } else {
+                    val type = OfficeFileType.fromExtension(f.extension) ?: return@forEach
+                    result.add(
+                        FileEntry(
+                            path = f.absolutePath,
+                            name = f.name,
+                            title = f.nameWithoutExtension,
+                            relativeFolder = rel.ifEmpty { "My Files" },
+                            isFolder = false,
+                            type = type,
+                            sizeBytes = f.length(),
+                            lastModified = f.lastModified(),
+                            isPinned = f.absolutePath in pinned
+                        )
+                    )
+                }
+            }
+        }
+        walk(workspaceRoot, "")
+        return result.sortedWith(compareByDescending<FileEntry> { it.isPinned }.thenByDescending { it.lastModified })
+    }
+
+    // Lists folders and files directly inside a specific relative folder path in the File Manager
+    fun listFolderContents(relativeFolder: String): List<FileEntry> {
+        val pinned = getPinnedPaths()
+        val dir = resolveFolder(relativeFolder)
+        val entries = dir.listFiles()?.mapNotNull { f ->
+            if (f.isDirectory) {
+                FileEntry(
+                    path = f.absolutePath,
+                    name = f.name,
+                    title = f.name,
+                    relativeFolder = relativeFolder,
+                    isFolder = true,
+                    lastModified = f.lastModified(),
+                    childCount = f.listFiles()?.size ?: 0
+                )
+            } else {
+                val type = OfficeFileType.fromExtension(f.extension) ?: return@mapNotNull null
+                FileEntry(
+                    path = f.absolutePath,
+                    name = f.name,
+                    title = f.nameWithoutExtension,
+                    relativeFolder = relativeFolder.ifEmpty { "My Files" },
+                    isFolder = false,
+                    type = type,
+                    sizeBytes = f.length(),
+                    lastModified = f.lastModified(),
+                    isPinned = f.absolutePath in pinned
+                )
+            }
+        } ?: emptyList()
+        return entries.sortedWith(compareByDescending<FileEntry> { it.isFolder }.thenByDescending { it.lastModified })
+    }
+
+    // Resolves a relative folder path safely inside workspaceRoot (prevents path traversal)
+    fun resolveFolder(relativeFolder: String): File {
+        val clean = relativeFolder.trim('/').replace("..", "")
+        val target = if (clean.isEmpty()) workspaceRoot else File(workspaceRoot, clean)
+        if (!target.exists()) target.mkdirs()
+        return target
+    }
+
+    // Creates a new subfolder inside the current File Manager folder
+    fun createFolder(parentRelativeFolder: String, folderName: String): Boolean {
+        val safe = sanitizeName(folderName).ifBlank { "New Folder" }
+        val dir = File(resolveFolder(parentRelativeFolder), safe)
+        return dir.mkdirs()
+    }
+
+    // Creates a new Doc, Sheet, or Slide file from any template ID inside the target folder
+    fun createFile(
+        title: String,
+        type: OfficeFileType,
+        templateId: String = "",
+        relativeFolder: String = ""
+    ): FileEntry {
+        val dir = resolveFolder(relativeFolder)
+        val base = sanitizeName(title).ifBlank { "Untitled_${type.shortBadge}_${System.currentTimeMillis() % 1000}" }
+        var candidate = File(dir, "$base.${type.nativeExt}")
+        var suffix = 1
+        while (candidate.exists()) {
+            candidate = File(dir, "${base}_$suffix.${type.nativeExt}")
+            suffix++
+        }
+        when (type) {
+            OfficeFileType.DOC -> saveDoc(candidate, OfficeTemplates.createDoc(templateId))
+            OfficeFileType.SHEET -> saveSheet(candidate, OfficeTemplates.createSheet(templateId))
+            OfficeFileType.SLIDE -> saveSlideDeck(candidate, OfficeTemplates.createSlideDeck(templateId))
+        }
+        return toFileEntry(candidate, relativeFolder)
+    }
+
+    // Renames a file or folder inside the File Manager
+    fun renameEntry(path: String, newTitle: String): FileEntry? {
+        val src = File(path)
+        if (!src.exists()) return null
+        val safe = sanitizeName(newTitle).ifBlank { return null }
+        val dst = if (src.isDirectory) File(src.parentFile, safe) else File(src.parentFile, "$safe.${src.extension}")
+        if (src.renameTo(dst)) {
+            return toFileEntry(dst, relativeFolderOf(dst))
+        }
+        return null
+    }
+
+    // Duplicates an existing office file in the same directory
+    fun duplicateFile(path: String): FileEntry? {
+        val src = File(path)
+        if (!src.exists() || src.isDirectory) return null
+        var copy = File(src.parentFile, "${src.nameWithoutExtension} Copy.${src.extension}")
+        var n = 2
+        while (copy.exists()) {
+            copy = File(src.parentFile, "${src.nameWithoutExtension} Copy $n.${src.extension}")
+            n++
+        }
+        src.copyTo(copy, overwrite = false)
+        return toFileEntry(copy, relativeFolderOf(copy))
+    }
+
+    // Moves a file to another relative folder inside workspaceRoot
+    fun moveFile(path: String, targetRelativeFolder: String): Boolean {
+        val src = File(path)
+        if (!src.exists() || src.isDirectory) return false
+        val dst = File(resolveFolder(targetRelativeFolder), src.name)
+        return src.renameTo(dst)
+    }
+
+    // Deletes a file or recursively deletes a folder
+    fun deleteEntry(path: String): Boolean {
+        val f = File(path)
+        return if (f.isDirectory) f.deleteRecursively() else f.delete()
+    }
+
+    // Lists all available folders (relative paths) for the Move-to-Folder dialog
+    fun listAllFolders(): List<String> {
+        val out = mutableListOf("")
+        fun walk(dir: File, rel: String) {
+            dir.listFiles()?.filter { it.isDirectory }?.forEach { sub ->
+                val next = if (rel.isEmpty()) sub.name else "$rel/${sub.name}"
+                out.add(next)
+                walk(sub, next)
+            }
+        }
+        walk(workspaceRoot, "")
+        return out
+    }
+
+    // ========================================================================
+    // SERIALIZATION (LOAD & SAVE NATIVE DOC / SHEET / SLIDE FILES)
+    // ========================================================================
+
+    fun saveDoc(file: File, doc: DocDocument) {
+        file.writeText(json.encodeToString(doc))
+    }
+
+    fun loadDoc(file: File): DocDocument {
+        if (!file.exists()) return DocDocument()
+        val raw = file.readText()
+        return try {
+            json.decodeFromString<DocDocument>(raw)
+        } catch (_: Exception) {
+            // Backward compatibility with legacy plain-text .omni files
+            val blocks = raw.split("\n").map { DocBlock(text = it) }.ifEmpty { listOf(DocBlock()) }
+            DocDocument(blocks = blocks)
+        }
+    }
+
+    fun saveSheet(file: File, workbook: SheetWorkbook) {
+        file.writeText(json.encodeToString(workbook))
+    }
+
+    fun loadSheet(file: File): SheetWorkbook {
+        if (!file.exists()) return SheetWorkbook()
+        return try {
+            json.decodeFromString<SheetWorkbook>(file.readText())
+        } catch (_: Exception) {
+            SheetWorkbook()
+        }
+    }
+
+    fun saveSlideDeck(file: File, deck: SlideDeck) {
+        file.writeText(json.encodeToString(deck))
+    }
+
+    fun loadSlideDeck(file: File): SlideDeck {
+        if (!file.exists()) return OfficeTemplates.createSlideDeck("ppt_blank")
+        return try {
+            json.decodeFromString<SlideDeck>(file.readText())
+        } catch (_: Exception) {
+            OfficeTemplates.createSlideDeck("ppt_blank")
+        }
+    }
+
+    // ========================================================================
+    // IMPORT VIA ANDROID SAF (ZERO BROAD STORAGE PERMISSIONS) & EXPORT/SHARE
+    // ========================================================================
+
+    // Imports an external .docx, .xlsx, .pptx, .csv, or .txt URI into the local Shree Office workspace
+    fun importFromUri(uri: Uri, targetRelativeFolder: String = ""): FileEntry? {
+        val displayName = queryDisplayName(uri) ?: "Imported_${System.currentTimeMillis() % 1000}"
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+        val baseTitle = displayName.substringBeforeLast('.')
+        val stream = context.contentResolver.openInputStream(uri) ?: return null
+
+        stream.use { input ->
+            return when (ext) {
+                "docx" -> {
+                    val doc = OoxmlEngine.importDocx(input)
+                    val entry = createFile(baseTitle, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
+                    saveDoc(File(entry.path), doc)
+                    entry
+                }
+                "xlsx" -> {
+                    val wb = OoxmlEngine.importXlsx(input)
+                    val entry = createFile(baseTitle, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
+                    saveSheet(File(entry.path), wb)
+                    entry
+                }
+                "csv" -> {
+                    val wb = OoxmlEngine.importCsv(input, baseTitle)
+                    val entry = createFile(baseTitle, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
+                    saveSheet(File(entry.path), wb)
+                    entry
+                }
+                "pptx" -> {
+                    val deck = OoxmlEngine.importPptx(input)
+                    val entry = createFile(baseTitle, OfficeFileType.SLIDE, relativeFolder = targetRelativeFolder)
+                    saveSlideDeck(File(entry.path), deck)
+                    entry
+                }
+                else -> {
+                    // Fallback: import plain text / markdown as a Shree Doc
+                    val txt = input.bufferedReader().readText()
+                    val doc = DocDocument(blocks = txt.lines().map { DocBlock(text = it) }.ifEmpty { listOf(DocBlock()) })
+                    val entry = createFile(baseTitle, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
+                    saveDoc(File(entry.path), doc)
+                    entry
+                }
+            }
+        }
+    }
+
+    // Exports an open tab to OOXML (.docx/.xlsx/.pptx), CSV, or PDF and opens Android's Share Sheet
+    fun exportAndShare(tab: OpenTab, format: String) {
+        val title = sanitizeName(tab.fileEntry.title).ifBlank { "ShreeExport" }
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val (outFile, mime) = when (format.uppercase()) {
+            "DOCX" -> File(exportDir, "$title.docx").also {
+                OoxmlEngine.exportDocx(tab.docDocument ?: DocDocument(), it)
+            } to OfficeFileType.DOC.ooxmlMime
+            "XLSX" -> File(exportDir, "$title.xlsx").also {
+                OoxmlEngine.exportXlsx(tab.sheetWorkbook ?: SheetWorkbook(), it)
+            } to OfficeFileType.SHEET.ooxmlMime
+            "CSV" -> File(exportDir, "$title.csv").also {
+                OoxmlEngine.exportCsv(tab.sheetWorkbook ?: SheetWorkbook(), it)
+            } to "text/csv"
+            "PPTX" -> File(exportDir, "$title.pptx").also {
+                OoxmlEngine.exportPptx(tab.slideDeck ?: SlideDeck(), it)
+            } to OfficeFileType.SLIDE.ooxmlMime
+            "PDF" -> File(exportDir, "$title.pdf").also {
+                when (tab.type) {
+                    OfficeFileType.DOC -> OoxmlEngine.exportDocPdf(tab.docDocument ?: DocDocument(), it)
+                    OfficeFileType.SHEET -> OoxmlEngine.exportSheetPdf(tab.sheetWorkbook ?: SheetWorkbook(), it)
+                    OfficeFileType.SLIDE -> OoxmlEngine.exportSlidesPdf(tab.slideDeck ?: SlideDeck(), it)
+                }
+            } to "application/pdf"
+            else -> return
+        }
+
+        val uri = FileProvider.getUriForFile(context, "shree.office.fileprovider", outFile)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Export ${outFile.name}").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
+    // Queries the human-readable filename of a SAF Content URI
+    private fun queryDisplayName(uri: Uri): String? {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) return cursor.getString(0)
+        }
+        return uri.lastPathSegment
+    }
+
+    // Strips unsafe filesystem characters from user-entered file/folder names
+    private fun sanitizeName(name: String): String =
+        name.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
+
+    // Computes relative folder path under workspaceRoot for any File
+    private fun relativeFolderOf(file: File): String {
+        val parentPath = file.parentFile?.absolutePath ?: return ""
+        val rootPath = workspaceRoot.absolutePath
+        return if (parentPath.startsWith(rootPath)) parentPath.removePrefix(rootPath).trim('/') else ""
+    }
+
+    // Converts a File into a FileEntry DTO
+    private fun toFileEntry(file: File, relFolder: String): FileEntry = FileEntry(
+        path = file.absolutePath,
+        name = file.name,
+        title = file.nameWithoutExtension,
+        relativeFolder = relFolder.ifEmpty { "My Files" },
+        isFolder = file.isDirectory,
+        type = if (file.isDirectory) null else OfficeFileType.fromExtension(file.extension),
+        sizeBytes = file.length(),
+        lastModified = file.lastModified(),
+        isPinned = file.absolutePath in getPinnedPaths()
+    )
+}

@@ -1,0 +1,444 @@
+package shree.office.model
+
+import kotlinx.serialization.Serializable
+import java.util.UUID
+
+// Generates a short unique ID for blocks, sheets, slides, comments, and elements
+fun newUid(prefix: String = "id"): String =
+    "${prefix}_${UUID.randomUUID().toString().take(8)}"
+
+// Supported document suite types inside Shree Office
+@Serializable
+enum class OfficeFileType(
+    val displayName: String,
+    val shortBadge: String,
+    val nativeExt: String,
+    val ooxmlExt: String,
+    val ooxmlMime: String
+) {
+    DOC(
+        displayName = "Document",
+        shortBadge = "DOC",
+        nativeExt = "omnidoc",
+        ooxmlExt = "docx",
+        ooxmlMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ),
+    SHEET(
+        displayName = "Spreadsheet",
+        shortBadge = "XL",
+        nativeExt = "omnixl",
+        ooxmlExt = "xlsx",
+        ooxmlMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    ),
+    SLIDE(
+        displayName = "Presentation",
+        shortBadge = "PPT",
+        nativeExt = "omnippt",
+        ooxmlExt = "pptx",
+        ooxmlMime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    );
+
+    companion object {
+        // Detects OfficeFileType from any native or OOXML file extension
+        fun fromExtension(ext: String): OfficeFileType? = when (ext.lowercase()) {
+            "omnidoc", "docx", "doc", "txt", "md", "omni" -> DOC
+            "omnixl", "xlsx", "xls", "csv" -> SHEET
+            "omnippt", "pptx", "ppt" -> SLIDE
+            else -> null
+        }
+    }
+}
+
+// Represents a file or folder inside the Shree Office local File Manager
+@Serializable
+data class FileEntry(
+    val path: String,
+    val name: String,
+    val title: String,
+    val relativeFolder: String,
+    val isFolder: Boolean,
+    val type: OfficeFileType? = null,
+    val sizeBytes: Long = 0L,
+    val lastModified: Long = 0L,
+    val isPinned: Boolean = false,
+    val childCount: Int = 0
+)
+
+// Text alignment options shared across Docs, Sheets, and Slides
+@Serializable
+enum class HorizontalAlign { LEFT, CENTER, RIGHT, JUSTIFY }
+
+// ============================================================================
+// SUITE 1: SHREE DOCS (DESKTOP MS WORD MODELS)
+// ============================================================================
+
+@Serializable
+enum class DocBlockType(val label: String) {
+    PARAGRAPH("Normal"),
+    TITLE("Title"),
+    SUBTITLE("Subtitle"),
+    HEADING_1("Heading 1"),
+    HEADING_2("Heading 2"),
+    HEADING_3("Heading 3"),
+    BULLET("Bullet"),
+    NUMBERED("Numbered"),
+    CHECKLIST("Checklist"),
+    QUOTE("Quote"),
+    CALLOUT("Callout"),
+    TABLE("Table"),
+    DIVIDER("Divider"),
+    PAGE_BREAK("Page Break"),
+    IMAGE("Image"),
+    FOOTNOTE("Footnote"),
+    TOC("Table of Contents")
+}
+
+// Per-block typography & paragraph styling attributes (includes desktop Word superscript, subscript, shading & border)
+@Serializable
+data class TextFormatStyle(
+    val fontFamily: String = "Jakarta",
+    val fontSizeSp: Float = 15f,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strikethrough: Boolean = false,
+    val superscript: Boolean = false,
+    val subscript: Boolean = false,
+    val textColorHex: String = "",
+    val highlightColorHex: String = "",
+    val paragraphBorder: Boolean = false,
+    val align: HorizontalAlign = HorizontalAlign.LEFT,
+    val lineSpacing: Float = 1.4f,
+    val indentLevel: Int = 0
+)
+
+// A single structural block (paragraph, heading, list item, table, image, TOC, footnote, or page break) in a Document
+@Serializable
+data class DocBlock(
+    val id: String = newUid("blk"),
+    val type: DocBlockType = DocBlockType.PARAGRAPH,
+    val text: String = "",
+    val checked: Boolean = false,
+    val style: TextFormatStyle = TextFormatStyle(),
+    val tableRows: List<List<String>> = emptyList(),
+    val tableHeaderStyled: Boolean = true,
+    val imageUri: String? = null,
+    val hyperlinkUrl: String? = null
+)
+
+// Review annotation comment attached to a specific document block
+@Serializable
+data class DocComment(
+    val id: String = newUid("cmt"),
+    val blockId: String,
+    val author: String = "You",
+    val message: String,
+    val resolved: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+// Track Changes revision entry capturing edits when Track Changes mode is enabled
+@Serializable
+data class DocRevision(
+    val id: String = newUid("rev"),
+    val summary: String,
+    val author: String = "You",
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+@Serializable
+enum class PageMarginPreset(val label: String, val dpValue: Int) {
+    NARROW("Narrow", 12),
+    NORMAL("Normal", 20),
+    WIDE("Wide", 32)
+}
+
+@Serializable
+enum class PaperTheme(val label: String) {
+    DARK("Obsidian"),
+    CRISP("Crisp White"),
+    SEPIA("Warm Sepia"),
+    SLATE("Midnight Slate")
+}
+
+// Page layout settings applied to the document canvas and PDF/DOCX export
+@Serializable
+data class PageSetup(
+    val isLandscape: Boolean = false,
+    val margin: PageMarginPreset = PageMarginPreset.NORMAL,
+    val paperSize: String = "A4", // A4, Letter, Legal
+    val paperTheme: PaperTheme = PaperTheme.CRISP,
+    val headerText: String = "",
+    val footerText: String = "",
+    val showPageNumbers: Boolean = true,
+    val showPageBorder: Boolean = false,
+    val watermarkText: String = ""
+)
+
+// Root serializable container for a Shree Docs file (.omnidoc)
+@Serializable
+data class DocDocument(
+    val blocks: List<DocBlock> = listOf(DocBlock(type = DocBlockType.PARAGRAPH, text = "")),
+    val pageSetup: PageSetup = PageSetup(),
+    val comments: List<DocComment> = emptyList(),
+    val trackChangesEnabled: Boolean = false,
+    val revisions: List<DocRevision> = emptyList()
+)
+
+// ============================================================================
+// SUITE 2: SHREE SHEETS (DESKTOP MS EXCEL MODELS)
+// ============================================================================
+
+@Serializable
+enum class NumberFormatType(val label: String) {
+    GENERAL("General"),
+    NUMBER("1,234.56"),
+    CURRENCY_INR("₹ INR"),
+    CURRENCY_USD("$ USD"),
+    PERCENT("Percent %"),
+    DATE("Date"),
+    SCIENTIFIC("Scientific")
+}
+
+// Visual and number formatting rules for an individual spreadsheet cell
+@Serializable
+data class CellStyle(
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strikethrough: Boolean = false,
+    val fontSizeSp: Float = 13f,
+    val textColorHex: String = "",
+    val bgColorHex: String = "",
+    val align: HorizontalAlign = HorizontalAlign.LEFT,
+    val wrapText: Boolean = false,
+    val borderEnabled: Boolean = true,
+    val numberFormat: NumberFormatType = NumberFormatType.GENERAL,
+    val decimals: Int = 2
+)
+
+// Optional input validation rule attached to a spreadsheet cell (Number Range or Dropdown List)
+@Serializable
+data class CellValidation(
+    val type: String = "NONE", // "NONE", "NUMBER_RANGE", "LIST"
+    val minVal: Double? = null,
+    val maxVal: Double? = null,
+    val allowedValues: List<String> = emptyList()
+)
+
+// A single cell holding raw input (literal or `=FORMULA`), formatting, validation, and optional Excel note/comment
+@Serializable
+data class SheetCell(
+    val rawValue: String = "",
+    val style: CellStyle = CellStyle(),
+    val validation: CellValidation? = null,
+    val note: String = ""
+)
+
+// Represents a merged rectangular cell span starting at (startRow, startCol)
+@Serializable
+data class CellMerge(
+    val startRow: Int,
+    val startCol: Int,
+    val rowSpan: Int,
+    val colSpan: Int
+)
+
+// Conditional formatting rule that highlights matching cells dynamically
+@Serializable
+data class ConditionalRule(
+    val id: String = newUid("cf"),
+    val colIndex: Int, // -1 applies across all columns
+    val operator: String, // ">", "<", ">=", "<=", "=", "CONTAINS"
+    val threshold: String,
+    val fillHex: String = "#14532D",
+    val textHex: String = "#86EFAC"
+)
+
+@Serializable
+enum class ChartKind(val label: String) {
+    BAR("Bar Chart"),
+    LINE("Line Chart"),
+    PIE("Pie Chart")
+}
+
+// Saved chart specification linked to sheet ranges (e.g., labelCol=0, valueCol=1)
+@Serializable
+data class SheetChart(
+    val id: String = newUid("cht"),
+    val title: String = "Chart",
+    val kind: ChartKind = ChartKind.BAR,
+    val labelCol: Int = 0,
+    val valueCol: Int = 1,
+    val startRow: Int = 1,
+    val endRow: Int = 10
+)
+
+// A single worksheet tab inside a multi-sheet workbook
+@Serializable
+data class Worksheet(
+    val id: String = newUid("sh"),
+    val name: String = "Sheet1",
+    val rowCount: Int = 40,
+    val colCount: Int = 16,
+    val cells: Map<String, SheetCell> = emptyMap(),
+    val colWidthsDp: Map<Int, Float> = emptyMap(),
+    val frozenRows: Int = 1,
+    val frozenCols: Int = 0,
+    val showGridlines: Boolean = true,
+    val merges: List<CellMerge> = emptyList(),
+    val conditionalRules: List<ConditionalRule> = emptyList(),
+    val filterCol: Int? = null,
+    val filterQuery: String = "",
+    val charts: List<SheetChart> = emptyList()
+)
+
+// Root serializable container for a Shree Sheets workbook (.omnixl)
+@Serializable
+data class SheetWorkbook(
+    val sheets: List<Worksheet> = listOf(Worksheet(name = "Sheet1")),
+    val activeSheetIndex: Int = 0
+)
+
+// ============================================================================
+// SUITE 3: SHREE SLIDES (DESKTOP MS POWERPOINT MODELS)
+// ============================================================================
+
+@Serializable
+enum class SlideLayout(val label: String) {
+    TITLE("Title Slide"),
+    TITLE_CONTENT("Title & Content"),
+    TWO_COLUMN("Two Column"),
+    SECTION_HEADER("Section Header"),
+    BIG_METRIC("Big KPI Metric"),
+    BLANK("Blank Canvas")
+}
+
+@Serializable
+enum class SlideTransition(val label: String) {
+    NONE("None"),
+    FADE("Fade"),
+    SLIDE("Slide"),
+    ZOOM("Zoom"),
+    FLIP("Push")
+}
+
+@Serializable
+enum class ElementAnimation(val label: String) {
+    NONE("None"),
+    FADE_IN("Fade In"),
+    FLY_UP("Fly Up"),
+    ZOOM_IN("Zoom In")
+}
+
+@Serializable
+enum class SlideElementKind {
+    TEXT, SHAPE, IMAGE, TABLE, CHART
+}
+
+@Serializable
+enum class ShapeKind(val label: String) {
+    RECTANGLE("Rectangle"),
+    ROUNDED_RECT("Rounded"),
+    OVAL("Circle"),
+    TRIANGLE("Triangle"),
+    ARROW("Arrow"),
+    STAR("Star"),
+    DIAMOND("Diamond"),
+    CALLOUT("Callout")
+}
+
+// A positioned visual object on a 16:9 slide canvas using normalized 0..1 coordinates
+@Serializable
+data class SlideElement(
+    val id: String = newUid("el"),
+    val kind: SlideElementKind = SlideElementKind.TEXT,
+    val x: Float = 0.08f,
+    val y: Float = 0.15f,
+    val width: Float = 0.84f,
+    val height: Float = 0.22f,
+    val rotationDeg: Float = 0f,
+    val opacity: Float = 1f,
+    val animation: ElementAnimation = ElementAnimation.NONE,
+    val text: String = "",
+    val shapeKind: ShapeKind = ShapeKind.ROUNDED_RECT,
+    val fontFamily: String = "Jakarta",
+    val fontSizeSp: Float = 18f,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val textColorHex: String = "#F8FAFC",
+    val fillColorHex: String = "",
+    val borderColorHex: String = "",
+    val align: HorizontalAlign = HorizontalAlign.LEFT,
+    val imageUri: String? = null,
+    val tableRows: List<List<String>> = emptyList(),
+    val chartLabels: List<String> = emptyList(),
+    val chartValues: List<Double> = emptyList()
+)
+
+// Built-in coordinated slide deck design theme
+data class SlideThemePreset(
+    val id: String,
+    val name: String,
+    val bgHex: String,
+    val surfaceHex: String,
+    val titleHex: String,
+    val bodyHex: String,
+    val accentHex: String
+)
+
+// A single slide page with its elements, layout, transition, duration, footer, and speaker notes
+@Serializable
+data class SlidePage(
+    val id: String = newUid("sld"),
+    val layout: SlideLayout = SlideLayout.TITLE,
+    val backgroundHex: String? = null,
+    val transition: SlideTransition = SlideTransition.FADE,
+    val transitionDurationMs: Int = 350,
+    val showSlideNumber: Boolean = true,
+    val speakerNotes: String = "",
+    val elements: List<SlideElement> = emptyList()
+)
+
+// Root serializable container for a Shree Slides presentation (.omnippt)
+@Serializable
+data class SlideDeck(
+    val themeId: String = "obsidian_glass",
+    val slides: List<SlidePage> = emptyList(),
+    val activeSlideIndex: Int = 0
+)
+
+// Curated presentation themes matching modern executive decks
+object SlideThemes {
+    val ALL = listOf(
+        SlideThemePreset("obsidian_glass", "Obsidian Glass", "#0F172A", "#1E293B", "#F8FAFC", "#CBD5E1", "#38BDF8"),
+        SlideThemePreset("executive_navy", "Executive Navy", "#0B1D3A", "#142D55", "#FFFFFF", "#D1E3FF", "#F59E0B"),
+        SlideThemePreset("minimal_paper", "Minimal Paper", "#FFFFFF", "#F1F5F9", "#0F172A", "#334155", "#2563EB"),
+        SlideThemePreset("terracotta", "Editorial Warm", "#FAF5F0", "#EFE5DC", "#291811", "#5C4338", "#EA580C"),
+        SlideThemePreset("emerald_slate", "Emerald Slate", "#09221C", "#12352C", "#ECFDF5", "#A7F3D0", "#10B981"),
+        SlideThemePreset("midnight_violet", "Midnight Violet", "#170F2B", "#261B45", "#F5F3FF", "#DDD6FE", "#A855F7"),
+        SlideThemePreset("sunset_amber", "Sunset Carbon", "#1C1410", "#2C2019", "#FFFBEB", "#FDE68A", "#F97316"),
+        SlideThemePreset("crisp_corp", "Corporate Clean", "#F8FAFC", "#E2E8F0", "#0F172A", "#475569", "#0EA5E9")
+    )
+
+    // Looks up a theme preset by ID, defaulting to Obsidian Glass
+    fun byId(id: String): SlideThemePreset = ALL.find { it.id == id } ?: ALL.first()
+}
+
+// ============================================================================
+// MULTI-WINDOW OPEN WORKSPACE SESSION MODELS
+// ============================================================================
+
+// Represents an active open document window stored in session state
+data class OpenTab(
+    val tabId: String = newUid("tab"),
+    val fileEntry: FileEntry,
+    val type: OfficeFileType,
+    val isDirty: Boolean = false,
+    val docDocument: DocDocument? = null,
+    val sheetWorkbook: SheetWorkbook? = null,
+    val slideDeck: SlideDeck? = null,
+    val undoStack: List<Any> = emptyList(),
+    val redoStack: List<Any> = emptyList()
+)
