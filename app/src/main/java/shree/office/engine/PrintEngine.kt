@@ -43,6 +43,12 @@ import kotlin.math.roundToInt
 data class SheetPageBreakPlan(
     val colBreakAfter: Set<Int>,
     val rowBreakAfter: Set<Int>,
+    val autoColBreakAfter: Set<Int> = emptySet(),
+    val manualColBreakAfter: Set<Int> = emptySet(),
+    val autoRowBreakAfter: Set<Int> = emptySet(),
+    val manualRowBreakAfter: Set<Int> = emptySet(),
+    val paperEdgeCols: Set<Int> = emptySet(),
+    val paperEdgeRows: Set<Int> = emptySet(),
     val colChunks: List<IntRange>,
     val rowChunks: List<IntRange>,
     val printMinRow: Int,
@@ -52,7 +58,10 @@ data class SheetPageBreakPlan(
     val colsPerPage: Int,
     val rowsPerPage: Int,
     val totalPages: Int,
-    val pageLabel: String
+    val paperShortLabel: String = "A4",
+    val pageLabel: String,
+    val usableWidthPt: Float = 531f,
+    val usableHeightPt: Float = 734f
 ) {
     fun pageNumberFor(row: Int, col: Int): Int? {
         if (row < printMinRow || row > printMaxRow || col < printMinCol || col > printMaxCol) return null
@@ -69,6 +78,9 @@ data class SheetPageBreakPlan(
         col == printMinCol && row in printMinRow..printMaxRow
     fun isPrintAreaEdgeRight(row: Int, col: Int): Boolean =
         col == printMaxCol && row in printMinRow..printMaxRow
+
+    fun isManualColBreak(col: Int): Boolean = col in manualColBreakAfter
+    fun isManualRowBreak(row: Int): Boolean = row in manualRowBreakAfter
 }
 
 // Real PDF imposition + rendering + Android PrintManager bridge honoring every PrintSettings control
@@ -94,6 +106,15 @@ object PrintEngine {
             minOf(p1.second, p2.second),
             maxOf(p1.second, p2.second)
         )
+    }
+
+    // Formats 0-based rectangular bounds into a canonical Excel "A1:D18" print area string
+    fun formatPrintAreaBounds(minRow: Int, maxRow: Int, minCol: Int, maxCol: Int): String {
+        val r0 = minOf(minRow, maxRow).coerceAtLeast(0)
+        val r1 = maxOf(minRow, maxRow).coerceAtLeast(r0)
+        val c0 = minOf(minCol, maxCol).coerceAtLeast(0)
+        val c1 = maxOf(minCol, maxCol).coerceAtLeast(c0)
+        return "${SpreadsheetUtils.toCellKey(r0, c0)}:${SpreadsheetUtils.toCellKey(r1, c1)}"
     }
 
     // Computes exact dynamic horizontal and vertical page breaks from real paper size, orientation,
@@ -134,28 +155,74 @@ object PrintEngine {
         val safeColPt = (baseColWidthDp * dpToPt).coerceAtLeast(36f)
         val safeRowPt = (baseRowHeightDp * dpToPt).coerceAtLeast(14f)
 
+        // Full-sheet paper width & height rulers so users can ALWAYS see exact paper width even on narrow sheets
+        val paperEdgeCols = mutableSetOf<Int>()
+        if (!setup.fitToOnePage) {
+            var accSheetW = 0f
+            var lastVisC = -1
+            for (c in 0 until sheet.colCount) {
+                if (c in sheet.hiddenCols) continue
+                val colW = ((sheet.colWidthsDp[c] ?: baseColWidthDp) * dpToPt).coerceAtLeast(30f)
+                if (lastVisC >= 0 && accSheetW + colW > usableW) {
+                    paperEdgeCols.add(lastVisC)
+                    accSheetW = colW
+                } else {
+                    accSheetW += colW
+                }
+                lastVisC = c
+            }
+        }
+        val paperEdgeRows = mutableSetOf<Int>()
+        if (!setup.fitToOnePage) {
+            var accSheetH = 0f
+            var lastVisR = -1
+            val headerRowPt = if (setup.repeatHeaderRow) safeRowPt else 0f
+            var isFirstPaperPg = true
+            for (r in 0 until effectiveRowCount) {
+                if (r in sheet.hiddenRows) continue
+                val rowH = ((sheet.rowHeightsDp[r] ?: baseRowHeightDp) * dpToPt).coerceAtLeast(12f)
+                val budget = if (isFirstPaperPg || !setup.repeatHeaderRow) usableH else (usableH - headerRowPt).coerceAtLeast(60f)
+                if (lastVisR >= 0 && accSheetH + rowH > budget) {
+                    paperEdgeRows.add(lastVisR)
+                    accSheetH = rowH
+                    isFirstPaperPg = false
+                } else {
+                    accSheetH += rowH
+                }
+                lastVisR = r
+            }
+        }
+
+        val autoColBreaks = mutableSetOf<Int>()
+        val manualColBreaks = mutableSetOf<Int>()
         val colChunks: List<IntRange> = if (setup.fitToOnePage) {
             listOf(minCol..maxCol)
         } else {
             val chunks = mutableListOf<IntRange>()
             var chunkStart = minCol
             var accW = 0f
+            var lastVisCol = minCol
             for (c in minCol..maxCol) {
                 if (c in sheet.hiddenCols) continue
                 val colW = ((sheet.colWidthsDp[c] ?: baseColWidthDp) * dpToPt).coerceAtLeast(30f)
-                val hitsManual = c > chunkStart && (c - 1) in setup.manualColBreaks
-                if (hitsManual || (c > chunkStart && accW + colW > usableW)) {
-                    chunks.add(chunkStart until c)
+                val hitsManual = c > chunkStart && lastVisCol in setup.manualColBreaks
+                val hitsAuto = c > chunkStart && accW + colW > usableW
+                if (hitsManual || hitsAuto) {
+                    chunks.add(chunkStart..lastVisCol)
+                    if (hitsManual) manualColBreaks.add(lastVisCol) else autoColBreaks.add(lastVisCol)
                     chunkStart = c
                     accW = colW
                 } else {
                     accW += colW
                 }
+                lastVisCol = c
             }
             if (chunkStart <= maxCol) chunks.add(chunkStart..maxCol)
             chunks.ifEmpty { listOf(minCol..maxCol) }
         }
 
+        val autoRowBreaks = mutableSetOf<Int>()
+        val manualRowBreaks = mutableSetOf<Int>()
         val headerRowPt = if (setup.repeatHeaderRow) safeRowPt else 0f
         val rowChunks: List<IntRange> = if (setup.fitToOnePage) {
             listOf(minRow..maxRow)
@@ -163,18 +230,22 @@ object PrintEngine {
             val chunks = mutableListOf<IntRange>()
             var chunkStart = minRow
             var accH = 0f
+            var lastVisRow = minRow
             for (r in minRow..maxRow) {
                 if (r in sheet.hiddenRows) continue
                 val rowH = ((sheet.rowHeightsDp[r] ?: baseRowHeightDp) * dpToPt).coerceAtLeast(12f)
                 val pageBudget = if (chunks.isEmpty() || !setup.repeatHeaderRow) usableH else (usableH - headerRowPt).coerceAtLeast(60f)
-                val hitsManual = r > chunkStart && (r - 1) in setup.manualRowBreaks
-                if (hitsManual || (r > chunkStart && accH + rowH > pageBudget)) {
-                    chunks.add(chunkStart until r)
+                val hitsManual = r > chunkStart && lastVisRow in setup.manualRowBreaks
+                val hitsAuto = r > chunkStart && accH + rowH > pageBudget
+                if (hitsManual || hitsAuto) {
+                    chunks.add(chunkStart..lastVisRow)
+                    if (hitsManual) manualRowBreaks.add(lastVisRow) else autoRowBreaks.add(lastVisRow)
                     chunkStart = r
                     accH = rowH
                 } else {
                     accH += rowH
                 }
+                lastVisRow = r
             }
             if (chunkStart <= maxRow) chunks.add(chunkStart..maxRow)
             chunks.ifEmpty { listOf(minRow..maxRow) }
@@ -191,6 +262,12 @@ object PrintEngine {
         return SheetPageBreakPlan(
             colBreakAfter = colBreakAfter,
             rowBreakAfter = rowBreakAfter,
+            autoColBreakAfter = autoColBreaks,
+            manualColBreakAfter = manualColBreaks,
+            autoRowBreakAfter = autoRowBreaks,
+            manualRowBreakAfter = manualRowBreaks,
+            paperEdgeCols = paperEdgeCols,
+            paperEdgeRows = paperEdgeRows,
             colChunks = colChunks,
             rowChunks = rowChunks,
             printMinRow = minRow,
@@ -200,7 +277,10 @@ object PrintEngine {
             colsPerPage = ((usableW / safeColPt).toInt()).coerceAtLeast(1),
             rowsPerPage = ((usableH / safeRowPt).toInt()).coerceAtLeast(1),
             totalPages = totalPages,
-            pageLabel = lbl
+            paperShortLabel = "${paper.label}${if (setup.isLandscape) "L" else "P"}",
+            pageLabel = lbl,
+            usableWidthPt = usableW,
+            usableHeightPt = usableH
         )
     }
 
@@ -326,8 +406,17 @@ object PrintEngine {
             val footerReserve = if (settings.showHeaderFooter) 18f else 4f
             val bodyH = (usableH - headerReserve - footerReserve).coerceAtLeast(80f)
 
+            val pdfPlan = computeSheetPageBreakPlan(
+                sheet = sheet,
+                baseColWidthDp = 94f,
+                baseRowHeightDp = 34f,
+                effectiveRowCount = safeMaxRow + 1,
+                scaleFactor = scaleFactor
+            )
+
             val colChunks: List<IntRange> = when (settings.scalingMode) {
                 PrintScalingMode.FIT_SHEET, PrintScalingMode.FIT_COLUMNS -> listOf(minCol..safeMaxCol)
+                PrintScalingMode.NO_SCALING -> pdfPlan.colChunks
                 else -> {
                     val colsPerPage = ((usableW / (70.5f * scaleFactor)).toInt()).coerceIn(2, totalCols)
                     (minCol..safeMaxCol step colsPerPage).map { start -> start..(start + colsPerPage - 1).coerceAtMost(safeMaxCol) }
@@ -337,6 +426,7 @@ object PrintEngine {
             val baseRowH = (25.5f * scaleFactor).coerceIn(11f, 34f)
             val bodyRowChunks: List<IntRange> = when (settings.scalingMode) {
                 PrintScalingMode.FIT_SHEET, PrintScalingMode.FIT_ROWS -> listOf(minRow..safeMaxRow)
+                PrintScalingMode.NO_SCALING -> pdfPlan.rowChunks
                 else -> {
                     val maxRowsFit = ((bodyH - baseRowH) / baseRowH).toInt().coerceAtLeast(3)
                     (minRow..safeMaxRow step maxRowsFit).map { start -> start..(start + maxRowsFit - 1).coerceAtMost(safeMaxRow) }
@@ -368,13 +458,17 @@ object PrintEngine {
                     }
 
                     if (settings.showHeaderFooter) {
-                        val hdr = settings.headerText.ifBlank { sheet.name }
+                        val hdr = settings.headerText.ifBlank { sheet.pageSetup.headerText }.ifBlank { sheet.name }
                         canvas.drawText(hdr, mLeft, mTop + 11f, titlePaint)
                         val rightLbl = "Sheet ${sIdx + 1}/${workbook.sheets.size}"
                         canvas.drawText(rightLbl, pageW - mRight - subPaint.measureText(rightLbl), mTop + 11f, subPaint)
                     }
 
-                    val colCount = (cRange.last - cRange.first + 1).coerceAtLeast(1)
+                    val colsToDraw = buildList {
+                        if (sheet.pageSetup.repeatHeaderCol && cRange.first > 0 && 0 !in cRange) add(0)
+                        for (c in cRange) add(c)
+                    }
+                    val colCount = colsToDraw.size.coerceAtLeast(1)
                     val colW = usableW / colCount
                     val rowsToDraw = buildList {
                         if (settings.repeatHeaders && rChunkIdx > 0 && 0 !in rRange) add(0)
@@ -397,8 +491,7 @@ object PrintEngine {
 
                     var y = mTop + headerReserve
                     // Column letter header strip
-                    for (ci in 0 until colCount) {
-                        val c = cRange.first + ci
+                    colsToDraw.forEachIndexed { ci, c ->
                         val left = mLeft + ci * colW
                         canvas.drawRect(left, y, left + colW, y + effectiveRowH, hdrFill)
                         if (settings.showGridlines) canvas.drawRect(left, y, left + colW, y + effectiveRowH, gridPaint)
@@ -411,8 +504,7 @@ object PrintEngine {
                     y += effectiveRowH
 
                     rowsToDraw.forEach { r ->
-                        for (ci in 0 until colCount) {
-                            val c = cRange.first + ci
+                        colsToDraw.forEachIndexed { ci, c ->
                             val left = mLeft + ci * colW
                             val key = SpreadsheetUtils.toCellKey(r, c)
                             val cell = sheet.cells[key]
@@ -458,7 +550,7 @@ object PrintEngine {
                     }
 
                     if (settings.showHeaderFooter) {
-                        val ft = settings.footerText.ifBlank { "Shree Office" }
+                        val ft = settings.footerText.ifBlank { sheet.pageSetup.footerText }.ifBlank { "Shree Office" }
                         canvas.drawText(ft, mLeft, pageH - mBottom + 10f, subPaint)
                         val pLbl = "Page $pageNum"
                         canvas.drawText(pLbl, pageW - mRight - subPaint.measureText(pLbl), pageH - mBottom + 10f, subPaint)

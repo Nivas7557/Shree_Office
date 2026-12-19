@@ -131,6 +131,32 @@ data class TextFormatStyle(
     val indentLevel: Int = 0
 )
 
+// Character-range inline rich text styling span within a DocBlock (desktop MS Word word-level formatting)
+@Serializable
+data class InlineSpan(
+    val start: Int,
+    val end: Int,
+    val bold: Boolean? = null,
+    val italic: Boolean? = null,
+    val underline: Boolean? = null,
+    val strikethrough: Boolean? = null,
+    val textColorHex: String? = null,
+    val highlightColorHex: String? = null
+)
+
+// Freehand ink stroke captured on the Word Draw canvas (coordinates normalized in page width / height space)
+@Serializable
+data class InkPoint(val x: Float, val y: Float)
+
+@Serializable
+data class InkStroke(
+    val id: String = newUid("ink"),
+    val colorHex: String = "#185ABD",
+    val widthDp: Float = 2.6f,
+    val isHighlighter: Boolean = false,
+    val points: List<InkPoint> = emptyList()
+)
+
 // A single structural block (paragraph, heading, list item, table, image, TOC, footnote, equation, signature, or page break) in a Document
 @Serializable
 data class DocBlock(
@@ -139,6 +165,7 @@ data class DocBlock(
     val text: String = "",
     val checked: Boolean = false,
     val style: TextFormatStyle = TextFormatStyle(),
+    val inlineSpans: List<InlineSpan> = emptyList(),
     val tableRows: List<List<String>> = emptyList(),
     val tableHeaderStyled: Boolean = true,
     val tableBandedRows: Boolean = true,
@@ -205,7 +232,9 @@ data class DocDocument(
     val pageSetup: PageSetup = PageSetup(),
     val comments: List<DocComment> = emptyList(),
     val trackChangesEnabled: Boolean = false,
-    val revisions: List<DocRevision> = emptyList()
+    val revisions: List<DocRevision> = emptyList(),
+    val isReadOnly: Boolean = false,
+    val inkStrokes: List<InkStroke> = emptyList()
 )
 
 // ============================================================================
@@ -329,10 +358,13 @@ data class SheetPageSetup(
     val marginRightPt: Float = 32f,
     val printArea: String? = null, // Optional A1:D20 print area range
     val repeatHeaderRow: Boolean = false, // Print Titles: repeat row 1 across pages
+    val repeatHeaderCol: Boolean = false, // Print Titles: repeat col A across wide pages
     val fitToOnePage: Boolean = false,
     val bgTintHex: String = "",
     val manualRowBreaks: Set<Int> = emptySet(),
-    val manualColBreaks: Set<Int> = emptySet()
+    val manualColBreaks: Set<Int> = emptySet(),
+    val headerText: String = "",
+    val footerText: String = ""
 )
 
 // A single worksheet tab inside a multi-sheet workbook
@@ -359,7 +391,9 @@ data class Worksheet(
     val slicerCols: List<Int> = emptyList(),
     val slicerSelectedValues: Map<Int, Set<String>> = emptyMap(),
     val charts: List<SheetChart> = emptyList(),
-    val pageSetup: SheetPageSetup = SheetPageSetup()
+    val pageSetup: SheetPageSetup = SheetPageSetup(),
+    val groupedRows: Set<Int> = emptySet(),
+    val collapsedGroups: Boolean = false
 )
 
 // Root serializable container for a Shree Sheets workbook (.omnixl)
@@ -367,7 +401,8 @@ data class Worksheet(
 data class SheetWorkbook(
     val sheets: List<Worksheet> = listOf(Worksheet(name = "Sheet1")),
     val activeSheetIndex: Int = 0,
-    val namedRanges: Map<String, String> = emptyMap() // e.g. "TAXRATE" -> "B2" or "SALES" -> "B2:B10"
+    val namedRanges: Map<String, String> = emptyMap(), // e.g. "TAXRATE" -> "B2" or "SALES" -> "B2:B10"
+    val manualCalc: Boolean = false
 )
 
 // ============================================================================

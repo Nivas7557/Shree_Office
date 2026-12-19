@@ -308,10 +308,14 @@ class FormulaEngine(
 
     // Recursive-descent parser following Excel operator precedence:
     // Comparison (=,<>,<,<=,>,>=) -> Concat (&) -> Add/Sub (+,-) -> Mul/Div (*,/) -> Power (^) -> Unary/Percent -> Primary
-    private inner class Parser(private val tokens: List<Token>, private val currentSheetIdx: Int) {
+    private inner class Parser(
+        private val tokens: List<Token>,
+        private val currentSheetIdx: Int,
+        initialVars: Map<String, EvalValue> = emptyMap()
+    ) {
         private var pos = 0
-        // Scoped variable bindings created by MS Excel 2021 LET(name1, value1, ..., calculation)
-        private val localVars = mutableMapOf<String, EvalValue>()
+        // Scoped variable bindings created by MS Excel 2021 LET / 365 LAMBDA
+        private val localVars = initialVars.toMutableMap()
 
         private fun peek(): Token = tokens.getOrElse(pos) { Token(TokType.EOF, "") }
         private fun consume(): Token = tokens[pos++]
@@ -496,6 +500,95 @@ class FormulaEngine(
                 }
                 return lastResult
             }
+            // MS Excel 365 LAMBDA(p1, [p2, ...], body)(arg1, [arg2, ...])
+            if (fnName.equals("LAMBDA", ignoreCase = true)) {
+                val rawSlices = collectRawArgSlices()
+                if (rawSlices.isEmpty()) return EvalValue.Err("#VALUE!")
+                val paramNames = rawSlices.dropLast(1).mapNotNull { sl ->
+                    sl.firstOrNull()?.takeIf { it.type == TokType.IDENT }?.text
+                }
+                val bodySlice = rawSlices.last()
+                return if (peek().type == TokType.LPAREN) {
+                    consume() // '(' for immediate invocation
+                    val invokeVals = mutableListOf<EvalValue>()
+                    if (peek().type != TokType.RPAREN) {
+                        while (true) {
+                            invokeVals.add(parseComparison())
+                            if (peek().type == TokType.COMMA) consume() else break
+                        }
+                    }
+                    if (peek().type == TokType.RPAREN) consume()
+                    evalLambdaSlice(paramNames, bodySlice, invokeVals)
+                } else {
+                    EvalValue.Err("#CALC!")
+                }
+            }
+            // MS Excel 365 Higher-Order Array Lambda Functions: MAP, BYROW, BYCOL, REDUCE, SCAN, MAKEARRAY
+            val upperFn = fnName.uppercase(Locale.US)
+            if (upperFn in setOf("MAP", "BYROW", "BYCOL", "REDUCE", "SCAN", "MAKEARRAY")) {
+                val rawSlices = collectRawArgSlices()
+                if (rawSlices.size < 2) return EvalValue.Err("#VALUE!")
+                val (paramNames, bodySlice) = parseLambdaFromSlice(rawSlices.last()) ?: return EvalValue.Err("#VALUE!")
+                return when (upperFn) {
+                    "MAP" -> {
+                        val arrays = rawSlices.dropLast(1).map { sliceToMatrix(it) }
+                        val rows = arrays.maxOf { it.size }.coerceAtLeast(1)
+                        val cols = arrays.maxOf { m -> m.maxOfOrNull { it.size } ?: 1 }.coerceAtLeast(1)
+                        val out = (0 until rows).map { r ->
+                            (0 until cols).map { c ->
+                                val vals = arrays.map { m -> m.getOrNull(r)?.getOrNull(c) ?: EvalValue.Err("#N/A") }
+                                evalLambdaSlice(paramNames, bodySlice, vals)
+                            }
+                        }
+                        if (out.size == 1 && out[0].size == 1) out[0][0] else EvalValue.Matrix(out)
+                    }
+                    "BYROW" -> {
+                        val mat = sliceToMatrix(rawSlices[0])
+                        val out = mat.map { row -> listOf(evalLambdaSlice(paramNames, bodySlice, listOf(EvalValue.Matrix(listOf(row))))) }
+                        if (out.size == 1 && out[0].size == 1) out[0][0] else EvalValue.Matrix(out)
+                    }
+                    "BYCOL" -> {
+                        val mat = sliceToMatrix(rawSlices[0])
+                        val cols = mat.maxOfOrNull { it.size } ?: 0
+                        val outRow = (0 until cols).map { c ->
+                            val colMat = mat.map { row -> listOf(row.getOrElse(c) { EvalValue.Empty }) }
+                            evalLambdaSlice(paramNames, bodySlice, listOf(EvalValue.Matrix(colMat)))
+                        }
+                        if (outRow.size == 1) outRow[0] else EvalValue.Matrix(listOf(outRow))
+                    }
+                    "REDUCE" -> {
+                        if (rawSlices.size < 3) return EvalValue.Err("#VALUE!")
+                        var acc = evalSlice(rawSlices[0], localVars)
+                        val flat = sliceToMatrix(rawSlices[1]).flatten()
+                        for (v in flat) acc = evalLambdaSlice(paramNames, bodySlice, listOf(acc, v))
+                        acc
+                    }
+                    "SCAN" -> {
+                        if (rawSlices.size < 3) return EvalValue.Err("#VALUE!")
+                        var acc = evalSlice(rawSlices[0], localVars)
+                        val mat = sliceToMatrix(rawSlices[1])
+                        val out = mat.map { row ->
+                            row.map { v ->
+                                acc = evalLambdaSlice(paramNames, bodySlice, listOf(acc, v))
+                                acc
+                            }
+                        }
+                        if (out.size == 1 && out[0].size == 1) out[0][0] else EvalValue.Matrix(out)
+                    }
+                    "MAKEARRAY" -> {
+                        if (rawSlices.size < 3) return EvalValue.Err("#VALUE!")
+                        val rows = evalSlice(rawSlices[0], localVars).toDoubleOrNull()?.toInt()?.coerceIn(1, 200) ?: return EvalValue.Err("#VALUE!")
+                        val cols = evalSlice(rawSlices[1], localVars).toDoubleOrNull()?.toInt()?.coerceIn(1, 50) ?: return EvalValue.Err("#VALUE!")
+                        val out = (1..rows).map { r ->
+                            (1..cols).map { c ->
+                                evalLambdaSlice(paramNames, bodySlice, listOf(EvalValue.Num(r.toDouble()), EvalValue.Num(c.toDouble())))
+                            }
+                        }
+                        if (out.size == 1 && out[0].size == 1) out[0][0] else EvalValue.Matrix(out)
+                    }
+                    else -> EvalValue.Err("#NAME?")
+                }
+            }
             val args = mutableListOf<Arg>()
             if (peek().type != TokType.RPAREN) {
                 while (true) {
@@ -607,6 +700,81 @@ class FormulaEngine(
                 }
             }
             return Arg.Range(matrix, targetSheetIdx, originRow = rMin, originCol = cMin)
+        }
+
+        // Captures top-level comma-separated raw token slices up to matching ')' for LAMBDA/MAP/REDUCE/SCAN
+        private fun collectRawArgSlices(): List<List<Token>> {
+            val slices = mutableListOf<List<Token>>()
+            var cur = mutableListOf<Token>()
+            var depth = 0
+            while (peek().type != TokType.EOF) {
+                val tok = peek()
+                if (tok.type == TokType.RPAREN && depth == 0) {
+                    consume()
+                    if (cur.isNotEmpty() || slices.isNotEmpty()) slices.add(cur)
+                    break
+                }
+                if (tok.type == TokType.COMMA && depth == 0) {
+                    consume()
+                    slices.add(cur)
+                    cur = mutableListOf()
+                    continue
+                }
+                if (tok.type == TokType.LPAREN) depth++
+                else if (tok.type == TokType.RPAREN) depth--
+                cur.add(consume())
+            }
+            return slices
+        }
+
+        private fun splitSlicesByComma(tokensList: List<Token>): List<List<Token>> {
+            val slices = mutableListOf<List<Token>>()
+            var cur = mutableListOf<Token>()
+            var depth = 0
+            for (tok in tokensList) {
+                if (tok.type == TokType.COMMA && depth == 0) {
+                    slices.add(cur); cur = mutableListOf()
+                } else {
+                    if (tok.type == TokType.LPAREN) depth++
+                    else if (tok.type == TokType.RPAREN) depth--
+                    cur.add(tok)
+                }
+            }
+            if (cur.isNotEmpty()) slices.add(cur)
+            return slices
+        }
+
+        private fun parseLambdaFromSlice(slice: List<Token>): Pair<List<String>, List<Token>>? {
+            if (slice.size < 4) return null
+            if (slice[0].type != TokType.IDENT || !slice[0].text.equals("LAMBDA", ignoreCase = true)) return null
+            if (slice[1].type != TokType.LPAREN || slice.last().type != TokType.RPAREN) return null
+            val inner = slice.subList(2, slice.lastIndex)
+            val parts = splitSlicesByComma(inner)
+            if (parts.size < 2) return null
+            val params = parts.dropLast(1).mapNotNull { it.firstOrNull()?.takeIf { t -> t.type == TokType.IDENT }?.text }
+            return params to parts.last()
+        }
+
+        private fun evalSlice(slice: List<Token>, vars: Map<String, EvalValue>): EvalValue {
+            if (slice.isEmpty()) return EvalValue.Empty
+            val eofTok = Token(TokType.EOF, "")
+            return Parser(slice + eofTok, currentSheetIdx, vars).parseComparison()
+        }
+
+        private fun sliceToMatrix(slice: List<Token>): List<List<EvalValue>> {
+            val v = evalSlice(slice, localVars)
+            return when (v) {
+                is EvalValue.Matrix -> v.rows
+                else -> listOf(listOf(v))
+            }
+        }
+
+        private fun evalLambdaSlice(params: List<String>, body: List<Token>, argsVals: List<EvalValue>): EvalValue {
+            val bound = localVars.toMutableMap()
+            params.forEachIndexed { idx, p ->
+                bound[p] = argsVals.getOrElse(idx) { EvalValue.Empty }
+            }
+            return evalSlice(body, bound)
         }
     }
 
@@ -1790,5 +1958,44 @@ class FormulaEngine(
             }
             return String.format(Locale.US, "#%02X%02X%02X", r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
         }
+
+        fun findWorkbookErrors(workbook: SheetWorkbook): List<FormulaErrorEntry> {
+            val errors = mutableListOf<FormulaErrorEntry>()
+            workbook.sheets.forEachIndexed { sIdx, sheet ->
+                val evalRes = evaluateWorksheetFull(workbook, sIdx)
+                for ((key, valObj) in evalRes.values) {
+                    if (valObj is EvalValue.Err) {
+                        val pos = SpreadsheetUtils.parseCellKey(key) ?: continue
+                        val raw = sheet.cells[key]?.rawValue.orEmpty()
+                        val hint = when (valObj.code) {
+                            "#DIV/0!" -> "Division by zero or empty divisor"
+                            "#REF!" -> "Invalid or deleted cell reference"
+                            "#NAME?" -> "Unrecognized function or named range"
+                            "#VALUE!" -> "Wrong argument or data type"
+                            "#N/A" -> "Lookup value not found"
+                            "#NUM!" -> "Numeric value out of valid domain"
+                            "#SPILL!" -> "Blocked spill range — clear obstructing cells"
+                            "#CALC!" -> "Dynamic array calculation returned empty"
+                            "#CYCLE!" -> "Circular cell reference detected"
+                            else -> "Formula evaluation error"
+                        }
+                        errors.add(FormulaErrorEntry(sheet.name, sIdx, key, pos.first, pos.second, raw, valObj.code, hint))
+                    }
+                }
+            }
+            return errors.sortedWith(compareBy({ it.sheetIndex }, { it.row }, { it.col }))
+        }
     }
+
+    // Structured formula error descriptor surfaced by the Excel Error Checker dialog
+    data class FormulaErrorEntry(
+        val sheetName: String,
+        val sheetIndex: Int,
+        val cellKey: String,
+        val row: Int,
+        val col: Int,
+        val rawFormula: String,
+        val errorCode: String,
+        val hint: String
+    )
 }

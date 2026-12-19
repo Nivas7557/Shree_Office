@@ -465,7 +465,22 @@ object FormulaCatalog {
         FormulaFunctionInfo("FREQUENCY", "Stats", "FREQUENCY(B2:B10,E2:E4)", "Calculates frequency distribution array across bins"),
         FormulaFunctionInfo("MMULT", "Math", "MMULT(A1:B2,D1:E2)", "Returns matrix product of two 2D arrays"),
         FormulaFunctionInfo("MDETERM", "Math", "MDETERM(A1:C3)", "Returns determinant of a square matrix"),
-        FormulaFunctionInfo("MINVERSE", "Math", "MINVERSE(A1:B2)", "Returns inverse matrix of a square array")
+        FormulaFunctionInfo("MINVERSE", "Math", "MINVERSE(A1:B2)", "Returns inverse matrix of a square array"),
+        FormulaFunctionInfo("LAMBDA", "Logical", "LAMBDA(x,y,x+y)(2,3)", "Defines and evaluates a reusable custom formula function"),
+        FormulaFunctionInfo("MAP", "Lookup", "MAP(A1:A5,LAMBDA(x,x*2))", "Applies a LAMBDA to every element across arrays"),
+        FormulaFunctionInfo("BYROW", "Lookup", "BYROW(A1:C5,LAMBDA(r,SUM(r)))", "Applies a LAMBDA to each row and returns a column array"),
+        FormulaFunctionInfo("BYCOL", "Lookup", "BYCOL(A1:C5,LAMBDA(c,AVERAGE(c)))", "Applies a LAMBDA to each column and returns a row array"),
+        FormulaFunctionInfo("REDUCE", "Lookup", "REDUCE(0,A1:A5,LAMBDA(a,v,a+v))", "Reduces an array to an accumulated value using LAMBDA"),
+        FormulaFunctionInfo("SCAN", "Lookup", "SCAN(0,A1:A5,LAMBDA(a,v,a+v))", "Returns intermediate accumulated values (running total)"),
+        FormulaFunctionInfo("MAKEARRAY", "Lookup", "MAKEARRAY(3,3,LAMBDA(r,c,r*c))", "Generates a rows×cols matrix using a LAMBDA generator"),
+        FormulaFunctionInfo("REGEXTEST", "Text", "REGEXTEST(A1,\"[0-9]+\")", "Tests whether text matches a regular expression"),
+        FormulaFunctionInfo("REGEXEXTRACT", "Text", "REGEXEXTRACT(A1,\"\\d+\",0)", "Extracts first match, all matches (1), or capture groups (2)"),
+        FormulaFunctionInfo("REGEXREPLACE", "Text", "REGEXREPLACE(A1,\"\\s+\",\" \")", "Replaces regex pattern matches with replacement text"),
+        FormulaFunctionInfo("VALUETOTEXT", "Text", "VALUETOTEXT(A1,0)", "Converts any cell value to text (1=strict quotes)"),
+        FormulaFunctionInfo("ARRAYTOTEXT", "Text", "ARRAYTOTEXT(A1:B2,0)", "Joins an array into text (1=strict matrix syntax)"),
+        FormulaFunctionInfo("PERCENTOF", "Math", "PERCENTOF(A1,A1:A10)", "Returns sum of subset divided by sum of full dataset"),
+        FormulaFunctionInfo("TRIMRANGE", "Lookup", "TRIMRANGE(A1:Z50)", "Strips leading and trailing blank rows and columns"),
+        FormulaFunctionInfo("ISOMITTED", "Info", "ISOMITTED(x)", "Checks whether a LAMBDA parameter was omitted")
     )
 
     // Represents an active autocomplete suggestion match inside a formula being typed

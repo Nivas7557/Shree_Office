@@ -1057,6 +1057,100 @@ internal object FormulaEngine2021 {
                 if (guess.isNaN() || guess.isInfinite()) EvalValue.Err("#NUM!") else EvalValue.Num(guess)
             }
 
+            // =========================================================================
+            // EXCEL 365 REGEX, TEXT SERIALIZATION & ARRAY HELPERS
+            // =========================================================================
+            "REGEXTEST" -> {
+                val text = scalarAt(0).asPlainString()
+                val pat = scalarAt(1).asPlainString()
+                val caseInsensitive = (scalarAt(2).toDoubleOrNull()?.toInt() ?: 0) == 1
+                val opts = if (caseInsensitive) setOf(RegexOption.IGNORE_CASE) else emptySet()
+                val regex = runCatching { Regex(pat, opts) }.getOrNull() ?: return EvalValue.Err("#VALUE!")
+                EvalValue.Bool(regex.containsMatchIn(text))
+            }
+            "REGEXEXTRACT" -> {
+                val text = scalarAt(0).asPlainString()
+                val pat = scalarAt(1).asPlainString()
+                val returnMode = scalarAt(2).toDoubleOrNull()?.toInt() ?: 0 // 0=first match, 1=all matches, 2=capture groups
+                val caseInsensitive = (scalarAt(3).toDoubleOrNull()?.toInt() ?: 0) == 1
+                val opts = if (caseInsensitive) setOf(RegexOption.IGNORE_CASE) else emptySet()
+                val regex = runCatching { Regex(pat, opts) }.getOrNull() ?: return EvalValue.Err("#VALUE!")
+                when (returnMode) {
+                    1 -> {
+                        val all = regex.findAll(text).map { EvalValue.Str(it.value) }.toList()
+                        if (all.isEmpty()) EvalValue.Err("#N/A") else EvalValue.Matrix(listOf(all))
+                    }
+                    2 -> {
+                        val m = regex.find(text) ?: return EvalValue.Err("#N/A")
+                        val groups = m.groupValues.drop(1).map { EvalValue.Str(it) }
+                        if (groups.isEmpty()) EvalValue.Str(m.value) else EvalValue.Matrix(listOf(groups))
+                    }
+                    else -> regex.find(text)?.let { EvalValue.Str(it.value) } ?: EvalValue.Err("#N/A")
+                }
+            }
+            "REGEXREPLACE" -> {
+                val text = scalarAt(0).asPlainString()
+                val pat = scalarAt(1).asPlainString()
+                val repl = scalarAt(2).asPlainString()
+                val occurrence = scalarAt(3).toDoubleOrNull()?.toInt() ?: 0 // 0 = all
+                val caseInsensitive = (scalarAt(4).toDoubleOrNull()?.toInt() ?: 0) == 1
+                val opts = if (caseInsensitive) setOf(RegexOption.IGNORE_CASE) else emptySet()
+                val regex = runCatching { Regex(pat, opts) }.getOrNull() ?: return EvalValue.Err("#VALUE!")
+                if (occurrence == 0) {
+                    EvalValue.Str(regex.replace(text, repl))
+                } else {
+                    val matches = regex.findAll(text).toList()
+                    val targetIdx = if (occurrence > 0) occurrence - 1 else matches.size + occurrence
+                    val m = matches.getOrNull(targetIdx) ?: return EvalValue.Str(text)
+                    val out = StringBuilder(text)
+                    out.replace(m.range.first, m.range.last + 1, regex.replaceFirst(m.value, repl))
+                    EvalValue.Str(out.toString())
+                }
+            }
+            "VALUETOTEXT" -> {
+                val v = scalarAt(0)
+                val strict = (scalarAt(1).toDoubleOrNull()?.toInt() ?: 0) == 1
+                when (v) {
+                    is EvalValue.Str -> EvalValue.Str(if (strict) "\"${v.value}\"" else v.value)
+                    else -> EvalValue.Str(v.asPlainString())
+                }
+            }
+            "ARRAYTOTEXT" -> {
+                val mat = matrixAt(0) ?: return EvalValue.Err("#VALUE!")
+                val strict = (scalarAt(1).toDoubleOrNull()?.toInt() ?: 0) == 1
+                fun fmt(v: EvalValue): String = when (v) {
+                    is EvalValue.Str -> if (strict) "\"${v.value}\"" else v.value
+                    else -> v.asPlainString()
+                }
+                if (strict) {
+                    EvalValue.Str("{" + mat.joinToString(";") { r -> r.joinToString(",") { fmt(it) } } + "}")
+                } else {
+                    EvalValue.Str(mat.flatten().joinToString(", ") { fmt(it) })
+                }
+            }
+            "PERCENTOF" -> {
+                val (sub, e1) = collectNumbers(listOfNotNull(args.getOrNull(0)))
+                val (all, e2) = collectNumbers(listOfNotNull(args.getOrNull(1)))
+                if (e1 != null) return e1; if (e2 != null) return e2
+                val denom = all.sum()
+                if (denom == 0.0) EvalValue.Err("#DIV/0!") else EvalValue.Num(sub.sum() / denom)
+            }
+            "TRIMRANGE" -> {
+                val mat = matrixAt(0) ?: return EvalValue.Err("#VALUE!")
+                var rStart = 0; var rEnd = mat.lastIndex
+                while (rStart <= rEnd && mat[rStart].all { it is EvalValue.Empty || it.asPlainString().isEmpty() }) rStart++
+                while (rEnd >= rStart && mat[rEnd].all { it is EvalValue.Empty || it.asPlainString().isEmpty() }) rEnd--
+                if (rStart > rEnd) return EvalValue.Err("#CALC!")
+                val subRows = mat.subList(rStart, rEnd + 1)
+                val maxC = subRows.maxOfOrNull { it.size } ?: 0
+                var cStart = 0; var cEnd = maxC - 1
+                while (cStart <= cEnd && subRows.all { row -> row.getOrNull(cStart).let { it == null || it is EvalValue.Empty || it.asPlainString().isEmpty() } }) cStart++
+                while (cEnd >= cStart && subRows.all { row -> row.getOrNull(cEnd).let { it == null || it is EvalValue.Empty || it.asPlainString().isEmpty() } }) cEnd--
+                if (cStart > cEnd) return EvalValue.Err("#CALC!")
+                wrapMatrix(subRows.map { it.subList(cStart, (cEnd + 1).coerceAtMost(it.size)) })
+            }
+            "ISOMITTED" -> EvalValue.Bool(args.isEmpty() || args[0] is FormulaArg.Scalar && (args[0] as FormulaArg.Scalar).value is EvalValue.Empty)
+
             else -> EvalValue.Err("#NAME?")
         }
     }

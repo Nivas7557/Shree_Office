@@ -56,7 +56,13 @@ data class WordRibbonCallbacks(
     val onInsertDateTime: () -> Unit,
     val onSortBlocks: () -> Unit,
     val onSmartTypography: () -> Unit,
-    val onSaveDoc: () -> Unit
+    val onSaveDoc: () -> Unit,
+    val onMoveBlockOrder: (Int) -> Unit = {},
+    val onToggleDrawMode: () -> Unit = {},
+    val onSetInkTool: (colorHex: String, isHighlighter: Boolean, isEraser: Boolean) -> Unit = { _, _, _ -> },
+    val onUndoInk: () -> Unit = {},
+    val onClearInk: () -> Unit = {},
+    val onToggleRestrict: () -> Unit = {}
 )
 
 data class WordRibbonStateSnapshot(
@@ -68,7 +74,8 @@ data class WordRibbonStateSnapshot(
     val readingMode: Boolean,
     val focusMode: Boolean,
     val zoomScale: Float,
-    val showInlineFind: Boolean
+    val showInlineFind: Boolean,
+    val drawModeActive: Boolean = false
 )
 
 // Builds the authentic grouped MS Word Ribbon strip for any tab, dynamically hiding unchecked tools & empty groups
@@ -243,9 +250,9 @@ fun buildWordRibbonGroups(
 
         "Draw" -> listOf(
             group("Tools") {
-                if (has("w_draw_select")) add(RibbonAction("Select", Icons.Default.TouchApp) { cb.onToast("Select mode active") })
-                if (has("w_draw_touch")) add(RibbonAction("Touch Ink", Icons.Default.Gesture) { cb.onMutateSelected("Ink highlight") { it.copy(style = it.style.copy(paragraphShadingHex = "#FEF9C3")) } })
-                if (has("w_draw_eraser")) add(RibbonAction("Eraser", Icons.Default.AutoFixOff) { cb.onMutateSelected("Cleared ink") { it.copy(style = it.style.copy(paragraphShadingHex = "", highlightColorHex = "")) } })
+                if (has("w_draw_select")) add(RibbonAction("Select", Icons.Default.TouchApp, active = !st.drawModeActive) { if (st.drawModeActive) cb.onToggleDrawMode(); cb.onCloseMenu() })
+                if (has("w_draw_touch")) add(RibbonAction("Touch Ink", Icons.Default.Gesture, active = st.drawModeActive) { cb.onToggleDrawMode(); cb.onCloseMenu() })
+                if (has("w_draw_eraser")) add(RibbonAction("Eraser", Icons.Default.AutoFixOff) { cb.onSetInkTool("#185ABD", false, true); cb.onCloseMenu() })
                 if (has("w_draw_pens")) add(
                     RibbonAction(
                         label = "Pens",
@@ -255,9 +262,9 @@ fun buildWordRibbonGroups(
                             Triple("Blue Ink", "#185ABD", OfficeTokens.DocBlue),
                             Triple("Red Ink", "#DC2626", OfficeTokens.DangerRed),
                             Triple("Green Ink", "#107C41", OfficeTokens.SheetGreen),
-                            Triple("Clear Ink", "", Color.Transparent)
+                            Triple("Black Ink", "#0F172A", Color(0xFF0F172A))
                         ).map { (lbl, hex, dot) ->
-                            BubbleOption(lbl, colorDot = dot) { cb.onMutateSelected("Pen $lbl") { it.copy(style = it.style.copy(textColorHex = hex)) } }
+                            BubbleOption(lbl, colorDot = dot) { cb.onSetInkTool(hex, false, false); cb.onCloseMenu() }
                         }
                     )
                 )
@@ -267,17 +274,19 @@ fun buildWordRibbonGroups(
                         icon = Icons.Default.Highlight,
                         bubbleTitle = "Highlighter Marker",
                         bubbleOptions = listOf(
-                            Triple("Yellow", "#FEF08A", Color(0xFFFEF08A)),
-                            Triple("Mint", "#BBF7D0", Color(0xFFBBF7D0)),
-                            Triple("Pink", "#FBCFE8", Color(0xFFFBCFE8)),
-                            Triple("None", "", Color.Transparent)
+                            Triple("Yellow", "#FACC15", Color(0xFFFACC15)),
+                            Triple("Mint", "#4ADE80", Color(0xFF4ADE80)),
+                            Triple("Pink", "#F472B6", Color(0xFFF472B6)),
+                            Triple("Cyan", "#38BDF8", Color(0xFF38BDF8))
                         ).map { (lbl, hex, dot) ->
-                            BubbleOption(lbl, colorDot = dot) { cb.onMutateSelected("Highlight $lbl") { it.copy(style = it.style.copy(highlightColorHex = hex)) } }
+                            BubbleOption(lbl, colorDot = dot) { cb.onSetInkTool(hex, true, false); cb.onCloseMenu() }
                         }
                     )
                 )
             },
-            group("Convert") {
+            group("Ink History") {
+                add(RibbonAction("Undo Ink", Icons.AutoMirrored.Filled.FormatIndentDecrease) { cb.onUndoInk() })
+                add(RibbonAction("Clear Ink", Icons.Default.DeleteSweep, accent = OfficeTokens.DangerRed) { cb.onClearInk() })
                 if (has("w_draw_ink_shape")) add(RibbonAction("→ Shape", Icons.Default.ShapeLine) { cb.onInsertBlock(DocBlock(type = DocBlockType.TEXT_BOX, text = "▭ Converted Shape", style = TextFormatStyle(paragraphBorder = true)), "Ink to Shape"); cb.onCloseMenu() })
                 if (has("w_draw_ink_math")) add(RibbonAction("→ Math", Icons.Default.Functions) { cb.onCloseMenu(); cb.onOpenEquation() })
             }
@@ -419,8 +428,8 @@ fun buildWordRibbonGroups(
             group("Arrange") {
                 if (has("w_lay_wrap_text")) add(RibbonAction("Wrap Txt", Icons.Default.WrapText) { cb.onToast("Wrap Text set to Square flow") })
                 if (has("w_lay_position")) add(RibbonAction("Position", Icons.Default.OpenWith) { cb.onCloseMenu(); cb.onOpenPageSetup() })
-                if (has("w_lay_bring_fwd")) add(RibbonAction("Forward", Icons.Default.FlipToFront) { cb.onToast("Brought block forward") })
-                if (has("w_lay_send_bwd")) add(RibbonAction("Backward", Icons.Default.FlipToBack) { cb.onToast("Sent block backward") })
+                if (has("w_lay_bring_fwd")) add(RibbonAction("Forward", Icons.Default.FlipToFront) { cb.onMoveBlockOrder(-1) })
+                if (has("w_lay_send_bwd")) add(RibbonAction("Backward", Icons.Default.FlipToBack) { cb.onMoveBlockOrder(1) })
                 if (has("w_lay_sel_pane")) add(RibbonAction("Sel Pane", Icons.Default.Layers) { cb.onCloseMenu(); cb.onOpenOutline() })
                 if (has("w_lay_align")) add(RibbonAction("Align", Icons.Default.AlignHorizontalCenter) { cb.onMutateSelected(null) { it.copy(style = it.style.copy(align = HorizontalAlign.CENTER)) } })
                 if (has("w_lay_group")) add(RibbonAction("Group", Icons.Default.GroupWork) { cb.onToast("Block group updated") })
@@ -511,7 +520,7 @@ fun buildWordRibbonGroups(
             group("Compare & Protect") {
                 if (has("w_rev_compare")) add(RibbonAction("Compare", Icons.Default.Compare) { cb.onCloseMenu(); cb.onOpenTrackChanges() })
                 if (has("w_rev_combine")) add(RibbonAction("Combine", Icons.Default.MergeType) { cb.onToast("Combine revisions from Track Changes") })
-                if (has("w_rev_restrict")) add(RibbonAction("Restrict", Icons.Default.Lock) { cb.onToast("Editing protection toggled") })
+                if (has("w_rev_restrict")) add(RibbonAction(if (doc.isReadOnly) "Unlock" else "Restrict", Icons.Default.Lock, active = doc.isReadOnly, accent = OfficeTokens.FolderAmber) { cb.onToggleRestrict(); cb.onCloseMenu() })
             }
         )
 

@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -188,6 +189,13 @@ fun SheetsEditorScreen(
     var showAiSettingsDialog by remember { mutableStateOf(false) }
     var showCellContextMenu by remember { mutableStateOf(false) }
     var showCustomMarginsDialog by remember { mutableStateOf(false) }
+    var showHeaderFooterDialog by remember { mutableStateOf(false) }
+    var showErrorCheckerDialog by remember { mutableStateOf(false) }
+    var manualCalcRev by remember { mutableIntStateOf(0) }
+
+    // Single source of truth for per-column widths and per-row heights (scaled by zoom)
+    val colWidthForDp: (Int) -> Float = { c -> ((sheet.colWidthsDp[c] ?: colWidthScale) * zoomScale).coerceIn(48f, 320f) }
+    val rowHeightForDp: (Int) -> Float = { r -> ((sheet.rowHeightsDp[r] ?: rowHeightScale) * zoomScale).coerceIn(22f, 160f) }
 
     // Other open Excel workbooks available for live cross-file references (`'[OtherBook]Sheet1'!A1:B5`)
     val otherOpenExcelTabs = remember(openTabs, tab.tabId) {
@@ -197,8 +205,13 @@ fun SheetsEditorScreen(
         otherOpenExcelTabs.associate { it.fileEntry.title to it.sheetWorkbook!! }
     }
 
-    // Full 2-pass worksheet evaluation returning spilled values, spill ownership & bounding rectangles
-    val evalResult = remember(workbook.sheets, workbook.namedRanges, activeSheetIdx, externalWorkbooksMap) {
+    // Full 2-pass worksheet evaluation respecting Automatic vs Manual calculation mode
+    val evalResult = remember(
+        if (workbook.manualCalc) manualCalcRev else workbook.sheets,
+        if (workbook.manualCalc) manualCalcRev else workbook.namedRanges,
+        activeSheetIdx,
+        externalWorkbooksMap
+    ) {
         FormulaEngine.evaluateWorksheetFull(workbook, activeSheetIdx, externalWorkbooksMap)
     }
     val evaluatedMap = evalResult.values
@@ -599,14 +612,15 @@ fun SheetsEditorScreen(
         }
     }
 
-    // Computes visible rows applying AutoFilter, interactive Slicers, spill auto-expand, and hiddenRows
-    val visibleRows = remember(effectiveRowCount, sheet.filterCol, sheet.filterQuery, sheet.slicerSelectedValues, sheet.hiddenRows, evaluatedMap) {
+    // Computes visible rows applying AutoFilter, interactive Slicers, spill auto-expand, grouped collapse, and hiddenRows
+    val visibleRows = remember(effectiveRowCount, sheet.filterCol, sheet.filterQuery, sheet.slicerSelectedValues, sheet.hiddenRows, sheet.groupedRows, sheet.collapsedGroups, evaluatedMap) {
         val fCol = sheet.filterCol
         val fQuery = sheet.filterQuery.trim()
         val activeSlicers = sheet.slicerSelectedValues.filterValues { it.isNotEmpty() }
         buildList {
             for (r in 0 until effectiveRowCount) {
                 if (r in sheet.hiddenRows) continue
+                if (sheet.collapsedGroups && r in sheet.groupedRows) continue
                 if (r == 0) { add(r); continue }
                 if (fCol != null && fQuery.isNotEmpty()) {
                     val v = evaluatedMap[SpreadsheetUtils.toCellKey(r, fCol)]?.asPlainString() ?: ""
@@ -1055,13 +1069,7 @@ fun SheetsEditorScreen(
                     active = isPageBreakView,
                     accentColor = OfficeTokens.SheetGreen,
                     testTag = "sheets_page_break_view_btn",
-                    onClick = {
-                        if (!isPageBreakView) {
-                            isPageBreakView = true
-                        } else {
-                            showCustomMarginsDialog = true
-                        }
-                    }
+                    onClick = { isPageBreakView = !isPageBreakView }
                 )
             },
             hideBottomDockWhenImeVisible = true,
@@ -1192,7 +1200,7 @@ fun SheetsEditorScreen(
                                 val isCol0Sel = 0 in minSelCol..maxSelCol
                                 Box(
                                     modifier = Modifier
-                                        .width(zoomedColWidth.dp).height(24.dp)
+                                        .width(colWidthForDp(0).dp).height(24.dp)
                                         .background(if (isCol0Sel) sheetAccent.copy(alpha = 0.24f) else Color.Transparent)
                                         .border(0.8.dp, sheetAccent.copy(alpha = 0.5f))
                                         .clickable { selectedCol = 0; rangeEndCol = 0; rangeSelecting = false },
@@ -1205,27 +1213,72 @@ fun SheetsEditorScreen(
                                 for (c in startCol until sheet.colCount) {
                                     if (c in sheet.hiddenCols) continue
                                     val isColSelected = c in minSelCol..maxSelCol
-                                    val isPageBreakColEdge = pageBreakPlan != null && c in pageBreakPlan.colBreakAfter
+                                    val isManualColEdge = pageBreakPlan != null && pageBreakPlan.isManualColBreak(c)
+                                    val isAutoColEdge = pageBreakPlan != null && c in pageBreakPlan.autoColBreakAfter
+                                    val isPaperWidthEdge = pageBreakPlan != null && c in pageBreakPlan.paperEdgeCols && c !in pageBreakPlan.colBreakAfter
+                                    val isPrintAreaRight = pageBreakPlan != null && c == pageBreakPlan.printMaxCol
+                                    val colHeaderBlue = Color(0xFF2563EB)
+                                    val colW = colWidthForDp(c)
                                     Box(
                                         modifier = Modifier
-                                            .width(zoomedColWidth.dp).height(24.dp)
+                                            .width(colW.dp).height(24.dp)
                                             .background(if (isColSelected) sheetAccent.copy(alpha = 0.22f) else Color.Transparent)
-                                            .drawBehind {
-                                                if (isPageBreakColEdge) {
+                                            .border(width = 0.5.dp, color = colors.outline.copy(alpha = 0.35f))
+                                            .drawWithContent {
+                                                drawContent()
+                                                if (isManualColEdge || isPrintAreaRight) {
                                                     drawLine(
-                                                        color = docBlueAccent,
-                                                        start = Offset(size.width - 1f, 0f),
-                                                        end = Offset(size.width - 1f, size.height),
-                                                        strokeWidth = 2.5f,
+                                                        color = colHeaderBlue,
+                                                        start = Offset(size.width - 1.5f, 0f),
+                                                        end = Offset(size.width - 1.5f, size.height),
+                                                        strokeWidth = with(density) { 2.6.dp.toPx() }
+                                                    )
+                                                } else if (isAutoColEdge) {
+                                                    drawLine(
+                                                        color = Color(0xFF3B82F6),
+                                                        start = Offset(size.width - 1.5f, 0f),
+                                                        end = Offset(size.width - 1.5f, size.height),
+                                                        strokeWidth = with(density) { 2.2.dp.toPx() },
                                                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
+                                                    )
+                                                } else if (isPaperWidthEdge) {
+                                                    drawLine(
+                                                        color = Color(0xFF3B82F6).copy(alpha = 0.72f),
+                                                        start = Offset(size.width - 1.5f, 0f),
+                                                        end = Offset(size.width - 1.5f, size.height),
+                                                        strokeWidth = with(density) { 1.6.dp.toPx() },
+                                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
                                                     )
                                                 }
                                             }
-                                            .border(width = 0.5.dp, color = colors.outline.copy(alpha = 0.35f))
-                                            .clickable { selectedCol = c; rangeEndCol = c; rangeSelecting = false },
-                                        contentAlignment = Alignment.Center
+                                            .clickable { selectedCol = c; rangeEndCol = c; rangeSelecting = false }
                                     ) {
-                                        Text(SpreadsheetUtils.colIndexToName(c), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isColSelected) sheetAccent else colors.onSurfaceVariant)
+                                        Text(
+                                            SpreadsheetUtils.colIndexToName(c),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isColSelected) sheetAccent else colors.onSurfaceVariant,
+                                            modifier = Modifier.align(Alignment.Center)
+                                        )
+                                        // Desktop-Excel interactive column width drag handle on the right border
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.CenterEnd)
+                                                .width(12.dp)
+                                                .fillMaxHeight()
+                                                .testTag("col_resize_handle_$c")
+                                                .pointerInput(c, zoomScale) {
+                                                    detectDragGestures { change, dragAmount ->
+                                                        change.consume()
+                                                        val deltaDp = (dragAmount.x / density.density) / zoomScale.coerceAtLeast(0.4f)
+                                                        mutateActiveSheet(false) { ws ->
+                                                            val cur = ws.colWidthsDp[c] ?: colWidthScale
+                                                            val nextW = (cur + deltaDp).coerceIn(48f, 320f)
+                                                            ws.copy(colWidthsDp = ws.colWidthsDp + (c to nextW))
+                                                        }
+                                                    }
+                                                }
+                                        )
                                     }
                                 }
                             }
@@ -1311,47 +1364,146 @@ fun SheetsEditorScreen(
                         }
                     }
 
-                    frozenRowList.forEach { r ->
-                        SpreadsheetGridRow(
-                            rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
-                            precedentCells = precedentCells, dependentCells = dependentCells,
-                            findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
-                            selectedRow = selectedRow, selectedCol = selectedCol,
-                            minSelRow = minSelRow, maxSelRow = maxSelRow, minSelCol = minSelCol, maxSelCol = maxSelCol,
-                            colWidthDp = zoomedColWidth, baseRowHeightDp = zoomedRowHeight,
-                            showFormulas = showFormulasMode, showHeadings = showHeadings,
-                            pageBreakPlan = pageBreakPlan, hScroll = hScroll, isFrozen = true,
-                            onSelectCell = handleSelectCell,
-                            onLongPressCell = handleLongPressCell,
-                            onRightClickCell = handleRightClickCell,
-                            onDragRangeStep = handleDragRangeStep,
-                            onFillHandleDragEnd = ::performFillHandleDrag
-                        )
+                    val gridAreaContent: @Composable () -> Unit = {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            frozenRowList.forEach { r ->
+                                SpreadsheetGridRow(
+                                    rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
+                                    precedentCells = precedentCells, dependentCells = dependentCells,
+                                    findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
+                                    selectedRow = selectedRow, selectedCol = selectedCol,
+                                    minSelRow = minSelRow, maxSelRow = maxSelRow, minSelCol = minSelCol, maxSelCol = maxSelCol,
+                                    colWidthForDp = colWidthForDp, rowHeightForDp = rowHeightForDp,
+                                    showFormulas = showFormulasMode, showHeadings = showHeadings,
+                                    pageBreakPlan = pageBreakPlan, hScroll = hScroll, isFrozen = true,
+                                    onSelectCell = handleSelectCell,
+                                    onLongPressCell = handleLongPressCell,
+                                    onRightClickCell = handleRightClickCell,
+                                    onDragRangeStep = handleDragRangeStep,
+                                    onFillHandleDragEnd = ::performFillHandleDrag,
+                                    onResizeRow = { rowIdx, deltaPx ->
+                                        val deltaDp = (deltaPx / density.density) / zoomScale.coerceAtLeast(0.4f)
+                                        mutateActiveSheet(false) { ws ->
+                                            val cur = ws.rowHeightsDp[rowIdx] ?: rowHeightScale
+                                            ws.copy(rowHeightsDp = ws.rowHeightsDp + (rowIdx to (cur + deltaDp).coerceIn(22f, 160f)))
+                                        }
+                                    }
+                                )
+                            }
+
+                            LazyColumn(
+                                state = gridListState,
+                                modifier = Modifier.weight(1f).fillMaxWidth().gpu120HzScrollLayer()
+                            ) {
+                                items(bodyRowList, key = { it }, contentType = { "grid_row" }) { r ->
+                                    SpreadsheetGridRow(
+                                        rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
+                                        precedentCells = precedentCells, dependentCells = dependentCells,
+                                        findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
+                                        selectedRow = selectedRow, selectedCol = selectedCol,
+                                        minSelRow = minSelRow, maxSelRow = maxSelRow, minSelCol = minSelCol, maxSelCol = maxSelCol,
+                                        colWidthForDp = colWidthForDp, rowHeightForDp = rowHeightForDp,
+                                        showFormulas = showFormulasMode, showHeadings = showHeadings,
+                                        pageBreakPlan = pageBreakPlan, hScroll = hScroll, isFrozen = false,
+                                        onSelectCell = handleSelectCell,
+                                        onLongPressCell = handleLongPressCell,
+                                        onRightClickCell = handleRightClickCell,
+                                        onDragRangeStep = handleDragRangeStep,
+                                        onFillHandleDragEnd = ::performFillHandleDrag,
+                                        onResizeRow = { rowIdx, deltaPx ->
+                                            val deltaDp = (deltaPx / density.density) / zoomScale.coerceAtLeast(0.4f)
+                                            mutateActiveSheet(false) { ws ->
+                                                val cur = ws.rowHeightsDp[rowIdx] ?: rowHeightScale
+                                                ws.copy(rowHeightsDp = ws.rowHeightsDp + (rowIdx to (cur + deltaDp).coerceIn(22f, 160f)))
+                                            }
+                                        }
+                                    )
+                                }
+                                // Bottom breathing space so last rows never sit behind the floating transparent icons
+                                item(key = "grid_spacer", contentType = "spacer") { Spacer(Modifier.height(64.dp)) }
+                            }
+                        }
                     }
 
-                    LazyColumn(
-                        state = gridListState,
-                        modifier = Modifier.weight(1f).fillMaxWidth().gpu120HzScrollLayer()
-                    ) {
-                        items(bodyRowList, key = { it }, contentType = { "grid_row" }) { r ->
-                            SpreadsheetGridRow(
-                                rowIndex = r, sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
-                                precedentCells = precedentCells, dependentCells = dependentCells,
-                                findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
-                                selectedRow = selectedRow, selectedCol = selectedCol,
-                                minSelRow = minSelRow, maxSelRow = maxSelRow, minSelCol = minSelCol, maxSelCol = maxSelCol,
-                                colWidthDp = zoomedColWidth, baseRowHeightDp = zoomedRowHeight,
-                                showFormulas = showFormulasMode, showHeadings = showHeadings,
-                                pageBreakPlan = pageBreakPlan, hScroll = hScroll, isFrozen = false,
-                                onSelectCell = handleSelectCell,
-                                onLongPressCell = handleLongPressCell,
-                                onRightClickCell = handleRightClickCell,
-                                onDragRangeStep = handleDragRangeStep,
-                                onFillHandleDragEnd = ::performFillHandleDrag
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        gridAreaContent()
+
+                        // Desktop-PC Excel Formula Auditing arrows (Precedents in Cyan, Dependents in Orange)
+                        if (tracePrecedents || traceDependents) {
+                            val wrapRowH: (Int) -> Float = { rIdx ->
+                                val anyWrapped = (0 until sheet.colCount).any { c -> sheet.cells[SpreadsheetUtils.toCellKey(rIdx, c)]?.style?.wrapText == true }
+                                val base = rowHeightForDp(rIdx)
+                                with(density) { (if (anyWrapped) base + 18f else base).dp.toPx() }
+                            }
+                            SheetsFormulaAuditOverlay(
+                                sheet = sheet,
+                                activeKey = activeKey,
+                                precedentKeys = if (tracePrecedents && activeCell.rawValue.startsWith("=")) extractPrecedentCellKeys(activeCell.rawValue) else emptySet(),
+                                dependentKeys = dependentCells,
+                                frozenRowList = frozenRowList,
+                                bodyRowList = bodyRowList,
+                                colWidthPxAt = { c -> with(density) { colWidthForDp(c).dp.toPx() } },
+                                rowHeightPxAt = wrapRowH,
+                                rowHeaderPx = with(density) { (if (showHeadings) 38f else 0f).dp.toPx() },
+                                hScroll = hScroll,
+                                gridListState = gridListState
                             )
                         }
-                        // Bottom breathing space so last rows never sit behind the floating transparent icons
-                        item(key = "grid_spacer", contentType = "spacer") { Spacer(Modifier.height(64.dp)) }
+
+                        // Desktop-PC interactive Page Break Preview Overlay (centered Page 1/2 watermarks, paper width guides, draggable blue lines)
+                        val activePlan = pageBreakPlan
+                        if (activePlan != null) {
+                            val overlayRowHeightDp: (Int) -> Float = { rIdx ->
+                                val anyWrapped = (0 until sheet.colCount).any { c -> sheet.cells[SpreadsheetUtils.toCellKey(rIdx, c)]?.style?.wrapText == true }
+                                val base = rowHeightForDp(rIdx)
+                                if (anyWrapped) base + 18f else base
+                            }
+                            SheetsPageBreakOverlay(
+                                sheet = sheet,
+                                plan = activePlan,
+                                frozenRowList = frozenRowList,
+                                bodyRowList = bodyRowList,
+                                colWidthForDp = colWidthForDp,
+                                rowHeightForDp = overlayRowHeightDp,
+                                rowHeaderWidthDp = if (showHeadings) 38f else 0f,
+                                colHeaderHeightDp = 0f,
+                                effectiveRowCount = effectiveRowCount,
+                                hScroll = hScroll,
+                                gridListState = gridListState,
+                                onMoveColBreak = { oldColAfter, newColAfter ->
+                                    mutateActiveSheet(true) { ws ->
+                                        val next = ws.pageSetup.manualColBreaks.toMutableSet()
+                                        next.remove(oldColAfter)
+                                        next.add(newColAfter)
+                                        ws.copy(pageSetup = ws.pageSetup.copy(manualColBreaks = next, fitToOnePage = false))
+                                    }
+                                    Toast.makeText(context, "Column break moved after Col ${SpreadsheetUtils.colIndexToName(newColAfter)}", Toast.LENGTH_SHORT).show()
+                                },
+                                onMoveRowBreak = { oldRowAfter, newRowAfter ->
+                                    mutateActiveSheet(true) { ws ->
+                                        val next = ws.pageSetup.manualRowBreaks.toMutableSet()
+                                        next.remove(oldRowAfter)
+                                        next.add(newRowAfter)
+                                        ws.copy(pageSetup = ws.pageSetup.copy(manualRowBreaks = next, fitToOnePage = false))
+                                    }
+                                    Toast.makeText(context, "Row break moved after Row ${newRowAfter + 1}", Toast.LENGTH_SHORT).show()
+                                },
+                                onResizePrintArea = { newMaxRow, newMaxCol ->
+                                    val newArea = PrintEngine.formatPrintAreaBounds(activePlan.printMinRow, newMaxRow, activePlan.printMinCol, newMaxCol)
+                                    mutateActiveSheet(true) { ws ->
+                                        ws.copy(pageSetup = ws.pageSetup.copy(printArea = newArea))
+                                    }
+                                    Toast.makeText(context, "Print Area → $newArea", Toast.LENGTH_SHORT).show()
+                                },
+                                onOpenPageSetup = { showCustomMarginsDialog = true },
+                                onResetBreaksAndArea = {
+                                    mutateActiveSheet(true) { ws ->
+                                        ws.copy(pageSetup = ws.pageSetup.copy(manualRowBreaks = emptySet(), manualColBreaks = emptySet(), printArea = null))
+                                    }
+                                    Toast.makeText(context, "Page breaks & print area reset", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -1569,7 +1721,49 @@ fun SheetsEditorScreen(
                                 mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(manualRowBreaks = emptySet(), manualColBreaks = emptySet())) }
                                 Toast.makeText(context, "Manual page breaks reset", Toast.LENGTH_SHORT).show()
                             },
-                            onOpenCustomMargins = { showCustomMarginsDialog = true }
+                            onOpenCustomMargins = { showCustomMarginsDialog = true },
+                            onOpenHeaderFooter = { showHeaderFooterDialog = true },
+                            onOpenErrorChecker = { showErrorCheckerDialog = true },
+                            onToggleCalcMode = {
+                                val nextManual = !workbook.manualCalc
+                                onUpdateWorkbook(false) { it.copy(manualCalc = nextManual) }
+                                if (!nextManual) manualCalcRev++
+                                Toast.makeText(context, if (nextManual) "Calculation mode: Manual" else "Calculation mode: Automatic", Toast.LENGTH_SHORT).show()
+                            },
+                            onGroupRows = {
+                                val targetRows = (minSelRow.coerceAtLeast(1)..maxSelRow.coerceAtLeast(1)).toSet()
+                                mutateActiveSheet(true) { it.copy(groupedRows = it.groupedRows + targetRows, collapsedGroups = false) }
+                                Toast.makeText(context, "Grouped ${targetRows.size} row(s)", Toast.LENGTH_SHORT).show()
+                            },
+                            onUngroupRows = {
+                                mutateActiveSheet(true) { it.copy(groupedRows = emptySet(), collapsedGroups = false) }
+                                Toast.makeText(context, "Row groups cleared", Toast.LENGTH_SHORT).show()
+                            },
+                            onToggleCollapseGroups = {
+                                mutateActiveSheet(false) { it.copy(collapsedGroups = !it.collapsedGroups) }
+                            },
+                            onAutoFitCol = {
+                                val maxChars = (0 until effectiveRowCount).maxOfOrNull { r ->
+                                    val k = SpreadsheetUtils.toCellKey(r, selectedCol)
+                                    val evalStr = evaluatedMap[k]?.asPlainString().orEmpty()
+                                    evalStr.length
+                                } ?: 8
+                                val fitDp = (maxChars * 8.2f + 22f).coerceIn(58f, 280f)
+                                mutateActiveSheet(true) { it.copy(colWidthsDp = it.colWidthsDp + (selectedCol to fitDp)) }
+                                Toast.makeText(context, "AutoFit Col ${SpreadsheetUtils.colIndexToName(selectedCol)} (${fitDp.toInt()}dp)", Toast.LENGTH_SHORT).show()
+                            },
+                            onCycleSheets = {
+                                if (workbook.sheets.size > 1) {
+                                    val next = (activeSheetIdx + 1) % workbook.sheets.size
+                                    onUpdateWorkbook(false) { it.copy(activeSheetIndex = next) }
+                                } else {
+                                    Toast.makeText(context, "Add another sheet tab to arrange", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onRefreshCalc = {
+                                manualCalcRev++
+                                Toast.makeText(context, "Workbook recalculated", Toast.LENGTH_SHORT).show()
+                            }
                         )
                     )
                     GroupedRibbonStrip(groups = groups, defaultAccent = OfficeTokens.SheetGreen)
@@ -1835,6 +2029,56 @@ fun SheetsEditorScreen(
             }
         )
     }
+
+    if (showHeaderFooterDialog) {
+        var hdrDraft by remember(sheet.id) { mutableStateOf(sheet.pageSetup.headerText) }
+        var ftrDraft by remember(sheet.id) { mutableStateOf(sheet.pageSetup.footerText) }
+        AlertDialog(
+            onDismissRequest = { showHeaderFooterDialog = false },
+            title = { Text("Sheet Header & Footer") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = hdrDraft,
+                        onValueChange = { hdrDraft = it },
+                        singleLine = true,
+                        label = { Text("Header Text (Printed top)") }
+                    )
+                    OutlinedTextField(
+                        value = ftrDraft,
+                        onValueChange = { ftrDraft = it },
+                        singleLine = true,
+                        label = { Text("Footer Text (Printed bottom)") }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(headerText = hdrDraft, footerText = ftrDraft)) }
+                    showHeaderFooterDialog = false
+                    Toast.makeText(context, "Header & Footer saved", Toast.LENGTH_SHORT).show()
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showHeaderFooterDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showErrorCheckerDialog) {
+        val workbookErrors = remember(workbook.sheets, workbook.namedRanges, manualCalcRev) {
+            FormulaEngine.findWorkbookErrors(workbook)
+        }
+        SheetErrorCheckerDialog(
+            errors = workbookErrors,
+            onJumpToError = { err ->
+                if (err.sheetIndex != activeSheetIdx) {
+                    onUpdateWorkbook(false) { it.copy(activeSheetIndex = err.sheetIndex) }
+                }
+                selectedRow = err.row; selectedCol = err.col
+                rangeEndRow = err.row; rangeEndCol = err.col; rangeSelecting = false
+            },
+            onDismiss = { showErrorCheckerDialog = false }
+        )
+    }
 }
 
 // Interactive Excel Power Tools Slicer bar rendering toggleable value chips per pinned slicer column
@@ -1981,8 +2225,8 @@ private fun SpreadsheetGridRow(
     maxSelRow: Int,
     minSelCol: Int,
     maxSelCol: Int,
-    colWidthDp: Float,
-    baseRowHeightDp: Float,
+    colWidthForDp: (Int) -> Float,
+    rowHeightForDp: (Int) -> Float,
     showFormulas: Boolean,
     showHeadings: Boolean,
     pageBreakPlan: SheetPageBreakPlan?,
@@ -1992,13 +2236,15 @@ private fun SpreadsheetGridRow(
     onLongPressCell: (row: Int, col: Int) -> Unit,
     onRightClickCell: (row: Int, col: Int) -> Unit,
     onDragRangeStep: (anchorR: Int, anchorC: Int, curR: Int, curC: Int) -> Unit,
-    onFillHandleDragEnd: (deltaRows: Int, deltaCols: Int) -> Unit
+    onFillHandleDragEnd: (deltaRows: Int, deltaCols: Int) -> Unit,
+    onResizeRow: (rowIndex: Int, deltaPx: Float) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val sheetAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
-    val docBlueAccent = rememberAdaptiveAccent(OfficeTokens.DocBlue)
     val isRowSelected = rowIndex in minSelRow..maxSelRow
     val isRowBreakAfter = pageBreakPlan != null && rowIndex in pageBreakPlan.rowBreakAfter
+    val isGroupedRow = rowIndex in sheet.groupedRows
+    val baseRowHeightDp = rowHeightForDp(rowIndex)
     val rowHeightDp = remember(rowIndex, sheet.cells, baseRowHeightDp) {
         val anyWrapped = (0 until sheet.colCount).any { c -> sheet.cells[SpreadsheetUtils.toCellKey(rowIndex, c)]?.style?.wrapText == true }
         if (anyWrapped) (baseRowHeightDp + 18f).dp else baseRowHeightDp.dp
@@ -2006,31 +2252,77 @@ private fun SpreadsheetGridRow(
 
     Row(modifier = Modifier.fillMaxWidth().background(if (isFrozen) colors.surfaceVariant.copy(alpha = 0.35f) else Color.Transparent)) {
         if (showHeadings) {
+            val isManualRow = pageBreakPlan != null && pageBreakPlan.isManualRowBreak(rowIndex)
+            val isPrintBottom = pageBreakPlan != null && rowIndex == pageBreakPlan.printMaxRow
+            val isPaperRowEdge = pageBreakPlan != null && rowIndex in pageBreakPlan.paperEdgeRows && rowIndex !in pageBreakPlan.rowBreakAfter
+            val rowDensity = LocalDensity.current
             Box(
                 modifier = Modifier
                     .width(38.dp).height(rowHeightDp)
                     .background(if (isRowSelected) sheetAccent.copy(alpha = 0.22f) else colors.surfaceVariant.copy(alpha = 0.85f))
-                    .drawBehind {
-                        if (isRowBreakAfter) {
+                    .border(0.5.dp, colors.outline.copy(alpha = 0.35f))
+                    .drawWithContent {
+                        drawContent()
+                        if (isGroupedRow) {
                             drawLine(
-                                color = docBlueAccent,
-                                start = Offset(0f, size.height - 1f),
-                                end = Offset(size.width, size.height - 1f),
-                                strokeWidth = 2.5f,
+                                color = OfficeTokens.DocBlue,
+                                start = Offset(3f, 0f),
+                                end = Offset(3f, size.height),
+                                strokeWidth = with(rowDensity) { 2.5.dp.toPx() }
+                            )
+                        }
+                        if (isManualRow || isPrintBottom) {
+                            drawLine(
+                                color = Color(0xFF2563EB),
+                                start = Offset(0f, size.height - 1.5f),
+                                end = Offset(size.width, size.height - 1.5f),
+                                strokeWidth = with(rowDensity) { 2.6.dp.toPx() }
+                            )
+                        } else if (isRowBreakAfter) {
+                            drawLine(
+                                color = Color(0xFF3B82F6),
+                                start = Offset(0f, size.height - 1.5f),
+                                end = Offset(size.width, size.height - 1.5f),
+                                strokeWidth = with(rowDensity) { 2.2.dp.toPx() },
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
+                            )
+                        } else if (isPaperRowEdge) {
+                            drawLine(
+                                color = Color(0xFF3B82F6).copy(alpha = 0.55f),
+                                start = Offset(0f, size.height - 1.5f),
+                                end = Offset(size.width, size.height - 1.5f),
+                                strokeWidth = with(rowDensity) { 1.4.dp.toPx() },
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
                             )
                         }
                     }
-                    .border(0.5.dp, colors.outline.copy(alpha = 0.35f)),
-                contentAlignment = Alignment.Center
             ) {
-                Text("${rowIndex + 1}", fontSize = 11.sp, fontWeight = if (isRowSelected) FontWeight.Bold else FontWeight.Normal, color = if (isRowSelected) sheetAccent else colors.onSurfaceVariant)
+                Text(
+                    "${rowIndex + 1}",
+                    fontSize = 11.sp,
+                    fontWeight = if (isRowSelected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isRowSelected) sheetAccent else colors.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+                // Interactive bottom-edge drag handle for per-row height resize
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .pointerInput(rowIndex) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                onResizeRow(rowIndex, dragAmount.y)
+                            }
+                        }
+                )
             }
         }
 
         if (sheet.frozenCols > 0 && 0 !in sheet.hiddenCols) {
             SpreadsheetCellBox(
-                rowIndex = rowIndex, colIndex = 0, colSpan = 1, rowHeightDp = rowHeightDp, colWidthDp = colWidthDp,
+                rowIndex = rowIndex, colIndex = 0, colSpan = 1, rowHeightDp = rowHeightDp, colWidthDp = colWidthForDp(0),
                 sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
                 precedentCells = precedentCells, dependentCells = dependentCells,
                 findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
@@ -2050,8 +2342,9 @@ private fun SpreadsheetGridRow(
                 if (c in sheet.hiddenCols) { c++; continue }
                 val merge = sheet.merges.find { it.startRow == rowIndex && it.startCol == c }
                 val span = merge?.colSpan?.coerceIn(1, sheet.colCount - c) ?: 1
+                val spanWidthDp = (c until (c + span)).sumOf { colWidthForDp(it).toDouble() }.toFloat() / span
                 SpreadsheetCellBox(
-                    rowIndex = rowIndex, colIndex = c, colSpan = span, rowHeightDp = rowHeightDp, colWidthDp = colWidthDp,
+                    rowIndex = rowIndex, colIndex = c, colSpan = span, rowHeightDp = rowHeightDp, colWidthDp = spanWidthDp,
                     sheet = sheet, evaluatedMap = evaluatedMap, spillOwners = spillOwners,
                     precedentCells = precedentCells, dependentCells = dependentCells,
                     findMatchedCells = findMatchedCells, activeFindCellKey = activeFindCellKey,
@@ -2116,14 +2409,6 @@ private fun SpreadsheetCellBox(
 
     val insidePrintArea = pageBreakPlan == null ||
         (rowIndex in pageBreakPlan.printMinRow..pageBreakPlan.printMaxRow && colIndex in pageBreakPlan.printMinCol..pageBreakPlan.printMaxCol)
-    val pageCornerLabel = remember(pageBreakPlan, rowIndex, colIndex) {
-        if (pageBreakPlan == null) null
-        else {
-            val rIdx = pageBreakPlan.rowChunks.indexOfFirst { it.first == rowIndex }
-            val cIdx = pageBreakPlan.colChunks.indexOfFirst { it.first == colIndex }
-            if (rIdx >= 0 && cIdx >= 0) "P${rIdx * pageBreakPlan.colChunks.size + cIdx + 1}" else null
-        }
-    }
 
     val condVisual = remember(sheet.conditionalRules, rowIndex, colIndex, evalVal, evaluatedMap) {
         if (evalVal !is EvalValue.Empty) FormulaEngine.evaluateConditionalVisual(sheet, rowIndex, colIndex, evalVal, evaluatedMap) else null
@@ -2137,7 +2422,7 @@ private fun SpreadsheetCellBox(
         isPrecedent -> OfficeTokens.AccentCyan.copy(alpha = 0.14f)
         isDependent -> OfficeTokens.SlideOrange.copy(alpha = 0.14f)
         isSpilledChild -> OfficeTokens.AccentCyan.copy(alpha = 0.08f)
-        pageBreakPlan != null && !insidePrintArea -> if (isDark) Color.Black.copy(alpha = 0.26f) else Color(0xFF0F172A).copy(alpha = 0.08f)
+        pageBreakPlan != null && !insidePrintArea -> if (isDark) Color.Black.copy(alpha = 0.44f) else Color(0xFF64748B).copy(alpha = 0.24f)
         else -> Color.Transparent
     }
     val defaultInk = if (evalVal is EvalValue.Err) dangerAccent else colors.onSurface
@@ -2213,28 +2498,53 @@ private fun SpreadsheetCellBox(
                     drawLine(OfficeTokens.SheetGreen, Offset(0f, y1), Offset(size.width, y1), strokeWidth = 1.6f)
                     drawLine(OfficeTokens.SheetGreen, Offset(0f, y2), Offset(size.width, y2), strokeWidth = 1.6f)
                 }
-                // Zoom-invariant dynamic Page Break & Print Area boundary lines (zero row height shift!)
+            }
+            .drawWithContent {
+                drawContent()
+                // Desktop-Excel-grade Page Break Preview lines drawn ON TOP of cell borders with crisp dp thickness
                 if (pageBreakPlan != null) {
-                    val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 5f))
-                    val rightBreak = (colIndex + colSpan - 1) in pageBreakPlan.colBreakAfter
-                    val bottomBreak = rowIndex in pageBreakPlan.rowBreakAfter
-                    if (rightBreak) {
-                        drawLine(docBlueAccent, Offset(size.width - 1f, 0f), Offset(size.width - 1f, size.height), strokeWidth = 2.6f, pathEffect = dash)
+                    val solidW = with(density) { 2.8.dp.toPx() }
+                    val dashW = with(density) { 2.2.dp.toPx() }
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(with(density) { 7.dp.toPx() }, with(density) { 5.dp.toPx() }))
+                    val autoBlue = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+                    val manualBlue = if (isDark) Color(0xFF3B82F6) else Color(0xFF1D4ED8)
+                    val endCol = colIndex + colSpan - 1
+
+                    if (!insidePrintArea) {
+                        // Subtle Excel-style slate veil across unprintable cells outside Print Area
+                        drawRect(if (isDark) Color(0x52020617) else Color(0x2E475569))
                     }
-                    if (bottomBreak) {
-                        drawLine(docBlueAccent, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2.6f, pathEffect = dash)
+                    if (endCol in pageBreakPlan.colBreakAfter) {
+                        val isMan = pageBreakPlan.isManualColBreak(endCol)
+                        drawLine(
+                            color = if (isMan) manualBlue else autoBlue,
+                            start = Offset(size.width - solidW / 2f, 0f),
+                            end = Offset(size.width - solidW / 2f, size.height),
+                            strokeWidth = if (isMan) solidW else dashW,
+                            pathEffect = if (isMan) null else dash
+                        )
+                    }
+                    if (rowIndex in pageBreakPlan.rowBreakAfter && colIndex in pageBreakPlan.printMinCol..pageBreakPlan.printMaxCol) {
+                        val isMan = pageBreakPlan.isManualRowBreak(rowIndex)
+                        drawLine(
+                            color = if (isMan) manualBlue else autoBlue,
+                            start = Offset(0f, size.height - solidW / 2f),
+                            end = Offset(size.width, size.height - solidW / 2f),
+                            strokeWidth = if (isMan) solidW else dashW,
+                            pathEffect = if (isMan) null else dash
+                        )
                     }
                     if (pageBreakPlan.isPrintAreaEdgeTop(rowIndex, colIndex)) {
-                        drawLine(docBlueAccent, Offset(0f, 1f), Offset(size.width, 1f), strokeWidth = 2.6f)
+                        drawLine(manualBlue, Offset(0f, solidW / 2f), Offset(size.width, solidW / 2f), strokeWidth = solidW)
                     }
                     if (pageBreakPlan.isPrintAreaEdgeBottom(rowIndex, colIndex)) {
-                        drawLine(docBlueAccent, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2.6f)
+                        drawLine(manualBlue, Offset(0f, size.height - solidW / 2f), Offset(size.width, size.height - solidW / 2f), strokeWidth = solidW)
                     }
                     if (pageBreakPlan.isPrintAreaEdgeLeft(rowIndex, colIndex)) {
-                        drawLine(docBlueAccent, Offset(1f, 0f), Offset(1f, size.height), strokeWidth = 2.6f)
+                        drawLine(manualBlue, Offset(solidW / 2f, 0f), Offset(solidW / 2f, size.height), strokeWidth = solidW)
                     }
-                    if (pageBreakPlan.isPrintAreaEdgeRight(rowIndex, colIndex + colSpan - 1)) {
-                        drawLine(docBlueAccent, Offset(size.width - 1f, 0f), Offset(size.width - 1f, size.height), strokeWidth = 2.6f)
+                    if (pageBreakPlan.isPrintAreaEdgeRight(rowIndex, endCol)) {
+                        drawLine(manualBlue, Offset(size.width - solidW / 2f, 0f), Offset(size.width - solidW / 2f, size.height), strokeWidth = solidW)
                     }
                 }
             }
@@ -2312,18 +2622,7 @@ private fun SpreadsheetCellBox(
             )
         }
 
-        // Tiny transparent floating Page number marker (P1, P2...) anchored to top-left of each page chunk
-        if (pageCornerLabel != null) {
-            Text(
-                text = pageCornerLabel,
-                fontSize = 8.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = docBlueAccent,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(1.dp)
-            )
-        }
+        // Page watermarks ("Page 1", "Page 2"...) are now centered across each page tile by SheetsPageBreakOverlay
 
         if (!cell?.note.isNullOrBlank()) {
             Box(modifier = Modifier.align(Alignment.TopEnd).size(6.dp).background(OfficeTokens.SlideOrange))
