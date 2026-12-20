@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
 import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
 import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -513,7 +514,7 @@ fun DocsEditorScreen(
                 "Draw" -> Icons.Default.Draw
                 "Design" -> Icons.Default.ColorLens
                 "Layout" -> Icons.Default.DashboardCustomize
-                "References" -> Icons.Default.MenuBook
+                "References" -> Icons.AutoMirrored.Filled.MenuBook
                 "Mailings" -> Icons.Default.Mail
                 "Review" -> Icons.Default.RateReview
                 "View" -> Icons.Default.Visibility
@@ -622,7 +623,7 @@ fun DocsEditorScreen(
                             },
                             BubbleOption(
                                 label = "Read Mode",
-                                icon = Icons.Default.MenuBook,
+                                icon = Icons.AutoMirrored.Filled.MenuBook,
                                 selected = readingMode
                             ) {
                                 readingMode = !readingMode
@@ -990,7 +991,7 @@ fun DocsEditorScreen(
                     modifier = Modifier.testTag("docs_view_read_btn")
                 ) {
                     Icon(
-                        Icons.Default.MenuBook,
+                        Icons.AutoMirrored.Filled.MenuBook,
                         contentDescription = "Toggle Read Mode",
                         tint = if (readingMode) docViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)

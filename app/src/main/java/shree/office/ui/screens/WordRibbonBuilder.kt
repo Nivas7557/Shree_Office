@@ -1,11 +1,23 @@
 package shree.office.ui.screens
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Article
+import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
 import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
 import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.ListAlt
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.NavigateBefore
+import androidx.compose.material.icons.automirrored.filled.NavigateNext
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
+import androidx.compose.material.icons.automirrored.filled.Notes
+import androidx.compose.material.icons.automirrored.filled.Rule
+import androidx.compose.material.icons.automirrored.filled.Subject
+import androidx.compose.material.icons.automirrored.filled.Toc
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.graphics.Color
@@ -206,7 +218,7 @@ fun buildWordRibbonGroups(
 
         "Insert" -> listOf(
             group("Pages") {
-                if (has("w_ins_blank_page")) add(RibbonAction("Blank Pg", Icons.Default.NoteAdd) { cb.onInsertBlock(DocBlock(type = DocBlockType.PAGE_BREAK), "Blank page"); cb.onInsertBlock(DocBlock(type = DocBlockType.PARAGRAPH, text = ""), null); cb.onCloseMenu() })
+                if (has("w_ins_blank_page")) add(RibbonAction("Blank Pg", Icons.AutoMirrored.Filled.NoteAdd) { cb.onInsertBlock(DocBlock(type = DocBlockType.PAGE_BREAK), "Blank page"); cb.onInsertBlock(DocBlock(type = DocBlockType.PARAGRAPH, text = ""), null); cb.onCloseMenu() })
                 if (has("w_ins_page_break")) add(RibbonAction("Break", Icons.Default.InsertPageBreak) { cb.onInsertBlock(DocBlock(type = DocBlockType.PAGE_BREAK), "Page break"); cb.onCloseMenu() })
                 if (has("w_ins_cover_page")) add(RibbonAction("Cover", Icons.Default.AutoStories) { cb.onCloseMenu(); cb.onOpenCoverPage() })
             },
@@ -227,7 +239,7 @@ fun buildWordRibbonGroups(
             group("Links") {
                 if (has("w_ins_hyperlink")) add(RibbonAction("Link", Icons.Default.Link, active = !st.activeBlock?.hyperlinkUrl.isNullOrBlank()) { cb.onCloseMenu(); cb.onOpenHyperlink() })
                 if (has("w_ins_bookmark")) add(RibbonAction("Bookmark", Icons.Default.Bookmark, active = !st.activeBlock?.bookmarkName.isNullOrBlank()) { cb.onCloseMenu(); cb.onOpenBookmark() })
-                if (has("w_ins_xref")) add(RibbonAction("X-Ref", Icons.Default.CallSplit) { cb.onInsertBlock(DocBlock(type = DocBlockType.PARAGRAPH, text = "[See Section 1 above]"), "Added cross-reference"); cb.onCloseMenu() })
+                if (has("w_ins_xref")) add(RibbonAction("X-Ref", Icons.AutoMirrored.Filled.CallSplit) { cb.onInsertBlock(DocBlock(type = DocBlockType.PARAGRAPH, text = "[See Section 1 above]"), "Added cross-reference"); cb.onCloseMenu() })
             },
             group("Header & Footer") {
                 if (has("w_ins_header")) add(RibbonAction("Header", Icons.Default.VerticalAlignTop) { cb.onCloseMenu(); cb.onOpenPageSetup() })
@@ -435,19 +447,19 @@ fun buildWordRibbonGroups(
 
         "References" -> listOf(
             group("Table of Contents") {
-                if (has("w_ref_toc")) add(RibbonAction("Auto TOC", Icons.Default.Toc) { cb.onInsertAutoToc(); cb.onCloseMenu() })
+                if (has("w_ref_toc")) add(RibbonAction("Auto TOC", Icons.AutoMirrored.Filled.Toc) { cb.onInsertAutoToc(); cb.onCloseMenu() })
             },
             group("Footnotes") {
-                if (has("w_ref_footnote")) add(RibbonAction("Footnote", Icons.Default.Subject) { cb.onInsertBlock(DocBlock(type = DocBlockType.FOOTNOTE, text = "¹ Footnote citation...", style = TextFormatStyle(fontSizeSp = 12f, italic = true)), "Footnote"); cb.onCloseMenu() })
-                if (has("w_ref_endnote")) add(RibbonAction("Endnote", Icons.Default.Notes) { cb.onInsertBlock(DocBlock(type = DocBlockType.FOOTNOTE, text = "ⁱ Endnote reference...", style = TextFormatStyle(fontSizeSp = 12f, italic = true)), "Endnote"); cb.onCloseMenu() })
+                if (has("w_ref_footnote")) add(RibbonAction("Footnote", Icons.AutoMirrored.Filled.Subject) { cb.onInsertBlock(DocBlock(type = DocBlockType.FOOTNOTE, text = "¹ Footnote citation...", style = TextFormatStyle(fontSizeSp = 12f, italic = true)), "Footnote"); cb.onCloseMenu() })
+                if (has("w_ref_endnote")) add(RibbonAction("Endnote", Icons.AutoMirrored.Filled.Notes) { cb.onInsertBlock(DocBlock(type = DocBlockType.FOOTNOTE, text = "ⁱ Endnote reference...", style = TextFormatStyle(fontSizeSp = 12f, italic = true)), "Endnote"); cb.onCloseMenu() })
             },
             group("Citations & Captions") {
-                if (has("w_ref_citations")) add(RibbonAction("Citation", Icons.Default.MenuBook) { cb.onCloseMenu(); cb.onOpenCitation() })
+                if (has("w_ref_citations")) add(RibbonAction("Citation", Icons.AutoMirrored.Filled.MenuBook) { cb.onCloseMenu(); cb.onOpenCitation() })
                 if (has("w_ref_caption")) add(RibbonAction("Caption", Icons.Default.Subtitles) { cb.onInsertBlock(DocBlock(type = DocBlockType.PARAGRAPH, text = "Figure 1: Caption description", style = TextFormatStyle(fontSizeSp = 11.5f, italic = true, align = HorizontalAlign.CENTER)), "Caption"); cb.onCloseMenu() })
-                if (has("w_ref_figures")) add(RibbonAction("Figures", Icons.Default.ListAlt) { cb.onInsertBlock(DocBlock(type = DocBlockType.TOC, text = "TABLE OF FIGURES\n1. Figure 1"), "Table of Figures"); cb.onCloseMenu() })
+                if (has("w_ref_figures")) add(RibbonAction("Figures", Icons.AutoMirrored.Filled.ListAlt) { cb.onInsertBlock(DocBlock(type = DocBlockType.TOC, text = "TABLE OF FIGURES\n1. Figure 1"), "Table of Figures"); cb.onCloseMenu() })
             },
             group("Index") {
-                if (has("w_ref_mark_entry")) add(RibbonAction("Mark Ent", Icons.Default.Label) { cb.onMutateSelected("Marked index entry") { it.copy(bookmarkName = it.text.take(20).ifBlank { "IndexEntry" }) }; cb.onToast("Marked for Index") })
+                if (has("w_ref_mark_entry")) add(RibbonAction("Mark Ent", Icons.AutoMirrored.Filled.Label) { cb.onMutateSelected("Marked index entry") { it.copy(bookmarkName = it.text.take(20).ifBlank { "IndexEntry" }) }; cb.onToast("Marked for Index") })
                 if (has("w_ref_insert_index")) add(RibbonAction("Index", Icons.Default.SortByAlpha) {
                     val entries = doc.blocks.mapNotNull { it.bookmarkName?.takeIf { n -> n.isNotBlank() } }.sorted()
                     val body = if (entries.isEmpty()) "INDEX\n(Use Mark Entry to index terms)" else "INDEX\n" + entries.joinToString("\n") { "• $it" }
@@ -461,7 +473,7 @@ fun buildWordRibbonGroups(
             group("Proofing") {
                 if (has("w_rev_spelling")) add(RibbonAction("Spelling", Icons.Default.Spellcheck) { cb.onCloseMenu(); cb.onOpenProofing() })
                 if (has("w_rev_word_count")) add(RibbonAction("Count", Icons.Default.Analytics) { cb.onCloseMenu(); cb.onOpenWordCount() })
-                if (has("w_rev_thesaurus")) add(RibbonAction("Thesaur.", Icons.Default.MenuBook) { cb.onCloseMenu(); cb.onOpenAiCopilot() })
+                if (has("w_rev_thesaurus")) add(RibbonAction("Thesaur.", Icons.AutoMirrored.Filled.MenuBook) { cb.onCloseMenu(); cb.onOpenAiCopilot() })
             },
             group("Speech & Language") {
                 if (has("w_rev_read_aloud")) add(RibbonAction("Read", Icons.AutoMirrored.Filled.VolumeUp) { cb.onCloseMenu(); cb.onSpeakAll() })
@@ -472,12 +484,12 @@ fun buildWordRibbonGroups(
             group("Comments") {
                 if (has("w_rev_comment_new")) add(RibbonAction("Comment", Icons.Default.AddComment) { cb.onCloseMenu(); cb.onOpenComments() })
                 if (has("w_rev_comment_del")) add(RibbonAction("Del Cmt", Icons.Default.SpeakerNotesOff, accent = OfficeTokens.DangerRed) { cb.onUpdateDoc(true) { d -> if (d.comments.isNotEmpty()) d.copy(comments = d.comments.dropLast(1)) else d }; cb.onToast("Removed last comment") })
-                if (has("w_rev_comment_prev")) add(RibbonAction("Prev Cmt", Icons.Default.NavigateBefore) { cb.onCloseMenu(); cb.onOpenComments() })
-                if (has("w_rev_comment_next")) add(RibbonAction("Next Cmt", Icons.Default.NavigateNext) { cb.onCloseMenu(); cb.onOpenComments() })
+                if (has("w_rev_comment_prev")) add(RibbonAction("Prev Cmt", Icons.AutoMirrored.Filled.NavigateBefore) { cb.onCloseMenu(); cb.onOpenComments() })
+                if (has("w_rev_comment_next")) add(RibbonAction("Next Cmt", Icons.AutoMirrored.Filled.NavigateNext) { cb.onCloseMenu(); cb.onOpenComments() })
             },
             group("Tracking") {
                 if (has("w_rev_track")) add(RibbonAction("Track", Icons.Default.History, active = doc.trackChangesEnabled) { cb.onCloseMenu(); cb.onOpenTrackChanges() })
-                if (has("w_rev_accept_reject")) add(RibbonAction("Acc/Rej", Icons.Default.Rule) { cb.onCloseMenu(); cb.onOpenTrackChanges() })
+                if (has("w_rev_accept_reject")) add(RibbonAction("Acc/Rej", Icons.AutoMirrored.Filled.Rule) { cb.onCloseMenu(); cb.onOpenTrackChanges() })
             },
             group("Compare & Protect") {
                 if (has("w_rev_compare")) add(RibbonAction("Compare", Icons.Default.Compare) { cb.onCloseMenu(); cb.onOpenTrackChanges() })
@@ -488,9 +500,9 @@ fun buildWordRibbonGroups(
         "View" -> listOf(
             group("Views") {
                 if (has("w_view_print")) add(RibbonAction("Print Lay", Icons.Default.Description, active = !st.readingMode && !st.focusMode) { if (st.readingMode) cb.onToggleReadMode(); if (st.focusMode) cb.onToggleFocusMode() })
-                if (has("w_view_read")) add(RibbonAction("Read", Icons.Default.MenuBook, active = st.readingMode) { cb.onToggleReadMode(); cb.onCloseMenu() })
-                if (has("w_view_outline")) add(RibbonAction("Outline", Icons.Default.Toc) { cb.onCloseMenu(); cb.onOpenOutline() })
-                if (has("w_view_draft")) add(RibbonAction("Draft", Icons.Default.Article) { cb.onToggleFocusMode(); cb.onCloseMenu() })
+                if (has("w_view_read")) add(RibbonAction("Read", Icons.AutoMirrored.Filled.MenuBook, active = st.readingMode) { cb.onToggleReadMode(); cb.onCloseMenu() })
+                if (has("w_view_outline")) add(RibbonAction("Outline", Icons.AutoMirrored.Filled.Toc) { cb.onCloseMenu(); cb.onOpenOutline() })
+                if (has("w_view_draft")) add(RibbonAction("Draft", Icons.AutoMirrored.Filled.Article) { cb.onToggleFocusMode(); cb.onCloseMenu() })
             },
             group("Show") {
                 if (has("w_view_ruler")) add(RibbonAction("Ruler", Icons.Default.Straighten, active = st.showRuler) { cb.onToggleRuler() })

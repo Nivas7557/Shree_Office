@@ -17,9 +17,16 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AlignHorizontalLeft
+import androidx.compose.material.icons.automirrored.filled.AlignHorizontalRight
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.RotateLeft
+import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.automirrored.filled.SpeakerNotes
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -737,10 +744,10 @@ fun SlidesEditorScreen(
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SlideOrange,
                             items = listOf(
-                                RibbonAction("Rot -15°", Icons.Default.RotateLeft, enabled = hasSel) {
+                                RibbonAction("Rot -15°", Icons.AutoMirrored.Filled.RotateLeft, enabled = hasSel) {
                                     mutateSelectedElement { it.copy(rotationDeg = (it.rotationDeg - 15f + 360f) % 360f) }
                                 },
-                                RibbonAction("Rot +15°", Icons.Default.RotateRight, enabled = hasSel) {
+                                RibbonAction("Rot +15°", Icons.AutoMirrored.Filled.RotateRight, enabled = hasSel) {
                                     mutateSelectedElement { it.copy(rotationDeg = (it.rotationDeg + 15f) % 360f) }
                                 },
                                 RibbonAction("0° Flat", glyph = "0°", enabled = hasSel) {
@@ -776,13 +783,13 @@ fun SlidesEditorScreen(
                                         mutateActiveSlide(true) { s -> s.copy(elements = listOf(el) + s.elements.filterNot { it.id == el.id }) }
                                     }
                                 },
-                                RibbonAction("Align L", Icons.Default.AlignHorizontalLeft, enabled = hasSel) {
+                                RibbonAction("Align L", Icons.AutoMirrored.Filled.AlignHorizontalLeft, enabled = hasSel) {
                                     mutateSelectedElement { it.copy(x = 0.04f) }
                                 },
                                 RibbonAction("Center H", Icons.Default.AlignHorizontalCenter, enabled = hasSel) {
                                     mutateSelectedElement { it.copy(x = (1f - it.width) / 2f) }
                                 },
-                                RibbonAction("Align R", Icons.Default.AlignHorizontalRight, enabled = hasSel) {
+                                RibbonAction("Align R", Icons.AutoMirrored.Filled.AlignHorizontalRight, enabled = hasSel) {
                                     mutateSelectedElement { it.copy(x = (0.96f - it.width).coerceAtLeast(0f)) }
                                 },
                                 RibbonAction("Align T", Icons.Default.AlignVerticalTop, enabled = hasSel) {
@@ -861,12 +868,12 @@ fun SlidesEditorScreen(
                                     rollupMenuOpen = false
                                 },
                                 RibbonAction("Bar Chart", Icons.Default.BarChart) { insertChart(ChartKind.BAR); rollupMenuOpen = false },
-                                RibbonAction("Line Cht", Icons.Default.ShowChart) { insertChart(ChartKind.LINE); rollupMenuOpen = false },
+                                RibbonAction("Line Cht", Icons.AutoMirrored.Filled.ShowChart) { insertChart(ChartKind.LINE); rollupMenuOpen = false },
                                 RibbonAction("Pie Chart", Icons.Default.PieChart) { insertChart(ChartKind.PIE); rollupMenuOpen = false },
                                 RibbonAction("Flow Art", Icons.Default.AccountTree) { insertSmartArt("PROCESS"); rollupMenuOpen = false },
                                 RibbonAction("KPI Art", Icons.Default.ViewCarousel) { insertSmartArt("KPI"); rollupMenuOpen = false },
                                 RibbonAction("Org Art", Icons.Default.Hub) { insertSmartArt("ORG"); rollupMenuOpen = false },
-                                RibbonAction("Compare", Icons.Default.CompareArrows) { insertSmartArt("COMPARE"); rollupMenuOpen = false },
+                                RibbonAction("Compare", Icons.AutoMirrored.Filled.CompareArrows) { insertSmartArt("COMPARE"); rollupMenuOpen = false },
                                 RibbonAction("Footer", Icons.Default.Subtitles) { rollupMenuOpen = false; showHeaderFooterDialog = true }
                             )
                         )
@@ -964,7 +971,7 @@ fun SlidesEditorScreen(
                                     rollupMenuOpen = false; presentStartIdx = activeIdx; presentAutoPlay = true; isPresenting = true
                                 },
                                 RibbonAction("Sorter", Icons.Default.GridView) { rollupMenuOpen = false; showSlideSorter = true },
-                                RibbonAction("Notes", Icons.Default.SpeakerNotes, active = currentSlide.speakerNotes.isNotBlank()) {
+                                RibbonAction("Notes", Icons.AutoMirrored.Filled.SpeakerNotes, active = currentSlide.speakerNotes.isNotBlank()) {
                                     rollupMenuOpen = false; showNotesDialog = true
                                 },
                                 RibbonAction("Find/Rep", Icons.Default.FindReplace, active = showInlineFind) {

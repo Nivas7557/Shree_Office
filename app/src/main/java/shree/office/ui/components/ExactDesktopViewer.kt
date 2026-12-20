@@ -29,11 +29,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material3.CircularProgressIndicator
@@ -425,7 +425,7 @@ fun ExactDesktopViewer(
             } else {
                 IconButton(onClick = { singlePageMode = !singlePageMode }, modifier = Modifier.testTag("exact_viewer_layout_btn")) {
                     Icon(
-                        if (singlePageMode) Icons.Default.MenuBook else Icons.Default.ViewStream,
+                        if (singlePageMode) Icons.AutoMirrored.Filled.MenuBook else Icons.Default.ViewStream,
                         contentDescription = if (singlePageMode) "Single Page" else "Continuous Page",
                         tint = resolvedAccent,
                         modifier = Modifier.size(20.dp)

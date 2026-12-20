@@ -24,8 +24,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
+import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -2212,8 +2215,8 @@ fun SheetsEditorScreen(
                         BubbleOption("Insert Row", icon = Icons.Default.TableRows) { insertRowAtSelected() },
                         BubbleOption("Delete Row", icon = Icons.Default.DeleteSweep, accent = OfficeTokens.DangerRed) { deleteRowAtSelected() },
                         BubbleOption("Insert Column", icon = Icons.Default.ViewColumn) { insertColAtSelected() },
-                        BubbleOption("Cell Note", icon = Icons.Default.StickyNote2) { showNoteDialog = true },
-                        BubbleOption("Clear Cell", icon = Icons.Default.Backspace, accent = OfficeTokens.DangerRed) {
+                        BubbleOption("Cell Note", icon = Icons.AutoMirrored.Filled.StickyNote2) { showNoteDialog = true },
+                        BubbleOption("Clear Cell", icon = Icons.AutoMirrored.Filled.Backspace, accent = OfficeTokens.DangerRed) {
                             if (ensureEditable()) { mutateActiveSheet(true) { ws -> ws.copy(cells = ws.cells - activeKey) }; formulaState.set("") }
                         }
                     )
@@ -2270,7 +2273,7 @@ fun SheetsEditorScreen(
                                     ws.copy(frozenCols = if (ws.frozenCols > cIdx) 0 else (cIdx + 1).coerceAtMost(2))
                                 }
                             },
-                            BubbleOption("Clear Column", icon = Icons.Default.Backspace, accent = OfficeTokens.DangerRed) {
+                            BubbleOption("Clear Column", icon = Icons.AutoMirrored.Filled.Backspace, accent = OfficeTokens.DangerRed) {
                                 if (ensureEditable()) {
                                     mutateActiveSheet(true) { ws ->
                                         val next = ws.cells.filterKeys { SpreadsheetUtils.parseCellKey(it)?.second !in minSelCol..maxSelCol }
@@ -2318,7 +2321,7 @@ fun SheetsEditorScreen(
                                     ws.copy(rowHeightsDp = ws.rowHeightsDp + (rIdx to next))
                                 }
                             },
-                            BubbleOption(if (rIdx in sheet.groupedRows) "Ungroup Row" else "Group Row", icon = Icons.Default.FormatIndentIncrease) {
+                            BubbleOption(if (rIdx in sheet.groupedRows) "Ungroup Row" else "Group Row", icon = Icons.AutoMirrored.Filled.FormatIndentIncrease) {
                                 mutateActiveSheet(true) { ws ->
                                     val next = if (rIdx in ws.groupedRows) ws.groupedRows - rIdx else ws.groupedRows + rIdx
                                     ws.copy(groupedRows = next)
@@ -2341,7 +2344,7 @@ fun SheetsEditorScreen(
                                     ws.copy(frozenRows = if (ws.frozenRows > rIdx) 0 else (rIdx + 1).coerceAtMost(5))
                                 }
                             },
-                            BubbleOption("Clear Row", icon = Icons.Default.Backspace, accent = OfficeTokens.DangerRed) {
+                            BubbleOption("Clear Row", icon = Icons.AutoMirrored.Filled.Backspace, accent = OfficeTokens.DangerRed) {
                                 if (ensureEditable()) {
                                     mutateActiveSheet(true) { ws ->
                                         val next = ws.cells.filterKeys { SpreadsheetUtils.parseCellKey(it)?.first !in minSelRow..maxSelRow }
@@ -4292,7 +4295,7 @@ private fun SheetsFormulaBarDock(
                     modifier = Modifier.testTag("sheets_clear_formula_btn")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Backspace,
+                        imageVector = Icons.AutoMirrored.Filled.Backspace,
                         contentDescription = "Clear cell or formula",
                         tint = colors.onSurfaceVariant.copy(alpha = 0.78f),
                         modifier = Modifier.size(16.dp)

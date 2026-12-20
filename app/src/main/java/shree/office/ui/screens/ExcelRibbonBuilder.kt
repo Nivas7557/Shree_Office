@@ -1,8 +1,20 @@
 package shree.office.ui.screens
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MergeType
+import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.automirrored.filled.Rule
+import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.graphics.Color
 import shree.office.model.*
@@ -198,18 +210,18 @@ fun buildExcelRibbonGroups(
                     add(RibbonAction("Center", Icons.Default.FormatAlignCenter, active = style.align == HorizontalAlign.CENTER) { cb.onMutateStyle { it.copy(align = HorizontalAlign.CENTER) } })
                     add(RibbonAction("Right", Icons.AutoMirrored.Filled.FormatAlignRight, active = style.align == HorizontalAlign.RIGHT) { cb.onMutateStyle { it.copy(align = HorizontalAlign.RIGHT) } })
                 }
-                if (has("x_home_wrap")) add(RibbonAction("Wrap", Icons.Default.WrapText, active = style.wrapText) { cb.onMutateStyle { it.copy(wrapText = !it.wrapText) } })
+                if (has("x_home_wrap")) add(RibbonAction("Wrap", Icons.AutoMirrored.Filled.WrapText, active = style.wrapText) { cb.onMutateStyle { it.copy(wrapText = !it.wrapText) } })
                 if (has("x_home_merge")) add(
                     RibbonAction(
                         label = if (st.isMerged) "Unmerge" else "Merge",
-                        icon = Icons.Default.MergeType,
+                        icon = Icons.AutoMirrored.Filled.MergeType,
                         active = st.isMerged,
                         bubbleTitle = "Merge Cells",
                         bubbleOptions = listOf(
-                            BubbleOption("Merge & Center", icon = Icons.Default.MergeType) { cb.onMergeMode("CENTER") },
+                            BubbleOption("Merge & Center", icon = Icons.AutoMirrored.Filled.MergeType) { cb.onMergeMode("CENTER") },
                             BubbleOption("Merge Across", icon = Icons.Default.ViewWeek) { cb.onMergeMode("ACROSS") },
                             BubbleOption("Merge Vertically", icon = Icons.Default.ViewStream) { cb.onMergeMode("VERTICAL") },
-                            BubbleOption("Unmerge Cells", icon = Icons.Default.CallSplit, accent = OfficeTokens.DangerRed) { cb.onMergeMode("UNMERGE") }
+                            BubbleOption("Unmerge Cells", icon = Icons.AutoMirrored.Filled.CallSplit, accent = OfficeTokens.DangerRed) { cb.onMergeMode("UNMERGE") }
                         )
                     )
                 )
@@ -320,7 +332,7 @@ fun buildExcelRibbonGroups(
                         bubbleTitle = "Fill & Flash Fill",
                         bubbleOptions = listOf(
                             BubbleOption("Fill Down (Series)", icon = Icons.Default.ArrowDownward) { cb.onFillSeries(); cb.onCloseMenu() },
-                            BubbleOption("Fill Right", icon = Icons.Default.ArrowForward) { cb.onFillRight(); cb.onCloseMenu() },
+                            BubbleOption("Fill Right", icon = Icons.AutoMirrored.Filled.ArrowForward) { cb.onFillRight(); cb.onCloseMenu() },
                             BubbleOption("Flash Fill Wizard...", icon = Icons.Default.AutoAwesome) { cb.onCloseMenu(); cb.onOpenFlashFill() }
                         )
                     )
@@ -328,14 +340,14 @@ fun buildExcelRibbonGroups(
                 if (has("x_home_clear_all")) add(
                     RibbonAction(
                         label = "Clear",
-                        icon = Icons.Default.Backspace,
+                        icon = Icons.AutoMirrored.Filled.Backspace,
                         accent = OfficeTokens.DangerRed,
                         bubbleTitle = "Clear Cells",
                         bubbleOptions = listOf(
                             BubbleOption("Clear All", icon = Icons.Default.DeleteSweep, accent = OfficeTokens.DangerRed) { cb.onClearMode("ALL"); cb.onCloseMenu() },
-                            BubbleOption("Clear Contents", icon = Icons.Default.Backspace) { cb.onClearMode("CONTENTS"); cb.onCloseMenu() },
+                            BubbleOption("Clear Contents", icon = Icons.AutoMirrored.Filled.Backspace) { cb.onClearMode("CONTENTS"); cb.onCloseMenu() },
                             BubbleOption("Clear Formats", icon = Icons.Default.FormatClear) { cb.onClearMode("FORMATS"); cb.onCloseMenu() },
-                            BubbleOption("Clear Notes", icon = Icons.Default.StickyNote2) { cb.onClearMode("NOTES"); cb.onCloseMenu() }
+                            BubbleOption("Clear Notes", icon = Icons.AutoMirrored.Filled.StickyNote2) { cb.onClearMode("NOTES"); cb.onCloseMenu() }
                         )
                     )
                 )
@@ -355,7 +367,7 @@ fun buildExcelRibbonGroups(
             },
             group("Charts") {
                 if (has("x_ins_bar")) add(RibbonAction("Bar", Icons.Default.BarChart) { cb.onCloseMenu(); cb.onOpenChart(ChartKind.BAR) })
-                if (has("x_ins_line")) add(RibbonAction("Line", Icons.Default.ShowChart) { cb.onCloseMenu(); cb.onOpenChart(ChartKind.LINE) })
+                if (has("x_ins_line")) add(RibbonAction("Line", Icons.AutoMirrored.Filled.ShowChart) { cb.onCloseMenu(); cb.onOpenChart(ChartKind.LINE) })
                 if (has("x_ins_pie")) add(RibbonAction("Pie", Icons.Default.PieChart) { cb.onCloseMenu(); cb.onOpenChart(ChartKind.PIE) })
                 if (has("x_ins_scatter")) add(RibbonAction("Scatter", Icons.Default.ScatterPlot) { cb.onCloseMenu(); cb.onOpenChart(ChartKind.LINE) })
                 if (has("x_ins_maps")) add(RibbonAction("Maps", Icons.Default.Map) { cb.onCloseMenu(); cb.onOpenChart(ChartKind.PIE) })
@@ -374,7 +386,7 @@ fun buildExcelRibbonGroups(
                 if (has("x_ins_hyperlink")) add(RibbonAction("Link", Icons.Default.Link) { cb.onInsertFormulaText("https://") })
             },
             group("Text & Symbols") {
-                if (has("x_ins_textbox")) add(RibbonAction("Note", Icons.Default.StickyNote2) { cb.onCloseMenu(); cb.onOpenNote() })
+                if (has("x_ins_textbox")) add(RibbonAction("Note", Icons.AutoMirrored.Filled.StickyNote2) { cb.onCloseMenu(); cb.onOpenNote() })
                 if (has("x_ins_hdr_ftr")) add(RibbonAction("Hdr/Ftr", Icons.Default.ViewAgenda, active = sheet.pageSetup.headerText.isNotBlank() || sheet.pageSetup.footerText.isNotBlank()) { cb.onCloseMenu(); cb.onOpenHeaderFooter() })
                 if (has("x_ins_equation")) add(RibbonAction("Equation", Icons.Default.Calculate) { cb.onCloseMenu(); cb.onOpenFxPicker() })
                 if (has("x_ins_symbol")) add(RibbonAction("Symbol", glyph = "Ω") { cb.onInsertFormulaText("Ω") })
@@ -565,7 +577,7 @@ fun buildExcelRibbonGroups(
                     if (has("x_pl_sel_pane")) add(RibbonAction("Sel Pane", Icons.Default.Layers) { cb.onToast("Selection Pane ready") })
                     if (has("x_pl_align")) add(RibbonAction("Align", Icons.Default.AlignHorizontalCenter) { cb.onMutateStyle { it.copy(align = HorizontalAlign.CENTER) } })
                     if (has("x_pl_group")) add(RibbonAction("Group", Icons.Default.GroupWork) { cb.onToast("Range grouped") })
-                    if (has("x_pl_rotate")) add(RibbonAction("Rotate", Icons.Default.RotateRight) { cb.onMutateStyle { it.copy(textRotationDeg = if (it.textRotationDeg == 0f) -45f else 0f) } })
+                    if (has("x_pl_rotate")) add(RibbonAction("Rotate", Icons.AutoMirrored.Filled.RotateRight) { cb.onMutateStyle { it.copy(textRotationDeg = if (it.textRotationDeg == 0f) -45f else 0f) } })
                 }
             )
         }
@@ -576,7 +588,7 @@ fun buildExcelRibbonGroups(
                 if (has("x_fx_autosum")) add(RibbonAction("AutoSum", glyph = "Σ") { cb.onAutoSum(); cb.onCloseMenu() })
                 if (has("x_fx_basic")) add(RibbonAction("Math", Icons.Default.Calculate) { cb.onInsertFormulaText("=SUM(A1:A10)"); cb.onCloseMenu() })
                 if (has("x_fx_financial")) add(RibbonAction("Finance", Icons.Default.AccountBalance) { cb.onInsertFormulaText("=PMT(0.08/12,12,10000)"); cb.onCloseMenu() })
-                if (has("x_fx_logical")) add(RibbonAction("Logical", Icons.Default.Rule) { cb.onInsertFormulaText("=IF(A1>0,\"Yes\",\"No\")"); cb.onCloseMenu() })
+                if (has("x_fx_logical")) add(RibbonAction("Logical", Icons.AutoMirrored.Filled.Rule) { cb.onInsertFormulaText("=IF(A1>0,\"Yes\",\"No\")"); cb.onCloseMenu() })
                 if (has("x_fx_text")) add(RibbonAction("Text", Icons.Default.TextFields) { cb.onInsertFormulaText("=UPPER(A1)"); cb.onCloseMenu() })
                 if (has("x_fx_datetime")) add(RibbonAction("Date", Icons.Default.CalendarToday) { cb.onInsertFormulaText("=TODAY()"); cb.onCloseMenu() })
                 if (has("x_fx_lookup")) add(RibbonAction("XLOOKUP", Icons.Default.Search) { cb.onInsertFormulaText("=XLOOKUP(A1,B1:B10,C1:C10)"); cb.onCloseMenu() })
@@ -589,7 +601,7 @@ fun buildExcelRibbonGroups(
             },
             group("Formula Auditing") {
                 if (has("x_fx_precedents")) add(RibbonAction("Preced.", Icons.Default.AccountTree, accent = OfficeTokens.AccentCyan, active = st.tracePrecedents) { cb.onTogglePrecedents() })
-                if (has("x_fx_dependents")) add(RibbonAction("Depend.", Icons.Default.CallMade, accent = OfficeTokens.SlideOrange, active = st.traceDependents) { cb.onToggleDependents() })
+                if (has("x_fx_dependents")) add(RibbonAction("Depend.", Icons.AutoMirrored.Filled.CallMade, accent = OfficeTokens.SlideOrange, active = st.traceDependents) { cb.onToggleDependents() })
                 if (has("x_fx_show")) add(RibbonAction("Show fx", Icons.Default.Code, active = st.showFormulasMode) { cb.onToggleShowFormulas() })
                 if (has("x_fx_error_chk")) add(RibbonAction("Err Chk", Icons.Default.BugReport) { cb.onCloseMenu(); cb.onOpenErrorChecker() })
                 if (has("x_fx_evaluate")) add(RibbonAction("Evaluate", Icons.Default.PlayArrow) { cb.onToggleShowFormulas() })
@@ -618,11 +630,11 @@ fun buildExcelRibbonGroups(
             },
             group("Data Tools") {
                 if (has("x_data_dedup")) add(RibbonAction("No Dups", Icons.Default.CleaningServices) { cb.onDedup(); cb.onCloseMenu() })
-                if (has("x_data_t2c")) add(RibbonAction("Txt→Col", Icons.Default.CallSplit) { cb.onCloseMenu(); cb.onTextToCols() })
+                if (has("x_data_t2c")) add(RibbonAction("Txt→Col", Icons.AutoMirrored.Filled.CallSplit) { cb.onCloseMenu(); cb.onTextToCols() })
                 if (has("x_data_flash")) add(RibbonAction("Flash", Icons.Default.AutoAwesome) { cb.onCloseMenu(); cb.onOpenFlashFill() })
                 if (has("x_data_trim")) add(RibbonAction("Trim", Icons.Default.SpaceBar) { cb.onTrimWhitespace(); cb.onCloseMenu() })
                 if (has("x_data_col_stats")) add(RibbonAction("Col Stats", Icons.Default.BarChart) { cb.onCloseMenu(); cb.onOpenColumnStats() })
-                if (has("x_data_validate")) add(RibbonAction("Validate", Icons.Default.Rule, active = st.activeCell.validation != null) { cb.onCloseMenu(); cb.onOpenValidation() })
+                if (has("x_data_validate")) add(RibbonAction("Validate", Icons.AutoMirrored.Filled.Rule, active = st.activeCell.validation != null) { cb.onCloseMenu(); cb.onOpenValidation() })
                 if (has("x_data_consolidate")) add(RibbonAction("Pivot Wiz", Icons.Default.PivotTableChart) { cb.onCloseMenu(); cb.onOpenPivot() })
                 if (has("x_data_relations")) add(RibbonAction("Names", Icons.Default.Hub) { cb.onCloseMenu(); cb.onOpenNameManager() })
             },
@@ -630,7 +642,7 @@ fun buildExcelRibbonGroups(
                 if (has("x_data_scenario")) add(RibbonAction("Scenario", Icons.Default.Science) { cb.onCloseMenu(); cb.onOpenGoalSeek() })
                 if (has("x_data_goal_seek")) add(RibbonAction("GoalSeek", Icons.Default.TrackChanges) { cb.onCloseMenu(); cb.onOpenGoalSeek() })
                 if (has("x_data_data_table")) add(RibbonAction("Data Tbl", Icons.Default.GridView) { cb.onCloseMenu(); cb.onOpenPivot() })
-                if (has("x_data_forecast")) add(RibbonAction("Forecast", Icons.Default.TrendingUp) { cb.onCloseMenu(); cb.onOpenChart(ChartKind.LINE) })
+                if (has("x_data_forecast")) add(RibbonAction("Forecast", Icons.AutoMirrored.Filled.TrendingUp) { cb.onCloseMenu(); cb.onOpenChart(ChartKind.LINE) })
             },
             group("Outline") {
                 if (has("x_data_group")) add(RibbonAction("Group", Icons.Default.UnfoldLess, active = sheet.groupedRows.isNotEmpty()) { cb.onGroupRows() })
@@ -645,7 +657,7 @@ fun buildExcelRibbonGroups(
         "Review" -> listOf(
             group("Proofing") {
                 if (has("x_rev_spelling")) add(RibbonAction("Spelling", Icons.Default.Spellcheck) { cb.onToast("No spelling issues found in ${sheet.name}") })
-                if (has("x_rev_thesaurus")) add(RibbonAction("Thesaur.", Icons.Default.MenuBook) { cb.onCloseMenu(); cb.onOpenAiCopilot() })
+                if (has("x_rev_thesaurus")) add(RibbonAction("Thesaur.", Icons.AutoMirrored.Filled.MenuBook) { cb.onCloseMenu(); cb.onOpenAiCopilot() })
                 if (has("x_rev_stats")) add(RibbonAction("Stats", Icons.Default.Info) { cb.onCloseMenu(); cb.onOpenStats() })
             },
             group("Accessibility & Lang") {
@@ -654,7 +666,7 @@ fun buildExcelRibbonGroups(
                 if (has("x_rev_translate")) add(RibbonAction("Translate", Icons.Default.Translate) { cb.onCloseMenu(); cb.onOpenAiCopilot() })
             },
             group("Comments") {
-                if (has("x_rev_comments")) add(RibbonAction("Note", Icons.Default.StickyNote2, active = st.activeCell.note.isNotBlank()) { cb.onCloseMenu(); cb.onOpenNote() })
+                if (has("x_rev_comments")) add(RibbonAction("Note", Icons.AutoMirrored.Filled.StickyNote2, active = st.activeCell.note.isNotBlank()) { cb.onCloseMenu(); cb.onOpenNote() })
             },
             group("Protect") {
                 if (has("x_rev_protect_sheet")) add(RibbonAction(if (sheet.isProtected) "Unlock" else "Protect", Icons.Default.Lock, accent = OfficeTokens.FolderAmber, active = sheet.isProtected) { cb.onMutateSheet(true) { it.copy(isProtected = !it.isProtected) } })

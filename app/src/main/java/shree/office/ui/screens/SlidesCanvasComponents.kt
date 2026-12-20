@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.SpeakerNotes
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -760,7 +761,7 @@ fun SlideshowPresenterOverlay(
                     )
                 }
                 IconButton(onClick = { showNotes = !showNotes }) {
-                    Icon(Icons.Default.SpeakerNotes, contentDescription = "Toggle Speaker Notes", tint = if (showNotes) OfficeTokens.SlideOrange else Color.White)
+                    Icon(Icons.AutoMirrored.Filled.SpeakerNotes, contentDescription = "Toggle Speaker Notes", tint = if (showNotes) OfficeTokens.SlideOrange else Color.White)
                 }
                 IconButton(onClick = onExit) {
                     Icon(Icons.Default.Close, contentDescription = "Exit Slideshow", tint = Color.White)

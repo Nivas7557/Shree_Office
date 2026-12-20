@@ -1,0 +1,229 @@
+﻿2026-12-20T08:21:52.5432300Z ##[group]Run gradle :app:testDebugUnitTest :app:assembleRelease \
+2026-12-20T08:21:52.5432799Z [36;1mgradle :app:testDebugUnitTest :app:assembleRelease \[0m
+2026-12-20T08:21:52.5433152Z [36;1m  -PappVersionCode=25 \[0m
+2026-12-20T08:21:52.5433668Z [36;1m  -PappVersionName=0.2.5 \[0m
+2026-12-20T08:21:52.5433965Z [36;1m  --no-daemon --stacktrace[0m
+2026-12-20T08:21:52.5434607Z [36;1mcp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/Shree_Office-v0.2.5.apk"[0m
+2026-12-20T08:21:52.5468617Z shell: /usr/bin/bash -e {0}
+2026-12-20T08:21:52.5468901Z env:
+2026-12-20T08:21:52.5469204Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-20T08:21:52.5469655Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-20T08:21:52.5470041Z   GRADLE_ACTION_ID: gradle/actions/setup-gradle
+2026-12-20T08:21:52.5470345Z   GRADLE_USER_HOME: /home/runner/.gradle
+2026-12-20T08:21:52.5470628Z   GRADLE_BUILD_ACTION_SETUP_COMPLETED: true
+2026-12-20T08:21:52.5470980Z   GRADLE_BUILD_ACTION_CACHE_RESTORED: true
+2026-12-20T08:21:52.5471377Z   DEVELOCITY_INJECTION_INIT_SCRIPT_NAME: gradle-actions.inject-develocity.init.gradle
+2026-12-20T08:21:52.5471811Z   DEVELOCITY_INJECTION_CUSTOM_VALUE: gradle-actions
+2026-12-20T08:21:52.5472135Z   GITHUB_DEPENDENCY_GRAPH_ENABLED: false
+2026-12-20T08:21:52.5472400Z ##[endgroup]
+2026-12-20T08:21:53.2667602Z To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+2026-12-20T08:21:54.2654796Z Daemon will be stopped at the end of the build 
+2026-12-20T08:22:06.8684936Z > Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+2026-12-20T08:22:06.8685886Z > Task :app:preBuild UP-TO-DATE
+2026-12-20T08:22:06.8686443Z > Task :app:preDebugBuild UP-TO-DATE
+2026-12-20T08:22:13.6674663Z > Task :app:generateDebugResValues
+2026-12-20T08:22:13.6704507Z > Task :app:checkDebugAarMetadata
+2026-12-20T08:22:13.7654763Z > Task :app:mapDebugSourceSetPaths
+2026-12-20T08:22:13.7674247Z > Task :app:generateDebugResources
+2026-12-20T08:22:14.9664788Z > Task :app:packageDebugResources
+2026-12-20T08:22:14.9687928Z > Task :app:mergeDebugResources
+2026-12-20T08:22:14.9704492Z > Task :app:createDebugCompatibleScreenManifests
+2026-12-20T08:22:15.0664667Z > Task :app:extractDeepLinksDebug
+2026-12-20T08:22:15.0668877Z > Task :app:parseDebugLocalResources
+2026-12-20T08:22:15.2659439Z > Task :app:processDebugMainManifest
+2026-12-20T08:22:15.3664732Z > Task :app:processDebugManifest
+2026-12-20T08:22:15.3694340Z > Task :app:preDebugUnitTestBuild UP-TO-DATE
+2026-12-20T08:22:15.3694893Z > Task :app:javaPreCompileDebug
+2026-12-20T08:22:15.3724237Z > Task :app:javaPreCompileDebugUnitTest
+2026-12-20T08:22:15.4652096Z > Task :app:buildKotlinToolingMetadata
+2026-12-20T08:22:15.4687950Z > Task :app:preReleaseBuild UP-TO-DATE
+2026-12-20T08:22:15.4727420Z > Task :app:processDebugManifestForPackage
+2026-12-20T08:22:15.4740971Z > Task :app:checkReleaseAarMetadata
+2026-12-20T08:22:15.6674868Z > Task :app:generateReleaseResValues
+2026-12-20T08:22:15.6675941Z > Task :app:mapReleaseSourceSetPaths
+2026-12-20T08:22:15.6734757Z > Task :app:generateReleaseResources
+2026-12-20T08:22:16.0656819Z > Task :app:processDebugResources
+2026-12-20T08:22:18.2658862Z > Task :app:mergeReleaseResources
+2026-12-20T08:22:18.5684930Z > Task :app:packageReleaseResources
+2026-12-20T08:22:18.6664954Z > Task :app:createReleaseCompatibleScreenManifests
+2026-12-20T08:22:18.6692298Z > Task :app:parseReleaseLocalResources
+2026-12-20T08:22:18.6693313Z > Task :app:extractDeepLinksRelease
+2026-12-20T08:22:18.7711394Z > Task :app:processReleaseMainManifest
+2026-12-20T08:22:18.7754507Z > Task :app:processReleaseManifest
+2026-12-20T08:22:18.7859689Z > Task :app:processReleaseManifestForPackage
+2026-12-20T08:22:18.7884502Z > Task :app:javaPreCompileRelease
+2026-12-20T08:22:18.8664736Z > Task :app:extractProguardFiles
+2026-12-20T08:22:18.8691092Z > Task :app:mergeReleaseJniLibFolders
+2026-12-20T08:22:19.6724715Z > Task :app:processReleaseResources
+2026-12-20T08:22:19.6725668Z > Task :app:mergeReleaseNativeLibs
+2026-12-20T08:22:19.7682211Z > Task :app:checkReleaseDuplicateClasses
+2026-12-20T08:22:19.8683951Z 
+2026-12-20T08:22:19.8725291Z > Task :app:stripReleaseDebugSymbols
+2026-12-20T08:22:19.8757708Z Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so.
+2026-12-20T08:22:19.8787865Z 
+2026-12-20T08:22:19.8814565Z > Task :app:mergeReleaseArtProfile
+2026-12-20T08:22:19.9651087Z > Task :app:mergeReleaseStartupProfile
+2026-12-20T08:22:19.9659523Z > Task :app:extractReleaseNativeSymbolTables
+2026-12-20T08:22:19.9660317Z > Task :app:mergeReleaseShaders
+2026-12-20T08:22:19.9660959Z > Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
+2026-12-20T08:22:19.9661599Z > Task :app:compileReleaseShaders NO-SOURCE
+2026-12-20T08:22:19.9662188Z > Task :app:generateReleaseAssets UP-TO-DATE
+2026-12-20T08:22:20.0665411Z > Task :app:mergeReleaseAssets
+2026-12-20T08:22:20.0666225Z > Task :app:compressReleaseAssets
+2026-12-20T08:22:20.1700575Z > Task :app:extractReleaseVersionControlInfo
+2026-12-20T08:22:20.1702545Z > Task :app:processApplicationManifestReleaseForBundle
+2026-12-20T08:22:20.3674945Z > Task :app:collectReleaseDependencies
+2026-12-20T08:22:20.4664798Z > Task :app:sdkReleaseDependencyData
+2026-12-20T08:22:20.4674450Z > Task :app:validateSigningRelease
+2026-12-20T08:22:20.4704179Z > Task :app:writeReleaseAppMetadata
+2026-12-20T08:22:20.5672344Z > Task :app:writeReleaseSigningConfigVersions
+2026-12-20T08:22:20.5673583Z > Task :app:bundleReleaseResources
+2026-12-20T08:22:46.2675101Z > Task :app:compileDebugKotlin
+2026-12-20T08:22:49.6651745Z > Task :app:compileReleaseKotlin
+2026-12-20T08:23:52.2726631Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/components/ExactDesktopViewer.kt:428:59 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.2734326Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/components/WorkspaceChrome.kt:522:57 Condition is always 'true'.
+2026-12-20T08:23:52.2810691Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/components/WorkspaceChrome.kt:1577:74 'val Icons.Filled.NoteAdd: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.NoteAdd.
+2026-12-20T08:23:52.2875548Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/DocsDialogs.kt:480:52 'val Icons.Filled.Comment: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Comment.
+2026-12-20T08:23:52.2915474Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/DocsEditorScreen.kt:516:47 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.2965175Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/DocsEditorScreen.kt:625:54 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.2990718Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/DocsEditorScreen.kt:993:39 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3044961Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:201:80 'val Icons.Filled.WrapText: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.WrapText.
+2026-12-20T08:23:52.3075214Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:205:46 'val Icons.Filled.MergeType: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MergeType.
+2026-12-20T08:23:52.3078077Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:209:81 'val Icons.Filled.MergeType: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MergeType.
+2026-12-20T08:23:52.3105051Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:212:80 'val Icons.Filled.CallSplit: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.CallSplit.
+2026-12-20T08:23:52.3134924Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:323:77 'val Icons.Filled.ArrowForward: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowForward.
+2026-12-20T08:23:52.3164783Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:331:46 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3194908Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:336:81 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3224970Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:338:78 'val Icons.Filled.StickyNote2: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.StickyNote2.
+2026-12-20T08:23:52.3254879Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:358:79 'val Icons.Filled.ShowChart: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ShowChart.
+2026-12-20T08:23:52.3274990Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:377:82 'val Icons.Filled.StickyNote2: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.StickyNote2.
+2026-12-20T08:23:52.3304917Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:568:86 'val Icons.Filled.RotateRight: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.RotateRight.
+2026-12-20T08:23:52.3307573Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:579:84 'val Icons.Filled.Rule: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Rule.
+2026-12-20T08:23:52.3309800Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:592:87 'val Icons.Filled.CallMade: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.CallMade.
+2026-12-20T08:23:52.3312039Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:621:82 'val Icons.Filled.CallSplit: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.CallSplit.
+2026-12-20T08:23:52.3314363Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:625:88 'val Icons.Filled.Rule: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Rule.
+2026-12-20T08:23:52.3316603Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:633:88 'val Icons.Filled.TrendingUp: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.TrendingUp.
+2026-12-20T08:23:52.3318829Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:648:88 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3321405Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:657:83 'val Icons.Filled.StickyNote2: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.StickyNote2.
+2026-12-20T08:23:52.3323887Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/HomeScreen.kt:489:68 'val Icons.Filled.Sort: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Sort.
+2026-12-20T08:23:52.3326072Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/HomeScreen.kt:706:60 'val Icons.Filled.DriveFileMove: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.DriveFileMove.
+2026-12-20T08:23:52.3328571Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:2215:72 'val Icons.Filled.StickyNote2: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.StickyNote2.
+2026-12-20T08:23:52.3345041Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:2216:73 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3375012Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:2273:79 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3405093Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:2321:126 'val Icons.Filled.FormatIndentIncrease: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.FormatIndentIncrease.
+2026-12-20T08:23:52.3434914Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:2344:76 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3465137Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:4295:53 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3491069Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsMobileTools.kt:354:51 'val Icons.Filled.WrapText: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.WrapText.
+2026-12-20T08:23:52.3514863Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsMobileTools.kt:357:51 'val Icons.Filled.MergeType: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MergeType.
+2026-12-20T08:23:52.3517461Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesCanvasComponents.kt:763:40 'val Icons.Filled.SpeakerNotes: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.SpeakerNotes.
+2026-12-20T08:23:52.3519985Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:740:72 'val Icons.Filled.RotateLeft: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.RotateLeft.
+2026-12-20T08:23:52.3522368Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:743:72 'val Icons.Filled.RotateRight: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.RotateRight.
+2026-12-20T08:23:52.3548256Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:779:71 'val Icons.Filled.AlignHorizontalLeft: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.AlignHorizontalLeft.
+2026-12-20T08:23:52.3551030Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:785:71 'val Icons.Filled.AlignHorizontalRight: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.AlignHorizontalRight.
+2026-12-20T08:23:52.3553748Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:864:72 'val Icons.Filled.ShowChart: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ShowChart.
+2026-12-20T08:23:52.3556148Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:869:71 'val Icons.Filled.CompareArrows: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.CompareArrows.
+2026-12-20T08:23:52.3558548Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:967:69 'val Icons.Filled.SpeakerNotes: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.SpeakerNotes.
+2026-12-20T08:23:52.3560858Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:209:89 'val Icons.Filled.NoteAdd: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.NoteAdd.
+2026-12-20T08:23:52.3563073Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:230:80 'val Icons.Filled.CallSplit: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.CallSplit.
+2026-12-20T08:23:52.3565526Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:438:82 'val Icons.Filled.Toc: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Toc.
+2026-12-20T08:23:52.3567806Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:441:87 'val Icons.Filled.Subject: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Subject.
+2026-12-20T08:23:52.3570091Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:442:85 'val Icons.Filled.Notes: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Notes.
+2026-12-20T08:23:52.3572339Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:445:88 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3584735Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:447:85 'val Icons.Filled.ListAlt: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ListAlt.
+2026-12-20T08:23:52.3587085Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:450:89 'val Icons.Filled.Label: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Label.
+2026-12-20T08:23:52.3589398Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:464:88 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3591791Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:475:91 'val Icons.Filled.NavigateBefore: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.NavigateBefore.
+2026-12-20T08:23:52.3594993Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:476:91 'val Icons.Filled.NavigateNext: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.NavigateNext.
+2026-12-20T08:23:52.3597508Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:480:91 'val Icons.Filled.Rule: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Rule.
+2026-12-20T08:23:52.3599804Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:491:80 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3602070Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:492:86 'val Icons.Filled.Toc: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Toc.
+2026-12-20T08:23:52.3604454Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:493:82 'val Icons.Filled.Article: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Article.
+2026-12-20T08:23:52.3605680Z 
+2026-12-20T08:23:52.3605847Z > Task :app:compileDebugKotlin
+2026-12-20T08:23:52.3607264Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/components/ExactDesktopViewer.kt:428:59 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3609217Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/components/WorkspaceChrome.kt:522:57 Condition is always 'true'.
+2026-12-20T08:23:52.3611109Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/components/WorkspaceChrome.kt:1577:74 'val Icons.Filled.NoteAdd: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.NoteAdd.
+2026-12-20T08:23:52.3613545Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/DocsDialogs.kt:480:52 'val Icons.Filled.Comment: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Comment.
+2026-12-20T08:23:52.3615880Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/DocsEditorScreen.kt:516:47 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3618250Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/DocsEditorScreen.kt:625:54 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3620742Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/DocsEditorScreen.kt:993:39 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3623135Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:201:80 'val Icons.Filled.WrapText: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.WrapText.
+2026-12-20T08:23:52.3625655Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:205:46 'val Icons.Filled.MergeType: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MergeType.
+2026-12-20T08:23:52.3628001Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:209:81 'val Icons.Filled.MergeType: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MergeType.
+2026-12-20T08:23:52.3630626Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:212:80 'val Icons.Filled.CallSplit: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.CallSplit.
+2026-12-20T08:23:52.3633190Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:323:77 'val Icons.Filled.ArrowForward: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowForward.
+2026-12-20T08:23:52.3635722Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:331:46 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3639394Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:336:81 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3641864Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:338:78 'val Icons.Filled.StickyNote2: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.StickyNote2.
+2026-12-20T08:23:52.3644502Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:358:79 'val Icons.Filled.ShowChart: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ShowChart.
+2026-12-20T08:23:52.3647076Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:377:82 'val Icons.Filled.StickyNote2: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.StickyNote2.
+2026-12-20T08:23:52.3649503Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:568:86 'val Icons.Filled.RotateRight: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.RotateRight.
+2026-12-20T08:23:52.3651865Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:579:84 'val Icons.Filled.Rule: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Rule.
+2026-12-20T08:23:52.3654315Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:592:87 'val Icons.Filled.CallMade: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.CallMade.
+2026-12-20T08:23:52.3656681Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:621:82 'val Icons.Filled.CallSplit: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.CallSplit.
+2026-12-20T08:23:52.3659029Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:625:88 'val Icons.Filled.Rule: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Rule.
+2026-12-20T08:23:52.3661365Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:633:88 'val Icons.Filled.TrendingUp: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.TrendingUp.
+2026-12-20T08:23:52.3664689Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:648:88 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3667271Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/ExcelRibbonBuilder.kt:657:83 'val Icons.Filled.StickyNote2: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.StickyNote2.
+2026-12-20T08:23:52.3669572Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/HomeScreen.kt:489:68 'val Icons.Filled.Sort: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Sort.
+2026-12-20T08:23:52.3672002Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/HomeScreen.kt:706:60 'val Icons.Filled.DriveFileMove: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.DriveFileMove.
+2026-12-20T08:23:52.3674572Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:2215:72 'val Icons.Filled.StickyNote2: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.StickyNote2.
+2026-12-20T08:23:52.3676997Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:2216:73 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3679419Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:2273:79 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3681983Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:2321:126 'val Icons.Filled.FormatIndentIncrease: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.FormatIndentIncrease.
+2026-12-20T08:23:52.3684994Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:2344:76 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3687472Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsEditorScreen.kt:4295:53 'val Icons.Filled.Backspace: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Backspace.
+2026-12-20T08:23:52.3689839Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsMobileTools.kt:354:51 'val Icons.Filled.WrapText: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.WrapText.
+2026-12-20T08:23:52.3692197Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SheetsMobileTools.kt:357:51 'val Icons.Filled.MergeType: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MergeType.
+2026-12-20T08:23:52.3694778Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesCanvasComponents.kt:763:40 'val Icons.Filled.SpeakerNotes: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.SpeakerNotes.
+2026-12-20T08:23:52.3697230Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:740:72 'val Icons.Filled.RotateLeft: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.RotateLeft.
+2026-12-20T08:23:52.3699642Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:743:72 'val Icons.Filled.RotateRight: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.RotateRight.
+2026-12-20T08:23:52.3702124Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:779:71 'val Icons.Filled.AlignHorizontalLeft: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.AlignHorizontalLeft.
+2026-12-20T08:23:52.3705104Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:785:71 'val Icons.Filled.AlignHorizontalRight: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.AlignHorizontalRight.
+2026-12-20T08:23:52.3707715Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:864:72 'val Icons.Filled.ShowChart: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ShowChart.
+2026-12-20T08:23:52.3710095Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:869:71 'val Icons.Filled.CompareArrows: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.CompareArrows.
+2026-12-20T08:23:52.3712532Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/SlidesEditorScreen.kt:967:69 'val Icons.Filled.SpeakerNotes: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.SpeakerNotes.
+2026-12-20T08:23:52.3714965Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:209:89 'val Icons.Filled.NoteAdd: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.NoteAdd.
+2026-12-20T08:23:52.3717286Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:230:80 'val Icons.Filled.CallSplit: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.CallSplit.
+2026-12-20T08:23:52.3719537Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:438:82 'val Icons.Filled.Toc: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Toc.
+2026-12-20T08:23:52.3721748Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:441:87 'val Icons.Filled.Subject: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Subject.
+2026-12-20T08:23:52.3724094Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:442:85 'val Icons.Filled.Notes: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Notes.
+2026-12-20T08:23:52.3726342Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:445:88 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3728605Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:447:85 'val Icons.Filled.ListAlt: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ListAlt.
+2026-12-20T08:23:52.3730649Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:450:89 'val Icons.Filled.Label: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Label.
+2026-12-20T08:23:52.3732930Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:464:88 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3735678Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:475:91 'val Icons.Filled.NavigateBefore: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.NavigateBefore.
+2026-12-20T08:23:52.3738200Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:476:91 'val Icons.Filled.NavigateNext: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.NavigateNext.
+2026-12-20T08:23:52.3740506Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:480:91 'val Icons.Filled.Rule: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Rule.
+2026-12-20T08:23:52.3742894Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:491:80 'val Icons.Filled.MenuBook: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.MenuBook.
+2026-12-20T08:23:52.3744915Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:492:86 'val Icons.Filled.Toc: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Toc.
+2026-12-20T08:23:52.3746673Z w: file:///home/runner/work/Shree_Office/Shree_Office/app/src/main/java/shree/office/ui/screens/WordRibbonBuilder.kt:493:82 'val Icons.Filled.Article: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Article.
+2026-12-20T08:23:52.5653970Z 
+2026-12-20T08:23:52.5674347Z > Task :app:compileDebugJavaWithJavac NO-SOURCE
+2026-12-20T08:23:52.7676191Z > Task :app:processDebugJavaRes
+2026-12-20T08:23:52.7702801Z > Task :app:compileReleaseJavaWithJavac NO-SOURCE
+2026-12-20T08:23:52.8653822Z > Task :app:bundleDebugClassesToRuntimeJar
+2026-12-20T08:23:52.8658875Z > Task :app:bundleDebugClassesToCompileJar
+2026-12-20T08:23:53.5675708Z > Task :app:generateReleaseLintVitalReportModel
+2026-12-20T08:23:54.1674619Z > Task :app:mergeReleaseGeneratedProguardFiles
+2026-12-20T08:23:54.1720483Z > Task :app:processReleaseJavaRes
+2026-12-20T08:23:56.3654623Z > Task :app:expandReleaseArtProfileWildcards
+2026-12-20T08:23:56.8664772Z > Task :app:mergeReleaseJavaResource
+2026-12-20T08:23:56.9650068Z > Task :app:compileDebugUnitTestKotlin
+2026-12-20T08:23:57.3684891Z > Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+2026-12-20T08:23:57.3704229Z > Task :app:processDebugUnitTestJavaRes
+2026-12-20T08:24:00.8654682Z > Task :app:testDebugUnitTest
+2026-12-20T08:24:23.8664793Z > Task :app:lintVitalAnalyzeRelease
+2026-12-20T08:24:26.8704704Z > Task :app:minifyReleaseWithR8
+2026-12-20T08:26:02.9664467Z > Task :app:lintVitalReportRelease
+2026-12-20T08:26:02.9694093Z > Task :app:lintVitalRelease
+2026-12-20T08:26:29.7655379Z > Task :app:compileReleaseArtProfile
+2026-12-20T08:26:31.1664692Z > Task :app:shrinkReleaseRes
+2026-12-20T08:26:31.2650116Z > Task :app:optimizeReleaseResources
+2026-12-20T08:26:31.6649898Z > Task :app:packageRelease
+2026-12-20T08:26:31.6651705Z > Task :app:createReleaseApkListingFileRedirect
+2026-12-20T08:26:31.6652361Z > Task :app:assembleRelease
+2026-12-20T08:26:31.7652252Z gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_3-1797754916318.json
+2026-12-20T08:26:31.7668007Z 
+2026-12-20T08:26:31.7714859Z BUILD SUCCESSFUL in 4m 39s
+2026-12-20T08:26:31.7722109Z 71 actionable tasks: 71 executed

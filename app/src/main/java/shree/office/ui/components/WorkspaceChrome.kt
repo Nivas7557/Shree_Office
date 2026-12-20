@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
@@ -519,7 +520,7 @@ fun OverlayThumbRibbonHost(
                                 }
                             }
 
-                            if (showFloatingTrailing && statusTrailingActions != null) {
+                            if (showFloatingTrailing) {
                                 Row(
                                     modifier = Modifier
                                         .clip(CircleShape)
@@ -1574,7 +1575,7 @@ fun FileBackstageRibbonContent(
             }
             add(RibbonAction("Rename", Icons.Default.DriveFileRenameOutline) { onRenameClick() })
             add(RibbonAction("Info", Icons.Default.Info) { onPropertiesClick() })
-            add(RibbonAction("New ${tab.type.shortBadge}", Icons.Default.NoteAdd) { onNewSameType() })
+            add(RibbonAction("New ${tab.type.shortBadge}", Icons.AutoMirrored.Filled.NoteAdd) { onNewSameType() })
             add(RibbonAction("Close", Icons.Default.Close, accent = OfficeTokens.DangerRed) { onCloseTab() })
         }
     )

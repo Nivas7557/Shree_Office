@@ -45,6 +45,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.google.accompanist.systemuicontroller.rememberSystemUiController
 import shree.office.engine.AiCopilotEngine
 import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
@@ -213,6 +214,12 @@ class MainActivity : ComponentActivity() {
                 val currentDestination = navBackStackEntry?.destination
                 val isEditorRoute = currentDestination?.hasRoute<AppRoute.Editor>() == true
                 val isToolsRoute = currentDestination?.hasRoute<AppRoute.Tools>() == true
+
+                ShreeSystemUiStyling(
+                    isDarkTheme = state.isDarkTheme,
+                    statusBarColor = Color.Transparent,
+                    navigationBarColor = Color.Transparent
+                )
 
                 // Keep OfficeViewModel synced when hardware Back pops NavHost entries (Editor -> Home/Tools, Tools -> Home)
                 DisposableEffect(navController) {
@@ -667,5 +674,27 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         tts?.shutdown()
         super.onDestroy()
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun ShreeSystemUiStyling(
+    isDarkTheme: Boolean,
+    statusBarColor: Color,
+    navigationBarColor: Color
+) {
+    val systemUiController = rememberSystemUiController()
+    val useDarkIcons = !isDarkTheme
+    SideEffect {
+        systemUiController.setStatusBarColor(
+            color = statusBarColor,
+            darkIcons = useDarkIcons
+        )
+        systemUiController.setNavigationBarColor(
+            color = navigationBarColor,
+            darkIcons = useDarkIcons,
+            navigationBarContrastEnforced = false
+        )
     }
 }

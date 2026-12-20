@@ -8,8 +8,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.*
@@ -477,7 +477,7 @@ fun DocCommentsDialog(
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.Comment, contentDescription = null, tint = if (cmt.resolved) OfficeTokens.SheetGreen else OfficeTokens.DocBlue, modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Filled.Comment, contentDescription = null, tint = if (cmt.resolved) OfficeTokens.SheetGreen else OfficeTokens.DocBlue, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(cmt.message, fontSize = 13.sp, fontWeight = FontWeight.Medium)

@@ -13,6 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -486,7 +488,7 @@ fun HomeScreen(
                         Box {
                             AssistChip(
                                 onClick = { sortBubbleOpen = true },
-                                leadingIcon = { Icon(Icons.Default.Sort, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                 label = { Text("${state.sortMode.label} ▾") }
                             )
                             ContextualBubbleMenu(
@@ -703,7 +705,7 @@ fun OfficeFileRowCard(
                 if (!entry.isFolder && onMove != null) {
                     DropdownMenuItem(
                         text = { Text("Move to Folder") },
-                        leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
                         onClick = { menuOpen = false; onMove() }
                     )
                 }

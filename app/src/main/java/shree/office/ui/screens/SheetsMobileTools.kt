@@ -14,6 +14,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
+import androidx.compose.material.icons.automirrored.filled.MergeType
+import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -351,10 +353,10 @@ fun SheetsQuickFormatStrip(
                     cur.copy(align = next)
                 }
             }
-            FormatIconButton(icon = Icons.Default.WrapText, desc = "Wrap Text", active = style.wrapText, accent = accentColor, tag = "fmt_wrap") {
+            FormatIconButton(icon = Icons.AutoMirrored.Filled.WrapText, desc = "Wrap Text", active = style.wrapText, accent = accentColor, tag = "fmt_wrap") {
                 onMutateStyle { it.copy(wrapText = !it.wrapText) }
             }
-            FormatIconButton(icon = Icons.Default.MergeType, desc = "Merge", active = isMerged, accent = accentColor, tag = "fmt_merge", onClick = onToggleMerge)
+            FormatIconButton(icon = Icons.AutoMirrored.Filled.MergeType, desc = "Merge", active = isMerged, accent = accentColor, tag = "fmt_merge", onClick = onToggleMerge)
             VerticalDivider(modifier = Modifier.height(20.dp).padding(horizontal = 2.dp))
             FormatChipButton(label = "₹", active = style.numberFormat == NumberFormatType.CURRENCY_INR, accent = accentColor, tag = "fmt_inr") {
                 onMutateStyle { it.copy(numberFormat = if (it.numberFormat == NumberFormatType.CURRENCY_INR) NumberFormatType.GENERAL else NumberFormatType.CURRENCY_INR, align = HorizontalAlign.RIGHT) }
