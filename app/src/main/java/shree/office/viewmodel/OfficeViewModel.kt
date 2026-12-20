@@ -901,6 +901,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun persistTabSync(tab: OpenTab) {
         val file = File(tab.fileEntry.path)
+        if (!tab.isDirty && file.exists()) return
         when (tab.type) {
             OfficeFileType.DOC -> tab.docDocument?.let { repository.saveDoc(file, it) }
             OfficeFileType.SHEET -> tab.sheetWorkbook?.let { repository.saveSheet(file, it) }

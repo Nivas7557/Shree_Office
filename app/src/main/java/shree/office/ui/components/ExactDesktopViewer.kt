@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -62,9 +64,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import shree.office.R
 import shree.office.engine.DesktopGridlinesMode
 import shree.office.engine.DesktopHtmlPage
 import shree.office.engine.DesktopHtmlRenderer
+import shree.office.engine.WordDesktopEngine
 import shree.office.model.DocDocument
 import shree.office.model.SheetWorkbook
 import shree.office.ui.theme.LocalCrystalTheme
@@ -190,10 +194,10 @@ fun EmbeddedDesktopWebCanvas(
                         original.length() > 0L &&
                         original.extension.equals("docx", ignoreCase = true)
                     val page = if (canUseOriginalDocx) {
-                        DesktopHtmlRenderer.renderDocxFile(original!!, darkPaper, singlePageMode)
+                        WordDesktopEngine.renderDocx(original!!, darkPaper, singlePageMode)
                     } else {
                         val doc = docDocument ?: error("Document unavailable")
-                        DesktopHtmlRenderer.renderDocModel(doc, darkPaper, singlePageMode)
+                        WordDesktopEngine.renderModel(doc, darkPaper, singlePageMode)
                     }
                     listOf(page)
                 }
@@ -252,6 +256,8 @@ fun EmbeddedDesktopWebCanvas(
                             settings.apply {
                                 javaScriptEnabled = true
                                 textZoom = 100
+                                minimumFontSize = 1
+                                minimumLogicalFontSize = 1
                                 builtInZoomControls = false
                                 displayZoomControls = false
                                 setSupportZoom(false)
@@ -264,6 +270,39 @@ fun EmbeddedDesktopWebCanvas(
                             }
                             addJavascriptInterface(jsBridge, "ShreeDeskBridge")
                             webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): WebResourceResponse? {
+                                    val uri = request?.url ?: return null
+                                    if (uri.host == "shree.local" && uri.path?.startsWith("/font/") == true) {
+                                        val resId = when (uri.lastPathSegment) {
+                                            "carlito.ttf" -> R.font.carlito
+                                            "caladea.ttf" -> R.font.caladea
+                                            "arimo.ttf" -> R.font.arimo
+                                            "tinos.ttf" -> R.font.tinos
+                                            "jetbrains_mono.ttf" -> R.font.jetbrains_mono
+                                            else -> null
+                                        }
+                                        if (resId != null) {
+                                            return try {
+                                                val stream = ctx.resources.openRawResource(resId)
+                                                WebResourceResponse(
+                                                    "font/ttf",
+                                                    null,
+                                                    200,
+                                                    "OK",
+                                                    mapOf("Access-Control-Allow-Origin" to "*"),
+                                                    stream
+                                                )
+                                            } catch (_: Exception) {
+                                                null
+                                            }
+                                        }
+                                    }
+                                    return super.shouldInterceptRequest(view, request)
+                                }
+
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     val pct = zoomPercent.coerceIn(50, 260)
                                     view?.evaluateJavascript(
@@ -282,7 +321,7 @@ fun EmbeddedDesktopWebCanvas(
                         val tagKey = "$safeIdx|$darkPaper|$singlePageMode|$gridlinesMode|$showHeadings|${activePage.html.hashCode()}"
                         if (wv.tag != tagKey) {
                             wv.tag = tagKey
-                            wv.loadDataWithBaseURL("about:blank", activePage.html, "text/html", "UTF-8", null)
+                            wv.loadDataWithBaseURL("https://shree.local/", activePage.html, "text/html", "UTF-8", null)
                         }
                     }
                 )

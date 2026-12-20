@@ -8,9 +8,11 @@ import shree.office.model.CellStyle
 import shree.office.model.DocBlock
 import shree.office.model.DocBlockType
 import shree.office.model.DocDocument
+import shree.office.model.InlineSpan
 import shree.office.model.NumberFormatType
 import shree.office.model.SheetCell
 import shree.office.model.SheetWorkbook
+import shree.office.model.TextFormatStyle
 import shree.office.model.Worksheet
 
 class DesktopHtmlRendererTest {
@@ -70,23 +72,33 @@ class DesktopHtmlRendererTest {
     }
 
     @Test
-    fun renderDocModelProducesPagedCanvasWithFontCalibrationAndTabPreserveSpace() {
+    fun wordDesktopEngineRendersCarlitoMetricsTransformScaleRichSpansAndHangingIndent() {
         val doc = DocDocument(
             blocks = listOf(
                 DocBlock(type = DocBlockType.HEADING_1, text = "Title Heading"),
-                DocBlock(type = DocBlockType.PARAGRAPH, text = "Left    Spaced\tRight"),
+                DocBlock(
+                    type = DocBlockType.PARAGRAPH,
+                    text = "Sub:\tHanging paragraph with bold highlight",
+                    style = TextFormatStyle(leftIndentDp = 28f, firstLineIndentDp = -28),
+                    inlineSpans = listOf(InlineSpan(start = 28, end = 32, bold = true, textColorHex = "#1D4ED8"))
+                ),
                 DocBlock(
                     type = DocBlockType.TABLE,
                     tableRows = listOf(listOf("Col A", "Col B"), listOf("Val 1", "Val 2"))
                 )
             )
         )
-        val page = DesktopHtmlRenderer.renderDocModel(doc, darkPaper = false, singlePage = false)
+        val page = WordDesktopEngine.renderModel(doc, darkPaper = false, singlePage = false)
         assertTrue(page.html.contains("Title Heading"))
+        assertTrue(page.html.contains("https://shree.local/font/carlito.ttf"))
+        assertTrue(page.html.contains("https://shree.local/font/caladea.ttf"))
+        assertTrue(page.html.contains("https://shree.local/font/tinos.ttf"))
         assertTrue(page.html.contains("white-space:pre-wrap"))
-        assertTrue(page.html.contains("size-adjust:92.5%"))
-        assertTrue(page.html.contains("paginateDoc()"))
-        assertTrue(page.html.contains("alignTabs("))
+        assertTrue(page.html.contains("text-indent:-35.9pt"))
+        assertTrue(page.html.contains("color:#1D4ED8"))
+        assertTrue(page.html.contains("paginatePages()"))
+        assertTrue(page.html.contains("solveTabs("))
+        assertTrue(page.html.contains("applyViewportScale()"))
         assertTrue(page.html.contains("ShreeDeskBridge.onDocMetrics"))
     }
 }

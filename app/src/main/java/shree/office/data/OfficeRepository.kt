@@ -327,11 +327,22 @@ class OfficeRepository(private val context: Context) {
     // ========================================================================
 
     fun saveDoc(file: File, doc: DocDocument) {
-        file.writeText(json.encodeToString(doc))
+        if (file.extension.equals("docx", ignoreCase = true)) {
+            OoxmlEngine.exportDocx(doc, file)
+        } else {
+            file.writeText(json.encodeToString(doc))
+        }
     }
 
     fun loadDoc(file: File): DocDocument {
         if (!file.exists()) return DocDocument()
+        if (file.extension.equals("docx", ignoreCase = true)) {
+            return try {
+                file.inputStream().use { OoxmlEngine.importDocx(it) }
+            } catch (_: Exception) {
+                DocDocument(blocks = listOf(DocBlock(text = "Unable to parse ${file.name}")))
+            }
+        }
         val raw = file.readText()
         return try {
             json.decodeFromString<DocDocument>(raw)
@@ -405,7 +416,18 @@ class OfficeRepository(private val context: Context) {
                     candidate.outputStream().use { out -> input.copyTo(out) }
                     toFileEntry(candidate, targetRelativeFolder)
                 }
-                "docx", "doc" -> {
+                "docx" -> {
+                    val dir = resolveFolder(targetRelativeFolder)
+                    var candidate = File(dir, "$baseTitle.docx")
+                    var suffix = 1
+                    while (candidate.exists()) {
+                        candidate = File(dir, "${baseTitle}_$suffix.docx")
+                        suffix++
+                    }
+                    candidate.outputStream().use { out -> input.copyTo(out) }
+                    toFileEntry(candidate, targetRelativeFolder)
+                }
+                "doc" -> {
                     val doc = try {
                         OoxmlEngine.importDocx(input)
                     } catch (_: Exception) {

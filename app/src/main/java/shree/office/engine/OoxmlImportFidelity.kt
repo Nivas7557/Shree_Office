@@ -348,13 +348,14 @@ internal object OoxmlImportFidelity {
             val leftIndDp = twipsToDp(effPPr.leftIndTwips ?: 0f).coerceIn(0f, 180f)
             val rightIndDp = twipsToDp(effPPr.rightIndTwips ?: 0f).coerceIn(0f, 140f)
             val firstLineDp = when {
+                effPPr.hangingTwips != null && effPPr.hangingTwips > 0f -> -twipsToDp(effPPr.hangingTwips).roundToInt().coerceIn(0, 80)
                 effPPr.firstLineTwips != null && effPPr.firstLineTwips > 0f -> twipsToDp(effPPr.firstLineTwips).roundToInt().coerceIn(0, 80)
                 else -> 0
             }
             val listIndentLevel = if (isListNum) (effPPr.numLevel ?: 0).coerceIn(0, 4) else 0
 
-            // Handle deliberate empty paragraphs cleanly as compact blank spacer lines
-            val finalFontSizeSp = (baseFontSizePt * 0.94f).coerceIn(7.5f, 44f)
+            // Preserve exact base point size cleanly
+            val finalFontSizeSp = baseFontSizePt.coerceIn(7.5f, 48f)
             blocks.add(
                 DocBlock(
                     type = blockType,
