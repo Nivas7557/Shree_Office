@@ -566,12 +566,20 @@ fun AiEngineInteractivePanel(
                                 }
                                 Text(spec.instructions, fontSize = 11.5.sp, color = colors.onSurfaceVariant, lineHeight = 16.sp)
                                 if (pct != null) {
-                                    LinearProgressIndicator(
-                                        progress = { pct / 100f },
-                                        color = docAccent,
-                                        modifier = Modifier.fillMaxWidth().clip(CircleShape)
-                                    )
-                                    Text(status ?: "Downloading $pct%...", fontSize = 10.5.sp, color = docAccent)
+                                    if (pct >= 0) {
+                                        LinearProgressIndicator(
+                                            progress = { pct / 100f },
+                                            color = docAccent,
+                                            modifier = Modifier.fillMaxWidth().clip(CircleShape)
+                                        )
+                                        Text(status ?: "Downloading $pct%...", fontSize = 10.5.sp, color = docAccent)
+                                    } else {
+                                        LinearProgressIndicator(
+                                            color = docAccent,
+                                            modifier = Modifier.fillMaxWidth().clip(CircleShape)
+                                        )
+                                        Text(status ?: "Downloading...", fontSize = 10.5.sp, color = docAccent)
+                                    }
                                 } else if (!status.isNullOrBlank()) {
                                     Text(status, fontSize = 10.5.sp, color = if (status.startsWith("Failed")) dangerAccent else sheetAccent)
                                 }
@@ -601,7 +609,12 @@ fun AiEngineInteractivePanel(
                                                 scope.launch {
                                                     val res = AiSettingsStore.downloadModel(context, spec) { p, doneMb, totMb ->
                                                         downloadProgress = downloadProgress + (spec.tier to p)
-                                                        downloadStatus = downloadStatus + (spec.tier to String.format(Locale.US, "%.1f / %.1f MB (%d%%)", doneMb, totMb, p))
+                                                        val statusMsg = if (p >= 0 && totMb > 0f) {
+                                                            String.format(Locale.US, "%.1f / %.1f MB (%d%%)", doneMb, totMb, p)
+                                                        } else {
+                                                            String.format(Locale.US, "%.1f MB downloaded...", doneMb)
+                                                        }
+                                                        downloadStatus = downloadStatus + (spec.tier to statusMsg)
                                                     }
                                                     downloadProgress = downloadProgress - spec.tier
                                                     res.onSuccess {

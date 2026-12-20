@@ -4,8 +4,11 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -412,6 +415,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val imported = try {
                 repository.importFromUri(uri, _uiState.value.currentFolder)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _uiState.update { it.copy(statusBanner = "Open failed: ${e.message ?: "Unsupported file"}") }
                 return@launch
@@ -437,12 +442,22 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     // Renames a file or folder and updates any open window referencing it
     fun renameEntry(entry: FileEntry, newTitle: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            val matchingTabs = cancelPendingSavesForPath(entry.path)
+            matchingTabs.forEach { tab -> if (tab.isDirty) persistTabSync(tab) }
             val renamed = repository.renameEntry(entry.path, newTitle)
             if (renamed != null) {
                 _uiState.update { state ->
+                    val oldPrefix = entry.path + File.separator
                     state.copy(
                         openTabs = state.openTabs.map { tab ->
-                            if (tab.fileEntry.path == entry.path) tab.copy(fileEntry = renamed) else tab
+                            when {
+                                tab.fileEntry.path == entry.path -> tab.copy(fileEntry = renamed, isDirty = false)
+                                entry.isFolder && tab.fileEntry.path.startsWith(oldPrefix) -> {
+                                    val updatedPath = renamed.path + File.separator + tab.fileEntry.path.removePrefix(oldPrefix)
+                                    tab.copy(fileEntry = tab.fileEntry.copy(path = updatedPath))
+                                }
+                                else -> tab
+                            }
                         },
                         statusBanner = "Renamed to ${renamed.title}"
                     )
@@ -466,6 +481,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     // Moves a file into another folder
     fun moveFile(entry: FileEntry, targetFolder: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            val matchingTabs = cancelPendingSavesForPath(entry.path)
+            matchingTabs.forEach { tab -> if (tab.isDirty) persistTabSync(tab) }
             if (repository.moveFile(entry.path, targetFolder)) {
                 closeTabsForPath(entry.path)
                 refreshFilesSync()
@@ -477,6 +494,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     // Deletes a file or folder and closes any open windows referencing it
     fun deleteEntry(entry: FileEntry) {
         viewModelScope.launch(Dispatchers.IO) {
+            cancelPendingSavesForPath(entry.path)
             if (repository.deleteEntry(entry.path)) {
                 closeTabsForPath(entry.path)
                 refreshFilesSync()
@@ -533,11 +551,31 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 OfficeFileType.PDF -> OpenTab(fileEntry = entry, type = type)
             }
             _uiState.update { state ->
-                state.copy(
-                    openTabs = state.openTabs + newTab,
-                    activeTabId = newTab.tabId,
-                    isViewingEditor = true
-                )
+                val dedup = state.openTabs.find { it.fileEntry.path == entry.path }
+                if (dedup != null) {
+                    state.copy(
+                        openTabs = state.openTabs.map { t ->
+                            if (t.tabId != dedup.tabId) t
+                            else when (t.type) {
+                                OfficeFileType.SHEET -> if (hit.targetSheetIndex != null && t.sheetWorkbook != null) {
+                                    t.copy(sheetWorkbook = t.sheetWorkbook.copy(activeSheetIndex = hit.targetSheetIndex))
+                                } else t
+                                OfficeFileType.SLIDE -> if (hit.targetSlideIndex != null && t.slideDeck != null) {
+                                    t.copy(slideDeck = t.slideDeck.copy(activeSlideIndex = hit.targetSlideIndex))
+                                } else t
+                                OfficeFileType.DOC, OfficeFileType.PDF -> t
+                            }
+                        },
+                        activeTabId = dedup.tabId,
+                        isViewingEditor = true
+                    )
+                } else {
+                    state.copy(
+                        openTabs = state.openTabs + newTab,
+                        activeTabId = newTab.tabId,
+                        isViewingEditor = true
+                    )
+                }
             }
         }
     }
@@ -565,11 +603,16 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 OfficeFileType.PDF -> OpenTab(fileEntry = entry, type = type)
             }
             _uiState.update { state ->
-                state.copy(
-                    openTabs = state.openTabs + newTab,
-                    activeTabId = newTab.tabId,
-                    isViewingEditor = true
-                )
+                val dedup = state.openTabs.find { it.fileEntry.path == entry.path }
+                if (dedup != null) {
+                    state.copy(activeTabId = dedup.tabId, isViewingEditor = true)
+                } else {
+                    state.copy(
+                        openTabs = state.openTabs + newTab,
+                        activeTabId = newTab.tabId,
+                        isViewingEditor = true
+                    )
+                }
             }
         }
     }
@@ -621,9 +664,22 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun cancelPendingSavesForPath(path: String): List<OpenTab> {
+        val prefix = path + File.separator
+        val matched = _uiState.value.openTabs.filter {
+            it.fileEntry.path == path || it.fileEntry.path.startsWith(prefix)
+        }
+        matched.forEach { tab -> pendingSaveJobs.remove(tab.tabId)?.cancel() }
+        return matched
+    }
+
     private fun closeTabsForPath(path: String) {
+        cancelPendingSavesForPath(path)
+        val prefix = path + File.separator
         _uiState.update { state ->
-            val remaining = state.openTabs.filterNot { it.fileEntry.path == path }
+            val remaining = state.openTabs.filterNot {
+                it.fileEntry.path == path || it.fileEntry.path.startsWith(prefix)
+            }
             val nextActive = if (state.activeTabId in remaining.map { it.tabId }) state.activeTabId else remaining.firstOrNull()?.tabId
             state.copy(
                 openTabs = remaining,
@@ -655,6 +711,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 persistTabSync(tab)
                 repository.exportAndShare(tab, format)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _uiState.update { it.copy(statusBanner = "Export failed: ${e.message}") }
             } finally {
@@ -672,6 +730,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 if (liveTab != null) persistTabSync(liveTab)
                 repository.exportFileEntryToPdfShare(entry, liveTab)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _uiState.update { it.copy(statusBanner = "PDF conversion failed: ${e.message}") }
             } finally {
@@ -692,6 +752,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update {
                     it.copy(statusBanner = if (ok) "Saved ${entry.title}.pdf" else "Could not write PDF file")
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _uiState.update { it.copy(statusBanner = "PDF save failed: ${e.message}") }
             } finally {
@@ -876,7 +938,11 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         pendingSaveJobs[tab.tabId]?.cancel()
         pendingSaveJobs[tab.tabId] = viewModelScope.launch(Dispatchers.IO) {
             delay(AUTOSAVE_DEBOUNCE_MS)
-            persistTabSync(tab)
+            val latestTab = _uiState.value.openTabs.find { it.tabId == tab.tabId } ?: return@launch
+            persistTabSync(latestTab)
+            _uiState.update { state ->
+                state.copy(openTabs = state.openTabs.map { if (it.tabId == latestTab.tabId) it.copy(isDirty = false) else it })
+            }
             pendingSaveJobs.remove(tab.tabId)
         }
     }
@@ -888,6 +954,9 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         if (pending != null || active.isDirty) {
             pending?.cancel()
             persistTabImmediately(active, refreshAfter = false)
+            _uiState.update { state ->
+                state.copy(openTabs = state.openTabs.map { if (it.tabId == active.tabId) it.copy(isDirty = false) else it })
+            }
         }
     }
 
@@ -908,5 +977,18 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             OfficeFileType.SLIDE -> tab.slideDeck?.let { repository.saveSlideDeck(file, it) }
             OfficeFileType.PDF -> Unit
         }
+    }
+
+    override fun onCleared() {
+        globalSearchJob?.cancel()
+        pendingSaveJobs.values.forEach { it.cancel() }
+        pendingSaveJobs.clear()
+        val dirtyTabs = _uiState.value.openTabs.filter { it.isDirty }
+        if (dirtyTabs.isNotEmpty()) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                dirtyTabs.forEach { tab -> runCatching { persistTabSync(tab) } }
+            }
+        }
+        super.onCleared()
     }
 }

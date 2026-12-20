@@ -29,8 +29,10 @@ class LocalWifiShareServer(
     private var executor: ExecutorService? = null
     private val running = AtomicBoolean(false)
 
+    @Volatile
     var activeUrl: String = ""
         private set
+    @Volatile
     var activePort: Int = 8080
         private set
     val isRunning: Boolean get() = running.get()
@@ -40,7 +42,9 @@ class LocalWifiShareServer(
         return try {
             // Recreate executor on each start so stop() -> start() cleanly restarts the pool
             executor?.shutdownNow()
-            val pool = Executors.newCachedThreadPool()
+            val pool = Executors.newCachedThreadPool { runnable ->
+                Thread(runnable, "shree-wifi-share").apply { isDaemon = true }
+            }
             executor = pool
 
             val socket = bindAvailablePort(preferredPort)
@@ -114,15 +118,23 @@ class LocalWifiShareServer(
                     val file = resolveSafeWorkspaceFile(targetPath)
                     if (file != null && file.exists() && file.isFile) {
                         val bytes = file.readBytes()
-                        val safeName = file.name.replace("\"", "_")
-                        val extraHeaders = mapOf("Content-Disposition" to "attachment; filename=\"$safeName\"")
+                        val asciiSafe = file.name.replace(Regex("[^A-Za-z0-9._\\- ]"), "_").ifBlank { "document.bin" }
+                        val utf8Encoded = URLEncoder.encode(file.name, "UTF-8").replace("+", "%20")
+                        val extraHeaders = mapOf(
+                            "Content-Disposition" to "attachment; filename=\"$asciiSafe\"; filename*=UTF-8''$utf8Encoded"
+                        )
                         sendResponse(output, 200, "OK", "application/octet-stream", bytes, extraHeaders)
                     } else {
                         sendResponse(output, 404, "Not Found", "text/plain", "File not found".toByteArray())
                     }
                 }
                 method == "POST" && path == "/upload" -> {
-                    val contentLen = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 25_000_000) ?: 0
+                    val rawLen = headers["content-length"]?.toLongOrNull()
+                    if (rawLen != null && rawLen > 25_000_000L) {
+                        sendResponse(output, 413, "Payload Too Large", "text/plain", "File exceeds 25 MB limit".toByteArray())
+                        return
+                    }
+                    val contentLen = (rawLen ?: 0L).coerceIn(0L, 25_000_000L).toInt()
                     val contentType = headers["content-type"].orEmpty()
                     val body = ByteArray(contentLen)
                     var read = 0
@@ -131,7 +143,8 @@ class LocalWifiShareServer(
                         if (n <= 0) break
                         read += n
                     }
-                    val savedName = saveMultipartUpload(contentType, body)
+                    val actualBody = if (read == contentLen) body else body.copyOf(read)
+                    val savedName = saveMultipartUpload(contentType, actualBody)
                     if (savedName != null) {
                         onFilesChanged()
                         val redirect = "<html><head><meta http-equiv='refresh' content='1;url=/'/></head><body style='background:#0F172A;color:#10B981;font-family:sans-serif;padding:40px;text-align:center'><h2>Uploaded: ${escapeHtml(savedName)}</h2><p>Returning to Shree Office...</p></body></html>"
@@ -155,16 +168,20 @@ class LocalWifiShareServer(
     }
 
     private fun saveMultipartUpload(contentType: String, body: ByteArray): String? {
-        val boundaryMatch = Regex("boundary=([^;]+)").find(contentType) ?: return null
-        val boundary = "--" + boundaryMatch.groupValues[1].trim().removeSurrounding("\"")
+        val boundaryMatch = Regex("""boundary=(?:"([^"]+)"|([^;\s]+))""", RegexOption.IGNORE_CASE).find(contentType) ?: return null
+        val boundaryToken = boundaryMatch.groupValues[1].ifBlank { boundaryMatch.groupValues[2] }.trim()
+        if (boundaryToken.isBlank()) return null
+        val boundary = "--$boundaryToken"
         val rawStr = String(body, Charsets.ISO_8859_1)
         val partStart = rawStr.indexOf("filename=\"")
         if (partStart < 0) return null
         val fnStart = partStart + 10
         val fnEnd = rawStr.indexOf('"', fnStart)
         if (fnEnd < 0) return null
-        val rawFileName = File(rawStr.substring(fnStart, fnEnd)).name
-            .replace(Regex("[^A-Za-z0-9._\\- ]"), "_")
+        val decodedFileName = String(rawStr.substring(fnStart, fnEnd).toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8)
+        val rawFileName = File(decodedFileName).name
+            .replace(Regex("""[^\p{L}\p{N}._\- ]"""), "_")
+            .trim()
             .take(80)
             .ifBlank { "uploaded_${System.currentTimeMillis()}.bin" }
 

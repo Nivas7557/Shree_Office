@@ -721,6 +721,10 @@ object PrintEngine {
                 cancellationSignal: CancellationSignal?,
                 callback: WriteResultCallback
             ) {
+                if (!pdfFile.exists()) {
+                    callback.onWriteFailed("Print preview file is no longer available")
+                    return
+                }
                 try {
                     FileInputStream(pdfFile).use { input ->
                         FileOutputStream(destination.fileDescriptor).use { output ->

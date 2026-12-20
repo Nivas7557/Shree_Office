@@ -228,6 +228,8 @@ fun DocsEditorScreen(
     var desktopDarkPaper by remember(tab.tabId) {
         mutableStateOf(doc.pageSetup.paperTheme == PaperTheme.DARK || doc.pageSetup.paperTheme == PaperTheme.SLATE)
     }
+    var showLayoutMenu by remember { mutableStateOf(false) }
+    var showExactDesktopMonitor by remember { mutableStateOf(false) }
     LaunchedEffect(doc.pageSetup.paperTheme) {
         desktopDarkPaper = doc.pageSetup.paperTheme == PaperTheme.DARK || doc.pageSetup.paperTheme == PaperTheme.SLATE
     }
@@ -564,13 +566,88 @@ fun DocsEditorScreen(
                         onSpeak(speechText)
                     }
                 },
-                secondaryActionIcon = if (desktopViewMode && !drawModeActive) Icons.Default.EditNote else Icons.Default.DesktopWindows,
-                secondaryActionDesc = if (desktopViewMode && !drawModeActive) "Edit Paragraphs" else "Desktop View",
+                secondaryActionIcon = Icons.Default.DesktopWindows,
+                secondaryActionDesc = "Workspace Layout & Monitor",
                 secondaryActionTestTag = "docs_exact_view_btn",
-                secondaryActionActive = desktopViewMode && !drawModeActive,
-                onSecondaryAction = {
-                    if (drawModeActive) drawModeActive = false
-                    desktopViewMode = !desktopViewMode
+                secondaryActionActive = showLayoutMenu || (desktopViewMode && !drawModeActive),
+                onSecondaryAction = { showLayoutMenu = !showLayoutMenu },
+                secondaryActionMenu = {
+                    ContextualBubbleMenu(
+                        expanded = showLayoutMenu,
+                        onDismissRequest = { showLayoutMenu = false },
+                        title = "Workspace Layout",
+                        direction = BubbleDirection.ROLL_DOWN,
+                        layoutMode = BubbleLayoutMode.COMPACT_LIST,
+                        accentColor = OfficeTokens.DocBlue,
+                        options = listOf(
+                            BubbleOption(
+                                label = "Desktop Print Layout",
+                                subtitle = "Exact paginated A4/Letter canvas",
+                                icon = Icons.Default.DesktopWindows,
+                                selected = desktopViewMode && !readingMode && !focusMode && !drawModeActive
+                            ) {
+                                desktopViewMode = true
+                                readingMode = false
+                                focusMode = false
+                                drawModeActive = false
+                            },
+                            BubbleOption(
+                                label = "Paragraph Edit Mode",
+                                subtitle = "Interactive block typing & cursor",
+                                icon = Icons.Default.EditNote,
+                                selected = !desktopViewMode && !readingMode && !focusMode
+                            ) {
+                                desktopViewMode = false
+                                readingMode = false
+                                focusMode = false
+                            },
+                            BubbleOption(
+                                label = "Page Break View",
+                                subtitle = if (isPageBreakView) "Single flow active" else "Paginated sheets",
+                                icon = Icons.Default.InsertPageBreak,
+                                selected = isPageBreakView
+                            ) {
+                                isPageBreakView = !isPageBreakView
+                            },
+                            BubbleOption(
+                                label = "Document Ruler",
+                                icon = Icons.Default.Straighten,
+                                selected = showRuler
+                            ) {
+                                showRuler = !showRuler
+                            },
+                            BubbleOption(
+                                label = "Read Mode",
+                                icon = Icons.Default.MenuBook,
+                                selected = readingMode
+                            ) {
+                                readingMode = !readingMode
+                                if (readingMode) drawModeActive = false
+                            },
+                            BubbleOption(
+                                label = "Focus Mode",
+                                icon = Icons.Default.CenterFocusStrong,
+                                selected = focusMode
+                            ) {
+                                focusMode = !focusMode
+                            },
+                            BubbleOption(
+                                label = if (desktopDarkPaper) "Light Paper" else "Dark Paper",
+                                icon = if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                selected = desktopDarkPaper
+                            ) {
+                                desktopDarkPaper = !desktopDarkPaper
+                            },
+                            BubbleOption(
+                                label = "Fullscreen Monitor",
+                                subtitle = "Dedicated distraction-free desktop preview",
+                                icon = Icons.Default.Fullscreen,
+                                selected = showExactDesktopMonitor
+                            ) {
+                                showExactDesktopMonitor = true
+                            }
+                        )
+                    )
                 },
                 ribbonModeBadge = wordRibbonConfig.mode.label,
                 onOpenRibbonSettings = onOpenRibbonSettings
@@ -1983,6 +2060,28 @@ fun DocsEditorScreen(
 
     if (showAiSettingsDialog) {
         AiEngineSettingsDialog(onDismiss = { showAiSettingsDialog = false })
+    }
+
+    if (showExactDesktopMonitor) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showExactDesktopMonitor = false },
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            ExactDesktopViewer(
+                title = tab.fileEntry.title,
+                sourceFilePath = tab.fileEntry.path,
+                isDirty = tab.isDirty,
+                isSpreadsheet = false,
+                accentColor = OfficeTokens.DocBlue,
+                docDocument = doc,
+                initialDarkPaper = desktopDarkPaper,
+                initialSinglePage = isPageBreakView,
+                onDismiss = { showExactDesktopMonitor = false }
+            )
+        }
     }
 }
 

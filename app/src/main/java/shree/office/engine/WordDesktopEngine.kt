@@ -1816,7 +1816,7 @@ object WordDesktopEngine {
             g = (g * shade).roundToInt().coerceIn(0, 255)
             b = (b * shade).roundToInt().coerceIn(0, 255)
         }
-        return String.format("#%02X%02X%02X", r, g, b)
+        return String.format(java.util.Locale.US, "#%02X%02X%02X", r, g, b)
     }
 
     private fun highlightToHex(name: String?): String? = when (name?.lowercase()) {

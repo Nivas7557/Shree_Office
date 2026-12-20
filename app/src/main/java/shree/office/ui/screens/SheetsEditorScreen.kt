@@ -218,6 +218,8 @@ fun SheetsEditorScreen(
     var manualCalcRev by remember { mutableIntStateOf(0) }
     var desktopViewMode by remember(tab.tabId) { mutableStateOf(true) }
     var desktopDarkPaper by remember(tab.tabId) { mutableStateOf(false) }
+    var showLayoutMenu by remember { mutableStateOf(false) }
+    var showExactDesktopMonitor by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
     // Single source of truth for per-column widths and per-row heights (scaled by zoom)
@@ -862,11 +864,78 @@ fun SheetsEditorScreen(
             onRedo = onRedo,
             onSave = onSave,
             onExport = onExportClick,
-            secondaryActionIcon = if (desktopViewMode) Icons.Default.EditNote else Icons.Default.DesktopWindows,
-            secondaryActionDesc = if (desktopViewMode) "Grid Editor" else "Desktop View",
+            secondaryActionIcon = Icons.Default.DesktopWindows,
+            secondaryActionDesc = "Sheet Layout & Monitor",
             secondaryActionTestTag = "sheets_exact_view_btn",
-            secondaryActionActive = desktopViewMode,
-            onSecondaryAction = { desktopViewMode = !desktopViewMode },
+            secondaryActionActive = showLayoutMenu || desktopViewMode,
+            onSecondaryAction = { showLayoutMenu = !showLayoutMenu },
+            secondaryActionMenu = {
+                ContextualBubbleMenu(
+                    expanded = showLayoutMenu,
+                    onDismissRequest = { showLayoutMenu = false },
+                    title = "Sheet Layout",
+                    direction = BubbleDirection.ROLL_DOWN,
+                    layoutMode = BubbleLayoutMode.COMPACT_LIST,
+                    accentColor = OfficeTokens.SheetGreen,
+                    options = listOf(
+                        BubbleOption(
+                            label = "Desktop Print View",
+                            subtitle = "Exact multi-page desktop sheet canvas",
+                            icon = Icons.Default.DesktopWindows,
+                            selected = desktopViewMode && !isPageBreakView
+                        ) {
+                            desktopViewMode = true
+                            isPageBreakView = false
+                        },
+                        BubbleOption(
+                            label = "Grid Editor",
+                            subtitle = "Interactive high-speed cell editor",
+                            icon = Icons.Default.EditNote,
+                            selected = !desktopViewMode && !isPageBreakView
+                        ) {
+                            desktopViewMode = false
+                            isPageBreakView = false
+                        },
+                        BubbleOption(
+                            label = "Page Break Preview",
+                            subtitle = "Print boundaries & page splits",
+                            icon = Icons.Default.InsertPageBreak,
+                            selected = isPageBreakView
+                        ) {
+                            isPageBreakView = !isPageBreakView
+                        },
+                        BubbleOption(
+                            label = "Gridlines",
+                            icon = Icons.Default.BorderAll,
+                            selected = sheet.showGridlines
+                        ) {
+                            mutateActiveSheet(false) { ws -> ws.copy(showGridlines = !ws.showGridlines) }
+                        },
+                        BubbleOption(
+                            label = "Row & Col Headings",
+                            icon = Icons.Default.ViewHeadline,
+                            selected = showHeadings
+                        ) {
+                            showHeadings = !showHeadings
+                        },
+                        BubbleOption(
+                            label = if (desktopDarkPaper) "Light Sheet Theme" else "Dark Sheet Theme",
+                            icon = if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
+                            selected = desktopDarkPaper
+                        ) {
+                            desktopDarkPaper = !desktopDarkPaper
+                        },
+                        BubbleOption(
+                            label = "Fullscreen Monitor",
+                            subtitle = "Dedicated full-screen workbook preview",
+                            icon = Icons.Default.Fullscreen,
+                            selected = showExactDesktopMonitor
+                        ) {
+                            showExactDesktopMonitor = true
+                        }
+                    )
+                )
+            },
             ribbonModeBadge = excelRibbonConfig.mode.label,
             onOpenRibbonSettings = onOpenRibbonSettings
         )
@@ -3026,6 +3095,28 @@ fun SheetsEditorScreen(
 
     if (showAiSettingsDialog) {
         AiEngineSettingsDialog(onDismiss = { showAiSettingsDialog = false })
+    }
+
+    if (showExactDesktopMonitor) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showExactDesktopMonitor = false },
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            ExactDesktopViewer(
+                title = tab.fileEntry.title,
+                sourceFilePath = tab.fileEntry.path,
+                isDirty = tab.isDirty,
+                isSpreadsheet = true,
+                accentColor = OfficeTokens.SheetGreen,
+                sheetWorkbook = workbook,
+                initialDarkPaper = desktopDarkPaper,
+                initialSinglePage = isPageBreakView,
+                onDismiss = { showExactDesktopMonitor = false }
+            )
+        }
     }
 
     if (showCustomMarginsDialog) {

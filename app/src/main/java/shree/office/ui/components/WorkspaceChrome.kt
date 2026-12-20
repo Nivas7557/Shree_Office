@@ -113,6 +113,7 @@ fun EditorTopActionBar(
     secondaryActionTestTag: String = "editor_secondary_btn",
     secondaryActionActive: Boolean = false,
     onSecondaryAction: (() -> Unit)? = null,
+    secondaryActionMenu: (@Composable () -> Unit)? = null,
     ribbonModeBadge: String? = null,
     onOpenRibbonSettings: (() -> Unit)? = null
 ) {
@@ -163,24 +164,27 @@ fun EditorTopActionBar(
             }
         }
         if (secondaryActionIcon != null && onSecondaryAction != null) {
-            IconButton(
-                onClick = onSecondaryAction,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (secondaryActionActive) resolvedAccent.copy(alpha = 0.16f) else Color.Transparent)
-                    .then(
-                        if (secondaryActionActive) {
-                            Modifier.border(0.8.dp, resolvedAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                        } else Modifier
+            Box(contentAlignment = Alignment.Center) {
+                IconButton(
+                    onClick = onSecondaryAction,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (secondaryActionActive) resolvedAccent.copy(alpha = 0.16f) else Color.Transparent)
+                        .then(
+                            if (secondaryActionActive) {
+                                Modifier.border(0.8.dp, resolvedAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            } else Modifier
+                        )
+                        .testTag(secondaryActionTestTag)
+                ) {
+                    Icon(
+                        secondaryActionIcon,
+                        contentDescription = secondaryActionDesc ?: "Secondary Action",
+                        tint = if (secondaryActionActive) resolvedAccent else colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
-                    .testTag(secondaryActionTestTag)
-            ) {
-                Icon(
-                    secondaryActionIcon,
-                    contentDescription = secondaryActionDesc ?: "Secondary Action",
-                    tint = if (secondaryActionActive) resolvedAccent else colors.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
+                }
+                secondaryActionMenu?.invoke()
             }
         }
         if (onOpenRibbonSettings != null) {

@@ -1,6 +1,7 @@
 package shree.office.engine
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -177,6 +178,7 @@ object AiSettingsStore {
         val target = modelFile(context, spec)
         val tmp = File(target.parentFile, "${spec.fileName}.part")
         var conn: HttpURLConnection? = null
+        var activeConn: HttpURLConnection? = null
         try {
             var currentUrl = spec.downloadUrl
             var redirects = 0
@@ -201,23 +203,32 @@ object AiSettingsStore {
                 verifiedConn = conn
                 break
             }
-            val activeConn = verifiedConn ?: error("Too many HTTP redirects downloading model")
-            val totalBytes = activeConn.contentLengthLong.coerceAtLeast(1L)
+            activeConn = verifiedConn ?: error("Too many HTTP redirects downloading model")
+            val rawTotalBytes = activeConn.contentLengthLong
+            val knownTotal = rawTotalBytes > 0L
             activeConn.inputStream.use { input ->
                 FileOutputStream(tmp).use { output ->
                     val buf = ByteArray(16 * 1024)
                     var done = 0L
                     var lastPct = -1
+                    var lastReportBytes = 0L
                     while (true) {
                         val read = input.read(buf)
                         if (read <= 0) break
                         output.write(buf, 0, read)
                         done += read
-                        val pct = ((done * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                        if (pct != lastPct) {
-                            lastPct = pct
+                        if (knownTotal) {
+                            val pct = ((done * 100L) / rawTotalBytes).toInt().coerceIn(0, 100)
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                withContext(Dispatchers.Main) {
+                                    onProgress(pct, done / (1024f * 1024f), rawTotalBytes / (1024f * 1024f))
+                                }
+                            }
+                        } else if (done - lastReportBytes >= 256 * 1024L) {
+                            lastReportBytes = done
                             withContext(Dispatchers.Main) {
-                                onProgress(pct, done / (1024f * 1024f), totalBytes / (1024f * 1024f))
+                                onProgress(-1, done / (1024f * 1024f), 0f)
                             }
                         }
                     }
@@ -225,14 +236,21 @@ object AiSettingsStore {
             }
             if (tmp.exists()) {
                 if (target.exists()) target.delete()
-                tmp.renameTo(target)
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
             }
             Result.success(target)
+        } catch (ce: CancellationException) {
+            tmp.delete()
+            throw ce
         } catch (e: Exception) {
             tmp.delete()
             Result.failure(e)
         } finally {
-            conn?.disconnect()
+            activeConn?.disconnect()
+            if (conn !== activeConn) conn?.disconnect()
         }
     }
 }

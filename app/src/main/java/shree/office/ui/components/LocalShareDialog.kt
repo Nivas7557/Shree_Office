@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import shree.office.data.OfficeRepository
 import shree.office.engine.LocalWifiShareServer
 import shree.office.engine.QrCodeCanvas
@@ -42,15 +45,22 @@ fun LocalShareDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext }
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
-    val server = remember { LocalWifiShareServer(context, repository, onFilesChanged) }
+    val server = remember(appContext) { LocalWifiShareServer(appContext, repository, onFilesChanged) }
     var serverUrl by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        val result = server.start(8080)
-        result.onSuccess { serverUrl = it }.onFailure { errorMsg = it.message ?: "Unable to start local server" }
+        try {
+            val result = withContext(Dispatchers.IO) { server.start(8080) }
+            result.onSuccess { serverUrl = it }.onFailure { errorMsg = it.message ?: "Unable to start local server" }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            errorMsg = e.message ?: "Unable to start local server"
+        }
     }
 
     DisposableEffect(Unit) {

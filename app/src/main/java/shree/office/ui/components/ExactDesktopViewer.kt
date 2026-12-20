@@ -3,6 +3,7 @@ package shree.office.ui.components
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import shree.office.R
@@ -140,10 +142,15 @@ fun EmbeddedDesktopWebCanvas(
     val latestCellCb by rememberUpdatedState(onSheetCellSelected)
     val latestColCb by rememberUpdatedState(onSheetColSelected)
     val latestRowCb by rememberUpdatedState(onSheetRowSelected)
+    val latestZoomPercent by rememberUpdatedState(zoomPercent)
+    val latestActiveRow by rememberUpdatedState(activeRow)
+    val latestActiveCol by rememberUpdatedState(activeCol)
+    val latestIsSpreadsheet by rememberUpdatedState(isSpreadsheet)
 
-    val jsBridge = remember {
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val jsBridge = remember(mainHandler) {
         ShreeDeskJsBridge(
-            mainHandler = Handler(Looper.getMainLooper()),
+            mainHandler = mainHandler,
             onDocMetricsCb = { latestDocPagesCb },
             onSelectCellCb = { latestCellCb },
             onSelectColCb = { latestColCb },
@@ -153,9 +160,16 @@ fun EmbeddedDesktopWebCanvas(
 
     DisposableEffect(Unit) {
         onDispose {
-            webViewRef?.removeJavascriptInterface("ShreeDeskBridge")
-            webViewRef?.stopLoading()
-            webViewRef?.destroy()
+            mainHandler.removeCallbacksAndMessages(null)
+            webViewRef?.let { wv ->
+                wv.removeJavascriptInterface("ShreeDeskBridge")
+                wv.stopLoading()
+                wv.loadUrl("about:blank")
+                wv.clearHistory()
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.removeAllViews()
+                wv.destroy()
+            }
             webViewRef = null
         }
     }
@@ -173,8 +187,8 @@ fun EmbeddedDesktopWebCanvas(
     ) {
         isLoading = pages.isEmpty()
         errorMsg = null
-        val result = withContext(Dispatchers.IO) {
-            runCatching {
+        try {
+            val rendered = withContext(Dispatchers.IO) {
                 if (isSpreadsheet) {
                     val wb = sheetWorkbook ?: error("Workbook unavailable")
                     DesktopHtmlRenderer.renderWorkbookPages(
@@ -202,13 +216,14 @@ fun EmbeddedDesktopWebCanvas(
                     listOf(page)
                 }
             }
-        }
-        result.onSuccess { rendered ->
             pages = rendered
-        }.onFailure { ex ->
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
             errorMsg = ex.message ?: "Unable to render desktop view."
+        } finally {
+            isLoading = false
         }
-        isLoading = false
     }
 
     LaunchedEffect(zoomPercent, webViewRef) {
@@ -304,10 +319,13 @@ fun EmbeddedDesktopWebCanvas(
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
-                                    val pct = zoomPercent.coerceIn(50, 260)
+                                    val pct = latestZoomPercent.coerceIn(50, 260)
+                                    val sheetFlag = latestIsSpreadsheet
+                                    val r = latestActiveRow
+                                    val c = latestActiveCol
                                     view?.evaluateJavascript(
                                         "try{if(window.__setDeskZoom){window.__setDeskZoom($pct);}" +
-                                            (if (isSpreadsheet) "if(window.__setActiveCell){window.__setActiveCell($activeRow,$activeCol);}" else "") +
+                                            (if (sheetFlag) "if(window.__setActiveCell){window.__setActiveCell($r,$c);}" else "") +
                                             "}catch(e){}",
                                         null
                                     )
@@ -340,14 +358,18 @@ fun ExactDesktopViewer(
     accentColor: Color,
     docDocument: DocDocument? = null,
     sheetWorkbook: SheetWorkbook? = null,
+    initialDarkPaper: Boolean? = null,
+    initialSinglePage: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
     val resolvedAccent = rememberAdaptiveAccent(accentColor)
 
-    var useDarkPaper by remember { mutableStateOf(colors.background.luminance() < 0.5f) }
-    var singlePageMode by remember { mutableStateOf(false) }
+    var useDarkPaper by remember(initialDarkPaper) {
+        mutableStateOf(initialDarkPaper ?: (colors.background.luminance() < 0.5f))
+    }
+    var singlePageMode by remember(initialSinglePage) { mutableStateOf(initialSinglePage) }
     var gridlinesMode by remember { mutableStateOf(DesktopGridlinesMode.SOFT) }
     var zoomPercent by remember { mutableIntStateOf(100) }
     var activeViewIndex by remember { mutableIntStateOf(sheetWorkbook?.activeSheetIndex ?: 0) }

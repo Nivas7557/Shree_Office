@@ -77,6 +77,7 @@ fun SlidesEditorScreen(
     var ribbonTabIndex by remember { mutableIntStateOf(1) } // 0 = File, 1 = Home
     var rollupMenuOpen by remember { mutableStateOf(false) }
     var showGridGuides by remember { mutableStateOf(false) }
+    var showLayoutMenu by remember { mutableStateOf(false) }
 
     // Dialog & Slideshow states
     var isPresenting by remember { mutableStateOf(false) }
@@ -271,7 +272,7 @@ fun SlidesEditorScreen(
                 }
             )
     ) {
-        // Editor Header with Slideshow Play button
+        // Editor Header with Monitor Workspace Menu & Slideshow Play button
         EditorTopActionBar(
             title = tab.fileEntry.title,
             subtitle = "Slide ${activeIdx + 1}/${deck.slides.size} • ${deck.aspectRatio.label} • ${theme.name}$hiddenSuffix",
@@ -282,6 +283,70 @@ fun SlidesEditorScreen(
             onRedo = onRedo,
             onSave = onSave,
             onExport = onExportClick,
+            secondaryActionIcon = Icons.Default.DesktopWindows,
+            secondaryActionDesc = "Slide Workspace & Display",
+            secondaryActionTestTag = "slides_layout_menu_btn",
+            secondaryActionActive = showLayoutMenu || showSlideSorter || showGridGuides,
+            onSecondaryAction = { showLayoutMenu = !showLayoutMenu },
+            secondaryActionMenu = {
+                ContextualBubbleMenu(
+                    expanded = showLayoutMenu,
+                    onDismissRequest = { showLayoutMenu = false },
+                    title = "Slide Workspace",
+                    direction = BubbleDirection.ROLL_DOWN,
+                    layoutMode = BubbleLayoutMode.COMPACT_LIST,
+                    accentColor = OfficeTokens.SlideOrange,
+                    options = listOf(
+                        BubbleOption(
+                            label = "Single Slide Stage",
+                            subtitle = "Normal slide editing canvas",
+                            icon = Icons.Default.DesktopWindows,
+                            selected = !showSlideSorter
+                        ) {
+                            showSlideSorter = false
+                        },
+                        BubbleOption(
+                            label = "Slide Sorter Grid",
+                            subtitle = "Overview & reorder slides",
+                            icon = Icons.Default.GridView,
+                            selected = showSlideSorter
+                        ) {
+                            showSlideSorter = true
+                        },
+                        BubbleOption(
+                            label = "Alignment Grid & Guides",
+                            icon = Icons.Default.GridOn,
+                            selected = showGridGuides
+                        ) {
+                            showGridGuides = !showGridGuides
+                        },
+                        BubbleOption(
+                            label = "Widescreen 16:9",
+                            icon = Icons.Default.AspectRatio,
+                            selected = deck.aspectRatio == SlideAspectRatio.WIDE_16_9
+                        ) {
+                            onUpdateDeck(true) { it.copy(aspectRatio = SlideAspectRatio.WIDE_16_9) }
+                        },
+                        BubbleOption(
+                            label = "Standard 4:3",
+                            icon = Icons.Default.CropLandscape,
+                            selected = deck.aspectRatio == SlideAspectRatio.STD_4_3
+                        ) {
+                            onUpdateDeck(true) { it.copy(aspectRatio = SlideAspectRatio.STD_4_3) }
+                        },
+                        BubbleOption(
+                            label = "Fullscreen Presenter",
+                            subtitle = "Present deck from current slide",
+                            icon = Icons.Default.PlayArrow,
+                            selected = isPresenting
+                        ) {
+                            presentStartIdx = activeIdx
+                            presentAutoPlay = false
+                            isPresenting = true
+                        }
+                    )
+                )
+            },
             extraActionIcon = Icons.Default.PlayArrow,
             extraActionDesc = "Play Slideshow",
             onExtraAction = { presentStartIdx = activeIdx; presentAutoPlay = false; isPresenting = true }

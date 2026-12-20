@@ -1,6 +1,7 @@
 package shree.office.engine
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -374,7 +375,7 @@ object AiCopilotEngine {
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
+            val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() } }.orEmpty()
             if (code !in 200..299) {
                 return@withContext Result.failure(Exception("API HTTP $code: ${body.take(180)}"))
             }
@@ -383,6 +384,8 @@ object AiCopilotEngine {
                 ?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.content
                 ?: return@withContext Result.failure(Exception("Unexpected API response format"))
             Result.success(content.trim())
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Result.failure(e)
         } finally {

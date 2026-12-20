@@ -45,8 +45,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import shree.office.engine.PrintEngine
 import shree.office.model.*
@@ -130,10 +134,12 @@ fun PrintStudioDialog(
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var pdfVersion by remember { mutableIntStateOf(0) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(previewPdfFile) {
         onDispose {
-            previewBitmap?.recycle()
-            previewPdfFile.delete()
+            previewBitmap = null
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                runCatching { previewPdfFile.delete() }
+            }
         }
     }
 
@@ -144,6 +150,8 @@ fun PrintStudioDialog(
         val count = withContext(Dispatchers.IO) {
             try {
                 PrintEngine.renderConfiguredPdf(context, tab, settings, previewPdfFile)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
                 0
             }
@@ -157,7 +165,6 @@ fun PrintStudioDialog(
     // Render current page bitmap whenever page index or generated PDF version changes
     LaunchedEffect(pdfVersion, currentPageIdx, activeTab) {
         if (totalPages <= 0 || !previewPdfFile.exists()) {
-            previewBitmap?.recycle()
             previewBitmap = null
             return@LaunchedEffect
         }
@@ -177,13 +184,13 @@ fun PrintStudioDialog(
                         }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
                 null
             }
         }
-        val old = previewBitmap
         previewBitmap = bmp
-        if (old != null && old !== bmp) old.recycle()
     }
 
     fun launchSystemPrint() {

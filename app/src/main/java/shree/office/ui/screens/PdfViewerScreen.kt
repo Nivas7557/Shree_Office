@@ -37,7 +37,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -74,32 +78,44 @@ fun PdfViewerScreen(
         object : LruCache<String, Bitmap>(16) {}
     }
 
-    // Open and safely dispose native PdfRenderer + ParcelFileDescriptor
+    // Open and safely dispose native PdfRenderer + ParcelFileDescriptor without racing background IO renders
     DisposableEffect(tab.fileEntry.path) {
         val file = File(tab.fileEntry.path)
         var session: PdfSession? = null
+        var openedFd: ParcelFileDescriptor? = null
         try {
             if (!file.exists() || file.length() == 0L) {
                 errorMessage = "PDF file is empty or could not be found."
             } else {
-                val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                val renderer = PdfRenderer(fd)
-                session = PdfSession(fd, renderer, Mutex())
+                openedFd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                val renderer = PdfRenderer(openedFd)
+                session = PdfSession(openedFd, renderer, Mutex())
+                openedFd = null
                 rendererHolder = session
                 pageCount = renderer.pageCount
                 errorMessage = if (renderer.pageCount == 0) "This PDF has no pages." else null
             }
         } catch (_: SecurityException) {
+            runCatching { openedFd?.close() }
             errorMessage = "This PDF is password-protected and cannot be opened here."
         } catch (e: Exception) {
+            runCatching { openedFd?.close() }
             errorMessage = "Unable to open PDF: ${e.message ?: "Unsupported format"}"
         }
 
         onDispose {
             bitmapCache.evictAll()
             rendererHolder = null
-            try { session?.renderer?.close() } catch (_: Exception) {}
-            try { session?.descriptor?.close() } catch (_: Exception) {}
+            val toClose = session
+            if (toClose != null) {
+                toClose.isClosed = true
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    toClose.mutex.withLock {
+                        runCatching { toClose.renderer.close() }
+                        runCatching { toClose.descriptor.close() }
+                    }
+                }
+            }
         }
     }
 
@@ -350,7 +366,8 @@ fun PdfViewerScreen(
 private data class PdfSession(
     val descriptor: ParcelFileDescriptor,
     val renderer: PdfRenderer,
-    val mutex: Mutex
+    val mutex: Mutex,
+    @Volatile var isClosed: Boolean = false
 )
 
 @Composable
@@ -368,9 +385,10 @@ private fun PdfPageCard(
     val colors = MaterialTheme.colorScheme
 
     LaunchedEffect(cacheKey, session) {
-        if (bitmap != null) return@LaunchedEffect
+        if (bitmap != null || session.isClosed) return@LaunchedEffect
         val rendered = withContext(Dispatchers.IO) {
             cache.get(cacheKey) ?: session.mutex.withLock {
+                if (session.isClosed) return@withLock null
                 try {
                     session.renderer.openPage(pageIndex).use { page ->
                         val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
@@ -379,15 +397,19 @@ private fun PdfPageCard(
                         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                         Canvas(bmp).drawColor(AndroidColor.WHITE)
                         page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        cache.put(cacheKey, bmp)
+                        if (!session.isClosed) cache.put(cacheKey, bmp)
                         bmp
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (_: Exception) {
                     null
                 }
             }
         }
-        bitmap = rendered
+        if (!session.isClosed) {
+            bitmap = rendered
+        }
     }
 
     Box(

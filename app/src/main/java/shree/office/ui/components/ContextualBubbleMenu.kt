@@ -127,7 +127,9 @@ fun ContextualBubbleMenu(
     }
 
     val provider = remember(direction, marginPx) {
-        DynamicBubblePositionProvider(direction, marginPx) { isAbove -> placedAbove = isAbove }
+        DynamicBubblePositionProvider(direction, marginPx) { isAbove ->
+            if (placedAbove != isAbove) placedAbove = isAbove
+        }
     }
 
     val crystal = LocalCrystalTheme.current

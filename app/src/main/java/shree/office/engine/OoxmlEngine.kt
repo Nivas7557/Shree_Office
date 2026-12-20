@@ -41,8 +41,29 @@ object OoxmlEngine {
 
     // Exports a Shree DocDocument into a valid Microsoft Word OOXML (.docx) ZIP archive
     fun exportDocx(doc: DocDocument, outFile: File) {
+        fun dpToTwips(dp: Float): Int = ((dp / 0.78f) * 20f).roundToInt().coerceAtLeast(0)
+        fun mapExportFont(raw: String): String = when (raw) {
+            "JetBrains" -> "Consolas"
+            "Jakarta" -> "Plus Jakarta Sans"
+            else -> raw.ifBlank { "Calibri" }
+        }
+        fun hexToWordHighlight(hex: String): String? = when (hex.uppercase()) {
+            "#FEF08A" -> "yellow"
+            "#BBF7D0" -> "green"
+            "#A5F3FC" -> "cyan"
+            "#FBCFE8", "#F5D0FE" -> "magenta"
+            "#BFDBFE" -> "blue"
+            "#FECACA" -> "red"
+            "#E2E8F0" -> "lightGray"
+            "#CBD5E1" -> "darkGray"
+            "#0F172A" -> "black"
+            else -> null
+        }
+
         val bodyXml = StringBuilder()
+        var numberedCounter = 0
         for (blk in doc.blocks) {
+            if (blk.type == DocBlockType.NUMBERED) numberedCounter++ else numberedCounter = 0
             when (blk.type) {
                 DocBlockType.TABLE -> {
                     bodyXml.append("<w:tbl><w:tblPr><w:tblBorders>")
@@ -72,6 +93,7 @@ object OoxmlEngine {
                 else -> {
                     val prefix = when (blk.type) {
                         DocBlockType.BULLET -> when (blk.style.indentLevel % 3) { 0 -> "• "; 1 -> "◦ "; else -> "▪ " }
+                        DocBlockType.NUMBERED -> "$numberedCounter. "
                         DocBlockType.CHECKLIST -> if (blk.checked) "☑ " else "☐ "
                         DocBlockType.QUOTE -> "“"
                         else -> ""
@@ -83,31 +105,93 @@ object OoxmlEngine {
                         HorizontalAlign.JUSTIFY -> "both"
                         HorizontalAlign.LEFT -> "left"
                     }
-                    val halfPts = (blk.style.fontSizeSp * 2).toInt().coerceIn(16, 144)
                     val colorClean = blk.style.textColorHex.removePrefix("#").takeIf { it.length == 6 }
-                    val indXml = if (blk.style.indentLevel > 0) "<w:ind w:left=\"${blk.style.indentLevel * 360}\"/>" else ""
-                    bodyXml.append("<w:p><w:pPr><w:jc w:val=\"$jc\"/>$indXml</w:pPr>")
+                    val hlClean = blk.style.highlightColorHex.takeIf { it.removePrefix("#").length == 6 }
+                    val leftTwips = (blk.style.indentLevel * 360) + dpToTwips(blk.style.leftIndentDp)
+                    val rightTwips = dpToTwips(blk.style.rightIndentDp)
+                    val firstLineTwips = dpToTwips(blk.style.firstLineIndentDp.toFloat())
+                    val indXml = if (leftTwips > 0 || rightTwips > 0 || firstLineTwips > 0) {
+                        buildString {
+                            append("<w:ind")
+                            if (leftTwips > 0) append(" w:left=\"$leftTwips\"")
+                            if (rightTwips > 0) append(" w:right=\"$rightTwips\"")
+                            if (firstLineTwips > 0) append(" w:firstLine=\"$firstLineTwips\"")
+                            append("/>")
+                        }
+                    } else ""
+                    val beforeTwips = dpToTwips(blk.style.spaceBeforeDp)
+                    val afterTwips = dpToTwips(blk.style.spaceAfterDp.toFloat())
+                    val lineTwips = (blk.style.lineSpacing.coerceIn(1f, 3f) * 240f).roundToInt()
+                    val spacingXml = "<w:spacing w:before=\"$beforeTwips\" w:after=\"$afterTwips\" w:line=\"$lineTwips\" w:lineRule=\"auto\"/>"
+                    val shdXml = blk.style.paragraphShadingHex.removePrefix("#").takeIf { it.length == 6 }?.let {
+                        "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"$it\"/>"
+                    }.orEmpty()
+                    val pBdrXml = if (blk.style.paragraphBorder) {
+                        "<w:pBdr><w:top w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/><w:left w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/><w:right w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/></w:pBdr>"
+                    } else ""
+
+                    bodyXml.append("<w:p><w:pPr><w:jc w:val=\"$jc\"/>$spacingXml$indXml$shdXml$pBdrXml</w:pPr>")
                     val baseBold = blk.style.bold || blk.type in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3)
                     val baseItalic = blk.style.italic || blk.type == DocBlockType.QUOTE
                     val baseUnder = blk.style.underline
                     val baseStrike = blk.style.strikethrough
+                    val baseFont = mapExportFont(blk.style.fontFamily)
 
-                    fun appendRun(textSeg: String, b: Boolean, it: Boolean, u: Boolean, s: Boolean, col: String?) {
+                    fun appendRun(
+                        textSeg: String,
+                        b: Boolean,
+                        it: Boolean,
+                        u: Boolean,
+                        s: Boolean,
+                        col: String?,
+                        hl: String?,
+                        fontSp: Float,
+                        fontFam: String,
+                        sup: Boolean,
+                        sub: Boolean
+                    ) {
                         if (textSeg.isEmpty()) return
+                        val runHalfPts = (fontSp * 2f).roundToInt().coerceIn(16, 144)
+                        val escFont = xmlEscape(fontFam)
                         bodyXml.append("<w:r><w:rPr>")
+                        bodyXml.append("<w:rFonts w:ascii=\"$escFont\" w:hAnsi=\"$escFont\"/>")
                         if (b) bodyXml.append("<w:b/>")
                         if (it) bodyXml.append("<w:i/>")
                         if (u) bodyXml.append("<w:u w:val=\"single\"/>")
                         if (s) bodyXml.append("<w:strike/>")
-                        bodyXml.append("<w:sz w:val=\"$halfPts\"/>")
+                        if (blk.style.allCaps) bodyXml.append("<w:caps/>")
+                        if (sup) bodyXml.append("<w:vertAlign w:val=\"superscript\"/>")
+                        else if (sub) bodyXml.append("<w:vertAlign w:val=\"subscript\"/>")
+                        bodyXml.append("<w:sz w:val=\"$runHalfPts\"/>")
                         if (col != null) bodyXml.append("<w:color w:val=\"$col\"/>")
+                        if (!hl.isNullOrBlank()) {
+                            val namedHl = hexToWordHighlight(hl)
+                            if (namedHl != null) {
+                                bodyXml.append("<w:highlight w:val=\"$namedHl\"/>")
+                            } else {
+                                val hl6 = hl.removePrefix("#").takeIf { it.length == 6 }
+                                if (hl6 != null) bodyXml.append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"$hl6\"/>")
+                            }
+                        }
                         bodyXml.append("</w:rPr><w:t xml:space=\"preserve\">${xmlEscape(textSeg)}</w:t></w:r>")
                     }
 
                     if (blk.inlineSpans.isEmpty()) {
-                        appendRun(prefix + blk.text + suffix, baseBold, baseItalic, baseUnder, baseStrike, colorClean)
+                        appendRun(
+                            prefix + blk.text + suffix,
+                            baseBold, baseItalic, baseUnder, baseStrike,
+                            colorClean, hlClean, blk.style.fontSizeSp, baseFont,
+                            blk.style.superscript, blk.style.subscript
+                        )
                     } else {
-                        if (prefix.isNotEmpty()) appendRun(prefix, baseBold, baseItalic, baseUnder, baseStrike, colorClean)
+                        if (prefix.isNotEmpty()) {
+                            appendRun(
+                                prefix,
+                                baseBold, baseItalic, baseUnder, baseStrike,
+                                colorClean, hlClean, blk.style.fontSizeSp, baseFont,
+                                blk.style.superscript, blk.style.subscript
+                            )
+                        }
                         val cuts = sortedSetOf(0, blk.text.length)
                         blk.inlineSpans.forEach { sp ->
                             cuts.add(sp.start.coerceIn(0, blk.text.length))
@@ -123,9 +207,21 @@ object OoxmlEngine {
                             val ru = active.lastOrNull { it.underline != null }?.underline ?: baseUnder
                             val rs = active.lastOrNull { it.strikethrough != null }?.strikethrough ?: baseStrike
                             val rc = active.lastOrNull { !it.textColorHex.isNullOrBlank() }?.textColorHex?.removePrefix("#")?.takeIf { it.length == 6 } ?: colorClean
-                            appendRun(blk.text.substring(a, b), rb, ri, ru, rs, rc)
+                            val rhl = active.lastOrNull { !it.highlightColorHex.isNullOrBlank() }?.highlightColorHex?.takeIf { it.removePrefix("#").length == 6 } ?: hlClean
+                            val rsz = active.lastOrNull { it.fontSizeSp != null }?.fontSizeSp ?: blk.style.fontSizeSp
+                            val rff = active.lastOrNull { !it.fontFamily.isNullOrBlank() }?.fontFamily?.let(::mapExportFont) ?: baseFont
+                            val rsup = active.lastOrNull { it.superscript != null }?.superscript ?: blk.style.superscript
+                            val rsub = active.lastOrNull { it.subscript != null }?.subscript ?: blk.style.subscript
+                            appendRun(blk.text.substring(a, b), rb, ri, ru, rs, rc, rhl, rsz, rff, rsup, rsub)
                         }
-                        if (suffix.isNotEmpty()) appendRun(suffix, baseBold, baseItalic, baseUnder, baseStrike, colorClean)
+                        if (suffix.isNotEmpty()) {
+                            appendRun(
+                                suffix,
+                                baseBold, baseItalic, baseUnder, baseStrike,
+                                colorClean, hlClean, blk.style.fontSizeSp, baseFont,
+                                blk.style.superscript, blk.style.subscript
+                            )
+                        }
                     }
                     bodyXml.append("</w:p>")
                 }
@@ -155,9 +251,30 @@ object OoxmlEngine {
             append("</Relationships>")
         }
 
+        val (presetW, presetH) = when (doc.pageSetup.paperSize.uppercase()) {
+            "LETTER" -> 612f to 792f
+            "LEGAL" -> 612f to 1008f
+            "A5" -> 420f to 595f
+            else -> 595f to 842f
+        }
+        val rawW = doc.pageSetup.customPageWidthPt ?: presetW
+        val rawH = doc.pageSetup.customPageHeightPt ?: presetH
+        val pgWTwips = ((if (doc.pageSetup.isLandscape) maxOf(rawW, rawH) else minOf(rawW, rawH)) * 20f).roundToInt()
+        val pgHTwips = ((if (doc.pageSetup.isLandscape) minOf(rawW, rawH) else maxOf(rawW, rawH)) * 20f).roundToInt()
+        val orientAttr = if (doc.pageSetup.isLandscape) " w:orient=\"landscape\"" else ""
+        val defMarginDp = doc.pageSetup.margin.dpValue.toFloat()
+        val mTop = dpToTwips(doc.pageSetup.customMarginTopDp ?: defMarginDp)
+        val mBottom = dpToTwips(doc.pageSetup.customMarginBottomDp ?: defMarginDp)
+        val mLeft = dpToTwips(doc.pageSetup.customMarginLeftDp ?: defMarginDp)
+        val mRight = dpToTwips(doc.pageSetup.customMarginRightDp ?: defMarginDp)
+        val colsXml = if (doc.pageSetup.columnCount > 1) "<w:cols w:num=\"${doc.pageSetup.columnCount.coerceIn(1, 3)}\" w:space=\"720\"/>" else ""
+
         val sectRefs = buildString {
             if (hasHeader) append("""<w:headerReference w:type="default" r:id="rIdHdr1"/>""")
             if (hasFooter) append("""<w:footerReference w:type="default" r:id="rIdFtr1"/>""")
+            append("""<w:pgSz w:w="$pgWTwips" w:h="$pgHTwips"$orientAttr/>""")
+            append("""<w:pgMar w:top="$mTop" w:right="$mRight" w:bottom="$mBottom" w:left="$mLeft" w:header="720" w:footer="720" w:gutter="0"/>""")
+            append(colsXml)
         }
 
         val documentXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -170,8 +287,8 @@ object OoxmlEngine {
             writeZipEntry(zos, "_rels/.rels", rels)
             writeZipEntry(zos, "word/document.xml", documentXml)
             if (hasHeader || hasFooter) writeZipEntry(zos, "word/_rels/document.xml.rels", docRels)
-            if (hasHeader) writeZipEntry(zos, "word/header1.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>${xmlEscape(doc.pageSetup.headerText)}</w:t></w:r></w:p></w:hdr>""")
-            if (hasFooter) writeZipEntry(zos, "word/footer1.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>${xmlEscape(doc.pageSetup.footerText)}</w:t></w:r></w:p></w:ftr>""")
+            if (hasHeader) writeZipEntry(zos, "word/header1.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t xml:space="preserve">${xmlEscape(doc.pageSetup.headerText)}</w:t></w:r></w:p></w:hdr>""")
+            if (hasFooter) writeZipEntry(zos, "word/footer1.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t xml:space="preserve">${xmlEscape(doc.pageSetup.footerText)}</w:t></w:r></w:p></w:ftr>""")
         }
     }
 

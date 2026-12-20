@@ -130,6 +130,34 @@ class OfficeRepository(private val context: Context) {
         return pinned
     }
 
+    private fun updatePinnedPathsOnMoveOrRename(oldFile: File, newFile: File) {
+        val current = getPinnedPaths()
+        if (current.isEmpty()) return
+        val oldPath = oldFile.absolutePath
+        val newPath = newFile.absolutePath
+        val oldPrefix = oldPath + File.separator
+        var changed = false
+        val updated = current.mapTo(LinkedHashSet()) { p ->
+            when {
+                p == oldPath -> { changed = true; newPath }
+                p.startsWith(oldPrefix) -> { changed = true; newPath + File.separator + p.removePrefix(oldPrefix) }
+                else -> p
+            }
+        }
+        if (changed) prefs.edit().putStringSet("pinned_paths", updated).apply()
+    }
+
+    private fun removePinnedPaths(targetFile: File) {
+        val current = getPinnedPaths()
+        if (current.isEmpty()) return
+        val targetPath = targetFile.absolutePath
+        val prefix = targetPath + File.separator
+        val updated = current.filterNotTo(LinkedHashSet()) { it == targetPath || it.startsWith(prefix) }
+        if (updated.size != current.size) {
+            prefs.edit().putStringSet("pinned_paths", updated).apply()
+        }
+    }
+
     // Lists all office files recursively across all folders sorted by most recently modified
     fun listAllRecentFiles(): List<FileEntry> {
         val pinned = getPinnedPaths()
@@ -271,8 +299,9 @@ class OfficeRepository(private val context: Context) {
         if (!src.exists() || !isInsideWorkspace(src)) return null
         val safe = sanitizeName(newTitle).ifBlank { return null }
         val dst = if (src.isDirectory) File(src.parentFile, safe) else File(src.parentFile, "$safe.${src.extension}")
-        if (!isInsideWorkspace(dst)) return null
+        if (!isInsideWorkspace(dst) || dst.exists()) return null
         if (src.renameTo(dst)) {
+            updatePinnedPathsOnMoveOrRename(src, dst)
             return toFileEntry(dst, relativeFolderOf(dst))
         }
         return null
@@ -297,15 +326,23 @@ class OfficeRepository(private val context: Context) {
         val src = File(path)
         if (!src.exists() || src.isDirectory || !isInsideWorkspace(src)) return false
         val dst = File(resolveFolder(targetRelativeFolder), src.name)
-        if (!isInsideWorkspace(dst)) return false
-        return src.renameTo(dst)
+        if (!isInsideWorkspace(dst) || dst.exists()) return false
+        val moved = src.renameTo(dst)
+        if (moved) {
+            updatePinnedPathsOnMoveOrRename(src, dst)
+        }
+        return moved
     }
 
     // Deletes a file or recursively deletes a folder inside workspaceRoot (never deletes workspaceRoot itself)
     fun deleteEntry(path: String): Boolean {
         val f = File(path)
         if (!isInsideWorkspace(f) || f.canonicalFile == workspaceRoot.canonicalFile) return false
-        return if (f.isDirectory) f.deleteRecursively() else f.delete()
+        val deleted = if (f.isDirectory) f.deleteRecursively() else f.delete()
+        if (deleted) {
+            removePinnedPaths(f)
+        }
+        return deleted
     }
 
     // Lists all available folders (relative paths) for the Move-to-Folder dialog
@@ -413,7 +450,12 @@ class OfficeRepository(private val context: Context) {
                         candidate = File(dir, "${baseTitle}_$suffix.pdf")
                         suffix++
                     }
-                    candidate.outputStream().use { out -> input.copyTo(out) }
+                    try {
+                        candidate.outputStream().use { out -> input.copyTo(out) }
+                    } catch (t: Throwable) {
+                        candidate.delete()
+                        throw t
+                    }
                     toFileEntry(candidate, targetRelativeFolder)
                 }
                 "docx" -> {
@@ -424,7 +466,12 @@ class OfficeRepository(private val context: Context) {
                         candidate = File(dir, "${baseTitle}_$suffix.docx")
                         suffix++
                     }
-                    candidate.outputStream().use { out -> input.copyTo(out) }
+                    try {
+                        candidate.outputStream().use { out -> input.copyTo(out) }
+                    } catch (t: Throwable) {
+                        candidate.delete()
+                        throw t
+                    }
                     toFileEntry(candidate, targetRelativeFolder)
                 }
                 "doc" -> {
@@ -475,32 +522,45 @@ class OfficeRepository(private val context: Context) {
         }
     }
 
+    private fun pruneExportCache(exportDir: File) {
+        val cutoff = System.currentTimeMillis() - 12L * 60L * 60L * 1000L
+        val files = exportDir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
+        files.forEachIndexed { idx, file ->
+            if (idx >= 20 || file.lastModified() < cutoff) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
     // Exports an open tab to OOXML (.docx/.xlsx/.pptx), CSV, or PDF and opens Android's Share Sheet
     fun exportAndShare(tab: OpenTab, format: String) {
         val title = sanitizeName(tab.fileEntry.title).ifBlank { "ShreeExport" }
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        pruneExportCache(exportDir)
         val (outFile, mime) = when (format.uppercase()) {
-            "DOCX" -> File(exportDir, "$title.docx").also {
-                OoxmlEngine.exportDocx(tab.docDocument ?: DocDocument(), it)
-            } to OfficeFileType.DOC.ooxmlMime
-            "XLSX" -> File(exportDir, "$title.xlsx").also {
-                OoxmlEngine.exportXlsx(tab.sheetWorkbook ?: SheetWorkbook(), it)
-            } to OfficeFileType.SHEET.ooxmlMime
-            "CSV" -> File(exportDir, "$title.csv").also {
-                OoxmlEngine.exportCsv(tab.sheetWorkbook ?: SheetWorkbook(), it)
-            } to "text/csv"
-            "PPTX" -> File(exportDir, "$title.pptx").also {
-                OoxmlEngine.exportPptx(tab.slideDeck ?: SlideDeck(), it)
-            } to OfficeFileType.SLIDE.ooxmlMime
-            "PDF" -> File(exportDir, "$title.pdf").also { outFile ->
-                when (tab.type) {
+            "DOCX" -> File(exportDir, "$title.docx") to OfficeFileType.DOC.ooxmlMime
+            "XLSX" -> File(exportDir, "$title.xlsx") to OfficeFileType.SHEET.ooxmlMime
+            "CSV" -> File(exportDir, "$title.csv") to "text/csv"
+            "PPTX" -> File(exportDir, "$title.pptx") to OfficeFileType.SLIDE.ooxmlMime
+            "PDF" -> File(exportDir, "$title.pdf") to "application/pdf"
+            else -> return
+        }
+        try {
+            when (format.uppercase()) {
+                "DOCX" -> OoxmlEngine.exportDocx(tab.docDocument ?: DocDocument(), outFile)
+                "XLSX" -> OoxmlEngine.exportXlsx(tab.sheetWorkbook ?: SheetWorkbook(), outFile)
+                "CSV" -> OoxmlEngine.exportCsv(tab.sheetWorkbook ?: SheetWorkbook(), outFile)
+                "PPTX" -> OoxmlEngine.exportPptx(tab.slideDeck ?: SlideDeck(), outFile)
+                "PDF" -> when (tab.type) {
                     OfficeFileType.DOC -> OoxmlEngine.exportDocPdf(tab.docDocument ?: DocDocument(), outFile)
                     OfficeFileType.SHEET -> OoxmlEngine.exportSheetPdf(tab.sheetWorkbook ?: SheetWorkbook(), outFile)
                     OfficeFileType.SLIDE -> OoxmlEngine.exportSlidesPdf(tab.slideDeck ?: SlideDeck(), outFile)
                     OfficeFileType.PDF -> File(tab.fileEntry.path).copyTo(outFile, overwrite = true)
                 }
-            } to "application/pdf"
-            else -> return
+            }
+        } catch (t: Throwable) {
+            outFile.delete()
+            throw t
         }
 
         val uri = FileProvider.getUriForFile(context, "shree.office.fileprovider", outFile)
@@ -521,8 +581,14 @@ class OfficeRepository(private val context: Context) {
         val fileType = entry.type ?: return
         val title = sanitizeName(entry.title).ifBlank { "ShreeExport" }
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        pruneExportCache(exportDir)
         val outFile = File(exportDir, "$title.pdf")
-        writePdfToStream(fileType, File(entry.path), openTab, outFile.outputStream())
+        try {
+            writePdfToStream(fileType, File(entry.path), openTab, outFile.outputStream())
+        } catch (t: Throwable) {
+            outFile.delete()
+            throw t
+        }
 
         val uri = FileProvider.getUriForFile(context, "shree.office.fileprovider", outFile)
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
