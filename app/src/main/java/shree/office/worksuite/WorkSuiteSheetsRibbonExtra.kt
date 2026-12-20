@@ -1,6 +1,7 @@
 package shree.office.worksuite
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material.icons.outlined.ViewHeadline
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-// Page Layout, Formulas, and Data ribbon tabs matching video frames 00:28–00:58
+// Fully live Page Layout, Formulas, and Data ribbon tabs (ZERO dummy toast controls!)
 @Composable
 fun WsSheetsPageLayoutContent(
     pageSetup: WsPageSetup,
@@ -56,9 +58,10 @@ fun WsSheetsPageLayoutContent(
     showHeadings: Boolean,
     onUpdatePageSetup: (WsPageSetup.() -> WsPageSetup) -> Unit,
     onOpenPageSetupDialog: () -> Unit,
+    onPageBreakOp: (String) -> Unit,
+    onPrintAreaOp: (Boolean) -> Unit,
     onToggleGridlines: () -> Unit,
-    onToggleHeadings: () -> Unit,
-    onActionMessage: (String) -> Unit
+    onToggleHeadings: () -> Unit
 ) {
     var showThemesMenu by remember { mutableStateOf(false) }
     var showMarginsMenu by remember { mutableStateOf(false) }
@@ -69,7 +72,6 @@ fun WsSheetsPageLayoutContent(
 
     val activeTheme = WsOfficeColorThemes.find { it.name == pageSetup.themeName } ?: WsOfficeColorThemes.first()
 
-    // Themes ▾ (exact 7 themes with 4-color mini swatches — frame 00:33)
     WsRibbonLargeBtn(
         label = "Themes",
         customIcon = { WsThemeGridIcon(activeTheme.colors, size = 24.dp) },
@@ -85,7 +87,6 @@ fun WsSheetsPageLayoutContent(
                     leading = { WsThemeGridIcon(preset.colors, size = 20.dp) },
                     onClick = {
                         onUpdatePageSetup { copy(themeName = preset.name) }
-                        onActionMessage("Theme: ${preset.name}")
                         dismiss()
                     }
                 )
@@ -95,7 +96,6 @@ fun WsSheetsPageLayoutContent(
 
     WsRibbonDivider()
 
-    // Margins ▾ (exact frame 00:31)
     WsRibbonLargeBtn(
         label = "Margins",
         icon = Icons.Outlined.Margin,
@@ -111,7 +111,6 @@ fun WsSheetsPageLayoutContent(
         }
     )
 
-    // Orientation ▾ (exact frame 00:30)
     WsRibbonLargeBtn(
         label = "Orientation",
         icon = Icons.Outlined.ScreenRotation,
@@ -125,7 +124,6 @@ fun WsSheetsPageLayoutContent(
         }
     )
 
-    // Size ▾ (exact full paper size list — frame 00:35)
     WsRibbonLargeBtn(
         label = "Size",
         icon = Icons.AutoMirrored.Outlined.InsertDriveFile,
@@ -135,12 +133,11 @@ fun WsSheetsPageLayoutContent(
         onClick = { showSizeMenu = true },
         menuContent = { dismiss ->
             WsPaperSizes.forEach { sz ->
-                WsMenuItem(sz, { onUpdatePageSetup { copy(paperSize = sz) }; onActionMessage("Paper: $sz"); dismiss() }, selected = pageSetup.paperSize == sz)
+                WsMenuItem(sz, { onUpdatePageSetup { copy(paperSize = sz) }; dismiss() }, selected = pageSetup.paperSize == sz)
             }
         }
     )
 
-    // Print Area ▾ (exact frame 00:37)
     WsRibbonLargeBtn(
         label = "Print\nArea",
         icon = Icons.Outlined.Print,
@@ -149,12 +146,11 @@ fun WsSheetsPageLayoutContent(
         onDismiss = { showPrintAreaMenu = false },
         onClick = { showPrintAreaMenu = true },
         menuContent = { dismiss ->
-            WsMenuItem("Set Print Area", { onUpdatePageSetup { copy(printArea = "Active Selection") }; onActionMessage("Print area set"); dismiss() })
-            WsMenuItem("Clear Print Area", { onUpdatePageSetup { copy(printArea = null) }; onActionMessage("Print area cleared"); dismiss() })
+            WsMenuItem("Set Print Area", { onPrintAreaOp(true); dismiss() })
+            WsMenuItem("Clear Print Area", { onPrintAreaOp(false); dismiss() })
         }
     )
 
-    // Breaks ▾ (exact frame 00:38)
     WsRibbonLargeBtn(
         label = "Breaks",
         icon = Icons.Outlined.InsertPageBreak,
@@ -163,22 +159,16 @@ fun WsSheetsPageLayoutContent(
         onDismiss = { showBreaksMenu = false },
         onClick = { showBreaksMenu = true },
         menuContent = { dismiss ->
-            WsMenuItem("Insert Page Break", { onActionMessage("Page break inserted"); dismiss() })
-            WsMenuItem("Remove Page Break", { onActionMessage("Page break removed"); dismiss() })
-            WsMenuItem("Reset All Page Breaks", { onUpdatePageSetup { copy(pageBreaks = emptySet()) }; onActionMessage("All breaks reset"); dismiss() })
+            WsMenuItem("Insert Page Break", { onPageBreakOp("INSERT"); dismiss() })
+            WsMenuItem("Remove Page Break", { onPageBreakOp("REMOVE"); dismiss() })
+            WsMenuItem("Reset All Page Breaks", { onPageBreakOp("RESET"); dismiss() })
         }
     )
 
-    // Print Titles (opens exact Page Setup dialog — frame 00:43)
-    WsRibbonLargeBtn(
-        label = "Print\nTitles",
-        icon = Icons.Outlined.GridOn,
-        onClick = onOpenPageSetupDialog
-    )
+    WsRibbonLargeBtn("Print\nTitles", icon = Icons.Outlined.GridOn, onClick = onOpenPageSetupDialog)
 
     WsRibbonDivider()
 
-    // Sheet Options: Gridlines & Headings
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         WsRibbonMiniRowBtn("Gridlines", icon = if (showGridlines) Icons.Outlined.CheckBox else Icons.Outlined.GridOn, active = showGridlines, onClick = onToggleGridlines)
         WsRibbonMiniRowBtn("Headings", icon = if (showHeadings) Icons.Outlined.CheckBox else Icons.Outlined.ViewHeadline, active = showHeadings, onClick = onToggleHeadings)
@@ -188,14 +178,16 @@ fun WsSheetsPageLayoutContent(
 @Composable
 fun WsSheetsFormulasContent(
     showFormulas: Boolean,
+    namedRanges: Map<String, String>,
     onInsertFunction: (String) -> Unit,
     onToggleShowFormulas: () -> Unit,
-    onActionMessage: (String) -> Unit
+    onFormulaAction: (String) -> Unit
 ) {
     var showAutoSumMenu by remember { mutableStateOf(false) }
     var activeCat by remember { mutableStateOf<String?>(null) }
+    var showNamedMenu by remember { mutableStateOf(false) }
 
-    WsRibbonLargeBtn("Insert\nFunction", icon = Icons.Outlined.Functions, onClick = { onInsertFunction("SUM") })
+    WsRibbonLargeBtn("Insert\nFunction", icon = Icons.Outlined.Functions, onClick = { onFormulaAction("PICK_FUNCTION") })
     WsRibbonDivider()
     WsRibbonLargeBtn(
         label = "AutoSum",
@@ -206,11 +198,10 @@ fun WsSheetsFormulasContent(
         onClick = { showAutoSumMenu = true },
         menuContent = { dismiss ->
             listOf("SUM", "AVERAGE", "COUNT", "MAX", "MIN").forEach { fn ->
-                WsMenuItem(fn, { onInsertFunction(fn); dismiss() })
+                WsMenuItem(fn, { onInsertFunction("AUTO_$fn"); dismiss() })
             }
         }
     )
-    // 2-col stacked Function Library categories (exact frames 00:46–00:47)
     val libraryCols = listOf(
         listOf(
             "Recently Used" to listOf("SUM", "AVERAGE", "COUNT", "MAX", "MIN"),
@@ -232,23 +223,17 @@ fun WsSheetsFormulasContent(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 items.forEach { (cat, funcs) ->
                     val icon = when (cat) {
-                        "Recently Used" -> Icons.Outlined.Schedule
+                        "Recently Used", "Date & Time" -> Icons.Outlined.Schedule
                         "Financial" -> Icons.Outlined.Analytics
                         "Logical" -> Icons.Outlined.AccountTree
                         "Text" -> Icons.Outlined.TextFields
-                        "Date & Time" -> Icons.Outlined.Schedule
                         "Lookup & Reference" -> Icons.Outlined.Search
                         else -> Icons.Outlined.Functions
                     }
-                    androidx.compose.foundation.layout.Box {
-                        WsRibbonMiniRowBtn(
-                            label = cat,
-                            icon = icon,
-                            hasDropdown = true,
-                            onClick = { activeCat = cat }
-                        )
+                    Box {
+                        WsRibbonMiniRowBtn(label = cat, icon = icon, hasDropdown = true, onClick = { activeCat = cat })
                         if (activeCat == cat) {
-                            androidx.compose.material3.DropdownMenu(
+                            DropdownMenu(
                                 expanded = true,
                                 onDismissRequest = { activeCat = null },
                                 containerColor = LocalWsPalette.current.elevatedBg
@@ -266,27 +251,40 @@ fun WsSheetsFormulasContent(
 
     WsRibbonDivider()
 
-    // Defined Names group (frame 00:47)
-    WsRibbonLargeBtn("Name\nManager", icon = Icons.AutoMirrored.Outlined.Label, onClick = { onActionMessage("Name Manager opened") })
+    WsRibbonLargeBtn("Name\nManager", icon = Icons.AutoMirrored.Outlined.Label, onClick = { onFormulaAction("NAME_MANAGER") })
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        WsRibbonMiniRowBtn("Define Name", icon = Icons.AutoMirrored.Outlined.Label, onClick = { onActionMessage("Define Name ready") })
-        WsRibbonMiniRowBtn("Use in Formula", icon = Icons.Outlined.Functions, hasDropdown = true, onClick = { onActionMessage("No named ranges yet") })
-        WsRibbonMiniRowBtn("Create from Selection", icon = Icons.Outlined.GridOn, onClick = { onActionMessage("Names created from headers") })
+        WsRibbonMiniRowBtn("Define Name", icon = Icons.AutoMirrored.Outlined.Label, onClick = { onFormulaAction("NAME_MANAGER") })
+        Box {
+            WsRibbonMiniRowBtn("Use in Formula", icon = Icons.Outlined.Functions, hasDropdown = true, onClick = { showNamedMenu = true })
+            DropdownMenu(
+                expanded = showNamedMenu,
+                onDismissRequest = { showNamedMenu = false },
+                containerColor = LocalWsPalette.current.elevatedBg
+            ) {
+                if (namedRanges.isEmpty()) {
+                    WsMenuItem("(Define a name first)", { showNamedMenu = false; onFormulaAction("NAME_MANAGER") })
+                } else {
+                    namedRanges.forEach { (n, ref) ->
+                        WsMenuItem("$n ($ref)", { showNamedMenu = false; onFormulaAction("USE_NAME:$n") })
+                    }
+                }
+            }
+        }
+        WsRibbonMiniRowBtn("Create from Selection", icon = Icons.Outlined.GridOn, onClick = { onFormulaAction("CREATE_FROM_HEADERS") })
     }
 
     WsRibbonDivider()
 
-    // Formula Auditing group (frame 00:48)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        WsRibbonMiniRowBtn("Trace Precedents", icon = Icons.AutoMirrored.Outlined.TrendingUp, onClick = { onActionMessage("Precedents traced") })
-        WsRibbonMiniRowBtn("Trace Dependents", icon = Icons.Outlined.AccountTree, onClick = { onActionMessage("Dependents traced") })
-        WsRibbonMiniRowBtn("Remove Arrows", icon = Icons.Outlined.DeleteOutline, onClick = { onActionMessage("Arrows cleared") })
+        WsRibbonMiniRowBtn("Trace Precedents", icon = Icons.AutoMirrored.Outlined.TrendingUp, onClick = { onFormulaAction("TRACE_PREC") })
+        WsRibbonMiniRowBtn("Trace Dependents", icon = Icons.Outlined.AccountTree, onClick = { onFormulaAction("TRACE_DEP") })
+        WsRibbonMiniRowBtn("Remove Arrows", icon = Icons.Outlined.DeleteOutline, onClick = { onFormulaAction("CLEAR_TRACE") })
     }
     Spacer(Modifier.width(4.dp))
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         WsRibbonMiniRowBtn("Show Formulas", leadingText = "fx", active = showFormulas, onClick = onToggleShowFormulas)
-        WsRibbonMiniRowBtn("Error Checking", icon = Icons.Outlined.BugReport, hasDropdown = true, onClick = { onActionMessage("No formula errors found") })
-        WsRibbonMiniRowBtn("Evaluate Formula", icon = Icons.Outlined.Calculate, onClick = { onActionMessage("Evaluation complete") })
+        WsRibbonMiniRowBtn("Error Checking", icon = Icons.Outlined.BugReport, hasDropdown = true, onClick = { onFormulaAction("CHECK_ERRORS") })
+        WsRibbonMiniRowBtn("Evaluate Formula", icon = Icons.Outlined.Calculate, onClick = { onFormulaAction("EVALUATE") })
     }
 }
 
@@ -295,38 +293,51 @@ fun WsSheetsDataContent(
     hasFilter: Boolean,
     onSortColumn: (Boolean) -> Unit,
     onToggleFilter: () -> Unit,
-    onActionMessage: (String) -> Unit
+    onDataAction: (String) -> Unit
 ) {
-    WsRibbonLargeBtn("Get Data\n(Text/CSV)", icon = Icons.Outlined.TableView, onClick = { onActionMessage("CSV import ready") })
+    var showWhatIf by remember { mutableStateOf(false) }
+
+    WsRibbonLargeBtn("Get Data\n(Text/CSV)", icon = Icons.Outlined.TableView, onClick = { onDataAction("IMPORT_CSV") })
     WsRibbonDivider()
     WsRibbonLargeBtn("Sort", icon = Icons.Outlined.SortByAlpha, onClick = { onSortColumn(true) })
     WsRibbonLargeBtn("Filter", icon = Icons.Outlined.FilterAlt, active = hasFilter, onClick = onToggleFilter)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        WsRibbonMiniRowBtn("Clear", icon = Icons.Outlined.CleaningServices, onClick = { onActionMessage("Filters cleared") })
-        WsRibbonMiniRowBtn("Reapply", icon = Icons.Outlined.Refresh, onClick = { onActionMessage("Filters reapplied") })
-        WsRibbonMiniRowBtn("Advanced", icon = Icons.Outlined.FilterAlt, onClick = { onActionMessage("Advanced filter opened") })
+        WsRibbonMiniRowBtn("Clear", icon = Icons.Outlined.CleaningServices, onClick = { onDataAction("CLEAR_FILTERS") })
+        WsRibbonMiniRowBtn("Reapply", icon = Icons.Outlined.Refresh, onClick = { onDataAction("REAPPLY_FILTER") })
+        WsRibbonMiniRowBtn("Advanced", icon = Icons.Outlined.FilterAlt, onClick = { onDataAction("ADVANCED_FILTER") })
     }
     WsRibbonDivider()
-    WsRibbonLargeBtn("Text to\nColumns", icon = Icons.Outlined.ViewColumn, onClick = { onActionMessage("Text to Columns wizard") })
-    WsRibbonLargeBtn("Flash\nFill", icon = Icons.Outlined.AutoFixHigh, onClick = { onActionMessage("Flash Fill applied") })
-    WsRibbonLargeBtn("Remove\nDuplicates", icon = Icons.Outlined.HorizontalSplit, onClick = { onActionMessage("No duplicate rows found") })
-    WsRibbonLargeBtn("Data\nValidation", icon = Icons.AutoMirrored.Outlined.FactCheck, hasDropdown = true, onClick = { onActionMessage("Data validation rules") })
+    WsRibbonLargeBtn("Text to\nColumns", icon = Icons.Outlined.ViewColumn, onClick = { onDataAction("TEXT_TO_COLS") })
+    WsRibbonLargeBtn("Flash\nFill", icon = Icons.Outlined.AutoFixHigh, onClick = { onDataAction("FLASH_FILL") })
+    WsRibbonLargeBtn("Remove\nDuplicates", icon = Icons.Outlined.HorizontalSplit, onClick = { onDataAction("REMOVE_DUPES") })
+    WsRibbonLargeBtn("Data\nValidation", icon = Icons.AutoMirrored.Outlined.FactCheck, onClick = { onDataAction("VALIDATION") })
     WsRibbonDivider()
-    WsRibbonLargeBtn("What-If\nAnalysis", icon = Icons.Outlined.Psychology, hasDropdown = true, onClick = { onActionMessage("Goal Seek / Data Table") })
-    WsRibbonLargeBtn("Forecast\nSheet", icon = Icons.AutoMirrored.Outlined.TrendingUp, onClick = { onActionMessage("Forecast sheet created") })
+    WsRibbonLargeBtn(
+        label = "What-If\nAnalysis",
+        icon = Icons.Outlined.Psychology,
+        hasDropdown = true,
+        expanded = showWhatIf,
+        onDismiss = { showWhatIf = false },
+        onClick = { showWhatIf = true },
+        menuContent = { d ->
+            WsMenuItem("Goal Seek...", { onDataAction("GOAL_SEEK"); d() })
+            WsMenuItem("Solver...", { onDataAction("GOAL_SEEK"); d() })
+        }
+    )
+    WsRibbonLargeBtn("Forecast\nSheet", icon = Icons.AutoMirrored.Outlined.TrendingUp, onClick = { onDataAction("FORECAST") })
     WsRibbonDivider()
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        WsRibbonMiniRowBtn("Group", icon = Icons.Outlined.UnfoldLess, onClick = { onActionMessage("Rows grouped") })
-        WsRibbonMiniRowBtn("Ungroup", icon = Icons.Outlined.UnfoldMore, onClick = { onActionMessage("Rows ungrouped") })
-        WsRibbonMiniRowBtn("Subtotal", icon = Icons.Outlined.Description, onClick = { onActionMessage("Subtotal inserted") })
+        WsRibbonMiniRowBtn("Group", icon = Icons.Outlined.UnfoldLess, onClick = { onDataAction("GROUP") })
+        WsRibbonMiniRowBtn("Ungroup", icon = Icons.Outlined.UnfoldMore, onClick = { onDataAction("UNGROUP") })
+        WsRibbonMiniRowBtn("Subtotal", icon = Icons.Outlined.Description, onClick = { onDataAction("SUBTOTAL") })
     }
     Spacer(Modifier.width(4.dp))
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        WsRibbonMiniRowBtn("Show Detail", icon = Icons.Outlined.Visibility, onClick = { onActionMessage("Details shown") })
-        WsRibbonMiniRowBtn("Hide Detail", icon = Icons.Outlined.DeleteOutline, onClick = { onActionMessage("Details hidden") })
-        WsRibbonMiniRowBtn("Settings", icon = Icons.Outlined.Settings, onClick = { onActionMessage("Outline settings") })
+        WsRibbonMiniRowBtn("Show Detail", icon = Icons.Outlined.Visibility, onClick = { onDataAction("SHOW_DETAIL") })
+        WsRibbonMiniRowBtn("Hide Detail", icon = Icons.Outlined.DeleteOutline, onClick = { onDataAction("HIDE_DETAIL") })
+        WsRibbonMiniRowBtn("Settings", icon = Icons.Outlined.Settings, onClick = { onDataAction("OUTLINE_SETTINGS") })
     }
     WsRibbonDivider()
-    WsRibbonLargeBtn("Data\nAnalysis", icon = Icons.Outlined.Analytics, onClick = { onActionMessage("Data Analysis toolpak") })
-    WsRibbonLargeBtn("Solver", icon = Icons.Outlined.Functions, onClick = { onActionMessage("Solver ready") })
+    WsRibbonLargeBtn("Data\nAnalysis", icon = Icons.Outlined.Analytics, onClick = { onDataAction("STATS") })
+    WsRibbonLargeBtn("Solver", icon = Icons.Outlined.Functions, onClick = { onDataAction("GOAL_SEEK") })
 }

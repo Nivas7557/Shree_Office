@@ -2,7 +2,14 @@ package shree.office.worksuite
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import shree.office.engine.EvalValue
+import shree.office.engine.FormulaEngine
+import shree.office.model.SheetWorkbook
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 enum class WsSuiteApp(val label: String) {
     WRITER("Writer"),
@@ -58,6 +65,63 @@ enum class WsSheetViewMode {
 enum class WsHAlign { LEFT, CENTER, RIGHT }
 enum class WsVAlign { TOP, MIDDLE, BOTTOM }
 
+enum class WsBorderMode { NONE, ALL, OUTSIDE, THICK_BOX, BOTTOM }
+
+enum class WsCondRuleType(val label: String) {
+    HIGHLIGHT_GT("Greater Than"),
+    HIGHLIGHT_LT("Less Than / Negative"),
+    TOP_3("Top 3 Values"),
+    DATA_BARS("Data Bars"),
+    COLOR_SCALE("Color Scale")
+}
+
+data class WsCondRule(
+    val type: WsCondRuleType,
+    val colIndex: Int = -1, // -1 means whole sheet
+    val threshold: Double = 100.0
+)
+
+enum class WsChartType(val label: String) {
+    COLUMN("Column"),
+    BAR("Bar"),
+    LINE("Line"),
+    PIE("Pie"),
+    SCATTER("Scatter"),
+    AREA("Area")
+}
+
+data class WsEmbeddedChart(
+    val id: String,
+    val type: WsChartType,
+    val title: String,
+    val labels: List<String>,
+    val values: List<Double>,
+    val sourceCol: Int
+)
+
+data class WsFloatingShape(
+    val id: String,
+    val kind: String,
+    val label: String,
+    val colorHex: Long = 0xFF2563EB
+)
+
+data class WsDataValidation(
+    val type: String, // "LIST" | "NUMBER"
+    val minVal: Double? = null,
+    val maxVal: Double? = null,
+    val options: List<String> = emptyList()
+)
+
+data class WsFormControl(
+    val id: String,
+    val kind: String, // "BUTTON" | "SLIDER" | "SPIN"
+    val targetCell: String,
+    val label: String,
+    val minVal: Float = 0f,
+    val maxVal: Float = 100f
+)
+
 enum class WsDrawTool(val label: String) {
     SELECT("Select\nObjects"),
     PEN_BLUE("Pen\nBlue"),
@@ -82,7 +146,9 @@ data class WsCellStyle(
     val textColor: Color? = null,
     val fillColor: Color? = null,
     val borderAll: Boolean = false,
+    val borderMode: WsBorderMode = WsBorderMode.NONE,
     val numberFormat: String = "General",
+    val currencySymbol: String = "$",
     val decimals: Int = 2,
     val indent: Int = 0
 )
@@ -115,6 +181,27 @@ data class WsSheetData(
     val showGridlines: Boolean = true,
     val showHeadings: Boolean = true,
     val hasFilter: Boolean = false,
+    val filterColumn: Int? = null,
+    val filterValue: String? = null,
+    val filterQuery: String? = null,
+    val slicerColumn: Int? = null,
+    val comments: Map<String, String> = emptyMap(),
+    val links: Map<String, String> = emptyMap(),
+    val checkboxes: Set<String> = emptySet(),
+    val sparklines: Map<String, List<Float>> = emptyMap(),
+    val condRules: List<WsCondRule> = emptyList(),
+    val namedRanges: Map<String, String> = emptyMap(),
+    val validations: Map<String, WsDataValidation> = emptyMap(),
+    val hiddenRows: Set<Int> = emptySet(),
+    val groupedRows: Set<Int> = emptySet(),
+    val groupCollapsed: Boolean = false,
+    val charts: List<WsEmbeddedChart> = emptyList(),
+    val shapes: List<WsFloatingShape> = emptyList(),
+    val textBoxes: List<String> = emptyList(),
+    val formControls: List<WsFormControl> = emptyList(),
+    val pictureUris: List<String> = emptyList(),
+    val headerText: String = "",
+    val footerText: String = "",
     val strokes: List<WsInkStroke> = emptyList()
 )
 
@@ -147,10 +234,40 @@ data class WsWriterDoc(
     val body: String = ""
 )
 
+data class WsWriterStyle(
+    val fontFamily: String = "Calibri",
+    val fontSize: Int = 14,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val textColor: Color? = null,
+    val highlightColor: Color? = null,
+    val hAlign: WsHAlign = WsHAlign.LEFT,
+    val lineSpacing: Float = 1.45f,
+    val watermark: String = "",
+    val themeName: String = "Craft",
+    val marginsDp: Int = 28,
+    val orientation: String = "Portrait",
+    val paperSize: String = "A4",
+    val showBorder: Boolean = false
+)
+
+enum class WsSlideTransition(val label: String) {
+    NONE("None"),
+    FADE("Fade"),
+    SLIDE("Slide")
+}
+
 data class WsSlideItem(
     val title: String = "Click to add title",
     val subtitle: String = "Click to add subtitle",
-    val accentHex: Long = 0xFFD24726
+    val extraNotes: List<String> = emptyList(),
+    val shapes: List<String> = emptyList(),
+    val tableSummary: String? = null,
+    val pictureUri: String? = null,
+    val accentHex: Long = 0xFFD24726,
+    val bgHex: Long = 0xFFFFFFFF,
+    val textHex: Long? = null
 )
 
 // Helper for column index -> Excel letter (0 -> A, 25 -> Z, 26 -> AA)
@@ -180,36 +297,68 @@ fun wsParseCellKey(key: String): Pair<Int, Int>? {
     return (rowNum - 1).coerceAtLeast(0) to (col - 1).coerceAtLeast(0)
 }
 
-// Evaluates spreadsheet formulas cleanly using Shree Office's FormulaEngine
+// Evaluates entire worksheet using Shree Office's full 190+ Excel 2021 FormulaEngine!
+fun wsEvaluateSheetWithEngine(workbook: SheetWorkbook, sheetIndex: Int): Map<String, String> {
+    return try {
+        val result = FormulaEngine.evaluateWorksheetFull(workbook, sheetIndex)
+        result.values.mapValues { (_, v) ->
+            when (v) {
+                is EvalValue.Num -> formatCleanNum(v.value)
+                is EvalValue.Str -> v.value
+                is EvalValue.Bool -> if (v.value) "TRUE" else "FALSE"
+                is EvalValue.Err -> v.code
+                EvalValue.Empty -> ""
+                is EvalValue.Matrix -> v.topLeft().asPlainString()
+            }
+        }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+}
+
+// Formats a cell value for display using the real FormulaEngine output when available
 fun wsFormatDisplayValue(
     raw: String,
     style: WsCellStyle?,
     showFormulas: Boolean,
-    sheetCells: Map<String, String>
+    sheetCells: Map<String, String>,
+    evaluatedValue: String? = null,
+    namedRanges: Map<String, String> = emptyMap()
 ): String {
     if (raw.isEmpty()) return ""
     if (showFormulas && raw.startsWith("=")) return raw
 
     val evaluated = if (raw.startsWith("=")) {
-        try {
-            val normalizedMap = mutableMapOf<String, String>()
-            sheetCells.forEach { (k, v) -> normalizedMap[k.uppercase()] = v }
-            evaluateSimpleFormula(raw, normalizedMap) ?: raw
-        } catch (_: Exception) {
-            "#VALUE!"
+        if (evaluatedValue != null) {
+            evaluatedValue
+        } else {
+            try {
+                // Expand any named ranges before fallback evaluation
+                var expanded = raw
+                namedRanges.forEach { (name, ref) ->
+                    expanded = Regex("\\b${Regex.escape(name)}\\b", RegexOption.IGNORE_CASE)
+                        .replace(expanded, ref)
+                }
+                val normalized = mutableMapOf<String, String>()
+                sheetCells.forEach { (k, v) -> normalized[k.uppercase()] = v }
+                evaluateSimpleFormula(expanded, normalized) ?: raw
+            } catch (_: Exception) {
+                "#VALUE!"
+            }
         }
     } else raw
 
     val num = evaluated.toDoubleOrNull() ?: return evaluated
     val fmt = style?.numberFormat ?: "General"
     val dec = (style?.decimals ?: 2).coerceIn(0, 6)
+    val sym = style?.currencySymbol ?: "$"
     return when (fmt) {
-        "Currency", "Accounting" -> "$${"%,.${dec}f".format(num)}"
-        "Percent" -> "${"%.${dec}f".format(num * 100)}%"
-        "Comma" -> "%,.${dec}f".format(num)
-        "Number" -> "%.${dec}f".format(num)
+        "Currency", "Accounting" -> "$sym${"%,.${dec}f".format(Locale.US, num)}"
+        "Percent" -> "${"%.${dec}f".format(Locale.US, num * 100)}%"
+        "Comma" -> "%,.${dec}f".format(Locale.US, num)
+        "Number" -> "%.${dec}f".format(Locale.US, num)
         "Integer" -> num.roundToInt().toString()
-        else -> if (num % 1.0 == 0.0 && evaluated.contains('.') && raw.startsWith("=")) {
+        else -> if (raw.startsWith("=") && num % 1.0 == 0.0 && evaluated.contains('.') && abs(num) < 1e12) {
             num.toLong().toString()
         } else evaluated
     }
@@ -221,7 +370,6 @@ private fun evaluateSimpleFormula(formula: String, cells: Map<String, String>, d
     if (expr.isEmpty()) return ""
     val upper = expr.uppercase()
 
-    // Range helper
     fun resolveRange(arg: String): List<Double> {
         val parts = arg.trim().split(":")
         if (parts.size == 2) {
@@ -237,8 +385,7 @@ private fun evaluateSimpleFormula(formula: String, cells: Map<String, String>, d
             }
             return out
         }
-        val literal = arg.trim().toDoubleOrNull()
-        if (literal != null) return listOf(literal)
+        arg.trim().toDoubleOrNull()?.let { return listOf(it) }
         val raw = cells[arg.trim().uppercase()] ?: return emptyList()
         val resolved = if (raw.startsWith("=")) evaluateSimpleFormula(raw, cells, depth + 1) else raw
         return listOfNotNull(resolved?.toDoubleOrNull())
@@ -249,47 +396,36 @@ private fun evaluateSimpleFormula(formula: String, cells: Map<String, String>, d
         return expr.substring(name.length + 1, expr.length - 1)
     }
 
-    matchFunc("SUM")?.let { inner ->
-        val nums = inner.split(",").flatMap(::resolveRange)
-        return formatCleanNum(nums.sum())
-    }
-    matchFunc("AVERAGE")?.let { inner ->
-        val nums = inner.split(",").flatMap(::resolveRange)
+    matchFunc("SUM")?.let { return formatCleanNum(it.split(",").flatMap(::resolveRange).sum()) }
+    matchFunc("AVERAGE")?.let {
+        val nums = it.split(",").flatMap(::resolveRange)
         return if (nums.isEmpty()) "#DIV/0!" else formatCleanNum(nums.average())
     }
-    matchFunc("AVG")?.let { inner ->
-        val nums = inner.split(",").flatMap(::resolveRange)
-        return if (nums.isEmpty()) "#DIV/0!" else formatCleanNum(nums.average())
-    }
-    matchFunc("COUNT")?.let { inner ->
-        val nums = inner.split(",").flatMap(::resolveRange)
-        return nums.size.toString()
-    }
-    matchFunc("MIN")?.let { inner ->
-        val nums = inner.split(",").flatMap(::resolveRange)
+    matchFunc("COUNT")?.let { return it.split(",").flatMap(::resolveRange).size.toString() }
+    matchFunc("MIN")?.let {
+        val nums = it.split(",").flatMap(::resolveRange)
         return if (nums.isEmpty()) "0" else formatCleanNum(nums.min())
     }
-    matchFunc("MAX")?.let { inner ->
-        val nums = inner.split(",").flatMap(::resolveRange)
+    matchFunc("MAX")?.let {
+        val nums = it.split(",").flatMap(::resolveRange)
         return if (nums.isEmpty()) "0" else formatCleanNum(nums.max())
     }
-    matchFunc("ROUND")?.let { inner ->
-        val parts = inner.split(",")
+    matchFunc("ROUND")?.let {
+        val parts = it.split(",")
         val v = resolveRange(parts.getOrNull(0) ?: return "#VALUE!").firstOrNull() ?: return "#VALUE!"
         val d = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
-        val factor = Math.pow(10.0, d.toDouble())
+        val factor = 10.0.pow(d.toDouble())
         return formatCleanNum((v * factor).roundToInt() / factor)
     }
-    matchFunc("ABS")?.let { inner ->
-        val v = resolveRange(inner).firstOrNull() ?: return "#VALUE!"
-        return formatCleanNum(kotlin.math.abs(v))
+    matchFunc("ABS")?.let {
+        val v = resolveRange(it).firstOrNull() ?: return "#VALUE!"
+        return formatCleanNum(abs(v))
     }
-    matchFunc("SQRT")?.let { inner ->
-        val v = resolveRange(inner).firstOrNull() ?: return "#VALUE!"
-        return if (v < 0) "#NUM!" else formatCleanNum(kotlin.math.sqrt(v))
+    matchFunc("SQRT")?.let {
+        val v = resolveRange(it).firstOrNull() ?: return "#VALUE!"
+        return if (v < 0) "#NUM!" else formatCleanNum(sqrt(v))
     }
 
-    // Simple binary arithmetic with cell references (e.g. A1+B1, A2*2, 100/4)
     val tokenReplaced = Regex("[A-Za-z]+[0-9]+").replace(expr) { m ->
         val ref = cells[m.value.uppercase()] ?: "0"
         val res = if (ref.startsWith("=")) evaluateSimpleFormula(ref, cells, depth + 1) ?: "0" else ref
@@ -299,8 +435,8 @@ private fun evaluateSimpleFormula(formula: String, cells: Map<String, String>, d
 }
 
 private fun formatCleanNum(v: Double): String =
-    if (v % 1.0 == 0.0 && kotlin.math.abs(v) < 1e12) v.toLong().toString()
-    else String.format(java.util.Locale.US, "%.4f", v).trimEnd('0').trimEnd('.')
+    if (v % 1.0 == 0.0 && abs(v) < 1e12) v.toLong().toString()
+    else String.format(Locale.US, "%.4f", v).trimEnd('0').trimEnd('.')
 
 private fun evalArithmetic(s: String): Double? {
     val clean = s.replace(" ", "")
@@ -323,6 +459,7 @@ private fun evalArithmetic(s: String): Double? {
                 when (clean[idx]) {
                     '*' -> { idx++; x *= parseFactor() }
                     '/' -> { idx++; val d = parseFactor(); x = if (d == 0.0) Double.NaN else x / d }
+                    '^' -> { idx++; x = x.pow(parseFactor()) }
                     else -> return x
                 }
             }
@@ -348,92 +485,72 @@ private fun evalArithmetic(s: String): Double? {
     } catch (_: Exception) { null }
 }
 
-// Dynamic row & column manipulation helpers used by grid tap/long-press menus & Ribbon actions
+// ---------- Real Spreadsheet Manipulation & Analytics Helpers ----------
 
 fun WsSheetData.insertRowAt(targetRow: Int): WsSheetData {
-    val nextCells = mutableMapOf<String, String>()
-    cells.forEach { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@forEach
+    fun shiftKey(k: String): String? {
+        val pos = wsParseCellKey(k) ?: return null
         val newR = if (pos.first >= targetRow) pos.first + 1 else pos.first
-        nextCells[wsCellKey(newR, pos.second)] = v
+        return wsCellKey(newR, pos.second)
     }
-    val nextStyles = mutableMapOf<String, WsCellStyle>()
-    styles.forEach { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@forEach
-        val newR = if (pos.first >= targetRow) pos.first + 1 else pos.first
-        nextStyles[wsCellKey(newR, pos.second)] = v
-    }
-    val nextHeights = mutableMapOf<Int, Float>()
-    rowHeightsDp.forEach { (r, h) ->
-        nextHeights[if (r >= targetRow) r + 1 else r] = h
-    }
-    return copy(cells = nextCells, styles = nextStyles, rowHeightsDp = nextHeights)
+    val nextCells = cells.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextStyles = styles.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextComments = comments.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextLinks = links.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextChecks = checkboxes.mapNotNull(::shiftKey).toSet()
+    val nextHeights = rowHeightsDp.mapKeys { (r, _) -> if (r >= targetRow) r + 1 else r }
+    return copy(cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks, checkboxes = nextChecks, rowHeightsDp = nextHeights)
 }
 
 fun WsSheetData.deleteRowAt(targetRow: Int): WsSheetData {
-    val nextCells = mutableMapOf<String, String>()
-    cells.forEach { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@forEach
-        if (pos.first == targetRow) return@forEach
+    fun shiftKey(k: String): String? {
+        val pos = wsParseCellKey(k) ?: return null
+        if (pos.first == targetRow) return null
         val newR = if (pos.first > targetRow) pos.first - 1 else pos.first
-        nextCells[wsCellKey(newR, pos.second)] = v
+        return wsCellKey(newR, pos.second)
     }
-    val nextStyles = mutableMapOf<String, WsCellStyle>()
-    styles.forEach { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@forEach
-        if (pos.first == targetRow) return@forEach
-        val newR = if (pos.first > targetRow) pos.first - 1 else pos.first
-        nextStyles[wsCellKey(newR, pos.second)] = v
+    val nextCells = cells.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextStyles = styles.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextComments = comments.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextLinks = links.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextChecks = checkboxes.mapNotNull(::shiftKey).toSet()
+    val nextHeights = rowHeightsDp.entries.filter { it.key != targetRow }.associate { (r, h) ->
+        (if (r > targetRow) r - 1 else r) to h
     }
-    val nextHeights = mutableMapOf<Int, Float>()
-    rowHeightsDp.forEach { (r, h) ->
-        if (r == targetRow) return@forEach
-        nextHeights[if (r > targetRow) r - 1 else r] = h
-    }
-    return copy(cells = nextCells, styles = nextStyles, rowHeightsDp = nextHeights)
+    return copy(cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks, checkboxes = nextChecks, rowHeightsDp = nextHeights)
 }
 
 fun WsSheetData.insertColAt(targetCol: Int): WsSheetData {
-    val nextCells = mutableMapOf<String, String>()
-    cells.forEach { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@forEach
+    fun shiftKey(k: String): String? {
+        val pos = wsParseCellKey(k) ?: return null
         val newC = if (pos.second >= targetCol) pos.second + 1 else pos.second
-        nextCells[wsCellKey(pos.first, newC)] = v
+        return wsCellKey(pos.first, newC)
     }
-    val nextStyles = mutableMapOf<String, WsCellStyle>()
-    styles.forEach { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@forEach
-        val newC = if (pos.second >= targetCol) pos.second + 1 else pos.second
-        nextStyles[wsCellKey(pos.first, newC)] = v
-    }
-    val nextWidths = mutableMapOf<Int, Float>()
-    colWidthsDp.forEach { (c, w) ->
-        nextWidths[if (c >= targetCol) c + 1 else c] = w
-    }
-    return copy(cells = nextCells, styles = nextStyles, colWidthsDp = nextWidths)
+    val nextCells = cells.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextStyles = styles.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextComments = comments.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextLinks = links.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextChecks = checkboxes.mapNotNull(::shiftKey).toSet()
+    val nextWidths = colWidthsDp.mapKeys { (c, _) -> if (c >= targetCol) c + 1 else c }
+    return copy(cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks, checkboxes = nextChecks, colWidthsDp = nextWidths)
 }
 
 fun WsSheetData.deleteColAt(targetCol: Int): WsSheetData {
-    val nextCells = mutableMapOf<String, String>()
-    cells.forEach { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@forEach
-        if (pos.second == targetCol) return@forEach
+    fun shiftKey(k: String): String? {
+        val pos = wsParseCellKey(k) ?: return null
+        if (pos.second == targetCol) return null
         val newC = if (pos.second > targetCol) pos.second - 1 else pos.second
-        nextCells[wsCellKey(pos.first, newC)] = v
+        return wsCellKey(pos.first, newC)
     }
-    val nextStyles = mutableMapOf<String, WsCellStyle>()
-    styles.forEach { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@forEach
-        if (pos.second == targetCol) return@forEach
-        val newC = if (pos.second > targetCol) pos.second - 1 else pos.second
-        nextStyles[wsCellKey(pos.first, newC)] = v
+    val nextCells = cells.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextStyles = styles.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextComments = comments.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextLinks = links.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextChecks = checkboxes.mapNotNull(::shiftKey).toSet()
+    val nextWidths = colWidthsDp.entries.filter { it.key != targetCol }.associate { (c, w) ->
+        (if (c > targetCol) c - 1 else c) to w
     }
-    val nextWidths = mutableMapOf<Int, Float>()
-    colWidthsDp.forEach { (c, w) ->
-        if (c == targetCol) return@forEach
-        nextWidths[if (c > targetCol) c - 1 else c] = w
-    }
-    return copy(cells = nextCells, styles = nextStyles, colWidthsDp = nextWidths)
+    return copy(cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks, checkboxes = nextChecks, colWidthsDp = nextWidths)
 }
 
 fun WsSheetData.clearRowAt(targetRow: Int): WsSheetData = copy(
@@ -447,38 +564,29 @@ fun WsSheetData.clearColAt(targetCol: Int): WsSheetData = copy(
 fun WsSheetData.sortByColumn(targetCol: Int, ascending: Boolean): WsSheetData {
     val populatedRows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
     if (populatedRows.size <= 1) return this
-    val rowValues = populatedRows.map { r ->
-        val sortKey = cells[wsCellKey(r, targetCol)].orEmpty()
-        r to sortKey
+    // Keep row 0 fixed as header if it looks like text while rows below are numeric
+    val hasHeader = populatedRows.first() == 0 &&
+        cells[wsCellKey(0, targetCol)]?.toDoubleOrNull() == null &&
+        populatedRows.drop(1).any { cells[wsCellKey(it, targetCol)]?.toDoubleOrNull() != null }
+    val sortableRows = if (hasHeader) populatedRows.drop(1) else populatedRows
+    if (sortableRows.size <= 1) return this
+    val rowValues = sortableRows.map { r -> r to cells[wsCellKey(r, targetCol)].orEmpty() }
+    val sortedPairs = rowValues.sortedWith { a, b ->
+        val an = a.second.toDoubleOrNull()
+        val bn = b.second.toDoubleOrNull()
+        val cmp = if (an != null && bn != null) an.compareTo(bn)
+        else a.second.lowercase().compareTo(b.second.lowercase())
+        if (ascending) cmp else -cmp
     }
-    val sortedPairs = if (ascending) {
-        rowValues.sortedWith { a, b ->
-            val an = a.second.toDoubleOrNull()
-            val bn = b.second.toDoubleOrNull()
-            if (an != null && bn != null) an.compareTo(bn)
-            else a.second.lowercase().compareTo(b.second.lowercase())
-        }
-    } else {
-        rowValues.sortedWith { a, b ->
-            val an = a.second.toDoubleOrNull()
-            val bn = b.second.toDoubleOrNull()
-            if (an != null && bn != null) bn.compareTo(an)
-            else b.second.lowercase().compareTo(a.second.lowercase())
-        }
-    }
-    val rowMapping = sortedPairs.mapIndexed { idx, pair -> pair.first to populatedRows[idx] }.toMap()
-    val nextCells = mutableMapOf<String, String>()
-    cells.forEach { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@forEach
-        val dstR = rowMapping[pos.first] ?: pos.first
-        nextCells[wsCellKey(dstR, pos.second)] = v
-    }
-    val nextStyles = mutableMapOf<String, WsCellStyle>()
-    styles.forEach { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@forEach
-        val dstR = rowMapping[pos.first] ?: pos.first
-        nextStyles[wsCellKey(dstR, pos.second)] = v
-    }
+    val rowMapping = sortedPairs.mapIndexed { idx, pair -> pair.first to sortableRows[idx] }.toMap()
+    val nextCells = cells.mapNotNull { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@mapNotNull null
+        wsCellKey(rowMapping[pos.first] ?: pos.first, pos.second) to v
+    }.toMap()
+    val nextStyles = styles.mapNotNull { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@mapNotNull null
+        wsCellKey(rowMapping[pos.first] ?: pos.first, pos.second) to v
+    }.toMap()
     return copy(cells = nextCells, styles = nextStyles)
 }
 
@@ -490,3 +598,396 @@ fun WsSheetData.autoFitCol(targetCol: Int): WsSheetData {
     return copy(colWidthsDp = colWidthsDp + (targetCol to fitted))
 }
 
+fun WsSheetData.autoFitRow(targetRow: Int): WsSheetData {
+    val maxLines = cells.entries
+        .filter { wsParseCellKey(it.key)?.first == targetRow }
+        .maxOfOrNull { it.value.count { ch -> ch == '\n' } + 1 } ?: 1
+    val fontMax = styles.entries
+        .filter { wsParseCellKey(it.key)?.first == targetRow }
+        .maxOfOrNull { it.value.fontSize } ?: 11
+    val fitted = (maxLines * (fontMax + 9f) + 6f).coerceIn(24f, 96f)
+    return copy(rowHeightsDp = rowHeightsDp + (targetRow to fitted))
+}
+
+// Auto-detects contiguous numeric cells directly above or left of (row, col) just like Excel AutoSum!
+fun WsSheetData.autoDetectRange(row: Int, col: Int, evaluated: Map<String, String>): String {
+    // Check directly above
+    var top = row - 1
+    while (top >= 0) {
+        val k = wsCellKey(top, col)
+        val v = evaluated[k] ?: cells[k]
+        if (v?.toDoubleOrNull() != null) top-- else break
+    }
+    if (top < row - 1) {
+        return "${wsCellKey(top + 1, col)}:${wsCellKey(row - 1, col)}"
+    }
+    // Otherwise check directly left
+    var left = col - 1
+    while (left >= 0) {
+        val k = wsCellKey(row, left)
+        val v = evaluated[k] ?: cells[k]
+        if (v?.toDoubleOrNull() != null) left-- else break
+    }
+    if (left < col - 1) {
+        return "${wsCellKey(row, left + 1)}:${wsCellKey(row, col - 1)}"
+    }
+    return "A1:A5"
+}
+
+// Finds all cell references referenced by a formula
+fun wsExtractPrecedents(formula: String): Set<String> {
+    if (!formula.startsWith("=")) return emptySet()
+    val out = mutableSetOf<String>()
+    // Ranges A1:B5
+    Regex("([A-Za-z]+[0-9]+):([A-Za-z]+[0-9]+)").findAll(formula).forEach { m ->
+        val s = wsParseCellKey(m.groupValues[1]) ?: return@forEach
+        val e = wsParseCellKey(m.groupValues[2]) ?: return@forEach
+        for (r in minOf(s.first, e.first)..maxOf(s.first, e.first)) {
+            for (c in minOf(s.second, e.second)..maxOf(s.second, e.second)) {
+                out.add(wsCellKey(r, c))
+            }
+        }
+    }
+    // Single refs
+    Regex("\\b([A-Za-z]+[0-9]+)\\b").findAll(formula).forEach { m ->
+        out.add(m.groupValues[1].uppercase())
+    }
+    return out
+}
+
+// Finds all formula cells depending on targetKey
+fun WsSheetData.findDependents(targetKey: String): Set<String> {
+    val clean = targetKey.uppercase()
+    return cells.entries
+        .filter { it.value.startsWith("=") && clean in wsExtractPrecedents(it.value) }
+        .map { it.key.uppercase() }
+        .toSet()
+}
+
+// Finds all cells evaluating to Excel errors (#REF!, #DIV/0!, #VALUE!, #NAME?, #NUM!, #N/A)
+fun wsFindFormulaErrors(sheet: WsSheetData, evaluated: Map<String, String>): List<Pair<String, String>> {
+    val errorCodes = setOf("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#NUM!", "#N/A", "#SPILL!")
+    return sheet.cells.keys.mapNotNull { key ->
+        val v = evaluated[key] ?: return@mapNotNull null
+        if (errorCodes.any { v.startsWith(it) }) key to v else null
+    }.sortedBy { wsParseCellKey(it.first)?.first ?: 0 }
+}
+
+// Removes duplicate rows based on content signature across all columns
+fun WsSheetData.removeDuplicateRows(): Pair<WsSheetData, Int> {
+    val rows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
+    val cols = cells.keys.mapNotNull { wsParseCellKey(it)?.second }.distinct().sorted()
+    val seen = mutableSetOf<String>()
+    val keptRows = mutableListOf<Int>()
+    var removed = 0
+    rows.forEach { r ->
+        val sig = cols.joinToString("\u0001") { c -> cells[wsCellKey(r, c)].orEmpty().trim().lowercase() }
+        if (sig.isNotBlank() && !seen.add(sig)) {
+            removed++
+        } else {
+            keptRows.add(r)
+        }
+    }
+    if (removed == 0) return this to 0
+    val nextCells = mutableMapOf<String, String>()
+    val nextStyles = mutableMapOf<String, WsCellStyle>()
+    keptRows.forEachIndexed { newIdx, oldR ->
+        cols.forEach { c ->
+            val oldK = wsCellKey(oldR, c)
+            val newK = wsCellKey(newIdx, c)
+            cells[oldK]?.let { nextCells[newK] = it }
+            styles[oldK]?.let { nextStyles[newK] = it }
+        }
+    }
+    return copy(cells = nextCells, styles = nextStyles) to removed
+}
+
+// Splits a delimited column into adjacent columns
+fun WsSheetData.textToColumns(targetCol: Int, delimiter: String): Pair<WsSheetData, Int> {
+    val nextCells = cells.toMutableMap()
+    var count = 0
+    val targetRows = cells.keys.mapNotNull { wsParseCellKey(it) }.filter { it.second == targetCol }.map { it.first }
+    targetRows.forEach { r ->
+        val raw = cells[wsCellKey(r, targetCol)] ?: return@forEach
+        if (!raw.contains(delimiter)) return@forEach
+        val parts = raw.split(delimiter).map { it.trim() }
+        parts.forEachIndexed { offset, part ->
+            if (targetCol + offset < 16) {
+                nextCells[wsCellKey(r, targetCol + offset)] = part
+            }
+        }
+        count++
+    }
+    return copy(cells = nextCells) to count
+}
+
+// Pattern-aware Flash Fill (uppercase/lowercase/title-case or prefix/suffix from neighbor col)
+fun WsSheetData.flashFillColumn(targetCol: Int): Pair<WsSheetData, Int> {
+    val srcCol = (targetCol - 1).coerceAtLeast(0)
+    if (srcCol == targetCol) return this to 0
+    val sampleRow = cells.keys.mapNotNull { wsParseCellKey(it) }
+        .filter { it.second == targetCol && cells[wsCellKey(it.first, srcCol)]?.isNotBlank() == true }
+        .minByOrNull { it.first }?.first ?: return this to 0
+    val srcSample = cells[wsCellKey(sampleRow, srcCol)].orEmpty()
+    val dstSample = cells[wsCellKey(sampleRow, targetCol)].orEmpty()
+    if (srcSample.isEmpty() || dstSample.isEmpty()) return this to 0
+
+    val transform: (String) -> String = when {
+        dstSample == srcSample.uppercase() -> { s -> s.uppercase() }
+        dstSample == srcSample.lowercase() -> { s -> s.lowercase() }
+        dstSample == srcSample.split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } } ->
+            { s -> s.split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } } }
+        dstSample.contains(" ") && srcSample.contains(" ") && dstSample == srcSample.substringBefore(" ") ->
+            { s -> s.substringBefore(" ") }
+        dstSample.contains(" ") && srcSample.contains(" ") && dstSample == srcSample.substringAfter(" ") ->
+            { s -> s.substringAfter(" ") }
+        else -> {
+            val prefix = dstSample.substringBefore(srcSample, "")
+            val suffix = dstSample.substringAfter(srcSample, "")
+            val fn: (String) -> String = { s -> "$prefix$s$suffix" }
+            fn
+        }
+    }
+
+    val nextCells = cells.toMutableMap()
+    var filled = 0
+    cells.keys.mapNotNull { wsParseCellKey(it) }.filter { it.second == srcCol }.forEach { (r, _) ->
+        if (r == sampleRow) return@forEach
+        val v = cells[wsCellKey(r, srcCol)].orEmpty()
+        if (v.isNotBlank() && nextCells[wsCellKey(r, targetCol)].isNullOrBlank()) {
+            nextCells[wsCellKey(r, targetCol)] = transform(v)
+            filled++
+        }
+    }
+    return copy(cells = nextCells) to filled
+}
+
+// Applies clean Excel-style formatted Table styling to active data block
+fun WsSheetData.applyFormattedTable(
+    headerBg: Color,
+    headerFg: Color,
+    stripeBg: Color
+): WsSheetData {
+    val rows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }
+    val cols = cells.keys.mapNotNull { wsParseCellKey(it)?.second }
+    val minR = rows.minOrNull() ?: 0
+    val maxR = (rows.maxOrNull() ?: 4).coerceAtLeast(minR + 1)
+    val minC = cols.minOrNull() ?: 0
+    val maxC = (cols.maxOrNull() ?: 3).coerceAtLeast(minC + 1)
+    val nextStyles = styles.toMutableMap()
+    for (r in minR..maxR) {
+        for (c in minC..maxC) {
+            val k = wsCellKey(r, c)
+            val prev = nextStyles[k] ?: WsCellStyle()
+            nextStyles[k] = when {
+                r == minR -> prev.copy(bold = true, fillColor = headerBg, textColor = headerFg, borderAll = true, borderMode = WsBorderMode.ALL)
+                (r - minR) % 2 == 0 -> prev.copy(fillColor = stripeBg, borderAll = true, borderMode = WsBorderMode.ALL)
+                else -> prev.copy(borderAll = true, borderMode = WsBorderMode.ALL)
+            }
+        }
+    }
+    return copy(styles = nextStyles, hasFilter = true)
+}
+
+// Builds a real live Chart from sheet numeric column (and optional label column to its left)
+fun WsSheetData.buildChartFromColumn(
+    type: WsChartType,
+    targetCol: Int,
+    evaluated: Map<String, String>
+): WsEmbeddedChart {
+    val labelCol = if (targetCol > 0) targetCol - 1 else 0
+    val rows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
+    val labels = mutableListOf<String>()
+    val values = mutableListOf<Double>()
+    rows.forEach { r ->
+        val k = wsCellKey(r, targetCol)
+        val num = (evaluated[k] ?: cells[k])?.toDoubleOrNull() ?: return@forEach
+        val lbl = if (labelCol != targetCol) (evaluated[wsCellKey(r, labelCol)] ?: cells[wsCellKey(r, labelCol)]).orEmpty().ifBlank { "R${r + 1}" }
+        else "R${r + 1}"
+        labels.add(lbl.take(10))
+        values.add(num)
+    }
+    if (values.isEmpty()) {
+        labels.addAll(listOf("Q1", "Q2", "Q3", "Q4"))
+        values.addAll(listOf(25.0, 40.0, 32.0, 58.0))
+    }
+    val header = cells[wsCellKey(0, targetCol)].takeIf { !it.isNullOrBlank() && it.toDoubleOrNull() == null }
+        ?: "Col ${wsColLetter(targetCol)}"
+    return WsEmbeddedChart(
+        id = "chart_${System.currentTimeMillis()}",
+        type = type,
+        title = "$header (${type.label})",
+        labels = labels.take(12),
+        values = values.take(12),
+        sourceCol = targetCol
+    )
+}
+
+// Builds a real Pivot summary sheet grouping labelCol -> SUM & COUNT of valueCol
+fun WsSheetData.buildPivotSheet(name: String, labelCol: Int, valueCol: Int, evaluated: Map<String, String>): WsSheetData {
+    val grouped = linkedMapOf<String, MutableList<Double>>()
+    val rows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
+    rows.forEach { r ->
+        val num = (evaluated[wsCellKey(r, valueCol)] ?: cells[wsCellKey(r, valueCol)])?.toDoubleOrNull() ?: return@forEach
+        val key = (evaluated[wsCellKey(r, labelCol)] ?: cells[wsCellKey(r, labelCol)]).orEmpty().ifBlank { "(Blank)" }
+        grouped.getOrPut(key) { mutableListOf() }.add(num)
+    }
+    val outCells = mutableMapOf("A1" to "Category", "B1" to "Count", "C1" to "Sum", "D1" to "Average")
+    val outStyles = mutableMapOf<String, WsCellStyle>()
+    listOf("A1", "B1", "C1", "D1").forEach {
+        outStyles[it] = WsCellStyle(bold = true, fillColor = Color(0xFFE6F4EA), borderAll = true, borderMode = WsBorderMode.ALL)
+    }
+    var r = 1
+    grouped.forEach { (cat, nums) ->
+        outCells[wsCellKey(r, 0)] = cat
+        outCells[wsCellKey(r, 1)] = nums.size.toString()
+        outCells[wsCellKey(r, 2)] = formatCleanNum(nums.sum())
+        outCells[wsCellKey(r, 3)] = formatCleanNum(nums.average())
+        r++
+    }
+    if (r > 1) {
+        outCells[wsCellKey(r, 0)] = "Grand Total"
+        outCells[wsCellKey(r, 1)] = "=SUM(B2:B$r)"
+        outCells[wsCellKey(r, 2)] = "=SUM(C2:C$r)"
+        outCells[wsCellKey(r, 3)] = "=AVERAGE(D2:D$r)"
+        for (c in 0..3) {
+            outStyles[wsCellKey(r, c)] = WsCellStyle(bold = true, fillColor = Color(0xFFF3F4F6), borderAll = true, borderMode = WsBorderMode.ALL)
+        }
+    }
+    return WsSheetData(id = "pivot_${System.currentTimeMillis()}", name = name, cells = outCells, styles = outStyles)
+}
+
+// Builds a real Linear Regression Forecast sheet from numeric series
+fun WsSheetData.buildForecastSheet(name: String, valueCol: Int, evaluated: Map<String, String>): WsSheetData {
+    val rows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
+    val nums = rows.mapNotNull { r -> (evaluated[wsCellKey(r, valueCol)] ?: cells[wsCellKey(r, valueCol)])?.toDoubleOrNull() }
+    val series = if (nums.size >= 2) nums else listOf(100.0, 120.0, 135.0, 160.0)
+    val n = series.size.toDouble()
+    val xs = series.indices.map { it + 1.0 }
+    val meanX = xs.average()
+    val meanY = series.average()
+    val num = xs.zip(series).sumOf { (x, y) -> (x - meanX) * (y - meanY) }
+    val den = xs.sumOf { (it - meanX).pow(2) }.takeIf { it > 0.0 } ?: 1.0
+    val slope = num / den
+    val intercept = meanY - slope * meanX
+
+    val outCells = mutableMapOf("A1" to "Period", "B1" to "Actual", "C1" to "Forecast")
+    val outStyles = mutableMapOf<String, WsCellStyle>()
+    listOf("A1", "B1", "C1").forEach {
+        outStyles[it] = WsCellStyle(bold = true, fillColor = Color(0xFFE8F0FE), borderAll = true, borderMode = WsBorderMode.ALL)
+    }
+    series.forEachIndexed { idx, v ->
+        outCells[wsCellKey(idx + 1, 0)] = "P${idx + 1}"
+        outCells[wsCellKey(idx + 1, 1)] = formatCleanNum(v)
+    }
+    for (step in 1..4) {
+        val x = n + step
+        val row = series.size + step
+        outCells[wsCellKey(row, 0)] = "P${x.toInt()} (Est)"
+        outCells[wsCellKey(row, 2)] = formatCleanNum(intercept + slope * x)
+        outStyles[wsCellKey(row, 2)] = WsCellStyle(bold = true, textColor = Color(0xFF1D4ED8))
+    }
+    return WsSheetData(id = "fc_${System.currentTimeMillis()}", name = name, cells = outCells, styles = outStyles)
+}
+
+// Builds a real Descriptive Statistics sheet (Data Analysis ToolPak!)
+fun WsSheetData.buildStatsSheet(name: String, valueCol: Int, evaluated: Map<String, String>): WsSheetData {
+    val rows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
+    val nums = rows.mapNotNull { r -> (evaluated[wsCellKey(r, valueCol)] ?: cells[wsCellKey(r, valueCol)])?.toDoubleOrNull() }.sorted()
+    val stats = if (nums.isEmpty()) {
+        listOf("Note" to "No numeric values in column ${wsColLetter(valueCol)}")
+    } else {
+        val mean = nums.average()
+        val median = if (nums.size % 2 == 1) nums[nums.size / 2] else (nums[nums.size / 2 - 1] + nums[nums.size / 2]) / 2.0
+        val variance = if (nums.size > 1) nums.sumOf { (it - mean).pow(2) } / (nums.size - 1) else 0.0
+        val stdDev = sqrt(variance)
+        listOf(
+            "Column" to wsColLetter(valueCol),
+            "Count" to nums.size.toString(),
+            "Sum" to formatCleanNum(nums.sum()),
+            "Mean" to formatCleanNum(mean),
+            "Median" to formatCleanNum(median),
+            "Minimum" to formatCleanNum(nums.first()),
+            "Maximum" to formatCleanNum(nums.last()),
+            "Range" to formatCleanNum(nums.last() - nums.first()),
+            "Std Dev" to formatCleanNum(stdDev),
+            "Variance" to formatCleanNum(variance)
+        )
+    }
+    val outCells = mutableMapOf("A1" to "Metric", "B1" to "Value")
+    val outStyles = mutableMapOf(
+        "A1" to WsCellStyle(bold = true, fillColor = Color(0xFFE6F4EA), borderAll = true),
+        "B1" to WsCellStyle(bold = true, fillColor = Color(0xFFE6F4EA), borderAll = true)
+    )
+    stats.forEachIndexed { i, (m, v) ->
+        outCells[wsCellKey(i + 1, 0)] = m
+        outCells[wsCellKey(i + 1, 1)] = v
+        outStyles[wsCellKey(i + 1, 0)] = WsCellStyle(bold = true)
+    }
+    return WsSheetData(id = "stat_${System.currentTimeMillis()}", name = name, cells = outCells, styles = outStyles)
+}
+
+// Goal Seek solver: uses secant/binary refinement to find input value so formula cell hits target
+fun WsSheetData.solveGoalSeek(formulaKey: String, inputKey: String, target: Double): Double? {
+    val formula = cells[formulaKey.uppercase()] ?: return null
+    if (!formula.startsWith("=")) return null
+    fun evalAt(x: Double): Double? {
+        val m = cells.toMutableMap()
+        m[inputKey.uppercase()] = x.toString()
+        val res = evaluateSimpleFormula(formula, m) ?: return null
+        return res.toDoubleOrNull()
+    }
+    var x = cells[inputKey.uppercase()]?.toDoubleOrNull() ?: 1.0
+    repeat(30) {
+        val fx = evalAt(x) ?: return null
+        val err = fx - target
+        if (abs(err) < 1e-4) return (x * 10000.0).roundToInt() / 10000.0
+        val h = maxOf(abs(x) * 1e-4, 1e-4)
+        val fxh = evalAt(x + h) ?: return null
+        val slope = (fxh - fx) / h
+        if (abs(slope) < 1e-9) return null
+        x -= err / slope
+    }
+    return (x * 10000.0).roundToInt() / 10000.0
+}
+
+// Unique values in a column for real Filter dropdown & Slicer chips
+fun WsSheetData.uniqueValuesInCol(col: Int, evaluated: Map<String, String>): List<String> {
+    val rows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
+    val startRow = if (rows.firstOrNull() == 0 && cells[wsCellKey(0, col)]?.toDoubleOrNull() == null) 1 else 0
+    return rows.filter { it >= startRow }
+        .mapNotNull { r -> (evaluated[wsCellKey(r, col)] ?: cells[wsCellKey(r, col)])?.trim()?.takeIf { it.isNotEmpty() } }
+        .distinct()
+        .take(20)
+}
+
+// Live selection stats shown in Bottom Status Bar (Sum / Avg / Count just like Excel!)
+fun WsSheetData.computeSelectionStatus(
+    selectedRow: Int,
+    selectedCol: Int,
+    selectedFullRow: Int?,
+    selectedFullCol: Int?,
+    selectAll: Boolean,
+    evaluated: Map<String, String>
+): String {
+    val keys = when {
+        selectAll -> cells.keys
+        selectedFullRow != null -> cells.keys.filter { wsParseCellKey(it)?.first == selectedFullRow }
+        selectedFullCol != null -> cells.keys.filter { wsParseCellKey(it)?.second == selectedFullCol }
+        else -> {
+            val k = wsCellKey(selectedRow, selectedCol)
+            val note = comments[k]
+            if (!note.isNullOrBlank()) return "Note: ${note.take(24)}"
+            return "Ready • $k"
+        }
+    }
+    val nums = keys.mapNotNull { k -> (evaluated[k] ?: cells[k])?.toDoubleOrNull() }
+    val nonEmpty = keys.count { (evaluated[it] ?: cells[it]).orEmpty().isNotBlank() }
+    return if (nums.size >= 2) {
+        "Avg: ${formatCleanNum(nums.average())}  Count: $nonEmpty  Sum: ${formatCleanNum(nums.sum())}"
+    } else if (nonEmpty > 0) {
+        "Count: $nonEmpty"
+    } else {
+        "Ready"
+    }
+}

@@ -1,8 +1,17 @@
 package shree.office.worksuite
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,8 +30,12 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -31,28 +45,52 @@ import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Title
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
-// Exact Writer ribbon & canvas matching frame 00:04 (Clipboard ▾ | Font ▾ | Paragraph ▾ | Paragraph Tools ▾ | Styles ▾)
+// Fully live Writer Ribbon (every option updates real document content/style!)
 @Composable
 fun WsWriterRibbon(
     tab: WsWriterRibbonTab,
-    onAction: (String) -> Unit
+    style: WsWriterStyle,
+    drawTool: WsDrawTool,
+    onUpdateStyle: (WsWriterStyle.() -> WsWriterStyle) -> Unit,
+    onClipboard: (String) -> Unit,
+    onInsertSnippet: (String) -> Unit,
+    onPickPicture: () -> Unit,
+    onSelectDrawTool: (WsDrawTool) -> Unit,
+    onOpenWatermark: () -> Unit
 ) {
     var openMenu by remember { mutableStateOf<String?>(null) }
     WsRibbonCard {
@@ -62,10 +100,10 @@ fun WsWriterRibbon(
                     "Clipboard", icon = Icons.Outlined.ContentPaste, hasDropdown = true,
                     expanded = openMenu == "clip", onDismiss = { openMenu = null }, onClick = { openMenu = "clip" },
                     menuContent = { d ->
-                        WsMenuItem("Paste", { onAction("Pasted"); d() })
-                        WsMenuItem("Cut", { onAction("Cut"); d() })
-                        WsMenuItem("Copy", { onAction("Copied"); d() })
-                        WsMenuItem("Format Painter", { onAction("Format Painter active"); d() })
+                        WsMenuItem("Paste", { onClipboard("PASTE"); d() })
+                        WsMenuItem("Copy All", { onClipboard("COPY"); d() })
+                        WsMenuItem("Cut All", { onClipboard("CUT"); d() })
+                        WsMenuItem("Clear Formatting", { onUpdateStyle { WsWriterStyle() }; d() })
                     }
                 )
                 WsRibbonDivider()
@@ -73,10 +111,18 @@ fun WsWriterRibbon(
                     "Font", icon = Icons.Outlined.Title, hasDropdown = true,
                     expanded = openMenu == "font", onDismiss = { openMenu = null }, onClick = { openMenu = "font" },
                     menuContent = { d ->
-                        WsMenuItem("Bold / Italic / Underline", { onAction("Text style toggled"); d() })
-                        WsMenuItem("Calibri 11pt", { onAction("Font set to Calibri 11pt"); d() })
-                        WsMenuItem("Text Color...", { onAction("Color palette opened"); d() })
-                        WsMenuItem("Highlight...", { onAction("Highlight toggled"); d() })
+                        WsMenuItem("Bold", { onUpdateStyle { copy(bold = !bold) }; d() }, selected = style.bold)
+                        WsMenuItem("Italic", { onUpdateStyle { copy(italic = !italic) }; d() }, selected = style.italic)
+                        WsMenuItem("Underline", { onUpdateStyle { copy(underline = !underline) }; d() }, selected = style.underline)
+                        WsMenuItem("Size +2pt", { onUpdateStyle { copy(fontSize = (fontSize + 2).coerceAtMost(36)) }; d() })
+                        WsMenuItem("Size -2pt", { onUpdateStyle { copy(fontSize = (fontSize - 2).coerceAtLeast(10)) }; d() })
+                        WsMenuItem("Serif (Georgia)", { onUpdateStyle { copy(fontFamily = "Georgia") }; d() }, selected = style.fontFamily == "Georgia")
+                        WsMenuItem("Sans (Calibri)", { onUpdateStyle { copy(fontFamily = "Calibri") }; d() }, selected = style.fontFamily == "Calibri")
+                        WsMenuItem("Mono (Courier)", { onUpdateStyle { copy(fontFamily = "Courier New") }; d() }, selected = style.fontFamily == "Courier New")
+                        WsMenuItem("Blue Ink", { onUpdateStyle { copy(textColor = Color(0xFF1D4ED8)) }; d() })
+                        WsMenuItem("Dark Red Ink", { onUpdateStyle { copy(textColor = Color(0xFFB91C1C)) }; d() })
+                        WsMenuItem("Auto Text Color", { onUpdateStyle { copy(textColor = null) }; d() })
+                        WsMenuItem("Yellow Highlight", { onUpdateStyle { copy(highlightColor = if (highlightColor != null) null else Color(0xFFFEF08A)) }; d() }, selected = style.highlightColor != null)
                     }
                 )
                 WsRibbonDivider()
@@ -84,20 +130,21 @@ fun WsWriterRibbon(
                     "Paragraph", icon = Icons.AutoMirrored.Outlined.FormatAlignLeft, hasDropdown = true,
                     expanded = openMenu == "para", onDismiss = { openMenu = null }, onClick = { openMenu = "para" },
                     menuContent = { d ->
-                        WsMenuItem("Align Left", { onAction("Aligned Left"); d() })
-                        WsMenuItem("Center", { onAction("Centered"); d() })
-                        WsMenuItem("Align Right", { onAction("Aligned Right"); d() })
-                        WsMenuItem("Justify", { onAction("Justified"); d() })
+                        WsMenuItem("Align Left", { onUpdateStyle { copy(hAlign = WsHAlign.LEFT) }; d() }, selected = style.hAlign == WsHAlign.LEFT)
+                        WsMenuItem("Center", { onUpdateStyle { copy(hAlign = WsHAlign.CENTER) }; d() }, selected = style.hAlign == WsHAlign.CENTER)
+                        WsMenuItem("Align Right", { onUpdateStyle { copy(hAlign = WsHAlign.RIGHT) }; d() }, selected = style.hAlign == WsHAlign.RIGHT)
                     }
                 )
                 WsRibbonLargeBtn(
                     "Paragraph\nTools", icon = Icons.Outlined.MoreHoriz, hasDropdown = true,
                     expanded = openMenu == "ptools", onDismiss = { openMenu = null }, onClick = { openMenu = "ptools" },
                     menuContent = { d ->
-                        WsMenuItem("Bullets", { onAction("Bullets added"); d() })
-                        WsMenuItem("Numbering", { onAction("Numbered list added"); d() })
-                        WsMenuItem("Line Spacing 1.5", { onAction("Line spacing updated"); d() })
-                        WsMenuItem("Borders & Shading", { onAction("Borders applied"); d() })
+                        WsMenuItem("Add Bullet List", { onInsertSnippet("\n• Item 1\n• Item 2\n• Item 3"); d() })
+                        WsMenuItem("Add Numbered List", { onInsertSnippet("\n1. First point\n2. Second point\n3. Third point"); d() })
+                        WsMenuItem("Spacing 1.0x", { onUpdateStyle { copy(lineSpacing = 1.15f) }; d() })
+                        WsMenuItem("Spacing 1.5x", { onUpdateStyle { copy(lineSpacing = 1.5f) }; d() })
+                        WsMenuItem("Spacing 2.0x", { onUpdateStyle { copy(lineSpacing = 2.0f) }; d() })
+                        WsMenuItem("Toggle Page Border", { onUpdateStyle { copy(showBorder = !showBorder) }; d() }, selected = style.showBorder)
                     }
                 )
                 WsRibbonDivider()
@@ -105,32 +152,76 @@ fun WsWriterRibbon(
                     "Styles", icon = Icons.Outlined.TextFields, hasDropdown = true,
                     expanded = openMenu == "styles", onDismiss = { openMenu = null }, onClick = { openMenu = "styles" },
                     menuContent = { d ->
-                        listOf("Normal", "Heading 1", "Heading 2", "Title", "Subtitle", "Quote").forEach { st ->
-                            WsMenuItem(st, { onAction("Style: $st"); d() })
-                        }
+                        WsMenuItem("Normal", { onUpdateStyle { copy(fontSize = 14, bold = false, italic = false, textColor = null) }; d() })
+                        WsMenuItem("Heading 1", { onUpdateStyle { copy(fontSize = 22, bold = true, textColor = Color(0xFF1F4E79)) }; d() })
+                        WsMenuItem("Heading 2", { onUpdateStyle { copy(fontSize = 18, bold = true, textColor = Color(0xFF2B579A)) }; d() })
+                        WsMenuItem("Title", { onUpdateStyle { copy(fontSize = 26, bold = true, hAlign = WsHAlign.CENTER) }; d() })
+                        WsMenuItem("Subtitle", { onUpdateStyle { copy(fontSize = 16, italic = true, textColor = Color(0xFF6B7280)) }; d() })
+                        WsMenuItem("Quote", { onUpdateStyle { copy(fontSize = 15, italic = true, textColor = Color(0xFF4B5563), hAlign = WsHAlign.CENTER) }; d() })
                     }
                 )
             }
             WsWriterRibbonTab.INSERT -> {
-                WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = { onAction("Table inserted") })
-                WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = { onAction("Picture picker ready") })
-                WsRibbonLargeBtn("Text Box", icon = Icons.Outlined.TextFields, onClick = { onAction("Text box inserted") })
-                WsRibbonLargeBtn("Page Break", icon = Icons.Outlined.AddBox, onClick = { onAction("Page break inserted") })
+                WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = {
+                    onInsertSnippet("\n| Column 1 | Column 2 | Column 3 |\n| -------- | -------- | -------- |\n| Row 1    | Value A  | Value B  |\n| Row 2    | Value C  | Value D  |\n")
+                })
+                WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = onPickPicture)
+                WsRibbonLargeBtn("Text Box", icon = Icons.Outlined.TextFields, onClick = {
+                    onInsertSnippet("\n┌──────────────────────┐\n│  Callout Note        │\n└──────────────────────┘\n")
+                })
+                WsRibbonLargeBtn("Page Break", icon = Icons.Outlined.AddBox, onClick = {
+                    onInsertSnippet("\n────────── PAGE BREAK ──────────\n")
+                })
             }
             WsWriterRibbonTab.DRAW -> {
-                WsRibbonLargeBtn("Pen Blue", customIcon = { WsPenNibIcon(Color(0xFF2563EB)) }, onClick = { onAction("Blue pen") })
-                WsRibbonLargeBtn("Pen Black", customIcon = { WsPenNibIcon(Color(0xFF1F2937)) }, onClick = { onAction("Black pen") })
-                WsRibbonLargeBtn("Highlighter", customIcon = { WsPenNibIcon(Color(0xFFFACC15), isHighlighter = true) }, onClick = { onAction("Highlighter") })
-                WsRibbonLargeBtn("Eraser", customIcon = { WsEraserIcon() }, onClick = { onAction("Eraser") })
+                WsRibbonLargeBtn("Select", icon = Icons.Outlined.Title, active = drawTool == WsDrawTool.SELECT, onClick = { onSelectDrawTool(WsDrawTool.SELECT) })
+                WsRibbonLargeBtn("Pen Blue", customIcon = { WsPenNibIcon(Color(0xFF2563EB)) }, active = drawTool == WsDrawTool.PEN_BLUE, onClick = { onSelectDrawTool(WsDrawTool.PEN_BLUE) })
+                WsRibbonLargeBtn("Pen Black", customIcon = { WsPenNibIcon(Color(0xFF1F2937)) }, active = drawTool == WsDrawTool.PEN_BLACK, onClick = { onSelectDrawTool(WsDrawTool.PEN_BLACK) })
+                WsRibbonLargeBtn("Highlighter", customIcon = { WsPenNibIcon(Color(0xFFFACC15), isHighlighter = true) }, active = drawTool == WsDrawTool.HIGHLIGHTER, onClick = { onSelectDrawTool(WsDrawTool.HIGHLIGHTER) })
+                WsRibbonLargeBtn("Eraser", customIcon = { WsEraserIcon() }, active = drawTool == WsDrawTool.ERASER, onClick = { onSelectDrawTool(WsDrawTool.ERASER) })
             }
             WsWriterRibbonTab.DESIGN -> {
-                WsRibbonLargeBtn("Themes", icon = Icons.Outlined.Palette, onClick = { onAction("Theme updated") })
-                WsRibbonLargeBtn("Watermark", icon = Icons.Outlined.GridOn, onClick = { onAction("Watermark menu") })
+                WsRibbonLargeBtn(
+                    "Themes", icon = Icons.Outlined.Palette, hasDropdown = true,
+                    expanded = openMenu == "theme", onDismiss = { openMenu = null }, onClick = { openMenu = "theme" },
+                    menuContent = { d ->
+                        WsOfficeColorThemes.forEach { preset ->
+                            WsMenuItem(preset.name, {
+                                onUpdateStyle { copy(themeName = preset.name, textColor = preset.colors.first()) }
+                                d()
+                            }, leading = { WsThemeGridIcon(preset.colors, 18.dp) }, selected = style.themeName == preset.name)
+                        }
+                    }
+                )
+                WsRibbonLargeBtn("Watermark", icon = Icons.Outlined.GridOn, onClick = onOpenWatermark)
             }
             WsWriterRibbonTab.LAYOUT -> {
-                WsRibbonLargeBtn("Margins", icon = Icons.Outlined.GridOn, onClick = { onAction("Margins: Normal") })
-                WsRibbonLargeBtn("Orientation", icon = Icons.Outlined.GridOn, onClick = { onAction("Portrait / Landscape") })
-                WsRibbonLargeBtn("Size", icon = Icons.Outlined.GridOn, onClick = { onAction("Paper: A4 / Letter") })
+                WsRibbonLargeBtn(
+                    "Margins", icon = Icons.Outlined.GridOn, hasDropdown = true,
+                    expanded = openMenu == "margins", onDismiss = { openMenu = null }, onClick = { openMenu = "margins" },
+                    menuContent = { d ->
+                        WsMenuItem("Narrow (14dp)", { onUpdateStyle { copy(marginsDp = 14) }; d() }, selected = style.marginsDp == 14)
+                        WsMenuItem("Normal (28dp)", { onUpdateStyle { copy(marginsDp = 28) }; d() }, selected = style.marginsDp == 28)
+                        WsMenuItem("Wide (46dp)", { onUpdateStyle { copy(marginsDp = 46) }; d() }, selected = style.marginsDp == 46)
+                    }
+                )
+                WsRibbonLargeBtn(
+                    "Orientation", icon = Icons.Outlined.GridOn, hasDropdown = true,
+                    expanded = openMenu == "orient", onDismiss = { openMenu = null }, onClick = { openMenu = "orient" },
+                    menuContent = { d ->
+                        WsMenuItem("Portrait", { onUpdateStyle { copy(orientation = "Portrait") }; d() }, selected = style.orientation == "Portrait")
+                        WsMenuItem("Landscape", { onUpdateStyle { copy(orientation = "Landscape") }; d() }, selected = style.orientation == "Landscape")
+                    }
+                )
+                WsRibbonLargeBtn(
+                    "Size", icon = Icons.Outlined.GridOn, hasDropdown = true,
+                    expanded = openMenu == "size", onDismiss = { openMenu = null }, onClick = { openMenu = "size" },
+                    menuContent = { d ->
+                        listOf("A4", "Letter", "Legal", "A5").forEach { sz ->
+                            WsMenuItem(sz, { onUpdateStyle { copy(paperSize = sz) }; d() }, selected = style.paperSize == sz)
+                        }
+                    }
+                )
             }
             WsWriterRibbonTab.FILE -> Unit
         }
@@ -140,10 +231,31 @@ fun WsWriterRibbon(
 @Composable
 fun WsWriterCanvas(
     doc: WsWriterDoc,
+    style: WsWriterStyle,
+    drawTool: WsDrawTool,
+    strokes: List<WsInkStroke>,
+    zoomPercent: Int,
+    onAddStroke: (WsInkStroke) -> Unit,
+    onEraseNear: (Offset) -> Unit,
     onBodyChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val p = LocalWsPalette.current
+    val scale = (zoomPercent / 100f).coerceIn(0.6f, 1.8f)
+    val livePoints = remember { mutableStateListOf<Offset>() }
+    val paperHeight = if (style.orientation == "Landscape") 460.dp else 660.dp
+
+    val composeFamily = when (style.fontFamily) {
+        "Times New Roman", "Georgia" -> FontFamily.Serif
+        "Courier New", "JetBrains Mono" -> FontFamily.Monospace
+        else -> FontFamily.SansSerif
+    }
+    val textAlign = when (style.hAlign) {
+        WsHAlign.CENTER -> TextAlign.Center
+        WsHAlign.RIGHT -> TextAlign.End
+        WsHAlign.LEFT -> TextAlign.Start
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -153,65 +265,170 @@ fun WsWriterCanvas(
         contentAlignment = Alignment.TopCenter
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth().height(640.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(paperHeight)
+                .then(if (style.showBorder) Modifier.border(1.5.dp, p.strongDivider, RoundedCornerShape(3.dp)) else Modifier),
             color = p.surfaceBg,
-            shadowElevation = 2.dp,
-            shape = RoundedCornerShape(2.dp)
+            shadowElevation = 2.5.dp,
+            shape = RoundedCornerShape(3.dp)
         ) {
-            BasicTextField(
-                value = doc.body,
-                onValueChange = onBodyChange,
-                textStyle = TextStyle(fontSize = 14.sp, lineHeight = 22.sp, color = p.textPrimary),
-                cursorBrush = SolidColor(p.writerBlue),
-                decorationBox = { inner ->
-                    Box(modifier = Modifier.fillMaxSize().padding(28.dp)) {
-                        if (doc.body.isEmpty()) {
-                            Text("Start typing your document...", color = p.textMuted, fontSize = 14.sp)
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (style.watermark.isNotBlank()) {
+                    Text(
+                        text = style.watermark.uppercase(),
+                        fontSize = 42.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = p.textMuted,
+                        modifier = Modifier.align(Alignment.Center).rotate(-30f).alpha(0.14f)
+                    )
+                }
+
+                BasicTextField(
+                    value = doc.body,
+                    onValueChange = onBodyChange,
+                    textStyle = TextStyle(
+                        fontFamily = composeFamily,
+                        fontSize = (style.fontSize * scale).sp,
+                        lineHeight = (style.fontSize * style.lineSpacing * scale).sp,
+                        fontWeight = if (style.bold) FontWeight.Bold else FontWeight.Normal,
+                        fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal,
+                        textDecoration = if (style.underline) TextDecoration.Underline else TextDecoration.None,
+                        textAlign = textAlign,
+                        color = style.textColor ?: p.textPrimary,
+                        background = style.highlightColor ?: Color.Transparent
+                    ),
+                    cursorBrush = SolidColor(p.writerBlue),
+                    decorationBox = { inner ->
+                        Box(modifier = Modifier.fillMaxSize().padding(style.marginsDp.dp)) {
+                            if (doc.body.isEmpty()) {
+                                Text("Start typing your document...", color = p.textMuted, fontSize = 14.sp)
+                            }
+                            inner()
                         }
-                        inner()
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                val drawEnabled = drawTool != WsDrawTool.SELECT
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (drawEnabled) {
+                                Modifier.pointerInput(drawTool) {
+                                    detectDragGestures(
+                                        onDragStart = { start ->
+                                            if (drawTool == WsDrawTool.ERASER) onEraseNear(start)
+                                            else { livePoints.clear(); livePoints.add(start) }
+                                        },
+                                        onDrag = { change, _ ->
+                                            change.consume()
+                                            if (drawTool == WsDrawTool.ERASER) onEraseNear(change.position)
+                                            else livePoints.add(change.position)
+                                        },
+                                        onDragEnd = {
+                                            if (drawTool != WsDrawTool.ERASER && livePoints.size > 1) {
+                                                val col = when (drawTool) {
+                                                    WsDrawTool.PEN_BLUE -> Color(0xFF2563EB)
+                                                    WsDrawTool.PEN_BLACK -> Color(0xFF1F2937)
+                                                    WsDrawTool.HIGHLIGHTER -> Color(0xFFFACC15).copy(alpha = 0.42f)
+                                                    else -> Color(0xFF2563EB)
+                                                }
+                                                onAddStroke(WsInkStroke(col, if (drawTool == WsDrawTool.HIGHLIGHTER) 24f else 5f, drawTool == WsDrawTool.HIGHLIGHTER, livePoints.toList()))
+                                            }
+                                            livePoints.clear()
+                                        }
+                                    )
+                                }
+                            } else Modifier
+                        )
+                ) {
+                    fun draw(pts: List<Offset>, col: Color, w: Float) {
+                        if (pts.size < 2) return
+                        val path = Path().apply {
+                            moveTo(pts.first().x, pts.first().y)
+                            pts.drop(1).forEach { lineTo(it.x, it.y) }
+                        }
+                        drawPath(path, col, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                    strokes.forEach { draw(it.points, it.color, it.widthPx) }
+                    if (livePoints.size > 1) {
+                        draw(livePoints, if (drawTool == WsDrawTool.HIGHLIGHTER) Color(0x66FACC15) else Color(0xFF2563EB), if (drawTool == WsDrawTool.HIGHLIGHTER) 24f else 5f)
+                    }
+                }
+            }
         }
     }
 }
 
-// Slides ribbon & crisp 16:9 presentation canvas
+// Fully live Slides Ribbon & 16:9 Presentation Canvas + Fullscreen Interactive Slideshow!
 @Composable
 fun WsSlidesRibbon(
     tab: WsSlidesRibbonTab,
+    drawTool: WsDrawTool,
+    transition: WsSlideTransition,
+    canDeleteSlide: Boolean,
     onAddSlide: () -> Unit,
-    onAction: (String) -> Unit
+    onDuplicateSlide: () -> Unit,
+    onDeleteSlide: () -> Unit,
+    onAddTextBox: () -> Unit,
+    onAddShape: (String) -> Unit,
+    onAddTable: () -> Unit,
+    onPickPicture: () -> Unit,
+    onSelectDrawTool: (WsDrawTool) -> Unit,
+    onApplyTheme: (bgHex: Long, textHex: Long?, accentHex: Long) -> Unit,
+    onSetTransition: (WsSlideTransition) -> Unit,
+    onStartSlideshow: () -> Unit
 ) {
+    var openMenu by remember { mutableStateOf<String?>(null) }
     WsRibbonCard {
         when (tab) {
             WsSlidesRibbonTab.HOME -> {
                 WsRibbonLargeBtn("New Slide", icon = Icons.Outlined.AddBox, onClick = onAddSlide)
+                WsRibbonLargeBtn("Duplicate", icon = Icons.Outlined.AddBox, onClick = onDuplicateSlide)
+                if (canDeleteSlide) {
+                    WsRibbonLargeBtn("Delete", icon = Icons.Outlined.DeleteOutline, onClick = onDeleteSlide)
+                }
                 WsRibbonDivider()
-                WsRibbonLargeBtn("Text Box", icon = Icons.Outlined.TextFields, onClick = { onAction("Text box added") })
-                WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = { onAction("Picture inserted") })
-                WsRibbonLargeBtn("Shapes", icon = Icons.Outlined.GridOn, onClick = { onAction("Shape inserted") })
+                WsRibbonLargeBtn("Text Box", icon = Icons.Outlined.TextFields, onClick = onAddTextBox)
+                WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = onPickPicture)
+                WsRibbonLargeBtn(
+                    "Shapes", icon = Icons.Outlined.GridOn, hasDropdown = true,
+                    expanded = openMenu == "shape", onDismiss = { openMenu = null }, onClick = { openMenu = "shape" },
+                    menuContent = { d ->
+                        listOf("Badge", "Banner", "Arrow", "Callout").forEach { sh ->
+                            WsMenuItem(sh, { onAddShape(sh); d() })
+                        }
+                    }
+                )
             }
             WsSlidesRibbonTab.INSERT -> {
                 WsRibbonLargeBtn("New Slide", icon = Icons.Outlined.AddBox, onClick = onAddSlide)
-                WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = { onAction("Table added") })
-                WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = { onAction("Picture added") })
+                WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = onAddTable)
+                WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = onPickPicture)
+                WsRibbonLargeBtn("Text Box", icon = Icons.Outlined.TextFields, onClick = onAddTextBox)
             }
             WsSlidesRibbonTab.DRAW -> {
-                WsRibbonLargeBtn("Pen Red", customIcon = { WsPenNibIcon(Color(0xFFD24726)) }, onClick = { onAction("Red pen") })
-                WsRibbonLargeBtn("Highlighter", customIcon = { WsPenNibIcon(Color(0xFFFACC15), isHighlighter = true) }, onClick = { onAction("Highlighter") })
-                WsRibbonLargeBtn("Eraser", customIcon = { WsEraserIcon() }, onClick = { onAction("Eraser") })
+                WsRibbonLargeBtn("Select", icon = Icons.Outlined.TextFields, active = drawTool == WsDrawTool.SELECT, onClick = { onSelectDrawTool(WsDrawTool.SELECT) })
+                WsRibbonLargeBtn("Pen Red", customIcon = { WsPenNibIcon(Color(0xFFD24726)) }, active = drawTool == WsDrawTool.PEN_RED, onClick = { onSelectDrawTool(WsDrawTool.PEN_RED) })
+                WsRibbonLargeBtn("Highlighter", customIcon = { WsPenNibIcon(Color(0xFFFACC15), isHighlighter = true) }, active = drawTool == WsDrawTool.HIGHLIGHTER, onClick = { onSelectDrawTool(WsDrawTool.HIGHLIGHTER) })
+                WsRibbonLargeBtn("Eraser", customIcon = { WsEraserIcon() }, active = drawTool == WsDrawTool.ERASER, onClick = { onSelectDrawTool(WsDrawTool.ERASER) })
             }
             WsSlidesRibbonTab.DESIGN -> {
-                WsRibbonLargeBtn("Themes", icon = Icons.Outlined.Palette, onClick = { onAction("Slide theme updated") })
+                WsRibbonLargeBtn("Clean\nLight", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFFFFF, 0xFF1F2937, 0xFFD24726) })
+                WsRibbonLargeBtn("Midnight\nDark", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF0F172A, 0xFFF8FAFC, 0xFF38BDF8) })
+                WsRibbonLargeBtn("Royal\nIndigo", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF1E1B4B, 0xFFF8FAFC, 0xFFA78BFA) })
+                WsRibbonLargeBtn("Forest\nGreen", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF064E3B, 0xFFF0FDF4, 0xFF34D399) })
+                WsRibbonLargeBtn("Warm\nSunset", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFF7ED, 0xFF7C2D12, 0xFFEA580C) })
             }
             WsSlidesRibbonTab.TRANSITIONS -> {
-                WsRibbonLargeBtn("Fade", icon = Icons.Outlined.Slideshow, onClick = { onAction("Fade transition set") })
-                WsRibbonLargeBtn("Slide", icon = Icons.Outlined.Slideshow, onClick = { onAction("Slide transition set") })
+                WsSlideTransition.entries.forEach { tr ->
+                    WsRibbonLargeBtn(tr.label, icon = Icons.Outlined.Slideshow, active = transition == tr, onClick = { onSetTransition(tr) })
+                }
             }
             WsSlidesRibbonTab.SLIDE_SHOW -> {
-                WsRibbonLargeBtn("From\nBeginning", icon = Icons.Outlined.PlayArrow, onClick = { onAction("Slideshow started") })
+                WsRibbonLargeBtn("From\nBeginning", icon = Icons.Outlined.PlayArrow, onClick = onStartSlideshow)
             }
             WsSlidesRibbonTab.FILE -> Unit
         }
@@ -222,57 +439,202 @@ fun WsSlidesRibbon(
 fun WsSlidesCanvas(
     slides: List<WsSlideItem>,
     activeIndex: Int,
+    transition: WsSlideTransition,
+    drawTool: WsDrawTool,
+    strokes: List<WsInkStroke>,
+    onAddStroke: (WsInkStroke) -> Unit,
+    onEraseNear: (Offset) -> Unit,
     onSelectSlide: (Int) -> Unit,
     onUpdateTitle: (String) -> Unit,
     onUpdateSubtitle: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val p = LocalWsPalette.current
-    val current = slides.getOrElse(activeIndex) { WsSlideItem() }
+    val livePoints = remember { mutableStateListOf<Offset>() }
+
     Column(
         modifier = modifier.fillMaxSize().background(p.chromeBrush).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-            color = p.surfaceBg,
-            shadowElevation = 3.dp,
-            shape = RoundedCornerShape(4.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(28.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
+        AnimatedContent(
+            targetState = activeIndex,
+            transitionSpec = {
+                when (transition) {
+                    WsSlideTransition.FADE -> fadeIn() togetherWith fadeOut()
+                    WsSlideTransition.SLIDE -> slideInHorizontally { it / 2 } togetherWith slideOutHorizontally { -it / 2 }
+                    WsSlideTransition.NONE -> fadeIn() togetherWith fadeOut()
+                }
+            },
+            label = "ws_slide_canvas_transition"
+        ) { idx ->
+            val current = slides.getOrElse(idx) { WsSlideItem() }
+            val slideBg = Color(current.bgHex)
+            val slideText = current.textHex?.let { Color(it) } ?: if (slideBg.red + slideBg.green + slideBg.blue < 1.2f) Color.White else p.textPrimary
+            val accentCol = Color(current.accentHex)
+
+            Surface(
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                color = slideBg,
+                shadowElevation = 3.dp,
+                shape = RoundedCornerShape(6.dp)
             ) {
-                BasicTextField(
-                    value = current.title,
-                    onValueChange = onUpdateTitle,
-                    textStyle = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.textPrimary),
-                    cursorBrush = SolidColor(p.slidesOrange)
-                )
-                Spacer(Modifier.height(10.dp))
-                BasicTextField(
-                    value = current.subtitle,
-                    onValueChange = onUpdateSubtitle,
-                    textStyle = TextStyle(fontSize = 14.sp, color = p.textSecondary),
-                    cursorBrush = SolidColor(p.slidesOrange)
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Subtle accent bar at top
+                    Box(Modifier.fillMaxWidth().height(5.dp).background(accentCol).align(Alignment.TopCenter))
+
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(22.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        BasicTextField(
+                            value = current.title,
+                            onValueChange = onUpdateTitle,
+                            textStyle = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = slideText, textAlign = TextAlign.Center),
+                            cursorBrush = SolidColor(accentCol),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        BasicTextField(
+                            value = current.subtitle,
+                            onValueChange = onUpdateSubtitle,
+                            textStyle = TextStyle(fontSize = 13.5.sp, color = slideText.copy(alpha = 0.78f), textAlign = TextAlign.Center),
+                            cursorBrush = SolidColor(accentCol),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (current.extraNotes.isNotEmpty() || current.shapes.isNotEmpty() || current.tableSummary != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                current.shapes.forEach { sh ->
+                                    Text(
+                                        sh,
+                                        fontSize = 10.sp,
+                                        color = Color.White,
+                                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(accentCol).padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                current.extraNotes.forEach { note ->
+                                    Text(
+                                        note,
+                                        fontSize = 10.sp,
+                                        color = slideText,
+                                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).border(0.8.dp, accentCol.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            current.tableSummary?.let { tbl ->
+                                Spacer(Modifier.height(4.dp))
+                                Text(tbl, fontSize = 10.sp, color = slideText.copy(alpha = 0.85f), fontFamily = FontFamily.Monospace)
+                            }
+                        }
+                    }
+
+                    val drawEnabled = drawTool != WsDrawTool.SELECT
+                    Canvas(
+                        modifier = Modifier.fillMaxSize().then(
+                            if (drawEnabled) Modifier.pointerInput(drawTool) {
+                                detectDragGestures(
+                                    onDragStart = { s -> if (drawTool == WsDrawTool.ERASER) onEraseNear(s) else { livePoints.clear(); livePoints.add(s) } },
+                                    onDrag = { ch, _ -> ch.consume(); if (drawTool == WsDrawTool.ERASER) onEraseNear(ch.position) else livePoints.add(ch.position) },
+                                    onDragEnd = {
+                                        if (drawTool != WsDrawTool.ERASER && livePoints.size > 1) {
+                                            val c = if (drawTool == WsDrawTool.HIGHLIGHTER) Color(0x66FACC15) else Color(0xFFD24726)
+                                            onAddStroke(WsInkStroke(c, if (drawTool == WsDrawTool.HIGHLIGHTER) 24f else 5f, drawTool == WsDrawTool.HIGHLIGHTER, livePoints.toList()))
+                                        }
+                                        livePoints.clear()
+                                    }
+                                )
+                            } else Modifier
+                        )
+                    ) {
+                        fun draw(pts: List<Offset>, col: Color, w: Float) {
+                            if (pts.size < 2) return
+                            val path = Path().apply { moveTo(pts.first().x, pts.first().y); pts.drop(1).forEach { lineTo(it.x, it.y) } }
+                            drawPath(path, col, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        }
+                        strokes.forEach { draw(it.points, it.color, it.widthPx) }
+                        if (livePoints.size > 1) draw(livePoints, Color(0xFFD24726), 5f)
+                    }
+                }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             slides.forEachIndexed { idx, s ->
+                val bg = Color(s.bgHex)
+                val fg = s.textHex?.let { Color(it) } ?: if (bg.red + bg.green + bg.blue < 1.2f) Color.White else p.textSecondary
                 Box(
                     modifier = Modifier
-                        .width(84.dp)
+                        .width(88.dp)
                         .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(p.surfaceBg)
-                        .border(if (idx == activeIndex) 2.dp else 0.8.dp, if (idx == activeIndex) p.slidesOrange else p.strongDivider, RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(bg)
+                        .border(if (idx == activeIndex) 2.dp else 0.8.dp, if (idx == activeIndex) p.slidesOrange else p.strongDivider, RoundedCornerShape(5.dp))
                         .clickable { onSelectSlide(idx) }
                         .padding(6.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("${idx + 1}. ${s.title.take(10)}", fontSize = 9.sp, color = p.textSecondary, maxLines = 1)
+                    Text("${idx + 1}. ${s.title.take(10)}", fontSize = 9.sp, color = fg, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+// Fullscreen Interactive Slideshow Player!
+@Composable
+fun WsSlideshowPlayer(
+    slides: List<WsSlideItem>,
+    transition: WsSlideTransition,
+    onExit: () -> Unit
+) {
+    var idx by remember { mutableIntStateOf(0) }
+    Dialog(onDismissRequest = onExit, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            AnimatedContent(
+                targetState = idx,
+                transitionSpec = {
+                    when (transition) {
+                        WsSlideTransition.SLIDE -> slideInHorizontally { it } togetherWith slideOutHorizontally { -it }
+                        else -> fadeIn() togetherWith fadeOut()
+                    }
+                },
+                modifier = Modifier.fillMaxSize().clickable { if (idx < slides.lastIndex) idx++ else onExit() },
+                label = "ws_slideshow_play"
+            ) { curIdx ->
+                val s = slides.getOrElse(curIdx) { WsSlideItem() }
+                val bg = Color(s.bgHex)
+                val fg = s.textHex?.let { Color(it) } ?: if (bg.red + bg.green + bg.blue < 1.2f) Color.White else Color(0xFF1F2937)
+                Column(
+                    modifier = Modifier.fillMaxSize().background(bg).padding(36.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(s.title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = fg, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(14.dp))
+                    Text(s.subtitle, fontSize = 18.sp, color = fg.copy(alpha = 0.8f), textAlign = TextAlign.Center)
+                    if (s.extraNotes.isNotEmpty()) {
+                        Spacer(Modifier.height(16.dp))
+                        s.extraNotes.forEach { n ->
+                            Text("• $n", fontSize = 15.sp, color = fg.copy(alpha = 0.88f))
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable { if (idx > 0) idx-- }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Previous", tint = Color.White)
+                }
+                Text("${idx + 1} / ${slides.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable { if (idx < slides.lastIndex) idx++ else onExit() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next", tint = Color.White)
+                }
+                Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onExit), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Exit", tint = Color.White)
                 }
             }
         }

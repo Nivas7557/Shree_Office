@@ -459,6 +459,11 @@ class MainActivity : ComponentActivity() {
                                             onSelectTab = { vm.selectTab(it) },
                                             onCloseTab = { vm.closeTab(it) },
                                             onCreateNew = { quickCreateAndOpen(it) },
+                                            onCreateFromTemplate = { type, tplId ->
+                                                vm.createAndOpenFile("", type, tplId, inCurrentFolder = false)
+                                            },
+                                            onImportFile = { importLauncher.launch(arrayOf("*/*")) },
+                                            onRenameActiveDoc = { newTitle -> vm.renameActiveTab(newTitle) },
                                             onToggleAutoSave = { vm.toggleAutoSave() },
                                             onToggleDark = { vm.toggleDarkTheme() },
                                             onUndo = { vm.undoActiveTab() },

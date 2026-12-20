@@ -36,10 +36,22 @@ fun hexToColor(hex: String): Color? {
 fun Worksheet.toWsSheetData(): WsSheetData {
     val rawCells = mutableMapOf<String, String>()
     val wsStyles = mutableMapOf<String, WsCellStyle>()
+    val notes = mutableMapOf<String, String>()
+    val checks = mutableSetOf<String>()
+
     cells.forEach { (key, cell) ->
-        if (cell.rawValue.isNotEmpty()) rawCells[key.uppercase()] = cell.rawValue
+        val uk = key.uppercase()
+        if (cell.rawValue.isNotEmpty()) rawCells[uk] = cell.rawValue
+        if (cell.note.isNotBlank()) notes[uk] = cell.note
         val st = cell.style
-        wsStyles[key.uppercase()] = WsCellStyle(
+        val borderMode = when (st.borderStyle) {
+            CellBorderStyle.ALL -> WsBorderMode.ALL
+            CellBorderStyle.THICK_BOX -> WsBorderMode.THICK_BOX
+            CellBorderStyle.BOTTOM_DOUBLE -> WsBorderMode.BOTTOM
+            else -> WsBorderMode.NONE
+        }
+        val currSym = if (st.numberFormat == NumberFormatType.CURRENCY_INR) "₹" else "$"
+        wsStyles[uk] = WsCellStyle(
             fontFamily = st.fontFamily.ifBlank { "Calibri" },
             fontSize = st.fontSizeSp.toInt().coerceIn(8, 72),
             bold = st.bold,
@@ -58,18 +70,20 @@ fun Worksheet.toWsSheetData(): WsSheetData {
             wrapText = st.wrapText,
             textColor = hexToColor(st.textColorHex),
             fillColor = hexToColor(st.bgColorHex),
-            borderAll = st.borderStyle == CellBorderStyle.ALL || st.borderStyle == CellBorderStyle.THICK_BOX,
+            borderAll = borderMode != WsBorderMode.NONE,
+            borderMode = borderMode,
             numberFormat = when (st.numberFormat) {
-                NumberFormatType.CURRENCY_USD -> "Currency"
-                NumberFormatType.CURRENCY_INR -> "Currency"
+                NumberFormatType.CURRENCY_USD, NumberFormatType.CURRENCY_INR -> "Currency"
                 NumberFormatType.PERCENT -> "Percent"
                 NumberFormatType.NUMBER -> "Number"
                 else -> "General"
             },
+            currencySymbol = currSym,
             decimals = st.decimals,
             indent = st.indent
         )
     }
+
     return WsSheetData(
         id = id,
         name = name,
@@ -80,17 +94,34 @@ fun Worksheet.toWsSheetData(): WsSheetData {
         rowHeightsDp = rowHeightsDp,
         showGridlines = showGridlines,
         showHeadings = true,
-        hasFilter = filterCol != null
+        hasFilter = filterCol != null,
+        filterColumn = filterCol,
+        comments = notes,
+        checkboxes = checks,
+        namedRanges = emptyMap()
     )
 }
 
 fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
-    val allKeys = (cells.keys + styles.keys).toSet()
+    val allKeys = (cells.keys + styles.keys + comments.keys).toSet()
     val mappedCells = mutableMapOf<String, SheetCell>()
     allKeys.forEach { key ->
         val raw = cells[key].orEmpty()
         val st = styles[key] ?: WsCellStyle()
         val prev = existing.cells[key]
+        val note = comments[key].orEmpty()
+        val borderStyle = when (st.borderMode) {
+            WsBorderMode.THICK_BOX -> CellBorderStyle.THICK_BOX
+            WsBorderMode.BOTTOM -> CellBorderStyle.BOTTOM_DOUBLE
+            WsBorderMode.ALL, WsBorderMode.OUTSIDE -> CellBorderStyle.ALL
+            WsBorderMode.NONE -> if (st.borderAll) CellBorderStyle.ALL else CellBorderStyle.DEFAULT
+        }
+        val numFmt = when (st.numberFormat) {
+            "Currency", "Accounting" -> if (st.currencySymbol == "₹") NumberFormatType.CURRENCY_INR else NumberFormatType.CURRENCY_USD
+            "Percent" -> NumberFormatType.PERCENT
+            "Number", "Comma" -> NumberFormatType.NUMBER
+            else -> NumberFormatType.GENERAL
+        }
         val cellStyle = CellStyle(
             bold = st.bold,
             italic = st.italic,
@@ -111,21 +142,16 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
             },
             wrapText = st.wrapText,
             indent = st.indent,
-            borderStyle = if (st.borderAll) CellBorderStyle.ALL else CellBorderStyle.DEFAULT,
-            numberFormat = when (st.numberFormat) {
-                "Currency", "Accounting" -> NumberFormatType.CURRENCY_USD
-                "Percent" -> NumberFormatType.PERCENT
-                "Number", "Comma" -> NumberFormatType.NUMBER
-                else -> NumberFormatType.GENERAL
-            },
+            borderStyle = borderStyle,
+            numberFormat = numFmt,
             decimals = st.decimals
         )
-        if (raw.isNotEmpty() || cellStyle != CellStyle() || prev?.note?.isNotEmpty() == true) {
+        if (raw.isNotEmpty() || cellStyle != CellStyle() || note.isNotEmpty()) {
             mappedCells[key] = SheetCell(
                 rawValue = raw,
                 style = cellStyle,
                 validation = prev?.validation,
-                note = prev?.note.orEmpty()
+                note = note
             )
         }
     }
@@ -136,8 +162,15 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
         colWidthsDp = colWidthsDp,
         rowHeightsDp = rowHeightsDp,
         showGridlines = showGridlines,
-        merges = merged.map { CellMerge(it.startRow, it.startCol, (it.endRow - it.startRow + 1).coerceAtLeast(1), (it.endCol - it.startCol + 1).coerceAtLeast(1)) },
-        filterCol = if (hasFilter) 0 else null
+        merges = merged.map {
+            CellMerge(
+                it.startRow,
+                it.startCol,
+                (it.endRow - it.startRow + 1).coerceAtLeast(1),
+                (it.endCol - it.startCol + 1).coerceAtLeast(1)
+            )
+        },
+        filterCol = if (hasFilter) (filterColumn ?: 0) else null
     )
 }
 
@@ -164,11 +197,17 @@ fun DocDocument.withUpdatedPlainText(text: String): DocDocument {
 fun SlideDeck.toWsSlides(): List<WsSlideItem> {
     if (slides.isEmpty()) return listOf(WsSlideItem())
     return slides.map { page ->
-        val titleEl = page.elements.firstOrNull { it.kind == SlideElementKind.TEXT }
-        val subEl = page.elements.filter { it.kind == SlideElementKind.TEXT }.getOrNull(1)
+        val textEls = page.elements.filter { it.kind == SlideElementKind.TEXT }
+        val titleEl = textEls.getOrNull(0)
+        val subEl = textEls.getOrNull(1)
+        val extras = textEls.drop(2).map { it.text }
+        val bgCol = hexToColor(page.backgroundHex.orEmpty())
+        val bgLong = bgCol?.toArgb()?.toLong()?.and(0xFFFFFFFFL) ?: 0xFFFFFFFFL
         WsSlideItem(
             title = titleEl?.text ?: "Untitled Slide",
-            subtitle = subEl?.text ?: ""
+            subtitle = subEl?.text ?: "",
+            extraNotes = extras,
+            bgHex = bgLong
         )
     }
 }
@@ -176,19 +215,20 @@ fun SlideDeck.toWsSlides(): List<WsSlideItem> {
 fun SlideDeck.withUpdatedWsSlides(items: List<WsSlideItem>, activeIdx: Int): SlideDeck {
     val updated = items.mapIndexed { idx, item ->
         val prev = slides.getOrNull(idx) ?: SlidePage()
-        val els = prev.elements.toMutableList()
-        val textIndices = els.indices.filter { els[it].kind == SlideElementKind.TEXT }
-        if (textIndices.isNotEmpty()) {
-            els[textIndices[0]] = els[textIndices[0]].copy(text = item.title)
-        } else {
-            els.add(SlideElement(kind = SlideElementKind.TEXT, text = item.title, y = 0.2f, fontSizeSp = 24f, bold = true))
-        }
-        if (textIndices.size > 1) {
-            els[textIndices[1]] = els[textIndices[1]].copy(text = item.subtitle)
-        } else if (item.subtitle.isNotBlank()) {
+        val nonText = prev.elements.filterNot { it.kind == SlideElementKind.TEXT }
+        val els = mutableListOf<SlideElement>()
+        els.add(SlideElement(kind = SlideElementKind.TEXT, text = item.title, y = 0.2f, fontSizeSp = 24f, bold = true))
+        if (item.subtitle.isNotBlank()) {
             els.add(SlideElement(kind = SlideElementKind.TEXT, text = item.subtitle, y = 0.48f, fontSizeSp = 15f))
         }
-        prev.copy(elements = els)
+        item.extraNotes.forEachIndexed { eIdx, note ->
+            els.add(SlideElement(kind = SlideElementKind.TEXT, text = note, y = (0.68f + eIdx * 0.1f).coerceAtMost(0.92f), fontSizeSp = 13f))
+        }
+        els.addAll(nonText)
+        prev.copy(
+            elements = els,
+            backgroundHex = String.format("#%06X", 0xFFFFFFL and item.bgHex)
+        )
     }
     return copy(slides = updated, activeSlideIndex = activeIdx.coerceIn(0, (updated.size - 1).coerceAtLeast(0)))
 }

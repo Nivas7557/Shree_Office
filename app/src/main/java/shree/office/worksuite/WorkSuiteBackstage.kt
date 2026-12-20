@@ -41,7 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Exact Backstage File view matching frames 00:02 (Writer blue sidebar) & 00:06 (Sheets green sidebar)
+// Fully live Backstage File View connected to real Save, Save As, Export PDF, Open Tab, and real Templates!
 @Composable
 fun WsBackstageView(
     suite: WsSuiteApp,
@@ -49,7 +49,11 @@ fun WsBackstageView(
     recentDocs: List<WsRecentDoc>,
     onBack: () -> Unit,
     onSelectSection: (WsBackstageSection) -> Unit,
-    onPickTemplate: (WsSuiteApp, String) -> Unit,
+    onOpenRecentDoc: (tabId: String) -> Unit,
+    onPickTemplate: (suite: WsSuiteApp, templateId: String) -> Unit,
+    onSaveNow: () -> Unit,
+    onSaveAs: () -> Unit,
+    onExportPdf: () -> Unit,
     onActionToast: (String) -> Unit
 ) {
     val p = LocalWsPalette.current
@@ -60,32 +64,33 @@ fun WsBackstageView(
     }
     val greeting = when (suite) {
         WsSuiteApp.SHEETS -> "Home"
-        WsSuiteApp.WRITER -> "Good afternoon"
-        WsSuiteApp.SLIDES -> "Good afternoon"
+        else -> "Good afternoon"
     }
+    // Mapped directly to real Shree Office built-in template IDs in OfficeTemplates.kt!
     val templates = when (suite) {
         WsSuiteApp.SHEETS -> listOf(
-            "Blank workbook",
-            "Household Budget",
-            "Quarterly Sales Dashboard",
-            "Gradebook"
+            "xl_blank" to "Blank Workbook",
+            "xl_budget" to "Monthly Budget",
+            "xl_gst" to "GST Sales Register",
+            "xl_sales" to "KPI Tracker",
+            "xl_emi" to "Loan EMI Schedule"
         )
         WsSuiteApp.WRITER -> listOf(
-            "Blank document",
-            "Studio handbook (sample)",
-            "Letter",
-            "Resume"
+            "doc_blank" to "Blank Document",
+            "doc_proposal" to "Official Letter",
+            "doc_resume" to "Resume (CV)",
+            "doc_meeting" to "Meeting Minutes",
+            "doc_invoice" to "GST Tax Invoice"
         )
         WsSuiteApp.SLIDES -> listOf(
-            "Blank presentation",
-            "Startup Pitch Deck",
-            "Quarterly Review",
-            "Project Proposal"
+            "ppt_blank" to "Blank Presentation",
+            "ppt_pitch" to "Business Deck",
+            "ppt_review" to "Quarterly Review",
+            "ppt_product" to "Project Overview"
         )
     }
 
     Row(modifier = Modifier.fillMaxSize().background(p.surfaceBg)) {
-        // Left vibrant colored Office sidebar (exact match to frames 00:02 & 00:06)
         Column(
             modifier = Modifier
                 .width(152.dp)
@@ -94,7 +99,6 @@ fun WsBackstageView(
                 .navigationBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 14.dp)
         ) {
-            // Back button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -104,45 +108,28 @@ fun WsBackstageView(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (suite == WsSuiteApp.SHEETS) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.22f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                    Text("Back", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                } else {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White,
-                        modifier = Modifier.size(17.dp)
-                    )
+                Box(
+                    modifier = Modifier.size(22.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(14.dp))
                 }
+                Text("Back", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
 
             Spacer(Modifier.height(10.dp))
 
-            val items: List<Triple<WsBackstageSection, ImageVector, Boolean>> = listOf(
-                Triple(WsBackstageSection.HOME, Icons.Outlined.Home, true),
-                Triple(WsBackstageSection.NEW, Icons.Outlined.AddBox, true),
-                Triple(WsBackstageSection.OPEN, Icons.Outlined.FolderOpen, true),
-                Triple(WsBackstageSection.SAVE, Icons.Outlined.Save, false),
-                Triple(WsBackstageSection.SAVE_AS, Icons.Outlined.SaveAs, false),
-                Triple(WsBackstageSection.EXPORT, Icons.Outlined.IosShare, false),
-                Triple(WsBackstageSection.CLOSE, Icons.Outlined.Close, true)
+            val items: List<Pair<WsBackstageSection, ImageVector>> = listOf(
+                WsBackstageSection.HOME to Icons.Outlined.Home,
+                WsBackstageSection.NEW to Icons.Outlined.AddBox,
+                WsBackstageSection.OPEN to Icons.Outlined.FolderOpen,
+                WsBackstageSection.SAVE to Icons.Outlined.Save,
+                WsBackstageSection.SAVE_AS to Icons.Outlined.SaveAs,
+                WsBackstageSection.EXPORT to Icons.Outlined.IosShare,
+                WsBackstageSection.CLOSE to Icons.Outlined.Close
             )
 
-            items.forEach { (section, icon, enabled) ->
+            items.forEach { (section, icon) ->
                 val isSelected = activeSection == section
                 Row(
                     modifier = Modifier
@@ -153,9 +140,9 @@ fun WsBackstageView(
                         .clickable {
                             when (section) {
                                 WsBackstageSection.CLOSE -> onBack()
-                                WsBackstageSection.SAVE -> onActionToast("Saved successfully")
-                                WsBackstageSection.SAVE_AS -> onActionToast("Save As ready")
-                                WsBackstageSection.EXPORT -> onActionToast("Exporting ${suite.label}...")
+                                WsBackstageSection.SAVE -> { onSaveNow(); onBack() }
+                                WsBackstageSection.SAVE_AS -> onSaveAs()
+                                WsBackstageSection.EXPORT -> { onExportPdf(); onBack() }
                                 else -> onSelectSection(section)
                             }
                         }
@@ -163,18 +150,8 @@ fun WsBackstageView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        icon,
-                        contentDescription = section.label,
-                        tint = Color.White.copy(alpha = if (enabled || isSelected) 1f else 0.7f),
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = section.label,
-                        color = Color.White.copy(alpha = if (enabled || isSelected) 1f else 0.72f),
-                        fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                    )
+                    Icon(icon, contentDescription = section.label, tint = Color.White, modifier = Modifier.size(17.dp))
+                    Text(section.label, color = Color.White, fontSize = 13.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
 
@@ -184,7 +161,7 @@ fun WsBackstageView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable { onActionToast("Shree Office — WorkSuite Desktop UI") }
+                    .clickable { onActionToast("Shree Office — Full Desktop Suite") }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -194,7 +171,6 @@ fun WsBackstageView(
             }
         }
 
-        // Right clean white Backstage workspace
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -207,10 +183,10 @@ fun WsBackstageView(
             Text(
                 text = when (activeSection) {
                     WsBackstageSection.NEW -> "New"
-                    WsBackstageSection.OPEN -> "Open"
+                    WsBackstageSection.OPEN -> "Open Tabs & Recent"
                     else -> greeting
                 },
-                fontSize = 24.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Normal,
                 color = p.textPrimary
             )
@@ -218,27 +194,20 @@ fun WsBackstageView(
             Spacer(Modifier.height(14.dp))
 
             if (activeSection == WsBackstageSection.OPEN) {
-                Text("Recent files", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
-                Spacer(Modifier.height(10.dp))
-                val filtered = recentDocs.filter { it.suite == suite }
-                if (filtered.isEmpty()) {
-                    Text(
-                        text = if (suite == WsSuiteApp.SHEETS) "No recent workbooks yet." else "No recent documents yet.",
-                        fontSize = 13.sp,
-                        color = p.textMuted
-                    )
+                if (recentDocs.isEmpty()) {
+                    Text("No open documents yet.", fontSize = 13.sp, color = p.textMuted)
                 } else {
-                    filtered.forEach { doc ->
+                    recentDocs.forEach { doc ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { onPickTemplate(suite, doc.title) }
+                                .clickable { onOpenRecentDoc(doc.id); onBack() }
                                 .padding(vertical = 10.dp, horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            WsSuiteBadgeIcon(suite, size = 24.dp)
+                            WsSuiteBadgeIcon(doc.suite, size = 24.dp)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(doc.title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = p.textPrimary)
                                 Text("${doc.subtitle} • ${doc.timestampLabel}", fontSize = 11.5.sp, color = p.textMuted)
@@ -247,62 +216,24 @@ fun WsBackstageView(
                     }
                 }
             } else {
-                Text("New", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+                Text("Templates", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
                 Spacer(Modifier.height(10.dp))
 
-                templates.forEachIndexed { idx, label ->
+                templates.forEachIndexed { idx, (tplId, label) ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 16.dp)
-                            .clickable { onPickTemplate(suite, label) }
+                            .padding(bottom = 14.dp)
+                            .clickable { onPickTemplate(suite, tplId) }
                     ) {
-                        val thumbHeight = if (suite == WsSuiteApp.WRITER) 180.dp else 118.dp
+                        val thumbHeight = if (suite == WsSuiteApp.WRITER) 150.dp else 108.dp
                         WsTemplateThumbnail(
                             suite = suite,
-                            index = idx,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(thumbHeight)
-                                .clip(RoundedCornerShape(4.dp))
+                            index = idx % 4,
+                            modifier = Modifier.fillMaxWidth().height(thumbHeight).clip(RoundedCornerShape(4.dp))
                         )
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = label,
-                            fontSize = 12.5.sp,
-                            color = p.textPrimary,
-                            fontWeight = FontWeight.Normal
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(6.dp))
-                Text("Recent", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
-                Spacer(Modifier.height(6.dp))
-                val recents = recentDocs.filter { it.suite == suite }
-                if (recents.isEmpty()) {
-                    Text(
-                        text = if (suite == WsSuiteApp.SHEETS) "No recent workbooks yet." else "No recent documents yet.",
-                        fontSize = 12.5.sp,
-                        color = p.textMuted
-                    )
-                } else {
-                    recents.forEach { doc ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { onPickTemplate(suite, doc.title) }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            WsSuiteBadgeIcon(suite, size = 20.dp)
-                            Column {
-                                Text(doc.title, fontSize = 13.sp, color = p.textPrimary, fontWeight = FontWeight.Medium)
-                                Text(doc.timestampLabel, fontSize = 11.sp, color = p.textMuted)
-                            }
-                        }
+                        Text(label, fontSize = 12.5.sp, color = p.textPrimary)
                     }
                 }
             }
