@@ -119,34 +119,46 @@ fun HomeScreen(
             .fillMaxWidth()
             .widthIn(max = 720.dp)
     ) {
-        // Compact Brand Header + Active Windows quick-return pill
+        // Crisp Compact Header + Open Tabs badge + Import action
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = hPad, vertical = 6.dp),
+                .padding(horizontal = hPad, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Shree Office",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.onBackground
-                )
-                Text(
-                    text = "Word • Excel • PowerPoint • PDF",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.primary
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.primary.copy(alpha = if (crystal.isDark) 0.24f else 0.14f))
+                        .border(0.8.dp, colors.primary.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Workspaces, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                }
+                Column {
+                    Text(
+                        text = "Shree Office",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onBackground
+                    )
+                    Text(
+                        text = "${state.recentFiles.size} files • ${state.allFolders.size} folders",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.onSurfaceVariant
+                    )
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (state.openTabs.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .crystalSurface(shape = RoundedCornerShape(10.dp), accentTint = colors.primary)
+                            .crystalSurface(shape = RoundedCornerShape(9.dp), accentTint = colors.primary)
                             .clickable(onClick = onResumeActiveTab)
                             .padding(horizontal = 9.dp, vertical = 5.dp)
                             .testTag("home_resume_windows_pill"),
@@ -163,7 +175,51 @@ fun HomeScreen(
                     }
                 }
                 IconButton(onClick = onImportClick, modifier = Modifier.testTag("home_import_btn")) {
-                    Icon(Icons.Default.UploadFile, contentDescription = "Import Office or PDF File", tint = colors.onBackground, modifier = Modifier.size(21.dp))
+                    Icon(Icons.Default.UploadFile, contentDescription = "Import Office or PDF File", tint = colors.onBackground, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+
+        // Compact 4-tile Suite Counter & Quick Filter Grid (Word | Excel | PPT | PDF)
+        val docCount = remember(state.recentFiles) { state.recentFiles.count { it.type == OfficeFileType.DOC } }
+        val xlCount = remember(state.recentFiles) { state.recentFiles.count { it.type == OfficeFileType.SHEET } }
+        val pptCount = remember(state.recentFiles) { state.recentFiles.count { it.type == OfficeFileType.SLIDE } }
+        val pdfCount = remember(state.recentFiles) { state.recentFiles.count { it.type == OfficeFileType.PDF } }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = hPad)
+                .padding(bottom = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                Triple(OfficeFileType.DOC, "Word", docCount),
+                Triple(OfficeFileType.SHEET, "Excel", xlCount),
+                Triple(OfficeFileType.SLIDE, "Slides", pptCount),
+                Triple(OfficeFileType.PDF, "PDF", pdfCount)
+            ).forEach { (type, lbl, cnt) ->
+                val accent = suiteAccentColor(type)
+                val active = state.typeFilter == type && state.homeSubView == HomeSubView.RECENT
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) accent.copy(alpha = 0.20f) else crystal.cardBg)
+                        .border(if (active) 1.dp else 0.7.dp, if (active) accent.copy(alpha = 0.65f) else crystal.hairlineBorder, RoundedCornerShape(10.dp))
+                        .clickable {
+                            onSelectSubView(HomeSubView.RECENT)
+                            onTypeFilterChange(if (state.typeFilter == type) null else type)
+                        }
+                        .padding(horizontal = 7.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(lbl, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = if (active) accent else colors.onSurfaceVariant, maxLines = 1)
+                        Text("$cnt", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
+                    }
+                    Icon(suiteIcon(type), contentDescription = lbl, tint = accent, modifier = Modifier.size(16.dp))
                 }
             }
         }

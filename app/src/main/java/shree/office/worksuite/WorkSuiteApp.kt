@@ -53,13 +53,24 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.app.Activity
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import androidx.compose.runtime.DisposableEffect
+import shree.office.model.DocBlock
+import shree.office.model.DocBlockType
+import shree.office.model.DocComment
 import shree.office.model.DocDocument
+import shree.office.model.DocRevision
 import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
 import shree.office.model.SheetWorkbook
 import shree.office.model.SlideDeck
+import shree.office.model.TextFormatStyle
+import shree.office.model.newUid
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.theme.LocalCrystalTheme
+import java.util.Locale
 import kotlin.math.roundToInt
 
 // Complete, zero-dummy WorkSuite Desktop Editor Host connected to Shree Office's
@@ -205,11 +216,57 @@ fun WorkSuiteEditorHost(
     var showWatermarkDialog by remember { mutableStateOf(false) }
     var showSlideshow by remember { mutableStateOf(false) }
 
-    // Writer & Slides live state
+    // Rich MS Word 2021 Writer state (zero plain-text flattening!)
     val docModel = activeTab.docDocument ?: DocDocument()
-    var writerBody by remember(activeTab.tabId, activeTab.docDocument) { mutableStateOf(docModel.toPlainEditorText()) }
-    var writerStyle by remember(activeTab.tabId) { mutableStateOf(WsWriterStyle()) }
-    val writerStrokes = remember(activeTab.tabId) { mutableStateListOf<WsInkStroke>() }
+    var activeBlockIndex by remember(activeTab.tabId) { mutableIntStateOf(0) }
+    var writerViewMode by remember(activeTab.tabId) { mutableStateOf(WsWriterViewMode.PRINT_LAYOUT) }
+    var writerShowRuler by remember(activeTab.tabId) { mutableStateOf(true) }
+    var writerShowMarks by remember(activeTab.tabId) { mutableStateOf(false) }
+    var writerZoomPercent by remember(activeTab.tabId) { mutableIntStateOf(0) } // 0 = auto-fit desktop page width!
+    var writerCurrentPage by remember(activeTab.tabId) { mutableIntStateOf(1) }
+    var writerTotalPages by remember(activeTab.tabId) { mutableIntStateOf(1) }
+    var writerJumpPage by remember(activeTab.tabId) { mutableStateOf<Int?>(null) }
+    var writerDrawKind by remember(activeTab.tabId) { mutableStateOf(WsWriterDrawKind.SELECT) }
+    var writerDrawColorHex by remember(activeTab.tabId) { mutableStateOf("#185ABD") }
+    var writerDrawWidthPt by remember(activeTab.tabId) { mutableStateOf(2.6f) }
+    var writerSearchQuery by remember(activeTab.tabId) { mutableStateOf("") }
+    var writerFormatPainter by remember(activeTab.tabId) { mutableStateOf<TextFormatStyle?>(null) }
+    var writerDialog by remember(activeTab.tabId) { mutableStateOf<String?>(null) }
+    var writerClipboardBlock by remember(activeTab.tabId) { mutableStateOf<DocBlock?>(null) }
+    var showPrintPreview by remember { mutableStateOf(false) }
+
+    val safeBlockIdx = activeBlockIndex.coerceIn(0, (docModel.blocks.size - 1).coerceAtLeast(0))
+    val activeWriterBlock = docModel.blocks.getOrElse(safeBlockIdx) { DocBlock() }
+
+    // Real Android TextToSpeech for Review -> Read Aloud
+    var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(Unit) {
+        val engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) ttsEngine?.language = Locale.getDefault()
+        }
+        ttsEngine = engine
+        onDispose {
+            engine.stop()
+            engine.shutdown()
+        }
+    }
+
+    // Real Android Speech-to-Text Dictation for Home -> Voice
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                val list = docModel.blocks.toMutableList()
+                val cur = list.getOrElse(safeBlockIdx) { DocBlock() }
+                val merged = if (cur.text.isBlank()) spoken else "${cur.text} $spoken"
+                if (list.isEmpty()) list.add(cur.copy(text = merged)) else list[safeBlockIdx] = cur.copy(text = merged)
+                onUpdateDoc(docModel.copy(blocks = list))
+                Toast.makeText(context, "Dictated: $spoken", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val slideDeck = activeTab.slideDeck ?: SlideDeck(slides = listOf())
     val slideItems = remember(activeTab.tabId, activeTab.slideDeck) {
@@ -224,6 +281,14 @@ fun WorkSuiteEditorHost(
     fun toast(msg: String) {
         customStatusMsg = msg
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    fun mutateDoc(summary: String? = null, transform: (DocDocument) -> DocDocument) {
+        val next = transform(docModel)
+        val withRev = if (next.trackChangesEnabled && summary != null) {
+            next.copy(revisions = (next.revisions + DocRevision(summary = summary)).takeLast(40))
+        } else next
+        onUpdateDoc(withRev)
     }
 
     fun pushWorkbook() {
@@ -247,9 +312,13 @@ fun WorkSuiteEditorHost(
                     toast("Image added to sheet")
                 }
                 WsSuiteApp.WRITER -> {
-                    val next = "$writerBody\n[Image: ${uri.lastPathSegment ?: "Photo"}]\n"
-                    writerBody = next
-                    onUpdateDoc(docModel.withUpdatedPlainText(next))
+                    mutateDoc("Inserted image") { d ->
+                        val next = d.blocks.toMutableList()
+                        val ins = (safeBlockIdx + 1).coerceIn(0, next.size)
+                        next.add(ins, DocBlock(type = DocBlockType.IMAGE, text = uri.lastPathSegment ?: "Inserted Photo", imageUri = uri.toString()))
+                        d.copy(blocks = next)
+                    }
+                    activeBlockIndex = safeBlockIdx + 1
                     toast("Image inserted")
                 }
                 WsSuiteApp.SLIDES -> {
@@ -348,6 +417,8 @@ fun WorkSuiteEditorHost(
 
     BackHandler(enabled = true) {
         when {
+            showPrintPreview -> showPrintPreview = false
+            writerDialog != null -> writerDialog = null
             showSlideshow -> showSlideshow = false
             showPageSetupDialog -> showPageSetupDialog = false
             showFindDialog -> showFindDialog = false
@@ -388,23 +459,21 @@ fun WorkSuiteEditorHost(
                 onUndo = { onUndo(); customStatusMsg = "Undone" },
                 onRedo = { onRedo(); customStatusMsg = "Redone" },
                 onSave = { if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
-                onPrint = { showPageSetupDialog = true },
+                onPrint = { showPrintPreview = true },
                 onComments = {
-                    if (activeSuite == WsSuiteApp.SHEETS) {
-                        commentTargetKey = selectedKey
-                        showCommentDialog = true
-                    } else {
-                        showTextBoxDialog = true
+                    when (activeSuite) {
+                        WsSuiteApp.SHEETS -> { commentTargetKey = selectedKey; showCommentDialog = true }
+                        WsSuiteApp.WRITER -> { writerDialog = "ADD_COMMENT" }
+                        WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
                     }
                 },
                 onToggleDark = onToggleDark,
                 onShare = onShare,
                 onSearch = {
-                    if (activeSuite == WsSuiteApp.SHEETS) {
-                        findStartReplace = false
-                        showFindDialog = true
-                    } else {
-                        toast("Use Find in Sheets or edit text directly")
+                    when (activeSuite) {
+                        WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
+                        WsSuiteApp.WRITER -> { writerDialog = "FIND" }
+                        WsSuiteApp.SLIDES -> toast("Edit slides directly")
                     }
                 }
             )
@@ -1049,49 +1118,292 @@ fun WorkSuiteEditorHost(
                                     onSelectTab = { idx ->
                                         val chosen = WsWriterRibbonTab.entries[idx]
                                         writerTab = chosen
-                                        if (chosen != WsWriterRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
+                                        if (chosen != WsWriterRibbonTab.DRAW) writerDrawKind = WsWriterDrawKind.SELECT
                                     }
                                 )
-                                WsWriterRibbon(
+                                WsWriterWordRibbon(
                                     tab = writerTab,
-                                    style = writerStyle,
-                                    drawTool = activeDrawTool,
-                                    onUpdateStyle = { t -> writerStyle = writerStyle.t() },
-                                    onClipboard = { op ->
-                                        when (op) {
-                                            "COPY" -> { clipboardVal = writerBody; toast("Document copied") }
-                                            "CUT" -> { clipboardVal = writerBody; writerBody = ""; onUpdateDoc(docModel.withUpdatedPlainText("")); toast("Cut to clipboard") }
-                                            "PASTE" -> { writerBody += clipboardVal; onUpdateDoc(docModel.withUpdatedPlainText(writerBody)) }
+                                    doc = docModel,
+                                    activeBlock = activeWriterBlock,
+                                    viewMode = writerViewMode,
+                                    showRuler = writerShowRuler,
+                                    showFormattingMarks = writerShowMarks,
+                                    drawKind = writerDrawKind,
+                                    drawColorHex = writerDrawColorHex,
+                                    drawWidthPt = writerDrawWidthPt,
+                                    hasFormatPainter = writerFormatPainter != null,
+                                    onUpdateBlockStyle = { transform ->
+                                        mutateDoc("Formatted paragraph") { d ->
+                                            val list = d.blocks.toMutableList()
+                                            if (list.isEmpty()) list.add(DocBlock())
+                                            val cur = list[safeBlockIdx]
+                                            list[safeBlockIdx] = cur.copy(style = cur.style.transform())
+                                            d.copy(blocks = list)
                                         }
                                     },
-                                    onInsertSnippet = { sn ->
-                                        writerBody += sn
-                                        onUpdateDoc(docModel.withUpdatedPlainText(writerBody))
+                                    onApplyBlockType = { bt ->
+                                        mutateDoc("Applied ${bt.label}") { d ->
+                                            val list = d.blocks.toMutableList()
+                                            if (list.isEmpty()) list.add(DocBlock())
+                                            val cur = list[safeBlockIdx]
+                                            val nextStyle = when (bt) {
+                                                DocBlockType.TITLE -> cur.style.copy(fontSizeSp = 22f, bold = true, align = shree.office.model.HorizontalAlign.CENTER)
+                                                DocBlockType.SUBTITLE -> cur.style.copy(fontSizeSp = 14f, italic = true, bold = false)
+                                                DocBlockType.HEADING_1 -> cur.style.copy(fontSizeSp = 17f, bold = true, spaceBeforeDp = 8f)
+                                                DocBlockType.HEADING_2 -> cur.style.copy(fontSizeSp = 14.5f, bold = true, spaceBeforeDp = 6f)
+                                                DocBlockType.HEADING_3 -> cur.style.copy(fontSizeSp = 13f, bold = true, spaceBeforeDp = 4f)
+                                                DocBlockType.PARAGRAPH -> cur.style.copy(fontSizeSp = 11f, bold = false, italic = false)
+                                                else -> cur.style
+                                            }
+                                            list[safeBlockIdx] = cur.copy(type = bt, style = nextStyle)
+                                            d.copy(blocks = list)
+                                        }
                                     },
+                                    onClearFormatting = {
+                                        mutateDoc("Cleared formatting") { d ->
+                                            val list = d.blocks.toMutableList()
+                                            if (list.isNotEmpty()) list[safeBlockIdx] = list[safeBlockIdx].copy(style = TextFormatStyle(), inlineSpans = emptyList())
+                                            d.copy(blocks = list)
+                                        }
+                                        toast("Formatting cleared")
+                                    },
+                                    onChangeCase = { mode ->
+                                        mutateDoc("Changed case") { d ->
+                                            val list = d.blocks.toMutableList()
+                                            if (list.isNotEmpty()) list[safeBlockIdx] = list[safeBlockIdx].copy(text = applyChangeCase(list[safeBlockIdx].text, mode))
+                                            d.copy(blocks = list)
+                                        }
+                                    },
+                                    onClipboard = { op ->
+                                        when (op) {
+                                            "COPY" -> { writerClipboardBlock = activeWriterBlock; toast("Paragraph copied") }
+                                            "CUT" -> {
+                                                writerClipboardBlock = activeWriterBlock
+                                                mutateDoc("Cut paragraph") { d ->
+                                                    val list = d.blocks.toMutableList()
+                                                    if (list.size > 1) list.removeAt(safeBlockIdx) else list[0] = DocBlock()
+                                                    d.copy(blocks = list)
+                                                }
+                                                activeBlockIndex = (safeBlockIdx - 1).coerceAtLeast(0)
+                                                toast("Paragraph cut")
+                                            }
+                                            "PASTE", "PASTE_PLAIN" -> {
+                                                val src = writerClipboardBlock ?: DocBlock(text = clipboardVal)
+                                                val insertBlk = if (op == "PASTE_PLAIN") DocBlock(text = src.text) else src.copy(id = newUid("blk"))
+                                                mutateDoc("Pasted paragraph") { d ->
+                                                    val list = d.blocks.toMutableList()
+                                                    list.add((safeBlockIdx + 1).coerceIn(0, list.size), insertBlk)
+                                                    d.copy(blocks = list)
+                                                }
+                                                activeBlockIndex = safeBlockIdx + 1
+                                                toast(if (op == "PASTE_PLAIN") "Pasted plain text" else "Pasted")
+                                            }
+                                            "FORMAT_PAINTER" -> {
+                                                if (writerFormatPainter == null) {
+                                                    writerFormatPainter = activeWriterBlock.style
+                                                    toast("Style copied — tap Format Painter again to apply")
+                                                } else {
+                                                    val fp = writerFormatPainter!!
+                                                    mutateDoc("Applied Format Painter") { d ->
+                                                        val list = d.blocks.toMutableList()
+                                                        if (list.isNotEmpty()) list[safeBlockIdx] = list[safeBlockIdx].copy(style = fp)
+                                                        d.copy(blocks = list)
+                                                    }
+                                                    writerFormatPainter = null
+                                                    toast("Style applied")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onParagraphTool = { action ->
+                                        val (nextDoc, msg) = docModel.applyParagraphTool(action, safeBlockIdx)
+                                        onUpdateDoc(nextDoc)
+                                        toast(msg)
+                                    },
+                                    onSortParagraphs = { asc ->
+                                        mutateDoc(if (asc) "Sorted A–Z" else "Sorted Z–A") { d ->
+                                            val sorted = if (asc) d.blocks.sortedBy { it.text.lowercase() } else d.blocks.sortedByDescending { it.text.lowercase() }
+                                            d.copy(blocks = sorted)
+                                        }
+                                        toast(if (asc) "Sorted A → Z" else "Sorted Z → A")
+                                    },
+                                    onToggleRuler = { writerShowRuler = !writerShowRuler },
+                                    onToggleFormattingMarks = { writerShowMarks = !writerShowMarks },
+                                    onSetViewMode = { writerViewMode = it; toast(it.label) },
+                                    onSetZoom = { writerZoomPercent = it },
+                                    onOpenDialog = { dlg -> writerDialog = dlg },
                                     onPickPicture = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                                    onSelectDrawTool = { activeDrawTool = it },
-                                    onOpenWatermark = { showWatermarkDialog = true }
-                                )
-                                WsWriterCanvas(
-                                    doc = WsWriterDoc(activeTab.fileEntry.title, writerBody),
-                                    style = writerStyle,
-                                    drawTool = activeDrawTool,
-                                    strokes = writerStrokes,
-                                    zoomPercent = zoomPercent,
-                                    onAddStroke = { writerStrokes.add(it) },
-                                    onEraseNear = { pos -> writerStrokes.removeAll { st -> st.points.any { (it - pos).getDistance() < 28f } } },
-                                    onBodyChange = {
-                                        writerBody = it
-                                        onUpdateDoc(docModel.withUpdatedPlainText(it))
+                                    onInsertBlock = { bt, txt ->
+                                        mutateDoc("Inserted ${bt.label}") { d ->
+                                            val list = d.blocks.toMutableList()
+                                            list.add((safeBlockIdx + 1).coerceIn(0, list.size), DocBlock(type = bt, text = txt))
+                                            d.copy(blocks = list)
+                                        }
+                                        activeBlockIndex = safeBlockIdx + 1
                                     },
+                                    onInsertField = { fKey ->
+                                        val value = docModel.applyQuickField(fKey, activeTab.fileEntry.title)
+                                        mutateDoc("Inserted field") { d ->
+                                            val list = d.blocks.toMutableList()
+                                            if (list.isEmpty()) list.add(DocBlock(text = value))
+                                            else list[safeBlockIdx] = list[safeBlockIdx].copy(text = if (list[safeBlockIdx].text.isBlank()) value else "${list[safeBlockIdx].text} $value")
+                                            d.copy(blocks = list)
+                                        }
+                                    },
+                                    onInsertShapeBadge = { sh ->
+                                        mutateDoc("Inserted $sh") { d ->
+                                            val list = d.blocks.toMutableList()
+                                            list.add((safeBlockIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.CALLOUT, text = "■ $sh\nAdd details here."))
+                                            d.copy(blocks = list)
+                                        }
+                                        activeBlockIndex = safeBlockIdx + 1
+                                    },
+                                    onSelectDrawKind = { writerDrawKind = it },
+                                    onSelectDrawColor = { writerDrawColorHex = it },
+                                    onSelectDrawWidth = { writerDrawWidthPt = it },
+                                    onClearInk = { mutateDoc("Cleared ink") { it.copy(inkStrokes = emptyList()) }; toast("Ink cleared") },
+                                    onApplyTheme = { preset -> mutateDoc("Theme ${preset.name}") { it.applyWriterTheme(preset) }; toast("Theme: ${preset.name}") },
+                                    onApplyStyleSet = { ss -> mutateDoc("Style Set ${ss.name}") { it.applyWriterStyleSet(ss) }; toast("Style Set: ${ss.name}") },
+                                    onApplyMarginPreset = { m -> mutateDoc("Margins $m") { it.applyMarginPreset(m) }; toast("Margins: $m") },
+                                    onSetOrientation = { land -> mutateDoc("Orientation") { it.copy(pageSetup = it.pageSetup.copy(isLandscape = land)) } },
+                                    onSetPaperSize = { sz -> mutateDoc("Paper $sz") { it.copy(pageSetup = it.pageSetup.copy(paperSize = sz)) } },
+                                    onSetColumns = { cols -> mutateDoc("Columns $cols") { it.copy(pageSetup = it.pageSetup.copy(columnCount = cols)) } },
+                                    onToggleLineNumbers = { mutateDoc("Line numbers") { it.copy(pageSetup = it.pageSetup.copy(showLineNumbers = !it.pageSetup.showLineNumbers)) } },
+                                    onTogglePageBorder = { mutateDoc("Page border") { it.copy(pageSetup = it.pageSetup.copy(showPageBorder = !it.pageSetup.showPageBorder)) } },
+                                    onSetPaperTheme = { pt -> mutateDoc("Page color") { it.copy(pageSetup = it.pageSetup.copy(paperTheme = pt)) } },
+                                    onMoveActiveBlock = { delta ->
+                                        val target = (safeBlockIdx + delta).coerceIn(0, (docModel.blocks.size - 1).coerceAtLeast(0))
+                                        if (target != safeBlockIdx) {
+                                            mutateDoc("Reordered paragraph") { d ->
+                                                val list = d.blocks.toMutableList()
+                                                val item = list.removeAt(safeBlockIdx)
+                                                list.add(target, item)
+                                                d.copy(blocks = list)
+                                            }
+                                            activeBlockIndex = target
+                                        }
+                                    },
+                                    onDuplicateActiveBlock = {
+                                        mutateDoc("Duplicated paragraph") { d ->
+                                            val list = d.blocks.toMutableList()
+                                            if (list.isNotEmpty()) list.add(safeBlockIdx + 1, list[safeBlockIdx].copy(id = newUid("blk")))
+                                            d.copy(blocks = list)
+                                        }
+                                        activeBlockIndex = safeBlockIdx + 1
+                                    },
+                                    onDeleteActiveBlock = {
+                                        mutateDoc("Deleted paragraph") { d ->
+                                            val list = d.blocks.toMutableList()
+                                            if (list.size > 1) list.removeAt(safeBlockIdx) else list[0] = DocBlock()
+                                            d.copy(blocks = list)
+                                        }
+                                        activeBlockIndex = (safeBlockIdx - 1).coerceAtLeast(0)
+                                    },
+                                    onToggleTrackChanges = { mutateDoc { it.copy(trackChangesEnabled = !it.trackChangesEnabled) }; toast(if (!docModel.trackChangesEnabled) "Track Changes ON" else "Track Changes OFF") },
+                                    onToggleReadOnly = { mutateDoc { it.copy(isReadOnly = !it.isReadOnly) }; toast(if (!docModel.isReadOnly) "Document locked (Read-Only)" else "Editing unlocked") },
+                                    onStartVoiceDictation = {
+                                        try {
+                                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to dictate into document...")
+                                            }
+                                            speechLauncher.launch(intent)
+                                        } catch (_: Exception) {
+                                            toast("Speech recognition unavailable on device")
+                                        }
+                                    },
+                                    onReadAloud = {
+                                        val txt = docModel.blocks.joinToString(". ") { it.text }.take(3800)
+                                        if (txt.isBlank()) toast("Document is empty")
+                                        else {
+                                            ttsEngine?.speak(txt, TextToSpeech.QUEUE_FLUSH, null, "ws_read_aloud")
+                                            toast("Reading aloud...")
+                                        }
+                                    },
+                                    onInsertToc = {
+                                        mutateDoc("Inserted Table of Contents") { d ->
+                                            val toc = d.buildTocBlock()
+                                            val list = d.blocks.toMutableList()
+                                            list.add(0, toc)
+                                            d.copy(blocks = list)
+                                        }
+                                        activeBlockIndex = 0
+                                        toast("Table of Contents inserted")
+                                    }
+                                )
+                                WsWriterDesktopCanvas(
+                                    doc = docModel,
+                                    activeBlockIndex = safeBlockIdx,
+                                    viewMode = writerViewMode,
+                                    showRuler = writerShowRuler,
+                                    showFormattingMarks = writerShowMarks,
+                                    drawKind = writerDrawKind,
+                                    drawColorHex = writerDrawColorHex,
+                                    drawWidthPt = writerDrawWidthPt,
+                                    searchQuery = writerSearchQuery,
+                                    zoomPercent = writerZoomPercent,
+                                    jumpToPageRequest = writerJumpPage,
+                                    onJumpHandled = { writerJumpPage = null },
+                                    onSelectBlock = { activeBlockIndex = it },
+                                    onUpdateBlockText = { idx, txt ->
+                                        mutateDoc { d ->
+                                            val list = d.blocks.toMutableList()
+                                            if (idx in list.indices) list[idx] = list[idx].copy(text = txt)
+                                            d.copy(blocks = list)
+                                        }
+                                    },
+                                    onUpdateTableCell = { blkIdx, r, c, v ->
+                                        mutateDoc { d ->
+                                            val list = d.blocks.toMutableList()
+                                            val blk = list.getOrNull(blkIdx) ?: return@mutateDoc d
+                                            val rows = blk.tableRows.mapIndexed { ri, row ->
+                                                if (ri == r) row.mapIndexed { ci, cell -> if (ci == c) v else cell } else row
+                                            }
+                                            list[blkIdx] = blk.copy(tableRows = rows)
+                                            d.copy(blocks = list)
+                                        }
+                                    },
+                                    onToggleChecklist = { idx ->
+                                        mutateDoc { d ->
+                                            val list = d.blocks.toMutableList()
+                                            if (idx in list.indices) list[idx] = list[idx].copy(checked = !list[idx].checked)
+                                            d.copy(blocks = list)
+                                        }
+                                    },
+                                    onAddParagraphAfter = { idx ->
+                                        mutateDoc("Added paragraph") { d ->
+                                            val list = d.blocks.toMutableList()
+                                            list.add((idx + 1).coerceIn(0, list.size), DocBlock())
+                                            d.copy(blocks = list)
+                                        }
+                                        activeBlockIndex = idx + 1
+                                    },
+                                    onAddInkStroke = { stroke ->
+                                        mutateDoc { it.copy(inkStrokes = it.inkStrokes + stroke) }
+                                    },
+                                    onEraseInkNear = { nx, ny ->
+                                        mutateDoc { d ->
+                                            d.copy(inkStrokes = d.inkStrokes.filterNot { st ->
+                                                st.points.any { kotlin.math.hypot((it.x - nx).toDouble(), (it.y - ny).toDouble()) < 0.045 }
+                                            })
+                                        }
+                                    },
+                                    onPinchZoom = { factor ->
+                                        val base = if (writerZoomPercent <= 0) 70f else writerZoomPercent.toFloat()
+                                        writerZoomPercent = (base * factor).roundToInt().coerceIn(40, 180)
+                                    },
+                                    onPageChanged = { cur, tot -> writerCurrentPage = cur; writerTotalPages = tot },
                                     modifier = Modifier.weight(1f)
                                 )
-                                WsStatusBar(
-                                    statusText = "${writerBody.split(Regex("\\s+")).count { it.isNotBlank() }} words • ${writerStyle.paperSize} ${writerStyle.orientation}",
-                                    viewMode = viewMode,
-                                    zoomPercent = zoomPercent,
-                                    onSetViewMode = { viewMode = it },
-                                    onZoomChange = { zoomPercent = it }
+                                WsWriterStatusBar(
+                                    currentPage = writerCurrentPage,
+                                    totalPages = writerTotalPages,
+                                    wordCount = docModel.countWords(),
+                                    viewMode = writerViewMode,
+                                    zoomPercent = writerZoomPercent,
+                                    onOpenEditor = { writerDialog = "EDITOR" },
+                                    onSetViewMode = { writerViewMode = it },
+                                    onZoomChange = { writerZoomPercent = it }
                                 )
                             }
 
@@ -1320,8 +1632,11 @@ fun WorkSuiteEditorHost(
                     if (activeSuite == WsSuiteApp.SHEETS) {
                         mutateSheet { it.copy(textBoxes = it.textBoxes + txt) }
                     } else if (activeSuite == WsSuiteApp.WRITER) {
-                        writerBody += "\n[Note: $txt]\n"
-                        onUpdateDoc(docModel.withUpdatedPlainText(writerBody))
+                        mutateDoc("Inserted text box") { d ->
+                            val list = d.blocks.toMutableList()
+                            list.add((safeBlockIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.TEXT_BOX, text = txt))
+                            d.copy(blocks = list)
+                        }
                     } else {
                         val cur = slideItems[activeSlideIndex]
                         slideItems[activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + txt)
@@ -1350,9 +1665,130 @@ fun WorkSuiteEditorHost(
             }
         }
         if (showWatermarkDialog) {
-            WsSingleTextDialog("Page Watermark", "Watermark text (blank to clear)", writerStyle.watermark, { showWatermarkDialog = false }) { wm ->
-                writerStyle = writerStyle.copy(watermark = wm)
+            WsWriterWatermarkDialog(docModel.pageSetup.watermarkText, { showWatermarkDialog = false }) { wm ->
+                mutateDoc("Updated watermark") { it.copy(pageSetup = it.pageSetup.copy(watermarkText = wm)) }
             }
+        }
+        // ---------- All MS Word 2021 Dialogs ----------
+        when (writerDialog) {
+            "FIND", "REPLACE", "GOTO" -> WsWriterFindReplaceDialog(
+                doc = docModel,
+                initialMode = writerDialog!!,
+                totalPages = writerTotalPages,
+                onDismiss = { writerDialog = null },
+                onQueryChange = { writerSearchQuery = it },
+                onJumpToBlock = { activeBlockIndex = it },
+                onJumpToPage = { writerJumpPage = it },
+                onReplaceAll = { find, repl ->
+                    var count = 0
+                    mutateDoc("Replaced '$find'") { d ->
+                        d.copy(blocks = d.blocks.map { b ->
+                            if (b.text.contains(find, ignoreCase = true)) {
+                                count++; b.copy(text = b.text.replace(find, repl, ignoreCase = true))
+                            } else b
+                        })
+                    }
+                    toast("Replaced in $count paragraph(s)")
+                }
+            )
+            "PARAGRAPH_OPTIONS" -> WsWriterParagraphDialog(activeWriterBlock.style, { writerDialog = null }) { nextSt ->
+                mutateDoc("Paragraph settings") { d ->
+                    val list = d.blocks.toMutableList()
+                    if (list.isNotEmpty()) list[safeBlockIdx] = list[safeBlockIdx].copy(style = nextSt)
+                    d.copy(blocks = list)
+                }
+            }
+            "PAGE_SETUP" -> WsWriterPageSetupDialog(docModel.pageSetup, { writerDialog = null }) { nextSetup ->
+                mutateDoc("Page setup") { it.copy(pageSetup = nextSetup) }
+                toast("Page Setup applied")
+            }
+            "HEADER_FOOTER" -> WsWriterHeaderFooterDialog(docModel.pageSetup, activeTab.fileEntry.title, { writerDialog = null }) { h, f, nums ->
+                mutateDoc("Header & Footer") { it.copy(pageSetup = it.pageSetup.copy(headerText = h, footerText = f, showPageNumbers = nums)) }
+            }
+            "WATERMARK" -> WsWriterWatermarkDialog(docModel.pageSetup.watermarkText, { writerDialog = null }) { wm ->
+                mutateDoc("Watermark") { it.copy(pageSetup = it.pageSetup.copy(watermarkText = wm)) }
+            }
+            "INSERT_TABLE" -> WsWriterInsertTableDialog({ writerDialog = null }) { r, c ->
+                val rows = List(r) { ri -> List(c) { ci -> if (ri == 0) "Col ${ci + 1}" else "" } }
+                mutateDoc("Inserted $r×$c table") { d ->
+                    val list = d.blocks.toMutableList()
+                    list.add((safeBlockIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.TABLE, tableRows = rows))
+                    d.copy(blocks = list)
+                }
+                activeBlockIndex = safeBlockIdx + 1
+            }
+            "EQUATION" -> WsWriterEquationDialog({ writerDialog = null }) { eq ->
+                mutateDoc("Inserted equation") { d ->
+                    val list = d.blocks.toMutableList()
+                    list.add((safeBlockIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.EQUATION, text = eq))
+                    d.copy(blocks = list)
+                }
+            }
+            "SYMBOL" -> WsWriterSymbolDialog({ writerDialog = null }) { sym ->
+                mutateDoc { d ->
+                    val list = d.blocks.toMutableList()
+                    if (list.isNotEmpty()) list[safeBlockIdx] = list[safeBlockIdx].copy(text = list[safeBlockIdx].text + sym)
+                    d.copy(blocks = list)
+                }
+            }
+            "EDITOR" -> WsWriterEditorReportDialog(docModel.analyzeDocument(), { writerDialog = null }) { idx ->
+                activeBlockIndex = idx
+            }
+            "NAV_PANE" -> WsWriterNavPaneDialog(docModel.blocks, { writerDialog = null }) { idx ->
+                activeBlockIndex = idx
+            }
+            "ADD_COMMENT" -> WsSingleTextDialog("New Comment", "Comment on paragraph ${safeBlockIdx + 1}", "", { writerDialog = null }) { msg ->
+                if (msg.isNotBlank()) {
+                    mutateDoc("Added comment") { d ->
+                        d.copy(comments = d.comments + DocComment(blockId = activeWriterBlock.id, message = msg))
+                    }
+                    toast("Comment added")
+                }
+            }
+            "VIEW_COMMENTS" -> WsWriterCommentsDialog(
+                comments = docModel.comments,
+                onDismiss = { writerDialog = null },
+                onDelete = { cid -> mutateDoc { d -> d.copy(comments = d.comments.filterNot { it.id == cid }) } },
+                onJumpToBlockId = { bid -> val idx = docModel.blocks.indexOfFirst { it.id == bid }; if (idx >= 0) activeBlockIndex = idx }
+            )
+            "HYPERLINK" -> WsSingleTextDialog("Insert Link URL", "https://...", activeWriterBlock.hyperlinkUrl.orEmpty(), { writerDialog = null }) { url ->
+                mutateDoc("Updated link") { d ->
+                    val list = d.blocks.toMutableList()
+                    if (list.isNotEmpty()) list[safeBlockIdx] = list[safeBlockIdx].copy(hyperlinkUrl = url.ifBlank { null })
+                    d.copy(blocks = list)
+                }
+            }
+            "WORDART" -> WsSingleTextDialog("Insert WordArt Banner", "Display title text", "ANNUAL REPORT", { writerDialog = null }) { txt ->
+                if (txt.isNotBlank()) {
+                    mutateDoc("Inserted WordArt") { d ->
+                        val list = d.blocks.toMutableList()
+                        list.add((safeBlockIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.TITLE, text = txt.uppercase(), style = TextFormatStyle(fontSizeSp = 24f, bold = true, textColorHex = "#185ABD", paragraphShadingHex = "#EEF2FF", align = shree.office.model.HorizontalAlign.CENTER)))
+                        d.copy(blocks = list)
+                    }
+                }
+            }
+            "CITATION" -> WsSingleTextDialog("Insert Citation (APA/MLA)", "Author (Year). Title.", "(Smith, 2026)", { writerDialog = null }) { cite ->
+                if (cite.isNotBlank()) {
+                    mutateDoc("Inserted citation") { d ->
+                        val list = d.blocks.toMutableList()
+                        list.add((safeBlockIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.CITATION, text = cite))
+                        d.copy(blocks = list)
+                    }
+                }
+            }
+            "REVISIONS" -> WsWriterCommentsDialog(
+                comments = docModel.revisions.map { DocComment(id = it.id, blockId = "", author = it.author, message = it.summary) },
+                onDismiss = { writerDialog = null },
+                onDelete = { rid -> mutateDoc { d -> d.copy(revisions = d.revisions.filterNot { it.id == rid }) } },
+                onJumpToBlockId = {}
+            )
+        }
+        if (showPrintPreview) {
+            WsPrintPreviewDialog(
+                tab = activeTab,
+                onSavePdf = onShare,
+                onDismiss = { showPrintPreview = false }
+            )
         }
         if (showSlideshow) {
             WsSlideshowPlayer(slideItems, slideTransition) { showSlideshow = false }

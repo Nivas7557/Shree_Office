@@ -33,7 +33,16 @@ enum class WsWriterRibbonTab(val label: String) {
     INSERT("Insert"),
     DRAW("Draw"),
     DESIGN("Design"),
-    LAYOUT("Layout")
+    LAYOUT("Layout"),
+    REFERENCES("References"),
+    REVIEW("Review"),
+    VIEW("View")
+}
+
+enum class WsWriterViewMode(val label: String) {
+    PRINT_LAYOUT("Print Layout"),
+    READ_MODE("Read Mode"),
+    WEB_LAYOUT("Web Layout")
 }
 
 enum class WsSlidesRibbonTab(val label: String) {

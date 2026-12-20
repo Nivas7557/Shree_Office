@@ -523,54 +523,63 @@ fun ToolsScreen(
                                 }
                             }
 
-                            // Slim Non-Duplicated Suite Tool Rows (no repeated AI Studio button)
-                            item(key = "tools_list") {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .crystalSurface(shape = RoundedCornerShape(13.dp))
-                                        .padding(vertical = 2.dp)
-                                ) {
-                                    CompactToolRow(
-                                        title = "Import File",
-                                        subtitle = "DOCX • XLSX • PPTX • PDF",
-                                        icon = Icons.Default.UploadFile,
-                                        accent = OfficeTokens.DocBlue,
-                                        testTag = "tools_import_card",
-                                        onClick = onImportClick
-                                    )
-                                    HorizontalDivider(color = crystal.hairlineBorder, modifier = Modifier.padding(horizontal = 14.dp))
-                                    CompactToolRow(
-                                        title = "Templates",
-                                        subtitle = "${OfficeTemplates.CATALOG.size} starter layouts",
-                                        icon = Icons.Default.AutoAwesomeMosaic,
-                                        accent = OfficeTokens.SlideOrange,
-                                        testTag = "tools_templates_card",
-                                        onClick = { showTemplatesSheet = true }
-                                    )
-                                    HorizontalDivider(color = crystal.hairlineBorder, modifier = Modifier.padding(horizontal = 14.dp))
-                                    CompactToolRow(
-                                        title = "File Manager",
-                                        subtitle = "${state.allFolders.size} folder(s)",
-                                        icon = Icons.Default.FolderOpen,
-                                        accent = OfficeTokens.FolderAmber,
-                                        testTag = "tools_folders_card",
-                                        onClick = onOpenFolders
-                                    )
-                                    HorizontalDivider(color = crystal.hairlineBorder, modifier = Modifier.padding(horizontal = 14.dp))
-                                    CompactToolRow(
-                                        title = "Formula Reference",
-                                        subtitle = "${FormulaCatalog.FUNCTIONS.size} Excel functions",
-                                        icon = Icons.Default.Functions,
-                                        accent = OfficeTokens.SheetGreen,
-                                        testTag = "tools_fx_card",
-                                        onClick = { showFormulaRefDialog = true }
-                                    )
+                            // Compact 2-Column Organized Utility Tiles Grid
+                            item(key = "tools_section_label") {
+                                Text(
+                                    text = "SUITE UTILITIES",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+                                )
+                            }
+                            item(key = "tools_grid") {
+                                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
+                                        CompactGridToolTile(
+                                            title = "Import File",
+                                            subtitle = "DOCX • XLSX • PPTX",
+                                            icon = Icons.Default.UploadFile,
+                                            accent = OfficeTokens.DocBlue,
+                                            testTag = "tools_import_card",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = onImportClick
+                                        )
+                                        CompactGridToolTile(
+                                            title = "Templates",
+                                            subtitle = "${OfficeTemplates.CATALOG.size} layouts",
+                                            icon = Icons.Default.AutoAwesomeMosaic,
+                                            accent = OfficeTokens.SlideOrange,
+                                            testTag = "tools_templates_card",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { showTemplatesSheet = true }
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
+                                        CompactGridToolTile(
+                                            title = "File Manager",
+                                            subtitle = "${state.allFolders.size} folder(s)",
+                                            icon = Icons.Default.FolderOpen,
+                                            accent = OfficeTokens.FolderAmber,
+                                            testTag = "tools_folders_card",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = onOpenFolders
+                                        )
+                                        CompactGridToolTile(
+                                            title = "Formulas",
+                                            subtitle = "${FormulaCatalog.FUNCTIONS.size} functions",
+                                            icon = Icons.Default.Functions,
+                                            accent = OfficeTokens.SheetGreen,
+                                            testTag = "tools_fx_card",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { showFormulaRefDialog = true }
+                                        )
+                                    }
                                     if (onOpenLocalShare != null) {
-                                        HorizontalDivider(color = crystal.hairlineBorder, modifier = Modifier.padding(horizontal = 14.dp))
                                         CompactToolRow(
-                                            title = "Wi-Fi Share",
-                                            subtitle = "QR code • offline transfer",
+                                            title = "Local Wi-Fi Share",
+                                            subtitle = "QR code • offline transfer between devices",
                                             icon = Icons.Default.WifiTethering,
                                             accent = OfficeTokens.SheetGreen,
                                             testTag = "tools_wifi_share_card",
@@ -1080,9 +1089,10 @@ private fun CompactToolRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .glossySurface(shape = RoundedCornerShape(13.dp))
             .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 7.dp)
+            .padding(horizontal = 11.dp, vertical = 8.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1097,6 +1107,45 @@ private fun CompactToolRow(
             Text(subtitle, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(17.dp))
+    }
+}
+
+@Composable
+private fun CompactGridToolTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .glossySurface(shape = RoundedCornerShape(13.dp))
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 10.dp)
+            .testTag(testTag),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GlossyJewelIcon(
+                icon = icon,
+                colors = listOf(accent, accent.copy(alpha = 0.72f)),
+                contentDescription = title
+            )
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(15.dp))
+        }
+        Column {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

@@ -248,6 +248,7 @@ private fun WsSheetsHomeContent(
                 WsRibbonTinyIconBtn(icon = Icons.Outlined.BorderAll, hasDropdown = true, active = activeStyle.borderMode != WsBorderMode.NONE || activeStyle.borderAll, onClick = { showBorderMenu = true })
                 DropdownMenu(expanded = showBorderMenu, onDismissRequest = { showBorderMenu = false }, containerColor = p.elevatedBg) {
                     WsMenuItem("All Borders", { onUpdateStyle { copy(borderAll = true, borderMode = WsBorderMode.ALL) }; showBorderMenu = false })
+                    WsMenuItem("Outside Borders", { onUpdateStyle { copy(borderAll = true, borderMode = WsBorderMode.OUTSIDE) }; showBorderMenu = false })
                     WsMenuItem("Thick Box Border", { onUpdateStyle { copy(borderAll = true, borderMode = WsBorderMode.THICK_BOX) }; showBorderMenu = false })
                     WsMenuItem("Bottom Border", { onUpdateStyle { copy(borderAll = false, borderMode = WsBorderMode.BOTTOM) }; showBorderMenu = false })
                     WsMenuItem("No Border", { onUpdateStyle { copy(borderAll = false, borderMode = WsBorderMode.NONE) }; showBorderMenu = false })
@@ -320,7 +321,7 @@ private fun WsSheetsHomeContent(
         Box {
             WsRibbonSelectBox(text = activeStyle.numberFormat, widthDp = 96, onClick = { showFormatMenu = true })
             DropdownMenu(expanded = showFormatMenu, onDismissRequest = { showFormatMenu = false }, containerColor = p.elevatedBg) {
-                listOf("General", "Number", "Currency", "Accounting", "Percent", "Comma", "Integer", "Text").forEach { fmt ->
+                listOf("General", "Number", "Currency", "Accounting", "Percent", "Date", "Scientific", "Comma", "Integer", "Text").forEach { fmt ->
                     WsMenuItem(fmt, { onUpdateStyle { copy(numberFormat = fmt) }; showFormatMenu = false }, selected = activeStyle.numberFormat == fmt)
                 }
             }

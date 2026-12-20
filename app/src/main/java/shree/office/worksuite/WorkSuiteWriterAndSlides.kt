@@ -223,7 +223,10 @@ fun WsWriterRibbon(
                     }
                 )
             }
-            WsWriterRibbonTab.FILE -> Unit
+            WsWriterRibbonTab.FILE,
+            WsWriterRibbonTab.REFERENCES,
+            WsWriterRibbonTab.REVIEW,
+            WsWriterRibbonTab.VIEW -> Unit
         }
     }
 }

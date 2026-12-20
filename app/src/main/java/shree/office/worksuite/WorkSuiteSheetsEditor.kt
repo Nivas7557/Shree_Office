@@ -184,12 +184,6 @@ fun WsFormulaBar(
     }
 }
 
-private fun wsComposeFontFamily(name: String): FontFamily = when (name) {
-    "Times New Roman", "Georgia" -> FontFamily.Serif
-    "Courier New", "JetBrains Mono" -> FontFamily.Monospace
-    else -> FontFamily.SansSerif
-}
-
 // Fully Dynamic Spreadsheet Grid with 190+ FormulaEngine output, Conditional Formatting,
 // Data Bars, Heatmaps, Comments, Links, Checkboxes, Sparklines, Validations, Filters, Slicers,
 // Precedent/Dependent Auditing, Merged Cells, Page Breaks, and live Draw/Ink-to-Shape!
