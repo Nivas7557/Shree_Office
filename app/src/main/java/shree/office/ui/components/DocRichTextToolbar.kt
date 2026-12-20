@@ -38,6 +38,8 @@ import shree.office.ui.theme.rememberAdaptiveAccent
 fun DocRichTextToolbar(
     activeBlock: DocBlock?,
     accentColor: Color = OfficeTokens.DocBlue,
+    isRibbonOpen: Boolean = false,
+    onOpenRibbonTabs: () -> Unit = {},
     onToggleBold: () -> Unit,
     onToggleItalic: () -> Unit,
     onToggleUnderline: () -> Unit,
@@ -92,6 +94,18 @@ fun DocRichTextToolbar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+            // Far-Left Ribbon Tabs toggle (instant access to Home/Insert/Layout/etc. while keyboard stays open)
+            RichFormatToggleButton(
+                icon = Icons.Default.DashboardCustomize,
+                contentDescription = if (isRibbonOpen) "Close Ribbon Tabs" else "Open Ribbon Tabs",
+                active = isRibbonOpen,
+                accent = accent,
+                testTag = "docs_ime_ribbon_btn",
+                onClick = onOpenRibbonTabs
+            )
+
+            ToolbarHairlineDivider(dividerColor)
+
             // Core Rich Text Controls (always pinned first with zero horizontal scrolling)
             RichFormatToggleButton(
                 icon = Icons.Default.FormatBold,

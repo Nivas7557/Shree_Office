@@ -45,6 +45,7 @@ import shree.office.model.OfficeFileType
 import shree.office.model.PaperTheme
 import shree.office.ui.components.AiEngineInteractivePanel
 import shree.office.ui.components.MotionTokens
+import shree.office.ui.components.TemplatesGalleryDialog
 import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.components.suiteAccentColor
 import shree.office.ui.components.suiteIcon
@@ -688,81 +689,10 @@ fun ToolsScreen(
 
     // Crystal Templates Gallery Modal (%-based)
     if (showTemplatesSheet) {
-        var selectedSuite by remember { mutableStateOf<OfficeFileType?>(null) }
-        val filteredTemplates = remember(selectedSuite) {
-            if (selectedSuite == null) OfficeTemplates.CATALOG else OfficeTemplates.CATALOG.filter { it.type == selectedSuite }
-        }
-        Dialog(
-            onDismissRequest = { showTemplatesSheet = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .widthIn(max = 520.dp)
-                        .heightIn(max = maxHeight * 0.78f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(crystal.popoverBg)
-                        .border(0.8.dp, crystal.specularRim, RoundedCornerShape(22.dp))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Starter Templates", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.onSurface, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { showTemplatesSheet = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant)
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChipPill("All", selectedSuite == null, colors.primary) { selectedSuite = null }
-                        OfficeFileType.entries.filter { it != OfficeFileType.PDF }.forEach { suite ->
-                            FilterChipPill(suite.shortBadge, selectedSuite == suite, suiteAccentColor(suite)) {
-                                selectedSuite = if (selectedSuite == suite) null else suite
-                            }
-                        }
-                    }
-                    LazyColumn(
-                        modifier = Modifier.weight(1f, fill = false),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(filteredTemplates, key = { it.id }) { tpl ->
-                            val accent = suiteAccentColor(tpl.type)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .crystalAuraSurface(shape = RoundedCornerShape(14.dp), accent = accent)
-                                    .clickable {
-                                        showTemplatesSheet = false
-                                        onSelectTemplate(tpl)
-                                    }
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(accent.copy(alpha = 0.18f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(suiteIcon(tpl.type), contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(tpl.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colors.onSurface)
-                                    Text(tpl.subtitle, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        TemplatesGalleryDialog(
+            onDismiss = { showTemplatesSheet = false },
+            onSelectTemplate = onSelectTemplate
+        )
     }
 
     // Crystal Excel Formula Reference Modal (%-based)

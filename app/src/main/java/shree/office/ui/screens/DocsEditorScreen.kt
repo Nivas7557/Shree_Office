@@ -567,6 +567,7 @@ fun DocsEditorScreen(
                 secondaryActionIcon = if (desktopViewMode && !drawModeActive) Icons.Default.EditNote else Icons.Default.DesktopWindows,
                 secondaryActionDesc = if (desktopViewMode && !drawModeActive) "Edit Paragraphs" else "Desktop View",
                 secondaryActionTestTag = "docs_exact_view_btn",
+                secondaryActionActive = desktopViewMode && !drawModeActive,
                 onSecondaryAction = {
                     if (drawModeActive) drawModeActive = false
                     desktopViewMode = !desktopViewMode
@@ -743,12 +744,12 @@ fun DocsEditorScreen(
                                     BubbleOption(t.label, selected = activeBlock.type == t) {
                                         mutateSelectedBlock(revNote = "Style ${t.label}") { b ->
                                             val nextSize = when (t) {
-                                                DocBlockType.TITLE -> 24f
-                                                DocBlockType.HEADING_1 -> 20f
-                                                DocBlockType.HEADING_2 -> 17.5f
-                                                DocBlockType.HEADING_3 -> 15.5f
-                                                DocBlockType.CODE_BLOCK -> 13f
-                                                else -> 15f
+                                                DocBlockType.TITLE -> 26f
+                                                DocBlockType.HEADING_1 -> 16f
+                                                DocBlockType.HEADING_2 -> 13f
+                                                DocBlockType.HEADING_3 -> 12f
+                                                DocBlockType.CODE_BLOCK -> 10.5f
+                                                else -> 11f
                                             }
                                             b.copy(
                                                 type = t,
@@ -937,8 +938,10 @@ fun DocsEditorScreen(
             bottomAccessoryBar = if (!desktopViewMode && !focusMode && !drawModeActive && !effectiveReadOnly && activeBlock != null) {
                 {
                     DocRichTextToolbar(
-                                activeBlock = activeBlock,
-                                accentColor = OfficeTokens.DocBlue,
+                        activeBlock = activeBlock,
+                        accentColor = OfficeTokens.DocBlue,
+                        isRibbonOpen = rollupMenuOpen,
+                        onOpenRibbonTabs = { rollupMenuOpen = !rollupMenuOpen },
                         onToggleBold = { applyInlineOrBlockFormat(bold = true) },
                         onToggleItalic = { applyInlineOrBlockFormat(italic = true) },
                         onToggleUnderline = { applyInlineOrBlockFormat(underline = true) },
@@ -2152,11 +2155,11 @@ private fun DocBlockRenderer(
                     val resolvedColor = OfficeTokens.parseHexColor(block.style.textColorHex, paperInk)
                     val highlightBg = OfficeTokens.parseHexColor(block.style.highlightColorHex, Color.Transparent)
                     val baseSize = when (block.type) {
-                        DocBlockType.TITLE -> block.style.fontSizeSp.coerceAtLeast(20f)
-                        DocBlockType.HEADING_1 -> block.style.fontSizeSp.coerceAtLeast(17f)
-                        DocBlockType.HEADING_2 -> block.style.fontSizeSp.coerceAtLeast(14.5f)
-                        DocBlockType.HEADING_3 -> block.style.fontSizeSp.coerceAtLeast(13f)
-                        DocBlockType.FOOTNOTE -> block.style.fontSizeSp.coerceAtMost(12f)
+                        DocBlockType.TITLE -> block.style.fontSizeSp.coerceAtLeast(18f)
+                        DocBlockType.HEADING_1 -> block.style.fontSizeSp.coerceAtLeast(14f)
+                        DocBlockType.HEADING_2 -> block.style.fontSizeSp.coerceAtLeast(12.5f)
+                        DocBlockType.HEADING_3 -> block.style.fontSizeSp.coerceAtLeast(11.5f)
+                        DocBlockType.FOOTNOTE -> block.style.fontSizeSp.coerceAtMost(10.5f)
                         else -> block.style.fontSizeSp
                     }
                     val fontSize = if (block.style.superscript || block.style.subscript) baseSize * 0.78f else baseSize

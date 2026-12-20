@@ -82,6 +82,7 @@ import shree.office.engine.SpreadsheetUtils
 import shree.office.model.*
 import shree.office.ui.components.*
 import shree.office.ui.theme.JetBrainsMonoFamily
+import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
 import shree.office.ui.theme.rememberAdaptiveAccent
 
@@ -216,8 +217,7 @@ fun SheetsEditorScreen(
     var activeRowExtendAnchor by remember { mutableStateOf<Int?>(null) }
     var manualCalcRev by remember { mutableIntStateOf(0) }
     var desktopViewMode by remember(tab.tabId) { mutableStateOf(true) }
-    val initDeskDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    var desktopDarkPaper by remember(tab.tabId) { mutableStateOf(initDeskDark) }
+    var desktopDarkPaper by remember(tab.tabId) { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
     // Single source of truth for per-column widths and per-row heights (scaled by zoom)
@@ -865,6 +865,7 @@ fun SheetsEditorScreen(
             secondaryActionIcon = if (desktopViewMode) Icons.Default.EditNote else Icons.Default.DesktopWindows,
             secondaryActionDesc = if (desktopViewMode) "Grid Editor" else "Desktop View",
             secondaryActionTestTag = "sheets_exact_view_btn",
+            secondaryActionActive = desktopViewMode,
             onSecondaryAction = { desktopViewMode = !desktopViewMode },
             ribbonModeBadge = excelRibbonConfig.mode.label,
             onOpenRibbonSettings = onOpenRibbonSettings
@@ -1109,18 +1110,16 @@ fun SheetsEditorScreen(
             statusBarText = null,
             statusTrailingActions = {
                 val sheetViewAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
-                if (desktopViewMode) {
-                    IconButton(
-                        onClick = { desktopDarkPaper = !desktopDarkPaper },
-                        modifier = Modifier.testTag("sheets_view_paper_theme_btn")
-                    ) {
-                        Icon(
-                            if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = if (desktopDarkPaper) "Light Paper" else "Dark Paper",
-                            tint = sheetViewAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                IconButton(
+                    onClick = { desktopDarkPaper = !desktopDarkPaper },
+                    modifier = Modifier.testTag("sheets_view_paper_theme_btn")
+                ) {
+                    Icon(
+                        if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
+                        contentDescription = if (desktopDarkPaper) "Light Paper" else "Dark Paper",
+                        tint = sheetViewAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
                 IconButton(
                     onClick = { isPageBreakView = false },
@@ -1222,6 +1221,8 @@ fun SheetsEditorScreen(
                             hasListValidation = activeCell.validation?.type == "LIST" && activeCell.validation.allowedValues.isNotEmpty(),
                             isProtected = sheet.isProtected,
                             showKeyboardButton = excelRibbonConfig.showFormulaKeyboardBtn,
+                            isRibbonOpen = rollupMenuOpen,
+                            onOpenRibbonTabs = { rollupMenuOpen = !rollupMenuOpen },
                             onTapCellRefChip = {
                                 if (formulaState.isFormulaMode) {
                                     formulaState.rangeBuildArmed = !formulaState.rangeBuildArmed
@@ -1304,10 +1305,46 @@ fun SheetsEditorScreen(
                             }
                     )
                 } else {
+                val outerCrystal = LocalCrystalTheme.current
+                val gridPaperScheme = remember(desktopDarkPaper) {
+                    if (desktopDarkPaper) {
+                        darkColorScheme(
+                            primary = OfficeTokens.SheetGreenSoft,
+                            onPrimary = Color(0xFF032116),
+                            background = Color(0xFF0E1420),
+                            onBackground = Color(0xFFF8FAFC),
+                            surface = Color(0xFF111827),
+                            onSurface = Color(0xFFF8FAFC),
+                            surfaceVariant = Color(0xFF1E293B),
+                            onSurfaceVariant = Color(0xFFCBD5E1),
+                            outline = Color(0xFF334155)
+                        )
+                    } else {
+                        lightColorScheme(
+                            primary = OfficeTokens.SheetGreen,
+                            onPrimary = Color.White,
+                            background = Color(0xFFFFFFFF),
+                            onBackground = Color(0xFF0F172A),
+                            surface = Color(0xFFFFFFFF),
+                            onSurface = Color(0xFF0F172A),
+                            surfaceVariant = Color(0xFFF1F5F9),
+                            onSurfaceVariant = Color(0xFF475569),
+                            outline = Color(0xFFCBD5E1)
+                        )
+                    }
+                }
+                val gridCrystalTokens = remember(outerCrystal, desktopDarkPaper) {
+                    outerCrystal.copy(isDark = desktopDarkPaper)
+                }
+                CompositionLocalProvider(LocalCrystalTheme provides gridCrystalTokens) {
+                    MaterialTheme(colorScheme = gridPaperScheme) {
+                        val colors = MaterialTheme.colorScheme
+                        val sheetAccent = colors.primary
+                        val dangerAccent = rememberAdaptiveAccent(OfficeTokens.DangerRed)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .let { if (sheetBgTint != Color.Transparent) it.background(sheetBgTint.copy(alpha = 0.22f)) else it }
+                        .background(if (sheetBgTint != Color.Transparent) sheetBgTint.copy(alpha = 0.22f) else colors.surface)
                         .twoFingerPinchZoom { factor ->
                             zoomScale = (zoomScale * factor).coerceIn(0.6f, 2.2f)
                         }
@@ -1953,7 +1990,7 @@ fun SheetsEditorScreen(
                                     )
                                 }
                                 // Bottom breathing space so last rows never sit behind the floating transparent icons
-                                item(key = "grid_spacer", contentType = "spacer") { Spacer(Modifier.height(64.dp)) }
+                                item(key = "grid_spacer", contentType = "spacer") { Spacer(Modifier.height(84.dp)) }
                             }
                         }
                     }
@@ -2060,6 +2097,8 @@ fun SheetsEditorScreen(
                                 }
                             )
                         }
+                    }
+                }
                     }
                 }
                 } // end !desktopViewMode Column
@@ -4006,6 +4045,8 @@ private fun SheetsFormulaBarDock(
     hasListValidation: Boolean,
     isProtected: Boolean,
     showKeyboardButton: Boolean = true,
+    isRibbonOpen: Boolean = false,
+    onOpenRibbonTabs: () -> Unit = {},
     onTapCellRefChip: () -> Unit,
     onOpenFxPicker: () -> Unit,
     onOpenAiCopilot: () -> Unit,
@@ -4030,6 +4071,25 @@ private fun SheetsFormulaBarDock(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        IconButton(
+            onClick = onOpenRibbonTabs,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (isRibbonOpen) sheetAccent.copy(alpha = 0.20f) else Color.Transparent)
+                .then(
+                    if (isRibbonOpen) Modifier.border(0.8.dp, sheetAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    else Modifier
+                )
+                .testTag("sheets_ime_ribbon_btn")
+        ) {
+            Icon(
+                imageVector = Icons.Default.DashboardCustomize,
+                contentDescription = if (isRibbonOpen) "Close Ribbon Tabs" else "Open Ribbon Tabs",
+                tint = if (isRibbonOpen) sheetAccent else colors.onSurface.copy(alpha = 0.88f),
+                modifier = Modifier.size(19.dp)
+            )
+        }
+
         Box(
             modifier = Modifier
                 .minimumInteractiveComponentSize()

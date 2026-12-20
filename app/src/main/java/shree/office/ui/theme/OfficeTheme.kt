@@ -53,6 +53,28 @@ val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
 
+val CarlitoFamily = FontFamily(
+    Font(R.font.carlito, FontWeight.Normal),
+    Font(R.font.carlito, FontWeight.Medium),
+    Font(R.font.carlito, FontWeight.SemiBold),
+    Font(R.font.carlito, FontWeight.Bold)
+)
+
+val CaladeaFamily = FontFamily(
+    Font(R.font.caladea, FontWeight.Normal),
+    Font(R.font.caladea, FontWeight.Bold)
+)
+
+val ArimoFamily = FontFamily(
+    Font(R.font.arimo, FontWeight.Normal),
+    Font(R.font.arimo, FontWeight.Bold)
+)
+
+val TinosFamily = FontFamily(
+    Font(R.font.tinos, FontWeight.Normal),
+    Font(R.font.tinos, FontWeight.Bold)
+)
+
 // 8 curated high-contrast theme palettes: 4 Solid + 4 Gradient
 enum class AppThemePalette(
     val label: String,
@@ -524,11 +546,14 @@ object OfficeTokens {
     }
 
     // Resolves a font key name stored in document/slide JSON to a Compose FontFamily
-    fun resolveFontFamily(key: String): FontFamily = when (key) {
-        "Jakarta", "Sans" -> PlusJakartaSansFamily
-        "Merriweather", "Serif" -> MerriweatherFamily
-        "JetBrains", "Mono" -> JetBrainsMonoFamily
-        else -> PlusJakartaSansFamily
+    fun resolveFontFamily(key: String): FontFamily = when (key.trim().lowercase()) {
+        "calibri", "carlito", "aptos", "segoe ui" -> CarlitoFamily
+        "cambria", "caladea", "georgia" -> CaladeaFamily
+        "arial", "arimo", "helvetica" -> ArimoFamily
+        "times new roman", "tinos", "merriweather", "serif" -> TinosFamily
+        "jakarta", "sans" -> PlusJakartaSansFamily
+        "jetbrains", "mono", "consolas", "jetbrains mono" -> JetBrainsMonoFamily
+        else -> CarlitoFamily
     }
 
     // Guarantees readable high-contrast foreground ink over any glossy surface or paper color

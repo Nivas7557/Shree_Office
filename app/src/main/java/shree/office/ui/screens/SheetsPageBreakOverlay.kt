@@ -333,10 +333,10 @@ fun SheetsPageBreakOverlay(
                 ) {
                     Text(
                         text = "Page $pageNum",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.6.sp,
-                        color = breakBlue.copy(alpha = if (isDark) 0.30f else 0.22f),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp,
+                        color = breakBlue.copy(alpha = if (isDark) 0.20f else 0.14f),
                         maxLines = 1
                     )
                 }
@@ -414,13 +414,13 @@ fun SheetsPageBreakOverlay(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = 14.dp, height = 34.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (isManual) manualBlue else breakBlue)
-                            .border(1.2.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(7.dp)),
+                            .size(width = 11.dp, height = 28.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background((if (isManual) manualBlue else breakBlue).copy(alpha = 0.90f))
+                            .border(1.dp, Color.White.copy(alpha = 0.92f), RoundedCornerShape(6.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("⋮", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                        Text("⋮", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -475,13 +475,13 @@ fun SheetsPageBreakOverlay(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = 34.dp, height = 14.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (isManual) manualBlue else breakBlue)
-                            .border(1.2.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(7.dp)),
+                            .size(width = 28.dp, height = 11.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background((if (isManual) manualBlue else breakBlue).copy(alpha = 0.90f))
+                            .border(1.dp, Color.White.copy(alpha = 0.92f), RoundedCornerShape(6.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.DragHandle, contentDescription = "Drag row break", tint = Color.White, modifier = Modifier.size(12.dp))
+                        Icon(Icons.Default.DragHandle, contentDescription = "Drag row break", tint = Color.White, modifier = Modifier.size(11.dp))
                     }
                 }
             }
@@ -526,10 +526,10 @@ fun SheetsPageBreakOverlay(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 10.dp, height = 30.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(manualBlue)
-                        .border(1.2.dp, Color.White, RoundedCornerShape(5.dp))
+                        .size(width = 8.dp, height = 26.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(manualBlue.copy(alpha = 0.90f))
+                        .border(1.dp, Color.White, RoundedCornerShape(4.dp))
                 )
             }
         }
@@ -573,10 +573,10 @@ fun SheetsPageBreakOverlay(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 30.dp, height = 10.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(manualBlue)
-                        .border(1.2.dp, Color.White, RoundedCornerShape(5.dp))
+                        .size(width = 26.dp, height = 8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(manualBlue.copy(alpha = 0.90f))
+                        .border(1.dp, Color.White, RoundedCornerShape(4.dp))
                 )
             }
         }
@@ -675,10 +675,10 @@ fun SheetsPageBreakOverlay(
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = (colHeaderHeightDp + 4f).dp, end = 6.dp)
+                .padding(top = (colHeaderHeightDp + 6f).dp, end = 6.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (isDark) Color(0xCC0F172A) else Color(0xCCF8FAFC))
-                .border(0.8.dp, breakBlue.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                .background(colors.surface.copy(alpha = 0.94f))
+                .border(0.8.dp, breakBlue.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                 .padding(horizontal = 4.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)

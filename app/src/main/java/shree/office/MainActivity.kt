@@ -16,23 +16,28 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import shree.office.model.FileEntry
@@ -44,6 +49,7 @@ import shree.office.ui.components.LocalShareDialog
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.PdfExportStatusOverlay
 import shree.office.ui.components.RibbonSettingsModal
+import shree.office.ui.components.TemplatesGalleryDialog
 import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.screens.DocsEditorScreen
 import shree.office.ui.screens.HomeScreen
@@ -144,6 +150,7 @@ class MainActivity : ComponentActivity() {
             }
 
             var createRollupOpen by remember { mutableStateOf(false) }
+            var showHomeTemplatesDialog by remember { mutableStateOf(false) }
             var showExportDialog by remember { mutableStateOf(false) }
             var showPrintStudio by remember { mutableStateOf(false) }
             var showLocalShareDialog by remember { mutableStateOf(false) }
@@ -164,14 +171,16 @@ class MainActivity : ComponentActivity() {
                 vm.createAndOpenFile("", type, tpl, inCurrentFolder = inFolder)
             }
 
-            // Smart hardware Back handling: closes create rollup -> returns from editor to Home -> navigates up folders -> returns from Tools to Home
+            // Smart hardware Back handling: closes templates/create rollup -> returns from editor to Home -> navigates up folders -> returns from Tools to Home
             BackHandler(
-                enabled = createRollupOpen ||
+                enabled = showHomeTemplatesDialog ||
+                    createRollupOpen ||
                     state.isViewingEditor ||
                     (state.selectedHomeTab == HomeNavTab.HOME && state.homeSubView == HomeSubView.FILES && state.currentFolder.isNotEmpty()) ||
                     state.selectedHomeTab == HomeNavTab.TOOLS
             ) {
                 when {
+                    showHomeTemplatesDialog -> showHomeTemplatesDialog = false
                     createRollupOpen -> createRollupOpen = false
                     state.isViewingEditor -> vm.showDashboard()
                     state.selectedHomeTab == HomeNavTab.HOME && state.homeSubView == HomeSubView.FILES && state.currentFolder.isNotEmpty() -> vm.navigateUpFolder()
@@ -453,6 +462,46 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
+                            // Bottom-Left Quick Templates pill on Home (symmetric to bottom-right `+` FAB)
+                            if (state.selectedHomeTab == HomeNavTab.HOME && !createRollupOpen) {
+                                Surface(
+                                    color = crystalChrome.popoverBg,
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 6.dp,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(start = 16.dp, bottom = 16.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .border(1.dp, crystalChrome.specularRim, RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            createRollupOpen = false
+                                            showHomeTemplatesDialog = true
+                                        }
+                                        .testTag("home_templates_fab")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesomeMosaic,
+                                            contentDescription = "Starter Templates",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Templates",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+
                             // Glossy Translucent Roll-Up Menu hovering directly above the bottom-right `+` FAB
                             HomeCreateRollupOverlay(
                                 visible = createRollupOpen,
@@ -519,6 +568,17 @@ class MainActivity : ComponentActivity() {
                         onResetExcelToEssential = { vm.resetExcelToEssential() },
                         onToggleExcelKeyboardBtn = { vm.toggleExcelFormulaKeyboardBtn() },
                         onDismiss = { showRibbonSettings = false }
+                    )
+                }
+
+                // Starter Templates Gallery Modal opened from Home bottom-left Templates button
+                if (showHomeTemplatesDialog) {
+                    TemplatesGalleryDialog(
+                        onDismiss = { showHomeTemplatesDialog = false },
+                        onSelectTemplate = { tpl ->
+                            val inFolder = state.homeSubView == HomeSubView.FILES
+                            vm.createAndOpenFile(tpl.title, tpl.type, tpl.id, inCurrentFolder = inFolder)
+                        }
                     )
                 }
             }

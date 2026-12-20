@@ -98,9 +98,9 @@ object OfficeTemplates {
             )
         )
         else -> DocDocument(
-            pageSetup = PageSetup(paperTheme = PaperTheme.CRISP),
+            pageSetup = PageSetup(paperTheme = PaperTheme.CRISP, showPageNumbers = false),
             blocks = listOf(
-                DocBlock(type = DocBlockType.PARAGRAPH, text = "", style = TextFormatStyle(fontSizeSp = 11.5f))
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "", style = TextFormatStyle())
             )
         )
     }

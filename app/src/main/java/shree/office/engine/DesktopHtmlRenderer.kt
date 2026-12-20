@@ -141,17 +141,17 @@ object DesktopHtmlRenderer {
             DesktopGridlinesMode.HARD -> "1px solid ${if (darkPaper) "#475569" else "#64748B"}"
         }
 
-        // Populated bounds dynamically sized
-        var maxR = 24
-        var maxC = 10
+        // Populated bounds dynamically sized so blank/small sheets fill the full phone & tablet viewport
+        var maxR = 45
+        var maxC = 14
         ws.cells.keys.forEach { k ->
             SpreadsheetUtils.parseCellKey(k)?.let { (r, c) ->
                 if (r > maxR) maxR = r
                 if (c > maxC) maxC = c
             }
         }
-        val rowCount = (maxR + 4).coerceAtMost(ws.rowCount.coerceAtLeast(1))
-        val colCount = (maxC + 3).coerceAtMost(ws.colCount.coerceAtLeast(1))
+        val rowCount = (maxR + 5).coerceAtMost(ws.rowCount.coerceAtLeast(1))
+        val colCount = (maxC + 4).coerceAtMost(ws.colCount.coerceAtLeast(1))
 
         val mergeByStart = ws.merges.associateBy { it.startRow to it.startCol }
         val covered = HashSet<Pair<Int, Int>>()
@@ -382,8 +382,8 @@ object DesktopHtmlRenderer {
               @font-face{font-family:'Consolas';src:url('https://shree.local/font/jetbrains_mono.ttf') format('truetype');font-weight:400;font-style:normal;}
               @font-face{font-family:'JetBrains Mono';src:url('https://shree.local/font/jetbrains_mono.ttf') format('truetype');font-weight:400;font-style:normal;}
               *{box-sizing:border-box;-webkit-text-size-adjust:none;text-size-adjust:none;}
-              html,body{margin:0;padding:0;background:$bg;color:$ink;font-family:'Calibri','Roboto',sans-serif;}
-              .xl-container{display:inline-block;min-width:100%;padding:0 12px 48px 0;}
+              html,body{margin:0;padding:0;min-height:100%;background:$bg;color:$ink;font-family:'Calibri','Roboto',sans-serif;}
+              .xl-container{display:inline-block;min-width:100%;min-height:100vh;background:$bg;padding:0 12px 72px 0;}
               table.xl{border-collapse:collapse;font-size:11pt;background:$bg;color:$ink;table-layout:fixed;}
               table.xl th,table.xl td{border:$gridBorder;padding:2.5px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;}
               th.corner{background:$hdrBg;border:$gridBorder;width:40px;min-width:40px;height:24px;position:sticky;top:0;left:0;z-index:6;}

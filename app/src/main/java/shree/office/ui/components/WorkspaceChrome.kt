@@ -11,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,10 +36,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import shree.office.data.OfficeTemplateItem
+import shree.office.data.OfficeTemplates
 import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
+import shree.office.ui.theme.crystalAuraSurface
 import shree.office.ui.theme.rememberAdaptiveAccent
 
 // Returns the raw signature brand color for solid button fills (with white foreground ink)
@@ -104,6 +111,7 @@ fun EditorTopActionBar(
     secondaryActionIcon: ImageVector? = null,
     secondaryActionDesc: String? = null,
     secondaryActionTestTag: String = "editor_secondary_btn",
+    secondaryActionActive: Boolean = false,
     onSecondaryAction: (() -> Unit)? = null,
     ribbonModeBadge: String? = null,
     onOpenRibbonSettings: (() -> Unit)? = null
@@ -157,12 +165,20 @@ fun EditorTopActionBar(
         if (secondaryActionIcon != null && onSecondaryAction != null) {
             IconButton(
                 onClick = onSecondaryAction,
-                modifier = Modifier.testTag(secondaryActionTestTag)
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (secondaryActionActive) resolvedAccent.copy(alpha = 0.16f) else Color.Transparent)
+                    .then(
+                        if (secondaryActionActive) {
+                            Modifier.border(0.8.dp, resolvedAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        } else Modifier
+                    )
+                    .testTag(secondaryActionTestTag)
             ) {
                 Icon(
                     secondaryActionIcon,
                     contentDescription = secondaryActionDesc ?: "Secondary Action",
-                    tint = resolvedAccent,
+                    tint = if (secondaryActionActive) resolvedAccent else colors.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -446,19 +462,22 @@ fun OverlayThumbRibbonHost(
                             Spacer(Modifier.weight(1f))
                         }
 
-                        // Right: reverse-L transparent glass floating controls (clear crisp icons, zero hard pill fill)
+                        // Right: reverse-L frosted crystal floating controls (readable over dense gridlines & text)
+                        val crystalPill = LocalCrystalTheme.current
+                        val pillFill = crystalPill.dockBg.copy(alpha = if (isDark) 0.90f else 0.94f)
+                        val pillBorder = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF0F172A).copy(alpha = 0.14f)
                         Column(
                             horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             if (hasUndoRedo) {
                                 Column(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(Color.Transparent)
+                                        .background(pillFill)
                                         .border(
-                                            width = 0.65.dp,
-                                            color = if (isDark) Color.White.copy(alpha = 0.20f) else Color(0xFF0F172A).copy(alpha = 0.14f),
+                                            width = 0.75.dp,
+                                            color = pillBorder,
                                             shape = CircleShape
                                         ),
                                     horizontalAlignment = Alignment.CenterHorizontally
@@ -500,13 +519,13 @@ fun OverlayThumbRibbonHost(
                                 Row(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(Color.Transparent)
+                                        .background(pillFill)
                                         .border(
-                                            width = 0.65.dp,
-                                            color = if (isDark) Color.White.copy(alpha = 0.20f) else Color(0xFF0F172A).copy(alpha = 0.14f),
+                                            width = 0.75.dp,
+                                            color = pillBorder,
                                             shape = CircleShape
                                         )
-                                        .padding(horizontal = 2.dp),
+                                        .padding(horizontal = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(0.dp),
                                     content = statusTrailingActions
@@ -763,6 +782,52 @@ fun OverlayThumbRibbonHost(
                         ) {
                             Text("Close", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = accentColor)
                             Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Close Ribbon", tint = accentColor, modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    // When soft keyboard hides the bottom Ribbon dock, render a quick Ribbon Tab switcher strip inside the roll-up
+                    if (hideBottomDockWhenImeVisible && isImeVisible && tabs.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            tabs.forEachIndexed { idx, (tabTitle, tabIcon) ->
+                                val isSel = idx == selectedTabIndex
+                                Row(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(CircleShape)
+                                        .background(if (isSel) adaptiveAccent.copy(alpha = 0.22f) else colors.surfaceVariant.copy(alpha = 0.45f))
+                                        .border(
+                                            width = if (isSel) 1.dp else 0.7.dp,
+                                            color = if (isSel) adaptiveAccent else colors.outline.copy(alpha = 0.30f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { onSelectTab(idx) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        .testTag("ime_ribbon_tab_chip_$idx"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = tabIcon,
+                                        contentDescription = tabTitle,
+                                        tint = if (isSel) adaptiveAccent else colors.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = tabTitle,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSel) adaptiveAccent else colors.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1685,6 +1750,116 @@ private fun ExportCrystalOptionRow(
         }
         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
     }
+}
+
+@Composable
+fun TemplatesGalleryDialog(
+    onDismiss: () -> Unit,
+    onSelectTemplate: (OfficeTemplateItem) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+    var selectedSuite by remember { mutableStateOf<OfficeFileType?>(null) }
+    val filteredTemplates = remember(selectedSuite) {
+        if (selectedSuite == null) OfficeTemplates.CATALOG else OfficeTemplates.CATALOG.filter { it.type == selectedSuite }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().testTag("templates_gallery_dialog"),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 520.dp)
+                    .heightIn(max = maxHeight * 0.78f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(crystal.popoverBg)
+                    .border(0.8.dp, crystal.specularRim, RoundedCornerShape(22.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Starter Templates",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = colors.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.testTag("templates_dialog_close_btn")) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TemplateFilterChip("All", selectedSuite == null, colors.primary) { selectedSuite = null }
+                    OfficeFileType.entries.filter { it != OfficeFileType.PDF }.forEach { suite ->
+                        TemplateFilterChip(suite.shortBadge, selectedSuite == suite, suiteAccentColor(suite)) {
+                            selectedSuite = if (selectedSuite == suite) null else suite
+                        }
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(filteredTemplates, key = { it.id }) { tpl ->
+                        val accent = suiteAccentColor(tpl.type)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .crystalAuraSurface(shape = RoundedCornerShape(14.dp), accent = accent)
+                                .clickable {
+                                    onDismiss()
+                                    onSelectTemplate(tpl)
+                                }
+                                .padding(10.dp)
+                                .testTag("template_item_${tpl.id}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(accent.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(suiteIcon(tpl.type), contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(tpl.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colors.onSurface)
+                                Text(tpl.subtitle, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TemplateFilterChip(label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
+    Text(
+        text = label,
+        fontSize = 11.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .crystalAuraSurface(shape = CircleShape, accent = accent, selected = selected)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    )
 }
 
 
