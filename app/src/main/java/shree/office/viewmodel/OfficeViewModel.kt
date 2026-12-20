@@ -18,9 +18,10 @@ import shree.office.ui.theme.AppThemePalette
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
-// Top-level bottom navigation destinations inside the Home Shell (Left: Home, Right: Tools)
+// Top-level bottom navigation destinations inside the Home Shell
 enum class HomeNavTab(val label: String) {
     HOME("Home"),
+    DASHBOARD("Dashboard"),
     TOOLS("Tools")
 }
 

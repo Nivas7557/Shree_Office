@@ -21,8 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -45,6 +47,7 @@ import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.PdfExportStatusOverlay
 import shree.office.ui.components.RibbonSettingsModal
 import shree.office.ui.components.gpuAcceleratedLayer
+import shree.office.ui.screens.DashboardScreen
 import shree.office.ui.screens.DocsEditorScreen
 import shree.office.ui.screens.HomeScreen
 import shree.office.ui.screens.PdfViewerScreen
@@ -59,6 +62,7 @@ import shree.office.ui.theme.crystalBackground
 import shree.office.ui.theme.glossyPill
 import shree.office.viewmodel.HomeNavTab
 import shree.office.viewmodel.HomeSubView
+import shree.office.viewmodel.OfficeDashboardViewModel
 import shree.office.viewmodel.OfficeViewModel
 import java.util.Locale
 
@@ -102,7 +106,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val vm: OfficeViewModel = viewModel()
+            val dashboardVm: OfficeDashboardViewModel = viewModel()
             val state by vm.uiState.collectAsStateWithLifecycle()
+            val dashboardState by dashboardVm.uiState.collectAsStateWithLifecycle()
             val context = LocalContext.current
 
             // Automatically import & open files tapped from Files, WhatsApp, Gmail, or Downloads
@@ -164,18 +170,19 @@ class MainActivity : ComponentActivity() {
                 vm.createAndOpenFile("", type, tpl, inCurrentFolder = inFolder)
             }
 
-            // Smart hardware Back handling: closes create rollup -> returns from editor to Home -> navigates up folders -> returns from Tools to Home
+            // Smart hardware Back handling: closes create rollup -> returns from editor to Home -> navigates up folders -> returns from Dashboard/Tools to Home
             BackHandler(
                 enabled = createRollupOpen ||
                     state.isViewingEditor ||
                     (state.selectedHomeTab == HomeNavTab.HOME && state.homeSubView == HomeSubView.FILES && state.currentFolder.isNotEmpty()) ||
+                    state.selectedHomeTab == HomeNavTab.DASHBOARD ||
                     state.selectedHomeTab == HomeNavTab.TOOLS
             ) {
                 when {
                     createRollupOpen -> createRollupOpen = false
                     state.isViewingEditor -> vm.showDashboard()
                     state.selectedHomeTab == HomeNavTab.HOME && state.homeSubView == HomeSubView.FILES && state.currentFolder.isNotEmpty() -> vm.navigateUpFolder()
-                    state.selectedHomeTab == HomeNavTab.TOOLS -> vm.selectHomeNav(HomeNavTab.HOME)
+                    state.selectedHomeTab == HomeNavTab.DASHBOARD || state.selectedHomeTab == HomeNavTab.TOOLS -> vm.selectHomeNav(HomeNavTab.HOME)
                 }
             }
 
@@ -369,6 +376,22 @@ class MainActivity : ComponentActivity() {
                                     label = { Text("Home") },
                                     modifier = Modifier.testTag("nav_home")
                                 )
+                                // Center: Dashboard (Room Records, Tasks, Stats & Navigation Drawer)
+                                NavigationBarItem(
+                                    selected = state.selectedHomeTab == HomeNavTab.DASHBOARD,
+                                    onClick = {
+                                        createRollupOpen = false
+                                        vm.selectHomeNav(HomeNavTab.DASHBOARD)
+                                    },
+                                    icon = {
+                                        Icon(
+                                            if (state.selectedHomeTab == HomeNavTab.DASHBOARD) Icons.Default.Dashboard else Icons.Outlined.Dashboard,
+                                            contentDescription = "Office Dashboard"
+                                        )
+                                    },
+                                    label = { Text("Dashboard") },
+                                    modifier = Modifier.testTag("nav_dashboard")
+                                )
                                 // Right: Tools (Settings, Templates, Utilities, RAM Window Manager)
                                 NavigationBarItem(
                                     selected = state.selectedHomeTab == HomeNavTab.TOOLS,
@@ -392,7 +415,7 @@ class MainActivity : ComponentActivity() {
                             AnimatedContent(
                                 targetState = state.selectedHomeTab,
                                 transitionSpec = {
-                                    val forward = targetState == HomeNavTab.TOOLS
+                                    val forward = targetState.ordinal >= initialState.ordinal
                                     MotionTokens.horizontalTabEnter(forward).togetherWith(MotionTokens.horizontalTabExit(forward))
                                 },
                                 modifier = Modifier.fillMaxSize().gpuAcceleratedLayer(),
@@ -426,6 +449,27 @@ class MainActivity : ComponentActivity() {
                                         onMoveFile = { e, f -> vm.moveFile(e, f) },
                                         onExportPdfShare = { vm.exportFileEntryToPdf(it) },
                                         onSavePdfToDevice = { launchSavePdfAs(it) }
+                                    )
+                                    HomeNavTab.DASHBOARD -> DashboardScreen(
+                                        dashboardState = dashboardState,
+                                        recentFiles = state.recentFiles,
+                                        openWindowCount = state.openTabs.size,
+                                        onNavigateHome = { vm.selectHomeNav(HomeNavTab.HOME) },
+                                        onNavigateTools = { vm.selectHomeNav(HomeNavTab.TOOLS) },
+                                        onQuickCreate = { quickCreateAndOpen(it) },
+                                        onImportFile = { importLauncher.launch(arrayOf("*/*")) },
+                                        onSetTaskFilter = { dashboardVm.setTaskFilter(it) },
+                                        onSetCategoryFilter = { dashboardVm.setCategoryFilter(it) },
+                                        onAddRecord = { title, cat, status, amount, notes ->
+                                            dashboardVm.addRecord(title, cat, status, amount, notes)
+                                        },
+                                        onCycleRecordStatus = { dashboardVm.cycleRecordStatus(it) },
+                                        onDeleteRecord = { dashboardVm.deleteRecord(it) },
+                                        onAddTask = { title, desc, priority, dueDays ->
+                                            dashboardVm.addTask(title, desc, priority, dueDays)
+                                        },
+                                        onToggleTask = { dashboardVm.toggleTaskCompleted(it) },
+                                        onDeleteTask = { dashboardVm.deleteTask(it) }
                                     )
                                     HomeNavTab.TOOLS -> ToolsScreen(
                                         state = state,
