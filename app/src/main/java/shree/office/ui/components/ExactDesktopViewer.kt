@@ -3,6 +3,7 @@ package shree.office.ui.components
 import android.annotation.SuppressLint
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -66,9 +67,157 @@ import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.rememberAdaptiveAccent
 import java.io.File
 
-// Zero-bloat pure-Kotlin Desktop View powered by Android WebView + DesktopHtmlRenderer (0 KB native overhead).
-// Supports authentic paginated Word docs (reading untouched .docx XML directly when clean) and multi-sheet Excel grids.
+// Embedded zero-bloat Desktop View canvas that sits INSIDE OverlayThumbRibbonHost.mainCanvas
+// so all Shree Office Ribbons, Top Bar, Toolbars, Undo/Redo & Floating Controls remain live.
+// Locks WebView textZoom = 100 and invokes device-invariant CSS viewport scaling (__setDeskZoom)
+// so documents wrap identically across all Android phone/tablet screen sizes & DPIs.
 @SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun EmbeddedDesktopWebCanvas(
+    sourceFilePath: String?,
+    isDirty: Boolean,
+    isSpreadsheet: Boolean,
+    accentColor: Color,
+    darkPaper: Boolean,
+    singlePageMode: Boolean,
+    gridlinesMode: DesktopGridlinesMode = DesktopGridlinesMode.SOFT,
+    zoomPercent: Int = 100,
+    activeSheetIndex: Int = 0,
+    docDocument: DocDocument? = null,
+    sheetWorkbook: SheetWorkbook? = null,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val resolvedAccent = rememberAdaptiveAccent(accentColor)
+
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var pages by remember { mutableStateOf<List<DesktopHtmlPage>>(emptyList()) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.stopLoading()
+            webViewRef?.destroy()
+            webViewRef = null
+        }
+    }
+
+    LaunchedEffect(
+        sourceFilePath,
+        isDirty,
+        isSpreadsheet,
+        darkPaper,
+        singlePageMode,
+        gridlinesMode,
+        docDocument,
+        sheetWorkbook
+    ) {
+        isLoading = pages.isEmpty()
+        errorMsg = null
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                if (isSpreadsheet) {
+                    val wb = sheetWorkbook ?: error("Workbook unavailable")
+                    DesktopHtmlRenderer.renderWorkbookPages(wb, darkPaper, gridlinesMode)
+                } else {
+                    val original = sourceFilePath?.let { File(it) }
+                    val canUseOriginalDocx = !isDirty &&
+                        original != null &&
+                        original.exists() &&
+                        original.length() > 0L &&
+                        original.extension.equals("docx", ignoreCase = true)
+                    val page = if (canUseOriginalDocx) {
+                        DesktopHtmlRenderer.renderDocxFile(original!!, darkPaper, singlePageMode)
+                    } else {
+                        val doc = docDocument ?: error("Document unavailable")
+                        DesktopHtmlRenderer.renderDocModel(doc, darkPaper, singlePageMode)
+                    }
+                    listOf(page)
+                }
+            }
+        }
+        result.onSuccess { rendered ->
+            pages = rendered
+        }.onFailure { ex ->
+            errorMsg = ex.message ?: "Unable to render desktop view."
+        }
+        isLoading = false
+    }
+
+    LaunchedEffect(zoomPercent, webViewRef) {
+        val pct = zoomPercent.coerceIn(50, 260)
+        webViewRef?.evaluateJavascript(
+            "try{if(window.__setDeskZoom){window.__setDeskZoom($pct);}else{document.body.style.zoom='${pct}%';}}catch(e){}",
+            null
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(if (darkPaper) Color(0xFF0B0E14) else Color(0xFFDFE4EC))
+    ) {
+        when {
+            isLoading -> {
+                CircularProgressIndicator(color = resolvedAccent, modifier = Modifier.align(Alignment.Center))
+            }
+            errorMsg != null -> {
+                Text(
+                    text = errorMsg.orEmpty(),
+                    color = colors.error,
+                    fontSize = 13.sp,
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                )
+            }
+            pages.isNotEmpty() -> {
+                val safeIdx = activeSheetIndex.coerceIn(0, pages.lastIndex)
+                val activePage = pages[safeIdx]
+                AndroidView(
+                    modifier = Modifier.fillMaxSize().testTag("embedded_desktop_webview"),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            setBackgroundColor(if (darkPaper) 0xFF0B0E14.toInt() else 0xFFDFE4EC.toInt())
+                            settings.apply {
+                                javaScriptEnabled = true
+                                textZoom = 100
+                                builtInZoomControls = false
+                                displayZoomControls = false
+                                setSupportZoom(false)
+                                useWideViewPort = false
+                                loadWithOverviewMode = false
+                                layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
+                                cacheMode = WebSettings.LOAD_NO_CACHE
+                                allowFileAccess = false
+                                allowContentAccess = false
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    val pct = zoomPercent.coerceIn(50, 260)
+                                    view?.evaluateJavascript(
+                                        "try{if(window.__setDeskZoom){window.__setDeskZoom($pct);}}catch(e){}",
+                                        null
+                                    )
+                                }
+                            }
+                            webViewRef = this
+                        }
+                    },
+                    update = { wv ->
+                        wv.setBackgroundColor(if (darkPaper) 0xFF0B0E14.toInt() else 0xFFDFE4EC.toInt())
+                        val tagKey = "$safeIdx|$darkPaper|$singlePageMode|$gridlinesMode|${activePage.html.hashCode()}"
+                        if (wv.tag != tagKey) {
+                            wv.tag = tagKey
+                            wv.loadDataWithBaseURL("about:blank", activePage.html, "text/html", "UTF-8", null)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+// Standalone fullscreen Desktop View modal (wraps EmbeddedDesktopWebCanvas cleanly when invoked directly)
 @Composable
 fun ExactDesktopViewer(
     title: String,
@@ -88,71 +237,12 @@ fun ExactDesktopViewer(
     var singlePageMode by remember { mutableStateOf(false) }
     var gridlinesMode by remember { mutableStateOf(DesktopGridlinesMode.SOFT) }
     var zoomPercent by remember { mutableIntStateOf(100) }
-    var activeViewIndex by remember { mutableIntStateOf(0) }
-    var isLoading by remember { mutableStateOf(true) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var pages by remember { mutableStateOf<List<DesktopHtmlPage>>(emptyList()) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var activeViewIndex by remember { mutableIntStateOf(sheetWorkbook?.activeSheetIndex ?: 0) }
+    val sheetNames = remember(sheetWorkbook) {
+        sheetWorkbook?.sheets?.mapIndexed { idx, ws -> ws.name.ifBlank { "Sheet ${idx + 1}" } } ?: emptyList()
+    }
 
     BackHandler(onBack = onDismiss)
-
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.destroy()
-            webViewRef = null
-        }
-    }
-
-    LaunchedEffect(
-        sourceFilePath,
-        isDirty,
-        isSpreadsheet,
-        useDarkPaper,
-        singlePageMode,
-        gridlinesMode,
-        docDocument,
-        sheetWorkbook
-    ) {
-        isLoading = true
-        errorMsg = null
-        val result = withContext(Dispatchers.IO) {
-            runCatching {
-                if (isSpreadsheet) {
-                    val wb = sheetWorkbook ?: error("Workbook unavailable")
-                    DesktopHtmlRenderer.renderWorkbookPages(wb, useDarkPaper, gridlinesMode)
-                } else {
-                    val original = sourceFilePath?.let { File(it) }
-                    val canUseOriginalDocx = !isDirty &&
-                        original != null &&
-                        original.exists() &&
-                        original.length() > 0L &&
-                        original.extension.equals("docx", ignoreCase = true)
-                    val page = if (canUseOriginalDocx) {
-                        DesktopHtmlRenderer.renderDocxFile(original!!, useDarkPaper, singlePageMode)
-                    } else {
-                        val doc = docDocument ?: error("Document unavailable")
-                        DesktopHtmlRenderer.renderDocModel(doc, useDarkPaper, singlePageMode)
-                    }
-                    listOf(page)
-                }
-            }
-        }
-        result.onSuccess { rendered ->
-            pages = rendered
-            activeViewIndex = activeViewIndex.coerceIn(0, (rendered.size - 1).coerceAtLeast(0))
-        }.onFailure { ex ->
-            errorMsg = ex.message ?: "Unable to render desktop view."
-        }
-        isLoading = false
-    }
-
-    LaunchedEffect(zoomPercent, webViewRef) {
-        val factor = zoomPercent.coerceIn(50, 260)
-        webViewRef?.evaluateJavascript(
-            "try{document.documentElement.style.zoom='${factor}%';}catch(e){}",
-            null
-        )
-    }
 
     Column(
         modifier = Modifier
@@ -210,80 +300,51 @@ fun ExactDesktopViewer(
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                isLoading -> {
-                    CircularProgressIndicator(color = resolvedAccent, modifier = Modifier.align(Alignment.Center))
-                }
-                errorMsg != null -> {
-                    Text(
-                        text = errorMsg.orEmpty(),
-                        color = colors.error,
-                        fontSize = 13.sp,
-                        modifier = Modifier.align(Alignment.Center).padding(24.dp)
-                    )
-                }
-                pages.isNotEmpty() -> {
-                    val activePage = pages.getOrElse(activeViewIndex) { pages.first() }
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize().testTag("exact_viewer_webview"),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                settings.apply {
-                                    javaScriptEnabled = true
-                                    builtInZoomControls = true
-                                    displayZoomControls = false
-                                    setSupportZoom(true)
-                                    useWideViewPort = true
-                                    loadWithOverviewMode = true
-                                    cacheMode = WebSettings.LOAD_NO_CACHE
-                                    allowFileAccess = false
-                                    allowContentAccess = false
-                                }
-                                webViewRef = this
-                            }
-                        },
-                        update = { wv ->
-                            val tagKey = "$activeViewIndex|$useDarkPaper|$singlePageMode|$gridlinesMode|${activePage.html.hashCode()}"
-                            if (wv.tag != tagKey) {
-                                wv.tag = tagKey
-                                wv.loadDataWithBaseURL("about:blank", activePage.html, "text/html", "UTF-8", null)
-                            }
-                        }
-                    )
+            EmbeddedDesktopWebCanvas(
+                sourceFilePath = sourceFilePath,
+                isDirty = isDirty,
+                isSpreadsheet = isSpreadsheet,
+                accentColor = accentColor,
+                darkPaper = useDarkPaper,
+                singlePageMode = singlePageMode,
+                gridlinesMode = gridlinesMode,
+                zoomPercent = zoomPercent,
+                activeSheetIndex = activeViewIndex,
+                docDocument = docDocument,
+                sheetWorkbook = sheetWorkbook
+            )
 
-                    Surface(
-                        color = crystal.dockBg.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(24.dp),
-                        border = BorderStroke(0.8.dp, resolvedAccent.copy(alpha = 0.4f)),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { zoomPercent = (zoomPercent - 15).coerceAtLeast(50) }, modifier = Modifier.testTag("exact_viewer_zoom_out")) {
-                                Icon(Icons.Default.Remove, contentDescription = "Zoom Out", tint = colors.onSurface, modifier = Modifier.size(18.dp))
-                            }
-                            Text(
-                                text = "$zoomPercent%",
-                                color = resolvedAccent,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { zoomPercent = 100 }
-                                    .padding(horizontal = 6.dp, vertical = 8.dp)
-                                    .testTag("exact_viewer_zoom_fit")
-                            )
-                            IconButton(onClick = { zoomPercent = (zoomPercent + 15).coerceAtMost(260) }, modifier = Modifier.testTag("exact_viewer_zoom_in")) {
-                                Icon(Icons.Default.Add, contentDescription = "Zoom In", tint = colors.onSurface, modifier = Modifier.size(18.dp))
-                            }
-                        }
+            Surface(
+                color = crystal.dockBg.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(0.8.dp, resolvedAccent.copy(alpha = 0.4f)),
+                shadowElevation = 6.dp,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { zoomPercent = (zoomPercent - 15).coerceAtLeast(50) }, modifier = Modifier.testTag("exact_viewer_zoom_out")) {
+                        Icon(Icons.Default.Remove, contentDescription = "Zoom Out", tint = colors.onSurface, modifier = Modifier.size(18.dp))
+                    }
+                    Text(
+                        text = "$zoomPercent%",
+                        color = resolvedAccent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { zoomPercent = 100 }
+                            .padding(horizontal = 6.dp, vertical = 8.dp)
+                            .testTag("exact_viewer_zoom_fit")
+                    )
+                    IconButton(onClick = { zoomPercent = (zoomPercent + 15).coerceAtMost(260) }, modifier = Modifier.testTag("exact_viewer_zoom_in")) {
+                        Icon(Icons.Default.Add, contentDescription = "Zoom In", tint = colors.onSurface, modifier = Modifier.size(18.dp))
                     }
                 }
             }
         }
 
-        if (pages.size > 1) {
+        if (isSpreadsheet && sheetNames.size > 1) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -293,7 +354,7 @@ fun ExactDesktopViewer(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                pages.forEachIndexed { idx, pg ->
+                sheetNames.forEachIndexed { idx, name ->
                     val selected = idx == activeViewIndex
                     Surface(
                         color = if (selected) resolvedAccent.copy(alpha = 0.22f) else colors.surfaceVariant.copy(alpha = 0.6f),
@@ -306,7 +367,7 @@ fun ExactDesktopViewer(
                             .testTag("exact_viewer_tab_$idx")
                     ) {
                         Text(
-                            text = pg.name,
+                            text = name,
                             color = if (selected) resolvedAccent else colors.onSurface,
                             fontSize = 11.5.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

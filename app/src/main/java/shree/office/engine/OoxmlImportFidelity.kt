@@ -744,10 +744,15 @@ internal object OoxmlImportFidelity {
         5 to "#FFFF00", 6 to "#FF00FF", 7 to "#00FFFF", 8 to "#000000", 9 to "#FFFFFF",
         10 to "#FF0000", 11 to "#00FF00", 12 to "#0000FF", 13 to "#FFFF00", 14 to "#FF00FF",
         15 to "#00FFFF", 16 to "#800000", 17 to "#008000", 18 to "#000080", 19 to "#808000",
-        20 to "#800080", 21 to "#008080", 22 to "#C0C0C0", 23 to "#808080", 40 to "#00CCFF",
-        41 to "#CCFFFF", 42 to "#CCFFCC", 43 to "#FFFF99", 44 to "#99CCFF", 45 to "#FF99CC",
-        46 to "#CC99FF", 47 to "#FFCC99", 48 to "#3366FF", 49 to "#33CCCC", 50 to "#99CC00",
-        51 to "#FFCC00", 52 to "#FF9900", 53 to "#FF6600", 54 to "#666699", 55 to "#969696"
+        20 to "#800080", 21 to "#008080", 22 to "#C0C0C0", 23 to "#808080", 24 to "#9999FF",
+        25 to "#993366", 26 to "#FFFFCC", 27 to "#CCFFFF", 28 to "#660066", 29 to "#FF8080",
+        30 to "#0066CC", 31 to "#CCCCFF", 32 to "#000080", 33 to "#FF00FF", 34 to "#FFFF00",
+        35 to "#00FFFF", 36 to "#800080", 37 to "#800000", 38 to "#008080", 39 to "#0000FF",
+        40 to "#00CCFF", 41 to "#CCFFFF", 42 to "#CCFFCC", 43 to "#FFFF99", 44 to "#99CCFF",
+        45 to "#FF99CC", 46 to "#CC99FF", 47 to "#FFCC99", 48 to "#3366FF", 49 to "#33CCCC",
+        50 to "#99CC00", 51 to "#FFCC00", 52 to "#FF9900", 53 to "#FF6600", 54 to "#666699",
+        55 to "#969696", 56 to "#003366", 57 to "#339966", 58 to "#003300", 59 to "#333300",
+        60 to "#993300", 61 to "#993366", 62 to "#333399", 63 to "#333333"
     )
 
     private fun applyTint(hex: String, tint: Double): String {
@@ -771,7 +776,7 @@ internal object OoxmlImportFidelity {
             return applyTint(base, tint)
         }
         val indexed = p.getAttributeValue(null, "indexed")?.toIntOrNull()
-        if (indexed != null && indexed != 64) return EXCEL_INDEXED_COLORS[indexed]
+        if (indexed != null && indexed != 64 && indexed != 65) return EXCEL_INDEXED_COLORS[indexed]
         return null
     }
 
@@ -850,7 +855,7 @@ internal object OoxmlImportFidelity {
             }
         }
 
-        // 4) Parse xl/styles.xml (fonts, fills, borders, numFmts, cellXfs)
+        // 4) Parse xl/styles.xml (fonts, solid patternFills, borders, numFmts, cellXfs with apply* flags)
         data class ParsedFont(val bold: Boolean = false, val italic: Boolean = false, val underline: Boolean = false, val strike: Boolean = false, val sizeSp: Float = 11f, val colorHex: String = "")
         val parsedFonts = mutableListOf<ParsedFont>()
         val parsedFills = mutableListOf<String>()
@@ -864,8 +869,10 @@ internal object OoxmlImportFidelity {
             var inFonts = false; var inFills = false; var inBorders = false; var inXfs = false
             var inFont = false; var inFill = false; var inBorder = false; var inXf = false
             var fb = false; var fi = false; var fu = false; var fs = false; var fsz = 11f; var fcol = ""
-            var fillHex = ""; var borderSides = 0; var borderThick = false; var borderDoubleBottom = false
+            var fillHex = ""; var fillPattern = "none"
+            var borderSides = 0; var borderThick = false; var borderDoubleBottom = false
             var curNumFmt = 0; var curFontId = 0; var curFillId = 0; var curBorderId = 0
+            var applyFont = true; var applyFill = true; var applyBorder = true; var applyNumFmt = true
             var curAlign = HorizontalAlign.LEFT; var curVAlign = VerticalAlign.MIDDLE
             var curWrap = false; var curRot = 0f
 
@@ -891,8 +898,14 @@ internal object OoxmlImportFidelity {
                         "strike" -> if (inFont) fs = parseOoxmlBool(p.getAttributeValue(null, "val"))
                         "sz" -> if (inFont) fsz = (p.getAttributeValue(null, "val")?.toFloatOrNull() ?: 11f).coerceIn(8f, 36f)
                         "color" -> if (inFont) fcol = parseExcelColor(p, themePalette).orEmpty()
-                        "fill" -> if (inFills) { inFill = true; fillHex = "" }
-                        "fgColor" -> if (inFill) {
+                        "fill" -> if (inFills) { inFill = true; fillHex = ""; fillPattern = "none" }
+                        "patternFill" -> if (inFill) {
+                            fillPattern = p.getAttributeValue(null, "patternType").orEmpty().lowercase()
+                        }
+                        "fgColor" -> if (inFill && fillPattern != "none" && fillPattern != "gray125" && fillPattern != "gray0625") {
+                            fillHex = parseExcelColor(p, themePalette).orEmpty()
+                        }
+                        "bgColor" -> if (inFill && fillHex.isEmpty() && fillPattern != "none" && fillPattern != "gray125" && fillPattern != "gray0625") {
                             fillHex = parseExcelColor(p, themePalette).orEmpty()
                         }
                         "border" -> if (inBorders) { inBorder = true; borderSides = 0; borderThick = false; borderDoubleBottom = false }
@@ -910,6 +923,10 @@ internal object OoxmlImportFidelity {
                             curFontId = p.getAttributeValue(null, "fontId")?.toIntOrNull() ?: 0
                             curFillId = p.getAttributeValue(null, "fillId")?.toIntOrNull() ?: 0
                             curBorderId = p.getAttributeValue(null, "borderId")?.toIntOrNull() ?: 0
+                            applyFont = p.getAttributeValue(null, "applyFont") != "0"
+                            applyFill = p.getAttributeValue(null, "applyFill") != "0"
+                            applyBorder = p.getAttributeValue(null, "applyBorder") != "0"
+                            applyNumFmt = p.getAttributeValue(null, "applyNumberFormat") != "0"
                             curAlign = HorizontalAlign.LEFT; curVAlign = VerticalAlign.MIDDLE
                             curWrap = false; curRot = 0f
                         }
@@ -937,7 +954,11 @@ internal object OoxmlImportFidelity {
                         "borders" -> inBorders = false
                         "cellXfs" -> inXfs = false
                         "font" -> if (inFont) { parsedFonts.add(ParsedFont(fb, fi, fu, fs, fsz, fcol)); inFont = false }
-                        "fill" -> if (inFill) { parsedFills.add(fillHex); inFill = false }
+                        "fill" -> if (inFill) {
+                            val effectiveFill = if (fillPattern == "none" || fillPattern == "gray125" || fillPattern == "gray0625") "" else fillHex
+                            parsedFills.add(effectiveFill)
+                            inFill = false
+                        }
                         "border" -> if (inBorder) {
                             parsedBorders.add(
                                 when {
@@ -950,18 +971,20 @@ internal object OoxmlImportFidelity {
                             inBorder = false
                         }
                         "xf" -> if (inXf) {
-                            val f = parsedFonts.getOrNull(curFontId)
-                            val bg = parsedFills.getOrNull(curFillId).orEmpty()
-                            val fmtCode = customNumFmts[curNumFmt].orEmpty()
+                            val f = if (applyFont) parsedFonts.getOrNull(curFontId) else parsedFonts.firstOrNull()
+                            val bg = if (applyFill) parsedFills.getOrNull(curFillId).orEmpty() else ""
+                            val fmtCode = if (applyNumFmt) customNumFmts[curNumFmt].orEmpty() else ""
+                            val effNumFmt = if (applyNumFmt) curNumFmt else 0
                             val nFmt = when {
                                 "₹" in fmtCode || "INR" in fmtCode.uppercase() -> NumberFormatType.CURRENCY_INR
                                 "$" in fmtCode || "USD" in fmtCode.uppercase() -> NumberFormatType.CURRENCY_USD
                                 "%" in fmtCode -> NumberFormatType.PERCENT
-                                curNumFmt in listOf(9, 10) -> NumberFormatType.PERCENT
-                                curNumFmt in listOf(3, 4) -> NumberFormatType.NUMBER
-                                curNumFmt in 14..17 -> NumberFormatType.DATE
-                                curNumFmt == 164 -> NumberFormatType.CURRENCY_INR
-                                curNumFmt == 165 -> NumberFormatType.CURRENCY_USD
+                                effNumFmt in listOf(9, 10) -> NumberFormatType.PERCENT
+                                effNumFmt in listOf(1, 2, 3, 4) -> NumberFormatType.NUMBER
+                                effNumFmt == 11 -> NumberFormatType.SCIENTIFIC
+                                effNumFmt in 14..22 -> NumberFormatType.DATE
+                                effNumFmt == 164 -> NumberFormatType.CURRENCY_INR
+                                effNumFmt == 165 -> NumberFormatType.CURRENCY_USD
                                 else -> NumberFormatType.GENERAL
                             }
                             parsedStyles.add(
@@ -978,7 +1001,7 @@ internal object OoxmlImportFidelity {
                                     textRotationDeg = curRot,
                                     wrapText = curWrap,
                                     numberFormat = nFmt,
-                                    borderStyle = parsedBorders.getOrNull(curBorderId) ?: CellBorderStyle.DEFAULT
+                                    borderStyle = if (applyBorder) (parsedBorders.getOrNull(curBorderId) ?: CellBorderStyle.DEFAULT) else CellBorderStyle.DEFAULT
                                 )
                             )
                             inXf = false
@@ -989,7 +1012,7 @@ internal object OoxmlImportFidelity {
             }
         }
 
-        // 5) Parse worksheets in TRUE tab order with exact names
+        // 5) Parse worksheets in TRUE tab order with exact names, merges, breaks & page setup
         val worksheets = mutableListOf<Worksheet>()
         orderedSheets.forEach { (sheetName, zipPath) ->
             val bytes = entries[zipPath] ?: return@forEach
@@ -999,9 +1022,14 @@ internal object OoxmlImportFidelity {
             val hiddenRows = mutableSetOf<Int>()
             val hiddenCols = mutableSetOf<Int>()
             val merges = mutableListOf<CellMerge>()
+            val manualRowBreaks = mutableSetOf<Int>()
+            val manualColBreaks = mutableSetOf<Int>()
             var frozenRows = 0; var frozenCols = 0; var showGridlines = true
             var maxR = 25; var maxC = 12
             var defaultColW: Float? = null; var defaultRowH: Float? = null
+            var inRowBreaks = false; var inColBreaks = false
+            var psLandscape = false; var psPaper = "A4"; var psFitOne = false
+            var psTopPt = 36f; var psBottomPt = 36f; var psLeftPt = 32f; var psRightPt = 32f
 
             val p = newParser(bytes)
             var ev = p.eventType
@@ -1014,7 +1042,7 @@ internal object OoxmlImportFidelity {
                     XmlPullParser.START_TAG -> when (p.name.substringAfter(':')) {
                         "sheetView" -> showGridlines = p.getAttributeValue(null, "showGridLines") != "0"
                         "sheetFormatPr" -> {
-                            p.getAttributeValue(null, "defaultColWidth")?.toFloatOrNull()?.let { defaultColW = (it * 7.5f).coerceIn(48f, 320f) }
+                            p.getAttributeValue(null, "defaultColWidth")?.toFloatOrNull()?.let { defaultColW = (it * 7.6f + 8f).coerceIn(52f, 340f) }
                             p.getAttributeValue(null, "defaultRowHeight")?.toFloatOrNull()?.let { defaultRowH = (it * 1.33f).coerceIn(22f, 160f) }
                         }
                         "pane" -> {
@@ -1026,9 +1054,13 @@ internal object OoxmlImportFidelity {
                             val maxColR = (p.getAttributeValue(null, "max")?.toIntOrNull() ?: (minC + 1)) - 1
                             val w = p.getAttributeValue(null, "width")?.toFloatOrNull()
                             val isHid = p.getAttributeValue(null, "hidden") == "1"
-                            for (c in minC..maxColR.coerceAtMost(minC + 40)) {
-                                if (w != null) colWidths[c] = (w * 7.5f).coerceIn(48f, 360f)
-                                if (isHid) hiddenCols.add(c)
+                            if (maxColR - minC > 60 && w != null && defaultColW == null) {
+                                defaultColW = (w * 7.6f + 8f).coerceIn(52f, 340f)
+                            } else {
+                                for (c in minC..maxColR.coerceAtMost(minC + 40)) {
+                                    if (w != null) colWidths[c] = (w * 7.6f + 8f).coerceIn(52f, 360f)
+                                    if (isHid) hiddenCols.add(c)
+                                }
                             }
                         }
                         "row" -> {
@@ -1048,6 +1080,32 @@ internal object OoxmlImportFidelity {
                                 }
                             }
                         }
+                        "rowBreaks" -> inRowBreaks = true
+                        "colBreaks" -> inColBreaks = true
+                        "brk" -> {
+                            val brkId = p.getAttributeValue(null, "id")?.toIntOrNull()
+                            if (brkId != null && brkId > 0) {
+                                if (inRowBreaks) manualRowBreaks.add(brkId - 1)
+                                else if (inColBreaks) manualColBreaks.add(brkId - 1)
+                            }
+                        }
+                        "pageMargins" -> {
+                            p.getAttributeValue(null, "top")?.toFloatOrNull()?.let { psTopPt = (it * 72f).coerceIn(10f, 108f) }
+                            p.getAttributeValue(null, "bottom")?.toFloatOrNull()?.let { psBottomPt = (it * 72f).coerceIn(10f, 108f) }
+                            p.getAttributeValue(null, "left")?.toFloatOrNull()?.let { psLeftPt = (it * 72f).coerceIn(10f, 108f) }
+                            p.getAttributeValue(null, "right")?.toFloatOrNull()?.let { psRightPt = (it * 72f).coerceIn(10f, 108f) }
+                        }
+                        "pageSetup" -> {
+                            psLandscape = p.getAttributeValue(null, "orientation").equals("landscape", ignoreCase = true)
+                            psPaper = when (p.getAttributeValue(null, "paperSize")?.toIntOrNull()) {
+                                1 -> "LETTER"
+                                5 -> "LEGAL"
+                                8 -> "A3"
+                                11 -> "A5"
+                                else -> "A4"
+                            }
+                            psFitOne = p.getAttributeValue(null, "fitToWidth") == "1" && p.getAttributeValue(null, "fitToHeight") == "1"
+                        }
                         "c" -> {
                             curRef = p.getAttributeValue(null, "r").orEmpty()
                             curType = p.getAttributeValue(null, "t").orEmpty()
@@ -1064,8 +1122,10 @@ internal object OoxmlImportFidelity {
                             curVal = if (curVal == null) txt else curVal + txt
                         }
                     }
-                    XmlPullParser.END_TAG -> {
-                        if (p.name.substringAfter(':') == "c" && curRef.isNotEmpty()) {
+                    XmlPullParser.END_TAG -> when (p.name.substringAfter(':')) {
+                        "rowBreaks" -> inRowBreaks = false
+                        "colBreaks" -> inColBreaks = false
+                        "c" -> if (curRef.isNotEmpty()) {
                             val raw = when {
                                 !curFormula.isNullOrBlank() -> "=$curFormula"
                                 curType == "s" -> curVal?.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
@@ -1103,7 +1163,18 @@ internal object OoxmlImportFidelity {
                     showGridlines = showGridlines,
                     hiddenRows = hiddenRows,
                     hiddenCols = hiddenCols,
-                    merges = merges
+                    merges = merges,
+                    pageSetup = SheetPageSetup(
+                        isLandscape = psLandscape,
+                        paperSize = psPaper,
+                        marginTopPt = psTopPt,
+                        marginBottomPt = psBottomPt,
+                        marginLeftPt = psLeftPt,
+                        marginRightPt = psRightPt,
+                        fitToOnePage = psFitOne,
+                        manualRowBreaks = manualRowBreaks,
+                        manualColBreaks = manualColBreaks
+                    )
                 )
             )
         }

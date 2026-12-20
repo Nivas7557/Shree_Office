@@ -223,7 +223,13 @@ fun DocsEditorScreen(
     var showFormattingMarks by remember { mutableStateOf(false) }
     var readingMode by remember { mutableStateOf(false) }
     var focusMode by remember { mutableStateOf(false) }
-    var showExactDesktopView by remember(tab.tabId) { mutableStateOf(false) }
+    var desktopViewMode by remember(tab.tabId) { mutableStateOf(true) }
+    var desktopDarkPaper by remember(tab.tabId) {
+        mutableStateOf(doc.pageSetup.paperTheme == PaperTheme.DARK || doc.pageSetup.paperTheme == PaperTheme.SLATE)
+    }
+    LaunchedEffect(doc.pageSetup.paperTheme) {
+        desktopDarkPaper = doc.pageSetup.paperTheme == PaperTheme.DARK || doc.pageSetup.paperTheme == PaperTheme.SLATE
+    }
 
     // Inline character-range selection & freehand ink drawing state
     var activeSelectionBlockId by remember(tab.tabId) { mutableStateOf<String?>(null) }
@@ -556,10 +562,13 @@ fun DocsEditorScreen(
                         onSpeak(speechText)
                     }
                 },
-                secondaryActionIcon = Icons.Default.DesktopWindows,
-                secondaryActionDesc = "Exact Desktop View",
+                secondaryActionIcon = if (desktopViewMode && !drawModeActive) Icons.Default.EditNote else Icons.Default.DesktopWindows,
+                secondaryActionDesc = if (desktopViewMode && !drawModeActive) "Edit Paragraphs" else "Desktop View",
                 secondaryActionTestTag = "docs_exact_view_btn",
-                onSecondaryAction = { showExactDesktopView = true },
+                onSecondaryAction = {
+                    if (drawModeActive) drawModeActive = false
+                    desktopViewMode = !desktopViewMode
+                },
                 ribbonModeBadge = wordRibbonConfig.mode.label,
                 onOpenRibbonSettings = onOpenRibbonSettings
             )
@@ -688,7 +697,7 @@ fun DocsEditorScreen(
         val activeBlockIdx = remember(doc.blocks, activeBlock?.id) {
             doc.blocks.indexOfFirst { it.id == activeBlock?.id }
         }
-        if (!effectiveReadOnly && !focusMode && !drawModeActive && activeBlock != null) {
+        if (!desktopViewMode && !effectiveReadOnly && !focusMode && !drawModeActive && activeBlock != null) {
             Surface(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 tonalElevation = 1.dp,
@@ -857,6 +866,19 @@ fun DocsEditorScreen(
             statusBarText = null,
             statusTrailingActions = {
                 val docViewAccent = shree.office.ui.theme.rememberAdaptiveAccent(OfficeTokens.DocBlue)
+                if (desktopViewMode && !drawModeActive) {
+                    IconButton(
+                        onClick = { desktopDarkPaper = !desktopDarkPaper },
+                        modifier = Modifier.testTag("docs_view_paper_theme_btn")
+                    ) {
+                        Icon(
+                            if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
+                            contentDescription = if (desktopDarkPaper) "Light Paper" else "Dark Paper",
+                            tint = docViewAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 IconButton(
                     onClick = { isPageBreakView = !isPageBreakView },
                     modifier = Modifier.testTag("docs_view_page_break_btn")
@@ -910,7 +932,7 @@ fun DocsEditorScreen(
                 }
             },
             hideBottomDockWhenImeVisible = true,
-            bottomAccessoryBar = if (!focusMode && !drawModeActive && !effectiveReadOnly && activeBlock != null) {
+            bottomAccessoryBar = if (!desktopViewMode && !focusMode && !drawModeActive && !effectiveReadOnly && activeBlock != null) {
                 {
                     DocRichTextToolbar(
                                 activeBlock = activeBlock,
@@ -1052,6 +1074,36 @@ fun DocsEditorScreen(
                     }
                     val pageMarkAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, paperInk.luminance() > 0.5f)
 
+                    if (desktopViewMode && !drawModeActive) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (showRuler) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (desktopDarkPaper) Color(0xFF141923) else Color(0xFFF1F5F9))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    DesktopWordRuler(
+                                        pageWidthDp = logicalPageWidthDp.coerceAtMost(380f),
+                                        marginHorizontalDp = pageMetrics.marginHorizontalDp,
+                                        paperInk = if (desktopDarkPaper) Color(0xFFE2E8F0) else Color(0xFF0F172A)
+                                    )
+                                }
+                            }
+                            EmbeddedDesktopWebCanvas(
+                                sourceFilePath = tab.fileEntry.path,
+                                isDirty = tab.isDirty,
+                                isSpreadsheet = false,
+                                accentColor = OfficeTokens.DocBlue,
+                                darkPaper = desktopDarkPaper,
+                                singlePageMode = isPageBreakView,
+                                zoomPercent = (zoomScale * 100).roundToInt(),
+                                docDocument = doc,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                        }
+                    } else {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1387,6 +1439,7 @@ fun DocsEditorScreen(
                             }
                         } // end scaled page stack Box
                     } // end 2D scrollable viewport Box
+                    } // end desktopViewMode / interactive page stack branch
 
                     // Read-Only Restriction banner (lets user unlock editing cleanly with 1 tap)
                     if (doc.isReadOnly && !readingMode) {
@@ -1614,6 +1667,7 @@ fun DocsEditorScreen(
                                 if (effectiveReadOnly) {
                                     Toast.makeText(context, "Unlock document before drawing", Toast.LENGTH_SHORT).show()
                                 } else {
+                                    desktopViewMode = false
                                     drawModeActive = !drawModeActive
                                     inkIsEraser = false
                                 }
@@ -1622,6 +1676,7 @@ fun DocsEditorScreen(
                                 if (effectiveReadOnly) {
                                     Toast.makeText(context, "Unlock document before drawing", Toast.LENGTH_SHORT).show()
                                 } else {
+                                    desktopViewMode = false
                                     drawModeActive = true
                                     inkColorHex = hex
                                     inkIsHighlighter = isHl
@@ -1649,17 +1704,6 @@ fun DocsEditorScreen(
         )
     }
 
-    if (showExactDesktopView) {
-        ExactDesktopViewer(
-            title = tab.fileEntry.title,
-            sourceFilePath = tab.fileEntry.path,
-            isDirty = tab.isDirty,
-            isSpreadsheet = false,
-            accentColor = OfficeTokens.DocBlue,
-            docDocument = doc,
-            onDismiss = { showExactDesktopView = false }
-        )
-    }
     }
 
     // Sub-dialogs

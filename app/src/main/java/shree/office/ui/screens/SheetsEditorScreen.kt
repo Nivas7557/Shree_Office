@@ -70,6 +70,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import shree.office.engine.CompiledPattern
+import shree.office.engine.DesktopGridlinesMode
 import shree.office.engine.EvalValue
 import shree.office.engine.FormulaCatalog
 import shree.office.engine.FormulaEngine
@@ -126,6 +127,7 @@ fun SheetsEditorScreen(
     var selectedRow by remember(tab.tabId, activeSheetIdx) { mutableIntStateOf(0) }
     var selectedCol by remember(tab.tabId, activeSheetIdx) { mutableIntStateOf(0) }
     var rangeSelecting by remember { mutableStateOf(false) }
+    var rangeLockArmed by remember { mutableStateOf(false) }
     var rangeEndRow by remember(tab.tabId, activeSheetIdx) { mutableIntStateOf(0) }
     var rangeEndCol by remember(tab.tabId, activeSheetIdx) { mutableIntStateOf(0) }
 
@@ -210,8 +212,12 @@ fun SheetsEditorScreen(
     var colMenuIndex by remember { mutableStateOf<Int?>(null) }
     var rowMenuIndex by remember { mutableStateOf<Int?>(null) }
     var activeResizeInfo by remember { mutableStateOf<String?>(null) }
+    var activeColExtendAnchor by remember { mutableStateOf<Int?>(null) }
+    var activeRowExtendAnchor by remember { mutableStateOf<Int?>(null) }
     var manualCalcRev by remember { mutableIntStateOf(0) }
-    var showExactDesktopView by remember(tab.tabId) { mutableStateOf(false) }
+    var desktopViewMode by remember(tab.tabId) { mutableStateOf(false) }
+    val initDeskDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    var desktopDarkPaper by remember(tab.tabId) { mutableStateOf(initDeskDark) }
     val haptic = LocalHapticFeedback.current
 
     // Single source of truth for per-column widths and per-row heights (scaled by zoom)
@@ -821,7 +827,7 @@ fun SheetsEditorScreen(
                         formulaState.set("")
                     }
                 },
-                onEscape = { if (formulaState.isFormulaMode) cancelFormulaEdit() else rangeSelecting = false },
+                onEscape = { if (formulaState.isFormulaMode) cancelFormulaEdit() else { rangeSelecting = false; rangeLockArmed = false } },
                 onArrow = { dr, dc, extend ->
                     if (extend) {
                         rangeSelecting = true
@@ -856,10 +862,10 @@ fun SheetsEditorScreen(
             onRedo = onRedo,
             onSave = onSave,
             onExport = onExportClick,
-            secondaryActionIcon = Icons.Default.DesktopWindows,
-            secondaryActionDesc = "Exact Desktop View",
+            secondaryActionIcon = if (desktopViewMode) Icons.Default.EditNote else Icons.Default.DesktopWindows,
+            secondaryActionDesc = if (desktopViewMode) "Grid Editor" else "Desktop View",
             secondaryActionTestTag = "sheets_exact_view_btn",
-            onSecondaryAction = { showExactDesktopView = true },
+            onSecondaryAction = { desktopViewMode = !desktopViewMode },
             ribbonModeBadge = excelRibbonConfig.mode.label,
             onOpenRibbonSettings = onOpenRibbonSettings
         )
@@ -1103,6 +1109,19 @@ fun SheetsEditorScreen(
             statusBarText = null,
             statusTrailingActions = {
                 val sheetViewAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
+                if (desktopViewMode) {
+                    IconButton(
+                        onClick = { desktopDarkPaper = !desktopDarkPaper },
+                        modifier = Modifier.testTag("sheets_view_paper_theme_btn")
+                    ) {
+                        Icon(
+                            if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
+                            contentDescription = if (desktopDarkPaper) "Light Paper" else "Dark Paper",
+                            tint = sheetViewAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 IconButton(
                     onClick = { isPageBreakView = false },
                     modifier = Modifier.testTag("sheets_view_grid_btn")
@@ -1169,7 +1188,8 @@ fun SheetsEditorScreen(
                 }
             },
             hideBottomDockWhenImeVisible = true,
-            bottomAccessoryBar = {
+            bottomAccessoryBar = if (desktopViewMode) null else {
+                {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (showQuickFormatStrip && !sheet.isProtected) {
                         SheetsQuickFormatStrip(
@@ -1180,10 +1200,11 @@ fun SheetsEditorScreen(
                             onToggleMerge = {
                                 if (ensureEditable()) {
                                     val existing = sheet.merges.find { it.startRow == minSelRow && it.startCol == minSelCol }
-                                    val spanCols = (maxSelCol - minSelCol + 1).coerceAtLeast(2)
+                                    val spanRows = (maxSelRow - minSelRow + 1).coerceAtLeast(1)
+                                    val spanCols = if (spanRows > 1) (maxSelCol - minSelCol + 1).coerceAtLeast(1) else (maxSelCol - minSelCol + 1).coerceAtLeast(2)
                                     mutateActiveSheet(true) { ws ->
                                         if (existing != null) ws.copy(merges = ws.merges.filterNot { it == existing })
-                                        else ws.copy(merges = ws.merges + CellMerge(minSelRow, minSelCol, 1, spanCols))
+                                        else ws.copy(merges = ws.merges + CellMerge(minSelRow, minSelCol, spanRows, spanCols))
                                     }
                                 }
                             },
@@ -1207,9 +1228,11 @@ fun SheetsEditorScreen(
                                     formulaState.rangeBuildArmed = !formulaState.rangeBuildArmed
                                 } else if (activeCell.validation?.type == "LIST" && activeCell.validation.allowedValues.isNotEmpty()) {
                                     showValidationPicker = true
-                                } else {
+                                } else if (rangeSelecting) {
                                     rangeSelecting = false
+                                    rangeLockArmed = false
                                     rangeEndRow = selectedRow; rangeEndCol = selectedCol
+                                } else {
                                     scope.launch { gridListState.animateScrollToItem(selectedRow.coerceAtLeast(0)) }
                                 }
                             },
@@ -1228,8 +1251,28 @@ fun SheetsEditorScreen(
                         )
                     }
                 }
+                }
             },
             mainCanvas = {
+                if (desktopViewMode) {
+                    EmbeddedDesktopWebCanvas(
+                        sourceFilePath = tab.fileEntry.path,
+                        isDirty = tab.isDirty,
+                        isSpreadsheet = true,
+                        accentColor = OfficeTokens.SheetGreen,
+                        darkPaper = desktopDarkPaper,
+                        singlePageMode = isPageBreakView,
+                        gridlinesMode = if (sheet.showGridlines) DesktopGridlinesMode.SOFT else DesktopGridlinesMode.NONE,
+                        zoomPercent = (zoomScale * 100).roundToInt(),
+                        activeSheetIndex = activeSheetIdx,
+                        sheetWorkbook = workbook,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .twoFingerPinchZoom { factor ->
+                                zoomScale = (zoomScale * factor).coerceIn(0.6f, 2.2f)
+                            }
+                    )
+                } else {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1317,8 +1360,10 @@ fun SheetsEditorScreen(
                     }
 
                     // Sticky Column Header Row (A, B, C...) respecting showHeadings, hiddenCols, frozenCols & dynamic page breaks
+                    val isFullColSelectionMode = rangeSelecting && minSelRow == 0 && maxSelRow >= effectiveRowCount - 1
+                    val isFullRowSelectionMode = rangeSelecting && minSelCol == 0 && maxSelCol >= sheet.colCount - 1
+                    val allSheetSelected = isFullColSelectionMode && isFullRowSelectionMode
                     if (showHeadings) {
-                        val allSheetSelected = rangeSelecting && minSelRow == 0 && maxSelRow >= effectiveRowCount - 1 && minSelCol == 0 && maxSelCol >= sheet.colCount - 1
                         Row(modifier = Modifier.fillMaxWidth().background(colors.surfaceVariant.copy(alpha = 0.85f))) {
                             Box(
                                 modifier = Modifier
@@ -1330,6 +1375,7 @@ fun SheetsEditorScreen(
                                         rangeEndRow = (effectiveRowCount - 1).coerceAtLeast(0)
                                         rangeEndCol = (sheet.colCount - 1).coerceAtLeast(0)
                                         rangeSelecting = true
+                                        rangeLockArmed = false
                                     }
                                     .testTag("sheet_select_all_corner"),
                                 contentAlignment = Alignment.Center
@@ -1346,18 +1392,20 @@ fun SheetsEditorScreen(
                                                 selectedRow = 0; selectedCol = 0
                                                 rangeEndRow = (effectiveRowCount - 1).coerceAtLeast(0); rangeEndCol = 0
                                                 rangeSelecting = true
+                                                rangeLockArmed = false
                                             },
                                             onLongClick = {
                                                 selectedRow = 0; selectedCol = 0
                                                 rangeEndRow = (effectiveRowCount - 1).coerceAtLeast(0); rangeEndCol = 0
                                                 rangeSelecting = true
+                                                rangeLockArmed = false
                                                 colMenuIndex = 0
                                             }
                                         )
                                         .testTag("col_header_0")
                                 ) {
                                     Text("A", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isCol0Sel) sheetAccent else colors.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
-                                    if (isCol0Sel) {
+                                    if (0 == selectedCol && !isFullRowSelectionMode) {
                                         Text("↔", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = sheetAccent, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp))
                                     }
                                     Box(
@@ -1392,7 +1440,9 @@ fun SheetsEditorScreen(
                                 for (c in startCol until sheet.colCount) {
                                     if (c in sheet.hiddenCols) continue
                                     val isColSelected = c in minSelCol..maxSelCol
-                                    val isFullColSelected = isColSelected && rangeSelecting && minSelRow == 0 && maxSelRow >= effectiveRowCount - 1
+                                    val isFullColSelected = isColSelected && isFullColSelectionMode
+                                    val showColWpsExtendHandle = (isFullColSelectionMode && !allSheetSelected && c == maxSelCol) || activeColExtendAnchor == c
+                                    val latestMinSelCol by rememberUpdatedState(minSelCol)
                                     val isManualColEdge = pageBreakPlan != null && pageBreakPlan.isManualColBreak(c)
                                     val isAutoColEdge = pageBreakPlan != null && c in pageBreakPlan.autoColBreakAfter
                                     val isPaperWidthEdge = pageBreakPlan != null && c in pageBreakPlan.paperEdgeCols && c !in pageBreakPlan.colBreakAfter
@@ -1469,6 +1519,7 @@ fun SheetsEditorScreen(
                                                         selectedRow = 0; selectedCol = c
                                                         rangeEndRow = (effectiveRowCount - 1).coerceAtLeast(0); rangeEndCol = c
                                                         rangeSelecting = true
+                                                        rangeLockArmed = false
                                                         return@awaitEachGesture
                                                     }
                                                     if (movedEarly) {
@@ -1483,6 +1534,7 @@ fun SheetsEditorScreen(
                                                     selectedCol = c
                                                     rangeEndCol = c
                                                     rangeSelecting = true
+                                                    rangeLockArmed = false
                                                     while (true) {
                                                         val ev = awaitPointerEvent()
                                                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
@@ -1544,42 +1596,114 @@ fun SheetsEditorScreen(
                                             color = if (isColSelected) sheetAccent else colors.onSurfaceVariant,
                                             modifier = Modifier.align(Alignment.Center)
                                         )
-                                        // Visible ↔ resize badge on selected column + double-tap AutoFit & generous drag handle
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.CenterEnd)
-                                                .width(16.dp)
-                                                .fillMaxHeight()
-                                                .testTag("col_resize_handle_$c")
-                                                .pointerInput(c, zoomScale) {
-                                                    detectTapGestures(onDoubleTap = { autoFitColumnWidth(c) })
-                                                }
-                                                .pointerInput(c, zoomScale) {
-                                                    detectDragGestures(
-                                                        onDragEnd = { activeResizeInfo = null },
-                                                        onDragCancel = { activeResizeInfo = null }
-                                                    ) { change, dragAmount ->
-                                                        change.consume()
-                                                        val deltaDp = (dragAmount.x / density.density) / zoomScale.coerceAtLeast(0.4f)
-                                                        val cur = sheet.colWidthsDp[c] ?: colWidthScale
-                                                        val nextW = (cur + deltaDp).coerceIn(48f, 320f)
-                                                        activeResizeInfo = "↔ Col $colName: ${nextW.toInt()}dp"
-                                                        mutateActiveSheet(false) { ws ->
-                                                            val wCur = ws.colWidthsDp[c] ?: colWidthScale
-                                                            ws.copy(colWidthsDp = ws.colWidthsDp + (c to (wCur + deltaDp).coerceIn(48f, 320f)))
+                                        if (showColWpsExtendHandle) {
+                                            // WPS Mobile-style 0ms circular selection-extend handle on the right edge of selected columns
+                                            var accDx by remember(c) { mutableFloatStateOf(0f) }
+                                            var dragAnchorCol by remember(c) { mutableIntStateOf(latestMinSelCol) }
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterEnd)
+                                                    .width(22.dp)
+                                                    .fillMaxHeight()
+                                                    .testTag("col_wps_extend_handle_$c")
+                                                    .pointerInput(c, sheet.colCount, sheet.hiddenCols, sheet.colWidthsDp, zoomScale, effectiveRowCount) {
+                                                        detectDragGestures(
+                                                            onDragStart = {
+                                                                accDx = 0f
+                                                                dragAnchorCol = latestMinSelCol
+                                                                activeColExtendAnchor = c
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            },
+                                                            onDragEnd = { activeColExtendAnchor = null; activeResizeInfo = null; accDx = 0f },
+                                                            onDragCancel = { activeColExtendAnchor = null; activeResizeInfo = null; accDx = 0f }
+                                                        ) { change, dragAmount ->
+                                                            change.consume()
+                                                            accDx += dragAmount.x
+                                                            var targetCol = c
+                                                            var rem = accDx
+                                                            if (rem > 0f) {
+                                                                var next = c + 1
+                                                                while (next < sheet.colCount) {
+                                                                    if (next in sheet.hiddenCols) { next++; continue }
+                                                                    val wPx = colWidthForDp(next) * density.density
+                                                                    if (rem >= wPx * 0.4f) {
+                                                                        targetCol = next
+                                                                        rem -= wPx
+                                                                        next++
+                                                                    } else break
+                                                                }
+                                                            } else if (rem < 0f) {
+                                                                var prev = c - 1
+                                                                while (prev >= dragAnchorCol) {
+                                                                    if (prev in sheet.hiddenCols) { prev--; continue }
+                                                                    val wPx = colWidthForDp(prev + 1) * density.density
+                                                                    if (-rem >= wPx * 0.4f) {
+                                                                        targetCol = prev
+                                                                        rem += wPx
+                                                                        prev--
+                                                                    } else break
+                                                                }
+                                                            }
+                                                            selectedRow = 0
+                                                            rangeEndRow = (effectiveRowCount - 1).coerceAtLeast(0)
+                                                            selectedCol = dragAnchorCol
+                                                            rangeEndCol = targetCol.coerceIn(dragAnchorCol, sheet.colCount - 1)
+                                                            rangeSelecting = true
+                                                            rangeLockArmed = false
+                                                            val lo = SpreadsheetUtils.colIndexToName(dragAnchorCol)
+                                                            val hi = SpreadsheetUtils.colIndexToName(rangeEndCol)
+                                                            activeResizeInfo = if (lo == hi) "Col $lo selected" else "Cols $lo:$hi selected"
                                                         }
-                                                    }
-                                                },
-                                            contentAlignment = Alignment.CenterEnd
-                                        ) {
-                                            if (isColSelected) {
-                                                Text(
-                                                    "↔",
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = sheetAccent,
-                                                    modifier = Modifier.padding(end = 1.dp)
+                                                    },
+                                                contentAlignment = Alignment.CenterEnd
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(end = 2.dp)
+                                                        .size(12.dp)
+                                                        .clip(CircleShape)
+                                                        .background(sheetAccent)
+                                                        .border(1.2.dp, Color.White, CircleShape)
                                                 )
+                                            }
+                                        } else {
+                                            // Double-tap AutoFit & generous drag handle for column width resize
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterEnd)
+                                                    .width(16.dp)
+                                                    .fillMaxHeight()
+                                                    .testTag("col_resize_handle_$c")
+                                                    .pointerInput(c, zoomScale) {
+                                                        detectTapGestures(onDoubleTap = { autoFitColumnWidth(c) })
+                                                    }
+                                                    .pointerInput(c, zoomScale) {
+                                                        detectDragGestures(
+                                                            onDragEnd = { activeResizeInfo = null },
+                                                            onDragCancel = { activeResizeInfo = null }
+                                                        ) { change, dragAmount ->
+                                                            change.consume()
+                                                            val deltaDp = (dragAmount.x / density.density) / zoomScale.coerceAtLeast(0.4f)
+                                                            val cur = sheet.colWidthsDp[c] ?: colWidthScale
+                                                            val nextW = (cur + deltaDp).coerceIn(48f, 320f)
+                                                            activeResizeInfo = "↔ Col $colName: ${nextW.toInt()}dp"
+                                                            mutateActiveSheet(false) { ws ->
+                                                                val wCur = ws.colWidthsDp[c] ?: colWidthScale
+                                                                ws.copy(colWidthsDp = ws.colWidthsDp + (c to (wCur + deltaDp).coerceIn(48f, 320f)))
+                                                            }
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.CenterEnd
+                                            ) {
+                                                if (c == selectedCol && !isFullRowSelectionMode) {
+                                                    Text(
+                                                        "↔",
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = sheetAccent,
+                                                        modifier = Modifier.padding(end = 1.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1620,10 +1744,13 @@ fun SheetsEditorScreen(
                                 painterStyle = null
                                 Toast.makeText(context, "Style painted to $tappedKey", Toast.LENGTH_SHORT).show()
                             }
-                            if (rangeSelecting) {
+                            if (rangeLockArmed) {
                                 rangeEndRow = nr; rangeEndCol = nc
+                                rangeSelecting = true
+                                rangeLockArmed = false
                             } else {
                                 selectedRow = nr; selectedCol = nc; rangeEndRow = nr; rangeEndCol = nc
+                                rangeSelecting = false
                             }
                         }
                     }
@@ -1637,6 +1764,7 @@ fun SheetsEditorScreen(
                         } else {
                             // Outside formula mode, long-pressing a cell selects a multi-cell range from anchor to tapped cell
                             rangeSelecting = true
+                            rangeLockArmed = false
                             rangeEndRow = nr
                             rangeEndCol = nc
                         }
@@ -1647,6 +1775,7 @@ fun SheetsEditorScreen(
 
                     val handleRightClickCell: (Int, Int) -> Unit = { nr, nc ->
                         selectedRow = nr; selectedCol = nc; rangeEndRow = nr; rangeEndCol = nc
+                        rangeSelecting = false; rangeLockArmed = false
                         showCellContextMenu = true
                     }
 
@@ -1688,13 +1817,15 @@ fun SheetsEditorScreen(
                                         selectedRow = rowIdx; selectedCol = 0
                                         rangeEndRow = rowIdx; rangeEndCol = (sheet.colCount - 1).coerceAtLeast(0)
                                         rangeSelecting = true
+                                        rangeLockArmed = false
                                     },
                                     onLongPressRow = { rowIdx ->
-                                        val already = rowIdx in minSelRow..maxSelRow
+                                        val already = rowIdx in minSelRow..maxSelRow && isFullRowSelectionMode
                                         if (!already) {
                                             selectedRow = rowIdx; selectedCol = 0
                                             rangeEndRow = rowIdx; rangeEndCol = (sheet.colCount - 1).coerceAtLeast(0)
                                             rangeSelecting = true
+                                            rangeLockArmed = false
                                         }
                                         rowMenuIndex = rowIdx
                                     },
@@ -1716,8 +1847,13 @@ fun SheetsEditorScreen(
                                         selectedRow = lo; selectedCol = 0
                                         rangeEndRow = hi; rangeEndCol = (sheet.colCount - 1).coerceAtLeast(0)
                                         rangeSelecting = true
-                                        activeResizeInfo = if (isFinished) null else if (lo == hi) "↕ Row ${lo + 1} selected" else "↕ Rows ${lo + 1}:${hi + 1}"
+                                        rangeLockArmed = false
+                                        activeResizeInfo = if (isFinished) null else if (lo == hi) "Row ${lo + 1} selected" else "Rows ${lo + 1}:${hi + 1} selected"
                                     },
+                                    isFullColSelectionMode = isFullColSelectionMode,
+                                    isFullRowSelectionMode = isFullRowSelectionMode && !allSheetSelected,
+                                    isRowExtendOrigin = activeRowExtendAnchor == r,
+                                    onRowExtendDragActive = { activeRowExtendAnchor = it },
                                     effectiveRowCount = effectiveRowCount
                                 )
                             }
@@ -1745,13 +1881,15 @@ fun SheetsEditorScreen(
                                             selectedRow = rowIdx; selectedCol = 0
                                             rangeEndRow = rowIdx; rangeEndCol = (sheet.colCount - 1).coerceAtLeast(0)
                                             rangeSelecting = true
+                                            rangeLockArmed = false
                                         },
                                         onLongPressRow = { rowIdx ->
-                                            val already = rowIdx in minSelRow..maxSelRow
+                                            val already = rowIdx in minSelRow..maxSelRow && isFullRowSelectionMode
                                             if (!already) {
                                                 selectedRow = rowIdx; selectedCol = 0
                                                 rangeEndRow = rowIdx; rangeEndCol = (sheet.colCount - 1).coerceAtLeast(0)
                                                 rangeSelecting = true
+                                                rangeLockArmed = false
                                             }
                                             rowMenuIndex = rowIdx
                                         },
@@ -1773,8 +1911,13 @@ fun SheetsEditorScreen(
                                             selectedRow = lo; selectedCol = 0
                                             rangeEndRow = hi; rangeEndCol = (sheet.colCount - 1).coerceAtLeast(0)
                                             rangeSelecting = true
-                                            activeResizeInfo = if (isFinished) null else if (lo == hi) "↕ Row ${lo + 1} selected" else "↕ Rows ${lo + 1}:${hi + 1}"
+                                            rangeLockArmed = false
+                                            activeResizeInfo = if (isFinished) null else if (lo == hi) "Row ${lo + 1} selected" else "Rows ${lo + 1}:${hi + 1} selected"
                                         },
+                                        isFullColSelectionMode = isFullColSelectionMode,
+                                        isFullRowSelectionMode = isFullRowSelectionMode && !allSheetSelected,
+                                        isRowExtendOrigin = activeRowExtendAnchor == r,
+                                        onRowExtendDragActive = { activeRowExtendAnchor = it },
                                         effectiveRowCount = effectiveRowCount
                                     )
                                 }
@@ -1888,6 +2031,7 @@ fun SheetsEditorScreen(
                         }
                     }
                 }
+                } // end !desktopViewMode Column
 
                 // Right-click / DeX Mouse Context Menu
                 ContextualBubbleMenu(
@@ -2447,17 +2591,6 @@ fun SheetsEditorScreen(
         )
     }
 
-    if (showExactDesktopView) {
-        ExactDesktopViewer(
-            title = tab.fileEntry.title,
-            sourceFilePath = tab.fileEntry.path,
-            isDirty = tab.isDirty,
-            isSpreadsheet = true,
-            accentColor = OfficeTokens.SheetGreen,
-            sheetWorkbook = workbook,
-            onDismiss = { showExactDesktopView = false }
-        )
-    }
     }
 
     // Sub-dialogs
@@ -3051,6 +3184,10 @@ private fun SpreadsheetGridRow(
     onResizeRowEnd: () -> Unit = {},
     onAutoFitRow: (rowIndex: Int) -> Unit = {},
     onSweepRowRange: (anchorRow: Int, targetRow: Int, isFinished: Boolean) -> Unit = { _, _, _ -> },
+    isFullColSelectionMode: Boolean = false,
+    isFullRowSelectionMode: Boolean = false,
+    isRowExtendOrigin: Boolean = false,
+    onRowExtendDragActive: (Int?) -> Unit = {},
     effectiveRowCount: Int = 200
 ) {
     val colors = MaterialTheme.colorScheme
@@ -3209,35 +3346,109 @@ private fun SpreadsheetGridRow(
                     color = if (isRowSelected) sheetAccent else colors.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.Center)
                 )
-                // Visible ↕ resize indicator on selected row + interactive drag handle
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(12.dp)
-                        .testTag("row_resize_handle_$rowIndex")
-                        .pointerInput(rowIndex) {
-                            detectTapGestures(onDoubleTap = { onAutoFitRow(rowIndex) })
-                        }
-                        .pointerInput(rowIndex) {
-                            detectDragGestures(
-                                onDragEnd = onResizeRowEnd,
-                                onDragCancel = onResizeRowEnd
-                            ) { change, dragAmount ->
-                                change.consume()
-                                onResizeRow(rowIndex, dragAmount.y)
-                            }
-                        },
-                    contentAlignment = Alignment.BottomCenter
-                ) {
-                    if (isRowSelected && rowHeightDp >= 26.dp) {
-                        Text(
-                            "↕",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = sheetAccent,
-                            lineHeight = 8.sp
+                val showRowWpsExtendHandle = (isFullRowSelectionMode && rowIndex == maxSelRow) || isRowExtendOrigin
+                val latestMinSelRow by rememberUpdatedState(minSelRow)
+                if (showRowWpsExtendHandle) {
+                    // WPS Mobile-style 0ms circular selection-extend handle on the bottom edge of selected rows
+                    var accDy by remember(rowIndex) { mutableFloatStateOf(0f) }
+                    var dragAnchorRow by remember(rowIndex) { mutableIntStateOf(latestMinSelRow) }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(18.dp)
+                            .testTag("row_wps_extend_handle_$rowIndex")
+                            .pointerInput(rowIndex, effectiveRowCount, sheet.rowHeightsDp, sheet.hiddenRows) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        accDy = 0f
+                                        dragAnchorRow = latestMinSelRow
+                                        onRowExtendDragActive(rowIndex)
+                                        rowHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    },
+                                    onDragEnd = {
+                                        onRowExtendDragActive(null)
+                                        onSweepRowRange(dragAnchorRow, maxSelRow, true)
+                                        accDy = 0f
+                                    },
+                                    onDragCancel = {
+                                        onRowExtendDragActive(null)
+                                        onSweepRowRange(dragAnchorRow, maxSelRow, true)
+                                        accDy = 0f
+                                    }
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    accDy += dragAmount.y
+                                    var targetRow = rowIndex
+                                    var rem = accDy
+                                    if (rem > 0f) {
+                                        var next = rowIndex + 1
+                                        while (next < effectiveRowCount) {
+                                            if (next in sheet.hiddenRows) { next++; continue }
+                                            val hPx = rowHeightForDp(next) * rowDensity.density
+                                            if (rem >= hPx * 0.4f) {
+                                                targetRow = next
+                                                rem -= hPx
+                                                next++
+                                            } else break
+                                        }
+                                    } else if (rem < 0f) {
+                                        var prev = rowIndex - 1
+                                        while (prev >= dragAnchorRow) {
+                                            if (prev in sheet.hiddenRows) { prev--; continue }
+                                            val hPx = rowHeightForDp(prev + 1) * rowDensity.density
+                                            if (-rem >= hPx * 0.4f) {
+                                                targetRow = prev
+                                                rem += hPx
+                                                prev--
+                                            } else break
+                                        }
+                                    }
+                                    onSweepRowRange(dragAnchorRow, targetRow.coerceIn(dragAnchorRow, effectiveRowCount - 1), false)
+                                }
+                            },
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(bottom = 1.dp)
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(sheetAccent)
+                                .border(1.2.dp, Color.White, CircleShape)
                         )
+                    }
+                } else {
+                    // Visible ↕ resize indicator ONLY on single-selected row (never noisy across full column selection)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(12.dp)
+                            .testTag("row_resize_handle_$rowIndex")
+                            .pointerInput(rowIndex) {
+                                detectTapGestures(onDoubleTap = { onAutoFitRow(rowIndex) })
+                            }
+                            .pointerInput(rowIndex) {
+                                detectDragGestures(
+                                    onDragEnd = onResizeRowEnd,
+                                    onDragCancel = onResizeRowEnd
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    onResizeRow(rowIndex, dragAmount.y)
+                                }
+                            },
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        if (rowIndex == selectedRow && !isFullColSelectionMode && rowHeightDp >= 26.dp) {
+                            Text(
+                                "↕",
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = sheetAccent,
+                                lineHeight = 8.sp
+                            )
+                        }
                     }
                 }
             }
@@ -3263,8 +3474,13 @@ private fun SpreadsheetGridRow(
             var c = if (sheet.frozenCols > 0) 1 else 0
             while (c < sheet.colCount) {
                 if (c in sheet.hiddenCols) { c++; continue }
-                val merge = sheet.merges.find { it.startRow == rowIndex && it.startCol == c }
-                val span = merge?.colSpan?.coerceIn(1, sheet.colCount - c) ?: 1
+                val coveringMerge = sheet.merges.find {
+                    rowIndex in it.startRow until (it.startRow + it.rowSpan) &&
+                        c in it.startCol until (it.startCol + it.colSpan)
+                }
+                val span = coveringMerge?.let { (it.startCol + it.colSpan - c).coerceIn(1, sheet.colCount - c) } ?: 1
+                val isMergeContinuation = coveringMerge != null && (coveringMerge.startRow != rowIndex || coveringMerge.startCol != c)
+                val hideMergeBottomSeam = coveringMerge != null && rowIndex < (coveringMerge.startRow + coveringMerge.rowSpan - 1)
                 val spanWidthDp = (c until (c + span)).sumOf { colWidthForDp(it).toDouble() }.toFloat() / span
                 SpreadsheetCellBox(
                     rowIndex = rowIndex, colIndex = c, colSpan = span, rowHeightDp = rowHeightDp, colWidthDp = spanWidthDp,
@@ -3275,6 +3491,10 @@ private fun SpreadsheetGridRow(
                     inRange = rowIndex in minSelRow..maxSelRow && c in minSelCol..maxSelCol,
                     isFillCorner = rowIndex == maxSelRow && c == maxSelCol,
                     showFormulas = showFormulas, pageBreakPlan = pageBreakPlan,
+                    mergeAnchorRow = coveringMerge?.startRow ?: rowIndex,
+                    mergeAnchorCol = coveringMerge?.startCol ?: c,
+                    isMergeContinuation = isMergeContinuation,
+                    hideMergeBottomSeam = hideMergeBottomSeam,
                     onSelectCell = onSelectCell, onLongPressCell = onLongPressCell,
                     onRightClickCell = onRightClickCell, onDragRangeStep = onDragRangeStep,
                     onFillHandleDragEnd = onFillHandleDragEnd
@@ -3306,6 +3526,10 @@ private fun SpreadsheetCellBox(
     isFillCorner: Boolean,
     showFormulas: Boolean,
     pageBreakPlan: SheetPageBreakPlan?,
+    mergeAnchorRow: Int = rowIndex,
+    mergeAnchorCol: Int = colIndex,
+    isMergeContinuation: Boolean = false,
+    hideMergeBottomSeam: Boolean = false,
     onSelectCell: (row: Int, col: Int) -> Unit,
     onLongPressCell: (row: Int, col: Int) -> Unit,
     onRightClickCell: (row: Int, col: Int) -> Unit,
@@ -3319,11 +3543,14 @@ private fun SpreadsheetCellBox(
     val docBlueAccent = rememberAdaptiveAccent(OfficeTokens.DocBlue)
     val isDark = colors.background.luminance() < 0.5f
     val key = SpreadsheetUtils.toCellKey(rowIndex, colIndex)
+    val anchorKey = if (isMergeContinuation) SpreadsheetUtils.toCellKey(mergeAnchorRow, mergeAnchorCol) else key
     val cell = sheet.cells[key]
-    val evalVal = evaluatedMap[key] ?: EvalValue.Empty
+    val styleCell = if (isMergeContinuation) sheet.cells[anchorKey] ?: cell else cell
+    val evalVal = if (isMergeContinuation) EvalValue.Empty else (evaluatedMap[key] ?: EvalValue.Empty)
     val isSpilledChild = key in spillOwners
-    val style = cell?.style ?: CellStyle()
-    val isSelected = rowIndex == selectedRow && colIndex == selectedCol
+    val style = styleCell?.style ?: CellStyle()
+    val isSelected = (rowIndex == selectedRow && colIndex == selectedCol) ||
+        (isMergeContinuation && mergeAnchorRow == selectedRow && mergeAnchorCol == selectedCol)
     val isPrecedent = key in precedentCells
     val isDependent = key in dependentCells
     val isActiveFindMatch = key == activeFindCellKey
@@ -3415,8 +3642,24 @@ private fun SpreadsheetCellBox(
             .width((colWidthDp * colSpan).dp)
             .height(rowHeightDp)
             .background(cellBg)
-            .let { if (borderWidth > 0.dp) it.border(borderWidth, borderColor) else it }
+            .let {
+                if (borderWidth > 0.dp && !isMergeContinuation && !hideMergeBottomSeam) it.border(borderWidth, borderColor)
+                else it
+            }
             .drawBehind {
+                if (borderWidth > 0.dp && (isMergeContinuation || hideMergeBottomSeam)) {
+                    val bw = borderWidth.toPx()
+                    val half = bw / 2f
+                    // Left & Right borders always
+                    drawLine(borderColor, Offset(half, 0f), Offset(half, size.height), strokeWidth = bw)
+                    drawLine(borderColor, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth = bw)
+                    if (!isMergeContinuation) {
+                        drawLine(borderColor, Offset(0f, half), Offset(size.width, half), strokeWidth = bw)
+                    }
+                    if (!hideMergeBottomSeam) {
+                        drawLine(borderColor, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokeWidth = bw)
+                    }
+                }
                 // In-cell Excel Data Bar (conditional formatting visual bar)
                 val barRatio = condVisual?.dataBarRatio
                 if (barRatio != null && barRatio > 0f) {
@@ -3428,7 +3671,7 @@ private fun SpreadsheetCellBox(
                     )
                 }
                 // Accounting double bottom border for Total cells
-                if (style.borderStyle == CellBorderStyle.BOTTOM_DOUBLE) {
+                if (style.borderStyle == CellBorderStyle.BOTTOM_DOUBLE && !hideMergeBottomSeam) {
                     val y1 = size.height - 2f
                     val y2 = size.height - 6f
                     drawLine(OfficeTokens.SheetGreen, Offset(0f, y1), Offset(size.width, y1), strokeWidth = 1.6f)
@@ -3484,10 +3727,10 @@ private fun SpreadsheetCellBox(
                     }
                 }
             }
-            .onRightClick { onRightClickCell(rowIndex, colIndex) }
+            .onRightClick { onRightClickCell(mergeAnchorRow, mergeAnchorCol) }
             .combinedClickable(
-                onClick = { onSelectCell(rowIndex, colIndex) },
-                onLongClick = { onLongPressCell(rowIndex, colIndex) }
+                onClick = { onSelectCell(mergeAnchorRow, mergeAnchorCol) },
+                onLongClick = { onLongPressCell(mergeAnchorRow, mergeAnchorCol) }
             )
             .padding(horizontal = 5.dp, vertical = 2.dp),
         contentAlignment = boxAlignment

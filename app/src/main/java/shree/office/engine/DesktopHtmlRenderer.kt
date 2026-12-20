@@ -130,7 +130,6 @@ object DesktopHtmlRenderer {
                 }
             }
 
-            // Parse base styles from word/styles.xml for accurate fonts/sizes/spacing
             data class RunStyle(
                 var fontFamily: String? = null,
                 var fontSizePt: Float? = null,
@@ -143,8 +142,21 @@ object DesktopHtmlRenderer {
                 var bg: String? = null,
                 var vertAlign: String? = null
             ) {
+                fun mergeFrom(over: RunStyle): RunStyle = RunStyle(
+                    fontFamily = over.fontFamily ?: fontFamily,
+                    fontSizePt = over.fontSizePt ?: fontSizePt,
+                    bold = over.bold ?: bold,
+                    italic = over.italic ?: italic,
+                    underline = over.underline ?: underline,
+                    strike = over.strike ?: strike,
+                    color = over.color ?: color,
+                    highlight = over.highlight ?: highlight,
+                    bg = over.bg ?: bg,
+                    vertAlign = over.vertAlign ?: vertAlign
+                )
+
                 fun toCss(dark: Boolean): String = buildString {
-                    fontFamily?.let { append("font-family:'${esc(it)}',system-ui,sans-serif;") }
+                    fontFamily?.let { append("font-family:'${esc(it)}',Calibri,Arial,sans-serif;") }
                     fontSizePt?.let { append("font-size:${"%.1f".format(it)}pt;") }
                     if (bold == true) append("font-weight:700;") else if (bold == false) append("font-weight:400;")
                     if (italic == true) append("font-style:italic;") else if (italic == false) append("font-style:normal;")
@@ -153,7 +165,7 @@ object DesktopHtmlRenderer {
                     if (strike == true) deco.add("line-through")
                     if (deco.isNotEmpty()) append("text-decoration:${deco.joinToString(" ")};")
                     color?.let { c ->
-                        val adapted = if (dark && (c.equals("#000000", true) || c.equals("#111111", true))) "#F1F5F9" else c
+                        val adapted = if (dark && (c.equals("#000000", true) || c.equals("#111111", true) || c.equals("#222222", true))) "#F1F5F9" else c
                         append("color:$adapted;")
                     }
                     val fill = highlight ?: bg
@@ -165,273 +177,573 @@ object DesktopHtmlRenderer {
                 }
             }
 
-            val styleFonts = HashMap<String, String>()
-            val styleSizes = HashMap<String, Float>()
-            val styleBold = HashMap<String, Boolean>()
+            data class ParaDefaults(
+                var align: String? = null,
+                var leftPt: Float? = null,
+                var rightPt: Float? = null,
+                var firstLinePt: Float? = null,
+                var spaceBeforePt: Float? = null,
+                var spaceAfterPt: Float? = null,
+                var lineMult: Float? = null,
+                var shd: String? = null
+            ) {
+                fun mergeFrom(over: ParaDefaults): ParaDefaults = ParaDefaults(
+                    align = over.align ?: align,
+                    leftPt = over.leftPt ?: leftPt,
+                    rightPt = over.rightPt ?: rightPt,
+                    firstLinePt = over.firstLinePt ?: firstLinePt,
+                    spaceBeforePt = over.spaceBeforePt ?: spaceBeforePt,
+                    spaceAfterPt = over.spaceAfterPt ?: spaceAfterPt,
+                    lineMult = over.lineMult ?: lineMult,
+                    shd = over.shd ?: shd
+                )
+            }
+
+            data class StyleDef(
+                var basedOn: String? = null,
+                var run: RunStyle = RunStyle(),
+                var para: ParaDefaults = ParaDefaults()
+            )
+
+            // Parse docDefaults and style inheritance graph from word/styles.xml
+            val defaultRun = RunStyle(fontFamily = "Calibri", fontSizePt = 11f)
+            val defaultPara = ParaDefaults(align = "left", spaceBeforePt = 0f, spaceAfterPt = 4f, lineMult = 1.15f)
+            val styleMap = HashMap<String, StyleDef>()
+            var normalStyleId: String? = null
+
             zipText(zip, "word/styles.xml")?.let { xml ->
                 val p = newParser(xml)
+                var inDocDef = false
+                var inRPr = false
+                var inPPr = false
                 var curStyleId: String? = null
                 while (p.eventType != XmlPullParser.END_DOCUMENT) {
-                    when (p.eventType) {
-                        XmlPullParser.START_TAG -> when (localName(p.name)) {
-                            "style" -> curStyleId = attr(p, "styleId")
-                            "rFonts" -> if (curStyleId != null) {
-                                attr(p, "ascii")?.let { styleFonts[curStyleId!!] = it }
+                    val t = p.eventType
+                    val tag = localName(p.name)
+                    when (t) {
+                        XmlPullParser.START_TAG -> when (tag) {
+                            "docDefaults" -> inDocDef = true
+                            "style" -> {
+                                curStyleId = attr(p, "styleId")
+                                val isDef = parseBoolVal(attr(p, "default")) && attr(p, "type") == "paragraph"
+                                if (isDef && curStyleId != null) normalStyleId = curStyleId
+                                if (curStyleId != null && curStyleId !in styleMap) styleMap[curStyleId] = StyleDef()
                             }
-                            "sz" -> if (curStyleId != null) {
-                                attr(p, "val")?.toFloatOrNull()?.let { styleSizes[curStyleId!!] = it / 2f }
+                            "basedOn" -> curStyleId?.let { styleMap[it]?.basedOn = attr(p, "val") }
+                            "rPr" -> inRPr = true
+                            "pPr" -> inPPr = true
+                            "rFonts" -> if (inRPr) {
+                                val f = attr(p, "ascii") ?: attr(p, "hAnsi") ?: attr(p, "cs")
+                                if (f != null) {
+                                    if (inDocDef) defaultRun.fontFamily = f
+                                    else curStyleId?.let { styleMap[it]?.run?.fontFamily = f }
+                                }
                             }
-                            "b" -> if (curStyleId != null) {
-                                styleBold[curStyleId!!] = parseBoolVal(attr(p, "val"))
+                            "sz", "szCs" -> if (inRPr) {
+                                val pt = attr(p, "val")?.toFloatOrNull()?.div(2f)
+                                if (pt != null && pt in 4f..144f) {
+                                    if (tag == "sz") {
+                                        if (inDocDef) defaultRun.fontSizePt = pt
+                                        else curStyleId?.let { styleMap[it]?.run?.fontSizePt = pt }
+                                    } else {
+                                        if (inDocDef && defaultRun.fontSizePt == null) defaultRun.fontSizePt = pt
+                                        else curStyleId?.let { if (styleMap[it]?.run?.fontSizePt == null) styleMap[it]?.run?.fontSizePt = pt }
+                                    }
+                                }
+                            }
+                            "b" -> if (inRPr && curStyleId != null) styleMap[curStyleId]?.run?.bold = parseBoolVal(attr(p, "val"))
+                            "i" -> if (inRPr && curStyleId != null) styleMap[curStyleId]?.run?.italic = parseBoolVal(attr(p, "val"))
+                            "u" -> if (inRPr && curStyleId != null) styleMap[curStyleId]?.run?.underline = parseBoolVal(attr(p, "val"))
+                            "strike" -> if (inRPr && curStyleId != null) styleMap[curStyleId]?.run?.strike = parseBoolVal(attr(p, "val"))
+                            "color" -> if (inRPr) {
+                                val col = safeHex(attr(p, "val"))
+                                if (col != null) {
+                                    if (inDocDef) defaultRun.color = col
+                                    else curStyleId?.let { styleMap[it]?.run?.color = col }
+                                }
+                            }
+                            "jc" -> if (inPPr && curStyleId != null) {
+                                styleMap[curStyleId]?.para?.align = when (attr(p, "val")?.lowercase()) {
+                                    "center" -> "center"
+                                    "right", "end" -> "right"
+                                    "both", "distribute" -> "justify"
+                                    else -> "left"
+                                }
+                            }
+                            "spacing" -> if (inPPr) {
+                                val b = attr(p, "before")?.toFloatOrNull()?.div(20f)
+                                val a = attr(p, "after")?.toFloatOrNull()?.div(20f)
+                                val lv = attr(p, "line")?.toFloatOrNull()
+                                val lr = attr(p, "lineRule")
+                                val lm = if (lv != null && (lr == null || lr == "auto")) (lv / 240f).coerceIn(1.0f, 2.5f) else null
+                                if (inDocDef) {
+                                    b?.let { defaultPara.spaceBeforePt = it }
+                                    a?.let { defaultPara.spaceAfterPt = it }
+                                    lm?.let { defaultPara.lineMult = it }
+                                } else curStyleId?.let { sid ->
+                                    b?.let { styleMap[sid]?.para?.spaceBeforePt = it }
+                                    a?.let { styleMap[sid]?.para?.spaceAfterPt = it }
+                                    lm?.let { styleMap[sid]?.para?.lineMult = it }
+                                }
+                            }
+                            "ind" -> if (inPPr && curStyleId != null) {
+                                (attr(p, "left") ?: attr(p, "start"))?.toFloatOrNull()?.let { styleMap[curStyleId]?.para?.leftPt = it / 20f }
+                                (attr(p, "right") ?: attr(p, "end"))?.toFloatOrNull()?.let { styleMap[curStyleId]?.para?.rightPt = it / 20f }
+                                attr(p, "firstLine")?.toFloatOrNull()?.let { styleMap[curStyleId]?.para?.firstLinePt = it / 20f }
+                                attr(p, "hanging")?.toFloatOrNull()?.let { styleMap[curStyleId]?.para?.firstLinePt = -it / 20f }
                             }
                         }
-                        XmlPullParser.END_TAG -> if (localName(p.name) == "style") curStyleId = null
+                        XmlPullParser.END_TAG -> when (tag) {
+                            "docDefaults" -> inDocDef = false
+                            "style" -> curStyleId = null
+                            "rPr" -> inRPr = false
+                            "pPr" -> inPPr = false
+                        }
                     }
                     p.next()
                 }
             }
 
-            val docXml = zipText(zip, "word/document.xml") ?: return renderSimpleMessage("Empty Word document", darkPaper)
-
-            var pageWpt = 595f
-            var pageHpt = 842f
-            var mTopPt = 54f
-            var mBottomPt = 54f
-            var mLeftPt = 64f
-            var mRightPt = 64f
-
-            val bodyHtml = StringBuilder()
-            val p = newParser(docXml)
-
-            fun readParagraphHtml(inTable: Boolean): String {
-                var align = "left"
-                var leftPt = 0f
-                var rightPt = 0f
-                var firstLinePt = 0f
-                var spaceBeforePt = 0f
-                var spaceAfterPt = if (inTable) 2f else 5f
-                var lineMult = 1.25f
-                var pShd: String? = null
-                var isList = false
-                var pStyleId: String? = null
-                var hasPageBreak = false
-                val runs = StringBuilder()
-                val baseRunStyle = RunStyle()
-                var curRun: RunStyle? = null
-                var curRunText = StringBuilder()
-                var inRPr = false
-                var inPPr = false
-
-                fun flushRun() {
-                    val rs = curRun ?: return
-                    val txt = curRunText.toString()
-                    if (txt.isNotEmpty()) {
-                        val css = rs.toCss(darkPaper)
-                        val rendered = esc(txt).replace("\t", "<span class=\"tab\"></span>")
-                        if (css.isNotEmpty()) runs.append("<span style=\"$css\">$rendered</span>")
-                        else runs.append(rendered)
-                    }
-                    curRunText = StringBuilder()
-                    curRun = null
+            fun resolveStyle(id: String?): Pair<RunStyle, ParaDefaults> {
+                val chain = ArrayList<StyleDef>()
+                var cur = id ?: normalStyleId
+                val seen = HashSet<String>()
+                while (cur != null && seen.add(cur)) {
+                    val def = styleMap[cur] ?: break
+                    chain.add(def)
+                    cur = def.basedOn
                 }
+                var r = defaultRun
+                var pr = defaultPara
+                for (i in chain.indices.reversed()) {
+                    r = r.mergeFrom(chain[i].run)
+                    pr = pr.mergeFrom(chain[i].para)
+                }
+                return r to pr
+            }
 
-                var depth = 1
-                while (p.next() != XmlPullParser.END_DOCUMENT && depth > 0) {
+            // Parse numbering.xml so bullet vs numbered lists render accurately
+            val abstractIsOrdered = HashMap<String, Boolean>()
+            val numToAbstract = HashMap<String, String>()
+            zipText(zip, "word/numbering.xml")?.let { xml ->
+                val p = newParser(xml)
+                var curAbsId: String? = null
+                var curNumId: String? = null
+                var curIlvl: String? = null
+                while (p.eventType != XmlPullParser.END_DOCUMENT) {
                     val t = p.eventType
                     val tag = localName(p.name)
-                    if (t == XmlPullParser.START_TAG) {
-                        depth++
-                        when (tag) {
-                            "pPr" -> inPPr = true
-                            "pStyle" -> if (inPPr) {
-                                pStyleId = attr(p, "val")
-                                pStyleId?.let { id ->
-                                    styleFonts[id]?.let { if (baseRunStyle.fontFamily == null) baseRunStyle.fontFamily = it }
-                                    styleSizes[id]?.let { if (baseRunStyle.fontSizePt == null) baseRunStyle.fontSizePt = it }
-                                    styleBold[id]?.let { if (baseRunStyle.bold == null) baseRunStyle.bold = it }
+                    when (t) {
+                        XmlPullParser.START_TAG -> when (tag) {
+                            "abstractNum" -> curAbsId = attr(p, "abstractNumId")
+                            "lvl" -> curIlvl = attr(p, "ilvl")
+                            "numFmt" -> if (curAbsId != null && (curIlvl == null || curIlvl == "0")) {
+                                val fmt = attr(p, "val")?.lowercase() ?: "bullet"
+                                abstractIsOrdered[curAbsId] = fmt != "bullet" && fmt != "none"
+                            }
+                            "num" -> curNumId = attr(p, "numId")
+                            "abstractNumId" -> if (curNumId != null) {
+                                attr(p, "val")?.let { numToAbstract[curNumId] = it }
+                            }
+                        }
+                        XmlPullParser.END_TAG -> when (tag) {
+                            "abstractNum" -> curAbsId = null
+                            "lvl" -> curIlvl = null
+                            "num" -> curNumId = null
+                        }
+                    }
+                    p.next()
+                }
+            }
+            val listCounters = HashMap<String, Int>()
+
+            fun borderCss(styleVal: String?, szEighths: String?, colorVal: String?, dark: Boolean): String? {
+                if (styleVal == null || styleVal == "none" || styleVal == "nil") return "none"
+                val wPt = (szEighths?.toFloatOrNull()?.div(8f) ?: 0.5f).coerceIn(0.4f, 4f)
+                val col = safeHex(colorVal)?.let { c ->
+                    if (dark && (c.equals("#000000", true) || c.equals("#111111", true))) "#475569" else c
+                } ?: if (dark) "#475569" else "#94A3B8"
+                val cssType = when {
+                    styleVal.contains("dash", true) -> "dashed"
+                    styleVal.contains("dot", true) -> "dotted"
+                    styleVal.contains("double", true) -> "double"
+                    else -> "solid"
+                }
+                return "${"%.2f".format(wPt)}pt $cssType $col"
+            }
+
+            fun renderXmlStream(xml: String, isMainBody: Boolean): Triple<String, FloatArray, Pair<String?, String?>> {
+                val out = StringBuilder()
+                val p = newParser(xml)
+                // [pageWpt, pageHpt, mTopPt, mBottomPt, mLeftPt, mRightPt]
+                val metrics = floatArrayOf(595f, 842f, 54f, 54f, 64f, 64f)
+                var headerRid: String? = null
+                var footerRid: String? = null
+
+                fun readParagraphHtml(inTable: Boolean): String {
+                    var align: String? = null
+                    var leftPt: Float? = null
+                    var rightPt: Float? = null
+                    var firstLinePt: Float? = null
+                    var spaceBeforePt: Float? = null
+                    var spaceAfterPt: Float? = null
+                    var lineMult: Float? = null
+                    var pShd: String? = null
+                    var isList = false
+                    var numId: String? = null
+                    var ilvl = 0
+                    var pStyleId: String? = null
+                    var hasPageBreak = false
+                    var tabStopsPt: MutableList<Float>? = null
+                    val runs = StringBuilder()
+                    var baseRunStyle = resolveStyle(null).first
+                    var basePara = resolveStyle(null).second
+                    var curRun: RunStyle? = null
+                    var curRunText = StringBuilder()
+                    var inRPr = false
+                    var inPPr = false
+
+                    fun flushRun() {
+                        val rs = curRun ?: return
+                        val txt = curRunText.toString()
+                        if (txt.isNotEmpty()) {
+                            val css = rs.toCss(darkPaper)
+                            val rendered = esc(txt).replace("\t", "<span class=\"tab\"></span>")
+                            if (css.isNotEmpty()) runs.append("<span style=\"$css\">$rendered</span>")
+                            else runs.append(rendered)
+                        }
+                        curRunText = StringBuilder()
+                        curRun = null
+                    }
+
+                    var depth = 1
+                    while (p.next() != XmlPullParser.END_DOCUMENT && depth > 0) {
+                        val t = p.eventType
+                        val tag = localName(p.name)
+                        if (t == XmlPullParser.START_TAG) {
+                            depth++
+                            when (tag) {
+                                "pPr" -> inPPr = true
+                                "pStyle" -> if (inPPr) {
+                                    pStyleId = attr(p, "val")
+                                    val resolved = resolveStyle(pStyleId)
+                                    baseRunStyle = resolved.first
+                                    basePara = resolved.second
                                 }
-                            }
-                            "jc" -> if (inPPr) align = when (attr(p, "val")?.lowercase()) {
-                                "center" -> "center"
-                                "right", "end" -> "right"
-                                "both", "distribute" -> "justify"
-                                else -> "left"
-                            }
-                            "ind" -> if (inPPr) {
-                                attr(p, "left")?.toFloatOrNull()?.let { leftPt = it / 20f }
-                                attr(p, "start")?.toFloatOrNull()?.let { leftPt = it / 20f }
-                                attr(p, "right")?.toFloatOrNull()?.let { rightPt = it / 20f }
-                                attr(p, "end")?.toFloatOrNull()?.let { rightPt = it / 20f }
-                                attr(p, "firstLine")?.toFloatOrNull()?.let { firstLinePt = it / 20f }
-                                attr(p, "hanging")?.toFloatOrNull()?.let { firstLinePt = -it / 20f }
-                            }
-                            "spacing" -> if (inPPr) {
-                                attr(p, "before")?.toFloatOrNull()?.let { spaceBeforePt = it / 20f }
-                                attr(p, "after")?.toFloatOrNull()?.let { spaceAfterPt = it / 20f }
-                                val lineVal = attr(p, "line")?.toFloatOrNull()
-                                val rule = attr(p, "lineRule")
-                                if (lineVal != null && (rule == null || rule == "auto")) {
-                                    lineMult = (lineVal / 240f).coerceIn(1.0f, 2.5f)
+                                "jc" -> if (inPPr) align = when (attr(p, "val")?.lowercase()) {
+                                    "center" -> "center"
+                                    "right", "end" -> "right"
+                                    "both", "distribute" -> "justify"
+                                    else -> "left"
                                 }
-                            }
-                            "numPr" -> if (inPPr) isList = true
-                            "shd" -> {
-                                val fill = safeHex(attr(p, "fill"))
-                                if (inRPr && curRun != null) curRun?.bg = fill
-                                else if (inPPr && !inRPr) pShd = fill
-                            }
-                            "r" -> {
-                                flushRun()
-                                curRun = baseRunStyle.copy()
-                            }
-                            "rPr" -> inRPr = true
-                            "rFonts" -> if (inRPr && curRun != null) {
-                                (attr(p, "ascii") ?: attr(p, "hAnsi"))?.let { curRun?.fontFamily = it }
-                            }
-                            "sz" -> if (inRPr && curRun != null) {
-                                attr(p, "val")?.toFloatOrNull()?.let { curRun?.fontSizePt = it / 2f }
-                            }
-                            "b" -> if (inRPr && curRun != null) curRun?.bold = parseBoolVal(attr(p, "val"))
-                            "i" -> if (inRPr && curRun != null) curRun?.italic = parseBoolVal(attr(p, "val"))
-                            "u" -> if (inRPr && curRun != null) curRun?.underline = parseBoolVal(attr(p, "val"))
-                            "strike" -> if (inRPr && curRun != null) curRun?.strike = parseBoolVal(attr(p, "val"))
-                            "color" -> if (inRPr && curRun != null) curRun?.color = safeHex(attr(p, "val"))
-                            "highlight" -> if (inRPr && curRun != null) curRun?.highlight = highlightToHex(attr(p, "val"))
-                            "vertAlign" -> if (inRPr && curRun != null) curRun?.vertAlign = attr(p, "val")
-                            "tab" -> curRunText.append("\t")
-                            "br" -> {
-                                if (attr(p, "type") == "page") hasPageBreak = true
-                                else {
+                                "ind" -> if (inPPr) {
+                                    (attr(p, "left") ?: attr(p, "start"))?.toFloatOrNull()?.let { leftPt = it / 20f }
+                                    (attr(p, "right") ?: attr(p, "end"))?.toFloatOrNull()?.let { rightPt = it / 20f }
+                                    attr(p, "firstLine")?.toFloatOrNull()?.let { firstLinePt = it / 20f }
+                                    attr(p, "hanging")?.toFloatOrNull()?.let { firstLinePt = -it / 20f }
+                                }
+                                "spacing" -> if (inPPr) {
+                                    attr(p, "before")?.toFloatOrNull()?.let { spaceBeforePt = it / 20f }
+                                    attr(p, "after")?.toFloatOrNull()?.let { spaceAfterPt = it / 20f }
+                                    val lineVal = attr(p, "line")?.toFloatOrNull()
+                                    val rule = attr(p, "lineRule")
+                                    if (lineVal != null && (rule == null || rule == "auto")) {
+                                        lineMult = (lineVal / 240f).coerceIn(1.0f, 2.5f)
+                                    }
+                                }
+                                "tab" -> {
+                                    if (inPPr) {
+                                        attr(p, "pos")?.toFloatOrNull()?.let { pos ->
+                                            if (tabStopsPt == null) tabStopsPt = mutableListOf()
+                                            tabStopsPt!!.add(pos / 20f)
+                                        }
+                                    } else {
+                                        curRunText.append("\t")
+                                    }
+                                }
+                                "numPr" -> if (inPPr) isList = true
+                                "numId" -> if (inPPr) numId = attr(p, "val")
+                                "ilvl" -> if (inPPr) attr(p, "val")?.toIntOrNull()?.let { ilvl = it }
+                                "shd" -> {
+                                    val fill = safeHex(attr(p, "fill"))
+                                    if (inRPr && curRun != null) curRun?.bg = fill
+                                    else if (inPPr && !inRPr) pShd = fill
+                                }
+                                "r" -> {
                                     flushRun()
-                                    runs.append("<br/>")
+                                    curRun = baseRunStyle.copy()
                                 }
-                            }
-                            "lastRenderedPageBreak" -> hasPageBreak = true
-                            "blip" -> {
-                                val rid = attr(p, "embed") ?: attr(p, "link")
-                                val target = rid?.let { rels[it] }
-                                if (target != null) {
-                                    val imgPath = if (target.startsWith("word/")) target else "word/$target"
-                                    zip.getEntry(imgPath)?.let { entry ->
-                                        val bytes = zip.getInputStream(entry).use { it.readBytes() }
-                                        if (bytes.size <= 3_500_000) {
-                                            flushRun()
-                                            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                                            runs.append("<img src=\"data:${mimeForImage(imgPath)};base64,$b64\" style=\"max-width:100%;height:auto;border-radius:2px;\"/>")
+                                "rPr" -> inRPr = true
+                                "rFonts" -> if (inRPr && curRun != null) {
+                                    (attr(p, "ascii") ?: attr(p, "hAnsi") ?: attr(p, "cs"))?.let { curRun?.fontFamily = it }
+                                }
+                                "sz" -> if (inRPr && curRun != null) {
+                                    attr(p, "val")?.toFloatOrNull()?.let { curRun?.fontSizePt = it / 2f }
+                                }
+                                "b" -> if (inRPr && curRun != null) curRun?.bold = parseBoolVal(attr(p, "val"))
+                                "i" -> if (inRPr && curRun != null) curRun?.italic = parseBoolVal(attr(p, "val"))
+                                "u" -> if (inRPr && curRun != null) curRun?.underline = parseBoolVal(attr(p, "val"))
+                                "strike" -> if (inRPr && curRun != null) curRun?.strike = parseBoolVal(attr(p, "val"))
+                                "color" -> if (inRPr && curRun != null) curRun?.color = safeHex(attr(p, "val"))
+                                "highlight" -> if (inRPr && curRun != null) curRun?.highlight = highlightToHex(attr(p, "val"))
+                                "vertAlign" -> if (inRPr && curRun != null) curRun?.vertAlign = attr(p, "val")
+                                "br" -> {
+                                    if (attr(p, "type") == "page") hasPageBreak = true
+                                    else {
+                                        flushRun()
+                                        runs.append("<br/>")
+                                    }
+                                }
+                                "lastRenderedPageBreak" -> if (!inTable && isMainBody) hasPageBreak = true
+                                "extent" -> {
+                                    // Store latest EMU image dimensions on the enclosing drawing run
+                                    val cx = attr(p, "cx")?.toFloatOrNull()?.div(12700f)
+                                    val cy = attr(p, "cy")?.toFloatOrNull()?.div(12700f)
+                                    if (cx != null && cy != null && cx > 4f && cy > 4f) {
+                                        curRun?.bg = curRun?.bg // no-op, track via local string below
+                                        runs.append("<!--IMG:${"%.1f".format(cx)}x${"%.1f".format(cy)}-->")
+                                    }
+                                }
+                                "blip" -> {
+                                    val rid = attr(p, "embed") ?: attr(p, "link")
+                                    val target = rid?.let { rels[it] }
+                                    if (target != null) {
+                                        val imgPath = if (target.startsWith("word/")) target else "word/$target"
+                                        zip.getEntry(imgPath)?.let { entry ->
+                                            val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                                            if (bytes.size <= 3_500_000) {
+                                                flushRun()
+                                                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                                                runs.append("<img src=\"data:${mimeForImage(imgPath)};base64,$b64\" style=\"max-width:100%;height:auto;vertical-align:middle;border-radius:1px;\"/>")
+                                            }
                                         }
                                     }
                                 }
                             }
+                        } else if (t == XmlPullParser.TEXT) {
+                            if (curRun != null) curRunText.append(p.text ?: "")
+                        } else if (t == XmlPullParser.END_TAG) {
+                            when (tag) {
+                                "pPr" -> inPPr = false
+                                "rPr" -> inRPr = false
+                                "r" -> flushRun()
+                            }
+                            depth--
                         }
-                    } else if (t == XmlPullParser.TEXT) {
-                        if (curRun != null) curRunText.append(p.text ?: "")
-                    } else if (t == XmlPullParser.END_TAG) {
-                        when (tag) {
-                            "pPr" -> inPPr = false
-                            "rPr" -> inRPr = false
-                            "r" -> flushRun()
-                        }
-                        depth--
                     }
-                }
-                flushRun()
+                    flushRun()
 
-                val pStyle = buildString {
-                    append("text-align:$align;")
-                    append("margin-top:${"%.1f".format(spaceBeforePt)}pt;")
-                    append("margin-bottom:${"%.1f".format(spaceAfterPt)}pt;")
-                    if (leftPt != 0f) append("margin-left:${"%.1f".format(leftPt)}pt;")
-                    if (rightPt != 0f) append("margin-right:${"%.1f".format(rightPt)}pt;")
-                    if (firstLinePt != 0f) append("text-indent:${"%.1f".format(firstLinePt)}pt;")
-                    append("line-height:${"%.2f".format(lineMult)};")
-                    pShd?.let { append("background-color:$it;padding:2pt 4pt;") }
+                    val effAlign = align ?: basePara.align ?: "left"
+                    val effBefore = spaceBeforePt ?: basePara.spaceBeforePt ?: 0f
+                    val effAfter = spaceAfterPt ?: basePara.spaceAfterPt ?: if (inTable) 1.5f else 4f
+                    val effLeft = (leftPt ?: basePara.leftPt ?: 0f) + (if (isList && leftPt == null) (ilvl * 14f + 16f) else 0f)
+                    val effRight = rightPt ?: basePara.rightPt ?: 0f
+                    val effFirst = firstLinePt ?: basePara.firstLinePt ?: 0f
+                    val effLine = lineMult ?: basePara.lineMult ?: 1.15f
+
+                    val pStyle = buildString {
+                        append("text-align:$effAlign;")
+                        append("margin-top:${"%.1f".format(effBefore)}pt;")
+                        append("margin-bottom:${"%.1f".format(effAfter)}pt;")
+                        if (effLeft != 0f) append("margin-left:${"%.1f".format(effLeft)}pt;")
+                        if (effRight != 0f) append("margin-right:${"%.1f".format(effRight)}pt;")
+                        if (effFirst != 0f) append("text-indent:${"%.1f".format(effFirst)}pt;")
+                        append("line-height:${"%.2f".format(effLine)};")
+                        baseRunStyle.fontFamily?.let { append("font-family:'${esc(it)}',Calibri,Arial,sans-serif;") }
+                        baseRunStyle.fontSizePt?.let { append("font-size:${"%.1f".format(it)}pt;") }
+                        (pShd ?: basePara.shd)?.let { append("background-color:$it;padding:2pt 4pt;") }
+                    }
+                    // Resolve image extent hints cleanly if present
+                    var content = runs.toString()
+                    val imgHintRegex = Regex("""<!--IMG:([\d.]+)x([\d.]+)-->(<img [^>]*?)style="([^"]*)"""")
+                    content = imgHintRegex.replace(content) { m ->
+                        val wPt = m.groupValues[1].toFloatOrNull()?.coerceAtMost(metrics[0] - metrics[4] - metrics[5]) ?: 0f
+                        val hPt = m.groupValues[2].toFloatOrNull() ?: 0f
+                        val sizeCss = if (wPt > 4f && hPt > 4f) "width:${"%.1f".format(wPt)}pt;max-width:100%;height:auto;" else m.groupValues[4]
+                        "${m.groupValues[3]}style=\"$sizeCss\""
+                    }
+                    content = content.replace(Regex("""<!--IMG:[^>]*-->"""), "").ifEmpty { "&nbsp;" }
+
+                    val prefix = if (isList) {
+                        val key = "${numId ?: "0"}_$ilvl"
+                        val absId = numId?.let { numToAbstract[it] }
+                        val ordered = absId?.let { abstractIsOrdered[it] } == true
+                        if (ordered) {
+                            val next = (listCounters[key] ?: 0) + 1
+                            listCounters[key] = next
+                            "<span style=\"display:inline-block;min-width:14pt;margin-right:4pt;\">$next.</span>"
+                        } else {
+                            "<span style=\"display:inline-block;min-width:12pt;margin-right:2pt;\">&bull;</span>"
+                        }
+                    } else ""
+                    val pb = if (hasPageBreak && !inTable && isMainBody) "<div class=\"page-break\"></div>" else ""
+                    return "$pb<p style=\"$pStyle\">$prefix$content</p>"
                 }
-                val content = runs.toString().ifEmpty { "&nbsp;" }
-                val prefix = if (isList) "<span style=\"margin-right:6pt;\">&bull;</span>" else ""
-                val pb = if (hasPageBreak && !inTable) "<div class=\"page-break\"></div>" else ""
-                return "$pb<p style=\"$pStyle\">$prefix$content</p>"
+
+                fun readTableHtml(): String {
+                    val colWidthsPt = ArrayList<Float>()
+                    var tableBorderCss: String? = null
+                    var inTblBorders = false
+                    var inTcPr = false
+                    var inTcBorders = false
+                    var inTcMar = false
+                    var depth = 1
+                    val rowsHtml = StringBuilder()
+                    var curRow = StringBuilder()
+                    var inRow = false
+                    var inCell = false
+                    var cellFill: String? = null
+                    var cellColSpan = 1
+                    var cellVAlign = "top"
+                    var cellBorderMap = HashMap<String, String>()
+                    var cellWidthPt: Float? = null
+                    val cellContent = StringBuilder()
+
+                    while (p.next() != XmlPullParser.END_DOCUMENT && depth > 0) {
+                        val t = p.eventType
+                        val tag = localName(p.name)
+                        if (t == XmlPullParser.START_TAG) {
+                            depth++
+                            when (tag) {
+                                "gridCol" -> attr(p, "w")?.toFloatOrNull()?.let { colWidthsPt.add(it / 20f) }
+                                "tblBorders" -> inTblBorders = true
+                                "tr" -> {
+                                    inRow = true
+                                    curRow = StringBuilder("<tr>")
+                                }
+                                "tc" -> {
+                                    inCell = true
+                                    cellFill = null
+                                    cellColSpan = 1
+                                    cellVAlign = "top"
+                                    cellBorderMap = HashMap()
+                                    cellWidthPt = null
+                                    cellContent.clear()
+                                }
+                                "tcPr" -> if (inCell) inTcPr = true
+                                "tcBorders" -> if (inTcPr) inTcBorders = true
+                                "tcMar" -> if (inTcPr) inTcMar = true
+                                "tcW" -> if (inTcPr && attr(p, "type") != "pct") {
+                                    attr(p, "w")?.toFloatOrNull()?.let { cellWidthPt = it / 20f }
+                                }
+                                "vAlign" -> if (inTcPr) cellVAlign = when (attr(p, "val")?.lowercase()) {
+                                    "center" -> "middle"
+                                    "bottom" -> "bottom"
+                                    else -> "top"
+                                }
+                                "gridSpan" -> if (inCell) attr(p, "val")?.toIntOrNull()?.let { cellColSpan = it.coerceAtLeast(1) }
+                                "shd" -> if (inCell) safeHex(attr(p, "fill"))?.let { cellFill = it }
+                                "top", "bottom", "left", "right", "insideH", "insideV" -> {
+                                    val bCss = borderCss(attr(p, "val"), attr(p, "sz"), attr(p, "color"), darkPaper)
+                                    if (inTcBorders && bCss != null) {
+                                        cellBorderMap[tag] = bCss
+                                    } else if (inTblBorders && tag == "top" && bCss != null && tableBorderCss == null) {
+                                        tableBorderCss = bCss
+                                    }
+                                }
+                                "p" -> if (inCell) {
+                                    cellContent.append(readParagraphHtml(inTable = true))
+                                    depth--
+                                }
+                            }
+                        } else if (t == XmlPullParser.END_TAG) {
+                            when (tag) {
+                                "tblBorders" -> inTblBorders = false
+                                "tcBorders" -> inTcBorders = false
+                                "tcMar" -> inTcMar = false
+                                "tcPr" -> inTcPr = false
+                                "tc" -> if (inCell) {
+                                    val cs = if (cellColSpan > 1) " colspan=\"$cellColSpan\"" else ""
+                                    val st = buildString {
+                                        cellFill?.let { append("background-color:$it;") }
+                                        append("vertical-align:$cellVAlign;")
+                                        cellWidthPt?.let { if (it > 8f) append("width:${"%.1f".format(it)}pt;") }
+                                        cellBorderMap["top"]?.let { append("border-top:$it;") }
+                                        cellBorderMap["bottom"]?.let { append("border-bottom:$it;") }
+                                        cellBorderMap["left"]?.let { append("border-left:$it;") }
+                                        cellBorderMap["right"]?.let { append("border-right:$it;") }
+                                    }
+                                    curRow.append("<td$cs style=\"$st\">${cellContent.toString().ifEmpty { "&nbsp;" }}</td>")
+                                    inCell = false
+                                }
+                                "tr" -> if (inRow) {
+                                    curRow.append("</tr>")
+                                    rowsHtml.append(curRow)
+                                    inRow = false
+                                }
+                            }
+                            depth--
+                        }
+                    }
+
+                    val colGroup = if (colWidthsPt.isNotEmpty()) {
+                        val total = colWidthsPt.sum().coerceAtLeast(1f)
+                        "<colgroup>" + colWidthsPt.joinToString("") { w ->
+                            "<col style=\"width:${"%.1f".format((w / total) * 100f)}%\"/>"
+                        } + "</colgroup>"
+                    } else ""
+                    val tblBorderAttr = if (tableBorderCss != null && tableBorderCss != "none") " style=\"border:$tableBorderCss;\"" else ""
+                    return "<table class=\"doc-tbl\"$tblBorderAttr>$colGroup$rowsHtml</table>"
+                }
+
+                while (p.eventType != XmlPullParser.END_DOCUMENT) {
+                    if (p.eventType == XmlPullParser.START_TAG) {
+                        when (localName(p.name)) {
+                            "pgSz" -> if (isMainBody) {
+                                var w = attr(p, "w")?.toFloatOrNull()?.div(20f) ?: 595f
+                                var h = attr(p, "h")?.toFloatOrNull()?.div(20f) ?: 842f
+                                if (attr(p, "orient").equals("landscape", true) && h > w) {
+                                    val tmp = w; w = h; h = tmp
+                                }
+                                metrics[0] = w.coerceIn(320f, 1200f)
+                                metrics[1] = h.coerceIn(320f, 1600f)
+                            }
+                            "pgMar" -> if (isMainBody) {
+                                attr(p, "top")?.toFloatOrNull()?.let { metrics[2] = (it / 20f).coerceIn(18f, 120f) }
+                                attr(p, "bottom")?.toFloatOrNull()?.let { metrics[3] = (it / 20f).coerceIn(18f, 120f) }
+                                attr(p, "left")?.toFloatOrNull()?.let { metrics[4] = (it / 20f).coerceIn(18f, 120f) }
+                                attr(p, "right")?.toFloatOrNull()?.let { metrics[5] = (it / 20f).coerceIn(18f, 120f) }
+                            }
+                            "headerReference" -> if (isMainBody && headerRid == null) {
+                                headerRid = attr(p, "id")
+                            }
+                            "footerReference" -> if (isMainBody && footerRid == null) {
+                                footerRid = attr(p, "id")
+                            }
+                            "p" -> out.append(readParagraphHtml(inTable = false))
+                            "tbl" -> out.append(readTableHtml())
+                        }
+                    }
+                    p.next()
+                }
+                return Triple(out.toString(), metrics, headerRid to footerRid)
             }
 
-            fun readTableHtml(): String {
-                val tb = StringBuilder("<table class=\"doc-tbl\">")
-                var depth = 1
-                var inRow = false
-                var inCell = false
-                var cellFill: String? = null
-                var cellColSpan = 1
-                val cellContent = StringBuilder()
-
-                while (p.next() != XmlPullParser.END_DOCUMENT && depth > 0) {
-                    val t = p.eventType
-                    val tag = localName(p.name)
-                    if (t == XmlPullParser.START_TAG) {
-                        depth++
-                        when (tag) {
-                            "tr" -> {
-                                inRow = true
-                                tb.append("<tr>")
-                            }
-                            "tc" -> {
-                                inCell = true
-                                cellFill = null
-                                cellColSpan = 1
-                                cellContent.clear()
-                            }
-                            "gridSpan" -> if (inCell) attr(p, "val")?.toIntOrNull()?.let { cellColSpan = it.coerceAtLeast(1) }
-                            "shd" -> if (inCell) safeHex(attr(p, "fill"))?.let { cellFill = it }
-                            "p" -> if (inCell) {
-                                cellContent.append(readParagraphHtml(inTable = true))
-                                depth--
-                            }
-                        }
-                    } else if (t == XmlPullParser.END_TAG) {
-                        when (tag) {
-                            "tc" -> if (inCell) {
-                                val cs = if (cellColSpan > 1) " colspan=\"$cellColSpan\"" else ""
-                                val bg = cellFill?.let { " style=\"background-color:$it;\"" } ?: ""
-                                tb.append("<td$cs$bg>${cellContent.toString().ifEmpty { "&nbsp;" }}</td>")
-                                inCell = false
-                            }
-                            "tr" -> if (inRow) {
-                                tb.append("</tr>")
-                                inRow = false
-                            }
-                        }
-                        depth--
-                    }
+            val docXml = zipText(zip, "word/document.xml") ?: return renderSimpleMessage("Empty Word document", darkPaper)
+            val (mainBody, metrics, hfRids) = renderXmlStream(docXml, isMainBody = true)
+            val headerHtml = hfRids.first?.let { rels[it] }?.let { tgt ->
+                val hp = if (tgt.startsWith("word/")) tgt else "word/$tgt"
+                zipText(zip, hp)?.let { xml ->
+                    val h = renderXmlStream(xml, isMainBody = false).first
+                    if (h.isNotBlank()) "<div class=\"hdr\">$h</div>" else ""
                 }
-                tb.append("</table>")
-                return tb.toString()
-            }
-
-            while (p.eventType != XmlPullParser.END_DOCUMENT) {
-                if (p.eventType == XmlPullParser.START_TAG) {
-                    when (localName(p.name)) {
-                        "pgSz" -> {
-                            attr(p, "w")?.toFloatOrNull()?.let { pageWpt = (it / 20f).coerceIn(320f, 1200f) }
-                            attr(p, "h")?.toFloatOrNull()?.let { pageHpt = (it / 20f).coerceIn(320f, 1600f) }
-                        }
-                        "pgMar" -> {
-                            attr(p, "top")?.toFloatOrNull()?.let { mTopPt = (it / 20f).coerceIn(18f, 120f) }
-                            attr(p, "bottom")?.toFloatOrNull()?.let { mBottomPt = (it / 20f).coerceIn(18f, 120f) }
-                            attr(p, "left")?.toFloatOrNull()?.let { mLeftPt = (it / 20f).coerceIn(18f, 120f) }
-                            attr(p, "right")?.toFloatOrNull()?.let { mRightPt = (it / 20f).coerceIn(18f, 120f) }
-                        }
-                        "p" -> bodyHtml.append(readParagraphHtml(inTable = false))
-                        "tbl" -> bodyHtml.append(readTableHtml())
-                    }
+            }.orEmpty()
+            val footerHtml = hfRids.second?.let { rels[it] }?.let { tgt ->
+                val fp = if (tgt.startsWith("word/")) tgt else "word/$tgt"
+                zipText(zip, fp)?.let { xml ->
+                    val f = renderXmlStream(xml, isMainBody = false).first
+                    if (f.isNotBlank()) "<div class=\"ftr\">$f</div>" else ""
                 }
-                p.next()
-            }
+            }.orEmpty()
 
             val html = wrapDocHtml(
-                body = bodyHtml.toString(),
-                pageWpt = pageWpt,
-                pageHpt = pageHpt,
-                mTopPt = mTopPt,
-                mBottomPt = mBottomPt,
-                mLeftPt = mLeftPt,
-                mRightPt = mRightPt,
+                body = "$headerHtml$mainBody$footerHtml",
+                pageWpt = metrics[0],
+                pageHpt = metrics[1],
+                mTopPt = metrics[2],
+                mBottomPt = metrics[3],
+                mLeftPt = metrics[4],
+                mRightPt = metrics[5],
                 darkPaper = darkPaper,
                 singlePage = singlePage
             )
@@ -528,6 +840,16 @@ object DesktopHtmlRenderer {
         }
     }
 
+    private fun isLightHex(hex: String): Boolean {
+        val clean = hex.removePrefix("#")
+        if (clean.length != 6) return false
+        val r = clean.substring(0, 2).toIntOrNull(16) ?: return false
+        val g = clean.substring(2, 4).toIntOrNull(16) ?: return false
+        val b = clean.substring(4, 6).toIntOrNull(16) ?: return false
+        val lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+        return lum > 0.56
+    }
+
     private fun wrapDocHtml(
         body: String,
         pageWpt: Float,
@@ -549,22 +871,38 @@ object DesktopHtmlRenderer {
         } else {
             "border-top:1.5px dashed #3B82F6;margin:14pt 0;position:relative;"
         }
+        val pageWidthInt = pageWpt.roundToInt()
         return """
             <!DOCTYPE html><html><head><meta charset="utf-8"/>
             <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=4.0,user-scalable=yes"/>
             <style>
-              *{box-sizing:border-box;}
-              html,body{margin:0;padding:12px;background:$deskBg;color:$ink;font-family:'Segoe UI',Roboto,system-ui,sans-serif;}
-              .page{width:${pageWpt.roundToInt()}pt;min-height:${if (singlePage) pageHpt.roundToInt() else 600}pt;margin:0 auto;background:$paperBg;color:$ink;padding:${mTopPt.roundToInt()}pt ${mRightPt.roundToInt()}pt ${mBottomPt.roundToInt()}pt ${mLeftPt.roundToInt()}pt;box-shadow:$shadow;border-radius:3px;}
+              *{box-sizing:border-box;-webkit-text-size-adjust:100%;text-size-adjust:100%;}
+              html,body{margin:0;padding:8px 4px 28px 4px;background:$deskBg;color:$ink;font-family:Calibri,'Carlito','Segoe UI',Roboto,sans-serif;}
+              .page{width:${pageWidthInt}pt;min-height:${if (singlePage) pageHpt.roundToInt() else 600}pt;margin:0 auto;background:$paperBg;color:$ink;padding:${mTopPt.roundToInt()}pt ${mRightPt.roundToInt()}pt ${mBottomPt.roundToInt()}pt ${mLeftPt.roundToInt()}pt;box-shadow:$shadow;border-radius:3px;transform-origin:top center;}
               p,h1,h2,h3,blockquote{word-wrap:break-word;overflow-wrap:break-word;}
               .tab{display:inline-block;width:28pt;}
-              .doc-tbl{border-collapse:collapse;width:100%;margin:6pt 0;font-size:10pt;}
-              .doc-tbl td,.doc-tbl th{border:0.75pt solid $borderCol;padding:4pt 6pt;vertical-align:top;}
+              .doc-tbl{border-collapse:collapse;width:100%;margin:6pt 0;font-size:10pt;table-layout:fixed;}
+              .doc-tbl td,.doc-tbl th{border:0.75pt solid $borderCol;padding:3.5pt 5.5pt;vertical-align:top;word-wrap:break-word;}
               .doc-tbl th{background:${if (darkPaper) "#1E293B" else "#F1F5F9"};font-weight:700;}
               .page-break{$pbStyle}
               .hdr{font-size:8.5pt;color:${if (darkPaper) "#94A3B8" else "#64748B"};border-bottom:0.5pt solid $borderCol;padding-bottom:4pt;margin-bottom:10pt;}
               .ftr{font-size:8.5pt;color:${if (darkPaper) "#94A3B8" else "#64748B"};border-top:0.5pt solid $borderCol;padding-top:4pt;margin-top:14pt;}
-            </style></head><body><div class="page">$body</div></body></html>
+            </style></head><body><div class="page">$body</div>
+            <script>
+              (function(){
+                var curPct = 100;
+                var pageWpx = ${pageWidthInt} * 1.333333;
+                function applyZoom(){
+                  var vw = Math.max(240, window.innerWidth - 12);
+                  var fit = Math.min(1.15, Math.max(0.32, vw / pageWpx));
+                  var z = (fit * (curPct / 100.0)).toFixed(4);
+                  document.body.style.zoom = z;
+                }
+                window.__setDeskZoom = function(p){ curPct = Math.max(50, Math.min(260, p || 100)); applyZoom(); };
+                window.addEventListener('resize', applyZoom);
+                applyZoom();
+              })();
+            </script></body></html>
         """.trimIndent()
     }
 
@@ -648,11 +986,18 @@ object DesktopHtmlRenderer {
 
                 val css = buildString {
                     style?.let { st ->
-                        safeHex(st.bgColorHex)?.let { fill -> append("background-color:$fill;") }
-                        safeHex(st.textColorHex)?.let { col ->
-                            val adapted = if (darkPaper && (col.equals("#000000", true) || col.equals("#111111", true)) && safeHex(st.bgColorHex) == null) "#F1F5F9" else col
-                            append("color:$adapted;")
+                        val fillHex = safeHex(st.bgColorHex)
+                        fillHex?.let { fill -> append("background-color:$fill;") }
+                        val rawCol = safeHex(st.textColorHex)
+                        val resolvedCol = when {
+                            rawCol != null -> {
+                                if (fillHex == null && darkPaper && (rawCol.equals("#000000", true) || rawCol.equals("#111111", true))) "#F1F5F9"
+                                else rawCol
+                            }
+                            fillHex != null -> if (isLightHex(fillHex)) "#0F172A" else "#F8FAFC"
+                            else -> null
                         }
+                        resolvedCol?.let { append("color:$it;") }
                         if (st.bold) append("font-weight:700;")
                         if (st.italic) append("font-style:italic;")
                         if (st.underline) append("text-decoration:underline;")
@@ -670,6 +1015,13 @@ object DesktopHtmlRenderer {
                         }
                         append("vertical-align:$va;")
                         if (st.wrapText) append("white-space:normal;word-break:break-word;")
+                        when (st.borderStyle) {
+                            shree.office.model.CellBorderStyle.ALL -> append("border:1px solid ${if (darkPaper) "#64748B" else "#334155"};")
+                            shree.office.model.CellBorderStyle.THICK_BOX -> append("border:2px solid ${if (darkPaper) "#94A3B8" else "#0F172A"};")
+                            shree.office.model.CellBorderStyle.BOTTOM_DOUBLE -> append("border-bottom:3px double #107C41;")
+                            shree.office.model.CellBorderStyle.NONE -> append("border:1px solid transparent;")
+                            else -> Unit
+                        }
                     }
                     if (r in ws.pageSetup.manualRowBreaks) append("border-bottom:2px solid #2563EB;")
                     if (c in ws.pageSetup.manualColBreaks) append("border-right:2px solid #2563EB;")
@@ -686,15 +1038,21 @@ object DesktopHtmlRenderer {
             <!DOCTYPE html><html><head><meta charset="utf-8"/>
             <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=4.0,user-scalable=yes"/>
             <style>
-              *{box-sizing:border-box;}
-              html,body{margin:0;padding:0;background:$bg;color:$ink;font-family:'Segoe UI',Roboto,system-ui,sans-serif;}
+              *{box-sizing:border-box;-webkit-text-size-adjust:100%;text-size-adjust:100%;}
+              html,body{margin:0;padding:0;background:$bg;color:$ink;font-family:Calibri,'Carlito','Segoe UI',Roboto,sans-serif;}
               .xl{border-collapse:collapse;font-size:12.5px;}
               .xl td{border:$gridBorder;padding:4px 7px;white-space:nowrap;}
               .col-hdr,.row-hdr,.corner{background:$hdrBg;color:$hdrInk;font-weight:700;font-size:11px;border:1px solid ${if (darkPaper) "#334155" else "#CBD5E1"};text-align:center;}
               .col-hdr{position:sticky;top:0;z-index:2;height:24px;}
               .row-hdr{position:sticky;left:0;z-index:1;min-width:36px;}
               .corner{position:sticky;top:0;left:0;z-index:3;min-width:36px;}
-            </style></head><body>$sb</body></html>
+            </style></head><body>$sb
+            <script>
+              window.__setDeskZoom = function(p){
+                var z = (Math.max(50, Math.min(260, p || 100)) / 100.0).toFixed(4);
+                document.body.style.zoom = z;
+              };
+            </script></body></html>
         """.trimIndent()
     }
 
