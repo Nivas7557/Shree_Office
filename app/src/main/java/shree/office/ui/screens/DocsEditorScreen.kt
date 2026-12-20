@@ -67,7 +67,6 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import shree.office.engine.CompiledPattern
-import shree.office.engine.OoxmlEngine
 import shree.office.engine.SearchEngine
 import shree.office.engine.SearchOptions
 import shree.office.model.*
@@ -854,7 +853,62 @@ fun DocsEditorScreen(
             canRedo = tab.redoStack.isNotEmpty(),
             onUndo = onUndo,
             onRedo = onRedo,
-            hideFloatingStatusBar = true,
+            hideFloatingStatusBar = false,
+            statusBarText = null,
+            statusTrailingActions = {
+                val docViewAccent = shree.office.ui.theme.rememberAdaptiveAccent(OfficeTokens.DocBlue)
+                IconButton(
+                    onClick = { isPageBreakView = !isPageBreakView },
+                    modifier = Modifier.testTag("docs_view_page_break_btn")
+                ) {
+                    Icon(
+                        Icons.Default.InsertPageBreak,
+                        contentDescription = "Toggle Page Break View",
+                        tint = if (isPageBreakView) docViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { showRuler = !showRuler },
+                    modifier = Modifier.testTag("docs_view_ruler_btn")
+                ) {
+                    Icon(
+                        Icons.Default.Straighten,
+                        contentDescription = "Toggle Ruler",
+                        tint = if (showRuler) docViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { readingMode = !readingMode },
+                    modifier = Modifier.testTag("docs_view_read_btn")
+                ) {
+                    Icon(
+                        Icons.Default.MenuBook,
+                        contentDescription = "Toggle Read Mode",
+                        tint = if (readingMode) docViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        zoomScale = when {
+                            zoomScale < 0.95f -> 1f
+                            zoomScale < 1.15f -> 1.2f
+                            zoomScale < 1.35f -> 1.4f
+                            else -> 0.85f
+                        }
+                    },
+                    modifier = Modifier.testTag("docs_view_zoom_btn")
+                ) {
+                    Text(
+                        "${(zoomScale * 100).toInt()}%",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = docViewAccent
+                    )
+                }
+            },
             hideBottomDockWhenImeVisible = true,
             bottomAccessoryBar = if (!focusMode && !drawModeActive && !effectiveReadOnly && activeBlock != null) {
                 {
@@ -1602,10 +1656,7 @@ fun DocsEditorScreen(
             isDirty = tab.isDirty,
             isSpreadsheet = false,
             accentColor = OfficeTokens.DocBlue,
-            tempExportProvider = { outFile ->
-                OoxmlEngine.exportDocx(doc, outFile)
-                outFile
-            },
+            docDocument = doc,
             onDismiss = { showExactDesktopView = false }
         )
     }

@@ -73,7 +73,6 @@ import shree.office.engine.CompiledPattern
 import shree.office.engine.EvalValue
 import shree.office.engine.FormulaCatalog
 import shree.office.engine.FormulaEngine
-import shree.office.engine.OoxmlEngine
 import shree.office.engine.PrintEngine
 import shree.office.engine.SearchEngine
 import shree.office.engine.SearchOptions
@@ -1100,7 +1099,75 @@ fun SheetsEditorScreen(
             canRedo = tab.redoStack.isNotEmpty(),
             onUndo = onUndo,
             onRedo = onRedo,
-            hideFloatingStatusBar = true,
+            hideFloatingStatusBar = false,
+            statusBarText = null,
+            statusTrailingActions = {
+                val sheetViewAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
+                IconButton(
+                    onClick = { isPageBreakView = false },
+                    modifier = Modifier.testTag("sheets_view_grid_btn")
+                ) {
+                    Icon(
+                        Icons.Default.GridOn,
+                        contentDescription = "Normal Grid View",
+                        tint = if (!isPageBreakView) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { isPageBreakView = true },
+                    modifier = Modifier.testTag("sheets_view_page_break_btn")
+                ) {
+                    Icon(
+                        Icons.Default.InsertPageBreak,
+                        contentDescription = "Page Break View",
+                        tint = if (isPageBreakView) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        mutateActiveSheet(false) { ws -> ws.copy(showGridlines = !ws.showGridlines) }
+                    },
+                    modifier = Modifier.testTag("sheets_view_gridlines_btn")
+                ) {
+                    Icon(
+                        Icons.Default.BorderAll,
+                        contentDescription = "Toggle Gridlines",
+                        tint = if (sheet.showGridlines) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { showHeadings = !showHeadings },
+                    modifier = Modifier.testTag("sheets_view_headings_btn")
+                ) {
+                    Icon(
+                        Icons.Default.ViewHeadline,
+                        contentDescription = "Toggle Row and Column Headings",
+                        tint = if (showHeadings) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        zoomScale = when {
+                            zoomScale < 0.9f -> 1f
+                            zoomScale < 1.15f -> 1.2f
+                            zoomScale < 1.35f -> 1.4f
+                            else -> 0.75f
+                        }
+                    },
+                    modifier = Modifier.testTag("sheets_view_zoom_btn")
+                ) {
+                    Text(
+                        "${(zoomScale * 100).toInt()}%",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = sheetViewAccent
+                    )
+                }
+            },
             hideBottomDockWhenImeVisible = true,
             bottomAccessoryBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -2387,10 +2454,7 @@ fun SheetsEditorScreen(
             isDirty = tab.isDirty,
             isSpreadsheet = true,
             accentColor = OfficeTokens.SheetGreen,
-            tempExportProvider = { outFile ->
-                OoxmlEngine.exportXlsx(workbook, outFile)
-                outFile
-            },
+            sheetWorkbook = workbook,
             onDismiss = { showExactDesktopView = false }
         )
     }

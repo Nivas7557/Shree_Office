@@ -15,117 +15,92 @@ data class OfficeTemplateItem(
 object OfficeTemplates {
 
     val CATALOG = listOf(
-        OfficeTemplateItem("doc_blank", "Blank Document", "Clean A4 page with rich styles & tables", OfficeFileType.DOC, "Blank"),
-        OfficeTemplateItem("doc_proposal", "Project Proposal", "Executive structure with headings, checklist & budget table", OfficeFileType.DOC, "Business"),
-        OfficeTemplateItem("doc_resume", "Modern Resume", "Clean CV layout with skills, highlights & sections", OfficeFileType.DOC, "Career"),
-        OfficeTemplateItem("doc_meeting", "Meeting Minutes", "Agenda, action checklist & decision callout", OfficeFileType.DOC, "Team"),
-        OfficeTemplateItem("doc_invoice", "GST Tax Invoice", "Ready billing layout with itemized table & signature line", OfficeFileType.DOC, "Finance"),
+        OfficeTemplateItem("doc_blank", "Blank Document", "Clean A4 page", OfficeFileType.DOC, "Blank"),
+        OfficeTemplateItem("doc_proposal", "Official Letter", "To / Sub / Ref / Body / Sign-off", OfficeFileType.DOC, "Official"),
+        OfficeTemplateItem("doc_resume", "Resume (CV)", "Header, Summary, Experience & Skills", OfficeFileType.DOC, "Career"),
+        OfficeTemplateItem("doc_meeting", "Meeting Minutes", "Date, Attendees, Agenda & Actions", OfficeFileType.DOC, "Office"),
+        OfficeTemplateItem("doc_invoice", "GST Tax Invoice", "Bill To, Itemized Table & Totals", OfficeFileType.DOC, "Finance"),
 
-        OfficeTemplateItem("xl_blank", "Blank Workbook", "Multi-sheet grid with 120+ live Excel formulas", OfficeFileType.SHEET, "Blank"),
-        OfficeTemplateItem("xl_budget", "Monthly Budget & Chart", "Live SUM, SUMIF, IF, Data Bar & Bar Chart", OfficeFileType.SHEET, "Finance"),
-        OfficeTemplateItem("xl_gst", "GST Sales Register", "Live CGST/SGST, UNIQUE/FILTER spill, Slicers & Data Bars", OfficeFileType.SHEET, "Tax/GST"),
-        OfficeTemplateItem("xl_sales", "Dynamic KPI Dashboard", "Live UNIQUE, SORT, FILTER spill, Heatmap & Sparklines", OfficeFileType.SHEET, "Analytics"),
-        OfficeTemplateItem("xl_emi", "Loan EMI & Amortization", "Financial PMT, IPMT, PPMT schedule & totals", OfficeFileType.SHEET, "Calculator"),
+        OfficeTemplateItem("xl_blank", "Blank Workbook", "Clean sheet with formula bar", OfficeFileType.SHEET, "Blank"),
+        OfficeTemplateItem("xl_budget", "Monthly Budget", "Income vs Expense with SUM & IF", OfficeFileType.SHEET, "Finance"),
+        OfficeTemplateItem("xl_gst", "GST Sales Register", "CGST/SGST auto calculation", OfficeFileType.SHEET, "Tax/GST"),
+        OfficeTemplateItem("xl_sales", "KPI Tracker", "Targets, actuals & variance", OfficeFileType.SHEET, "Analytics"),
+        OfficeTemplateItem("xl_emi", "Loan EMI Schedule", "PMT, interest & balance", OfficeFileType.SHEET, "Finance"),
 
-        OfficeTemplateItem("ppt_blank", "Blank Presentation", "16:9 deck with themes, shapes & slideshow", OfficeFileType.SLIDE, "Blank"),
-        OfficeTemplateItem("ppt_pitch", "Startup Pitch Deck", "5 slides with KPI cards, chart, table & transitions", OfficeFileType.SLIDE, "Business"),
-        OfficeTemplateItem("ppt_review", "Quarterly Review", "Executive milestones, two-column insights & roadmap", OfficeFileType.SLIDE, "Report"),
-        OfficeTemplateItem("ppt_product", "Product Launch Deck", "Hero cover, feature grid & go-to-market timeline", OfficeFileType.SLIDE, "Launch")
+        OfficeTemplateItem("ppt_blank", "Blank Presentation", "Clean 16:9 slide", OfficeFileType.SLIDE, "Blank"),
+        OfficeTemplateItem("ppt_pitch", "Business Deck", "Title, Problem, Plan & Metrics", OfficeFileType.SLIDE, "Business"),
+        OfficeTemplateItem("ppt_review", "Quarterly Review", "Highlights, Metrics & Next Steps", OfficeFileType.SLIDE, "Report"),
+        OfficeTemplateItem("ppt_product", "Project Overview", "Scope, Timeline & Deliverables", OfficeFileType.SLIDE, "Project")
     )
 
     // Builds a fresh DocDocument from a template ID
     fun createDoc(templateId: String): DocDocument = when (templateId) {
         "doc_proposal" -> DocDocument(
-            pageSetup = PageSetup(
-                headerText = "SHREE OFFICE • PROJECT PROPOSAL",
-                footerText = "Confidential • 2026",
-                showPageNumbers = true,
-                paperTheme = PaperTheme.CRISP
-            ),
+            pageSetup = PageSetup(paperTheme = PaperTheme.CRISP, showPageNumbers = false),
             blocks = listOf(
-                DocBlock(type = DocBlockType.TITLE, text = "Next-Gen Mobile Productivity Suite", style = TextFormatStyle(fontSizeSp = 24f, bold = true, textColorHex = "#1E3A8A")),
-                DocBlock(type = DocBlockType.SUBTITLE, text = "Prepared for Product Leadership • Q4 Initiative", style = TextFormatStyle(fontSizeSp = 14f, italic = true, textColorHex = "#64748B")),
-                DocBlock(type = DocBlockType.DIVIDER),
-                DocBlock(type = DocBlockType.HEADING_1, text = "1. Executive Summary", style = TextFormatStyle(fontSizeSp = 19f, bold = true)),
-                DocBlock(type = DocBlockType.PARAGRAPH, text = "This proposal outlines a thumb-ergonomic mobile office workspace combining Word processing, full spreadsheet formula evaluation, and visual presentation design in a single unified app."),
-                DocBlock(type = DocBlockType.CALLOUT, text = "Key Target: Sub-50ms formula recalculation and full offline OOXML (.docx, .xlsx, .pptx) export compatibility."),
-                DocBlock(type = DocBlockType.HEADING_2, text = "2. Milestones & Deliverables", style = TextFormatStyle(fontSizeSp = 17f, bold = true)),
-                DocBlock(type = DocBlockType.CHECKLIST, text = "Unified multi-tab workspace with File Manager", checked = true),
-                DocBlock(type = DocBlockType.CHECKLIST, text = "Excel-compatible formula engine with 70+ functions", checked = true),
-                DocBlock(type = DocBlockType.CHECKLIST, text = "16:9 Slide designer with animated slideshow mode", checked = false),
-                DocBlock(type = DocBlockType.HEADING_2, text = "3. Budget Allocation", style = TextFormatStyle(fontSizeSp = 17f, bold = true)),
-                DocBlock(
-                    type = DocBlockType.TABLE,
-                    tableRows = listOf(
-                        listOf("Workstream", "Owner", "Timeline", "Estimate"),
-                        listOf("Docs Engine", "Core UI", "Week 1-2", "₹1,20,000"),
-                        listOf("Sheets Formula", "Compute", "Week 2-4", "₹1,80,000"),
-                        listOf("Slides Canvas", "Graphics", "Week 4-5", "₹1,40,000")
-                    )
-                )
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "To,", style = TextFormatStyle(fontSizeSp = 11.5f, bold = true, spaceAfterDp = 2)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "[Recipient Designation / Office]\n[Department / Location]", style = TextFormatStyle(fontSizeSp = 11.5f, spaceAfterDp = 8)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "Sub: [Enter concise subject line here]", style = TextFormatStyle(fontSizeSp = 11.5f, bold = true, spaceAfterDp = 6)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "Ref: [Reference No. / Date, if any]", style = TextFormatStyle(fontSizeSp = 11.5f, spaceAfterDp = 8)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "Respected Sir / Madam,", style = TextFormatStyle(fontSizeSp = 11.5f, spaceAfterDp = 6)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "With reference to the subject cited above, [enter your main request or statement clearly].", style = TextFormatStyle(fontSizeSp = 11.5f, spaceAfterDp = 8)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "Therefore, I kindly request you to consider and take necessary action at the earliest.", style = TextFormatStyle(fontSizeSp = 11.5f, spaceAfterDp = 12)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "Yours faithfully,", style = TextFormatStyle(fontSizeSp = 11.5f, align = HorizontalAlign.RIGHT, spaceAfterDp = 18)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "[Your Name]\n[Designation / Contact]", style = TextFormatStyle(fontSizeSp = 11.5f, bold = true, align = HorizontalAlign.RIGHT))
             )
         )
         "doc_resume" -> DocDocument(
             pageSetup = PageSetup(paperTheme = PaperTheme.CRISP, showPageNumbers = false),
             blocks = listOf(
-                DocBlock(type = DocBlockType.TITLE, text = "SRINIVAS RAO", style = TextFormatStyle(fontSizeSp = 24f, bold = true, align = HorizontalAlign.CENTER)),
-                DocBlock(type = DocBlockType.SUBTITLE, text = "Senior Android & Kotlin Engineer • Hyderabad, IN • hello@example.com", style = TextFormatStyle(fontSizeSp = 12f, align = HorizontalAlign.CENTER, textColorHex = "#475569")),
+                DocBlock(type = DocBlockType.TITLE, text = "[FULL NAME]", style = TextFormatStyle(fontSizeSp = 20f, bold = true, align = HorizontalAlign.CENTER, spaceAfterDp = 2)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "[Phone]  |  [Email]  |  [City, State]", style = TextFormatStyle(fontSizeSp = 10.5f, align = HorizontalAlign.CENTER, textColorHex = "#475569", spaceAfterDp = 8)),
                 DocBlock(type = DocBlockType.DIVIDER),
-                DocBlock(type = DocBlockType.HEADING_1, text = "Professional Summary", style = TextFormatStyle(fontSizeSp = 17f, bold = true, textColorHex = "#2563EB")),
-                DocBlock(type = DocBlockType.PARAGRAPH, text = "Product-focused mobile engineer with 6+ years building high-performance Jetpack Compose apps, custom graphics engines, and offline-first productivity software."),
-                DocBlock(type = DocBlockType.HEADING_1, text = "Experience", style = TextFormatStyle(fontSizeSp = 17f, bold = true, textColorHex = "#2563EB")),
-                DocBlock(type = DocBlockType.BULLET, text = "Lead Android Architect — Designed multi-document tabbed workspace serving 500K+ users."),
-                DocBlock(type = DocBlockType.BULLET, text = "Built custom spreadsheet parser supporting 70+ Excel functions with zero cloud latency."),
-                DocBlock(type = DocBlockType.HEADING_1, text = "Technical Skills", style = TextFormatStyle(fontSizeSp = 17f, bold = true, textColorHex = "#2563EB")),
-                DocBlock(
-                    type = DocBlockType.TABLE,
-                    tableRows = listOf(
-                        listOf("Category", "Technologies"),
-                        listOf("Languages", "Kotlin, Java, C++, SQL"),
-                        listOf("UI & Architecture", "Jetpack Compose, Material 3, MVVM, Coroutines/Flow")
-                    )
-                )
+                DocBlock(type = DocBlockType.HEADING_2, text = "SUMMARY", style = TextFormatStyle(fontSizeSp = 12.5f, bold = true, textColorHex = "#1E3A8A", spaceAfterDp = 3)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "[2-line professional summary highlighting role, experience, and key strength.]", style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 8)),
+                DocBlock(type = DocBlockType.HEADING_2, text = "EXPERIENCE", style = TextFormatStyle(fontSizeSp = 12.5f, bold = true, textColorHex = "#1E3A8A", spaceAfterDp = 3)),
+                DocBlock(type = DocBlockType.BULLET, text = "[Role] — [Organization] ([Start–End]): [Key responsibility / result]", style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 4)),
+                DocBlock(type = DocBlockType.HEADING_2, text = "EDUCATION", style = TextFormatStyle(fontSizeSp = 12.5f, bold = true, textColorHex = "#1E3A8A", spaceAfterDp = 3)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "[Degree] — [Institution] ([Year])", style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 8)),
+                DocBlock(type = DocBlockType.HEADING_2, text = "SKILLS", style = TextFormatStyle(fontSizeSp = 12.5f, bold = true, textColorHex = "#1E3A8A", spaceAfterDp = 3)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "[Skill 1] • [Skill 2] • [Skill 3] • [Skill 4]", style = TextFormatStyle(fontSizeSp = 11f))
             )
         )
         "doc_meeting" -> DocDocument(
-            pageSetup = PageSetup(headerText = "WEEKLY SYNC NOTES", paperTheme = PaperTheme.CRISP),
+            pageSetup = PageSetup(paperTheme = PaperTheme.CRISP),
             blocks = listOf(
-                DocBlock(type = DocBlockType.TITLE, text = "Product Sync — Sprint 14", style = TextFormatStyle(fontSizeSp = 22f, bold = true)),
-                DocBlock(type = DocBlockType.QUOTE, text = "Goal: Finalize thumb-zone ribbon ergonomics and spreadsheet formula bar usability."),
-                DocBlock(type = DocBlockType.HEADING_2, text = "Agenda", style = TextFormatStyle(fontSizeSp = 16f, bold = true)),
-                DocBlock(type = DocBlockType.NUMBERED, text = "Review open-tab switcher performance"),
-                DocBlock(type = DocBlockType.NUMBERED, text = "Validate .docx, .xlsx, and .pptx export fidelity"),
-                DocBlock(type = DocBlockType.HEADING_2, text = "Action Items", style = TextFormatStyle(fontSizeSp = 16f, bold = true)),
-                DocBlock(type = DocBlockType.CHECKLIST, text = "Add AutoSum quick button in Sheets ribbon", checked = false),
-                DocBlock(type = DocBlockType.CHECKLIST, text = "Verify Slideshow laser pointer touch gesture", checked = false)
+                DocBlock(type = DocBlockType.TITLE, text = "Meeting Minutes", style = TextFormatStyle(fontSizeSp = 18f, bold = true, spaceAfterDp = 4)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "Date: [DD/MM/YYYY]   •   Venue: [Location / Link]\nAttendees: [Names]", style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 8)),
+                DocBlock(type = DocBlockType.DIVIDER),
+                DocBlock(type = DocBlockType.HEADING_2, text = "Agenda", style = TextFormatStyle(fontSizeSp = 13f, bold = true, spaceAfterDp = 4)),
+                DocBlock(type = DocBlockType.NUMBERED, text = "[Agenda Item 1]", style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 3)),
+                DocBlock(type = DocBlockType.NUMBERED, text = "[Agenda Item 2]", style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 8)),
+                DocBlock(type = DocBlockType.HEADING_2, text = "Action Items", style = TextFormatStyle(fontSizeSp = 13f, bold = true, spaceAfterDp = 4)),
+                DocBlock(type = DocBlockType.CHECKLIST, text = "[Task] — [Owner] — [Due Date]", checked = false, style = TextFormatStyle(fontSizeSp = 11f))
             )
         )
         "doc_invoice" -> DocDocument(
-            pageSetup = PageSetup(headerText = "TAX INVOICE • ORIGINAL FOR RECIPIENT", footerText = "Generated by Shree Office", showPageNumbers = true, paperTheme = PaperTheme.CRISP),
+            pageSetup = PageSetup(paperTheme = PaperTheme.CRISP, showPageNumbers = false),
             blocks = listOf(
-                DocBlock(type = DocBlockType.TITLE, text = "TAX INVOICE", style = TextFormatStyle(fontSizeSp = 24f, bold = true, textColorHex = "#065F46")),
-                DocBlock(type = DocBlockType.SUBTITLE, text = "Invoice #INV-2026-042  •  Date: 19 Dec 2026  •  GSTIN: 36ABCDE1234F1Z5", style = TextFormatStyle(fontSizeSp = 12f, textColorHex = "#475569")),
-                DocBlock(type = DocBlockType.DIVIDER),
-                DocBlock(type = DocBlockType.PARAGRAPH, text = "Bill To: Shree Digital Solutions Pvt. Ltd., HITEC City, Hyderabad, Telangana — 500081"),
+                DocBlock(type = DocBlockType.TITLE, text = "TAX INVOICE", style = TextFormatStyle(fontSizeSp = 19f, bold = true, textColorHex = "#065F46", spaceAfterDp = 2)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "Invoice No: [INV-001]   |   Date: [DD/MM/YYYY]   |   GSTIN: [GSTIN]", style = TextFormatStyle(fontSizeSp = 10.5f, textColorHex = "#475569", spaceAfterDp = 8)),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "Bill To: [Client / Business Name], [Address]", style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 8)),
                 DocBlock(
                     type = DocBlockType.TABLE,
                     tableRows = listOf(
-                        listOf("Item / Service", "HSN/SAC", "Qty", "Rate (₹)", "Amount (₹)"),
-                        listOf("Mobile Suite License", "998314", "10", "₹2,500", "₹25,000"),
-                        listOf("Cloud Setup & Training", "998316", "1", "₹15,000", "₹15,000"),
-                        listOf("CGST @ 9% + SGST @ 9%", "-", "-", "-", "₹7,200"),
-                        listOf("GRAND TOTAL", "-", "-", "-", "₹47,200")
+                        listOf("Item / Description", "Qty", "Rate (₹)", "Amount (₹)"),
+                        listOf("[Item 1]", "1", "0.00", "0.00"),
+                        listOf("[Item 2]", "1", "0.00", "0.00"),
+                        listOf("Tax (GST)", "-", "-", "0.00"),
+                        listOf("TOTAL", "-", "-", "0.00")
                     )
                 ),
-                DocBlock(type = DocBlockType.CALLOUT, text = "Payment Terms: Net 15 Days via UPI / NEFT. Thank you for your business!"),
-                DocBlock(type = DocBlockType.SIGNATURE, text = "Authorized Signatory\n____________________________\nShree Office Billing")
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "Authorized Signatory: _______________________", style = TextFormatStyle(fontSizeSp = 11f, align = HorizontalAlign.RIGHT, spaceBeforeDp = 16f))
             )
         )
         else -> DocDocument(
             pageSetup = PageSetup(paperTheme = PaperTheme.CRISP),
             blocks = listOf(
-                DocBlock(type = DocBlockType.HEADING_1, text = "Untitled Document", style = TextFormatStyle(fontSizeSp = 21f, bold = true)),
-                DocBlock(type = DocBlockType.PARAGRAPH, text = "")
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "", style = TextFormatStyle(fontSizeSp = 11.5f))
             )
         )
     }
