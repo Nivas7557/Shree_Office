@@ -47,17 +47,21 @@ fun WsRibbonCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(p.chromeBg)
+            .background(p.chromeBrush)
             .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 6.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
-            color = p.ribbonBg,
-            shadowElevation = 2.dp,
+            color = Color.Transparent,
+            shadowElevation = if (p.isGlossy) 1.dp else 1.5.dp,
             border = BorderStroke(0.75.dp, p.ribbonBorder)
         ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(p.ribbonBrush)
+            ) {
                 val scrollState = rememberScrollState()
                 Row(
                     modifier = Modifier

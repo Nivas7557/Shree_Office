@@ -14,13 +14,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.IosShare
@@ -29,39 +32,54 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import shree.office.model.OfficeFileType
+import shree.office.model.OpenTab
 
-// Row 1: Exact Top Suite Switcher Bar (Home icon + Writer | Slides | Sheets pills)
+// Row 1: Home button + Live Opened Document Tabs strip + Quick `+` New Tab menu (glossy theme-synced!)
 @Composable
-fun WsTopSuiteBar(
-    activeSuite: WsSuiteApp,
+fun WsOpenTabsBar(
+    openTabs: List<OpenTab>,
+    activeTabId: String?,
     onHomeClick: () -> Unit,
-    onSelectSuite: (WsSuiteApp) -> Unit
+    onSelectTab: (String) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onCreateNew: (OfficeFileType) -> Unit
 ) {
     val p = LocalWsPalette.current
+    var showNewMenu by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(p.surfaceBg)
+            .background(p.chromeBrush)
             .statusBarsPadding()
             .height(44.dp)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Home button -> returns smoothly to Shree Office HomeScreen
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(34.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onHomeClick)
                 .testTag("ws_home_btn"),
@@ -71,55 +89,121 @@ fun WsTopSuiteBar(
                 imageVector = Icons.Outlined.Home,
                 contentDescription = "Home",
                 tint = p.iconTint,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(6.dp))
+
+        // Live horizontally scrollable Opened Document Tabs
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            WsSuiteApp.entries.forEach { suite ->
-                val selected = activeSuite == suite
-                val pillBg = when {
-                    !selected -> Color.Transparent
-                    suite == WsSuiteApp.WRITER -> p.writerPillBg
-                    suite == WsSuiteApp.SLIDES -> p.slidesPillBg
-                    else -> p.sheetsPillBg
+            openTabs.forEach { tab ->
+                val active = tab.tabId == activeTabId
+                val suite = when (tab.type) {
+                    OfficeFileType.DOC -> WsSuiteApp.WRITER
+                    OfficeFileType.SLIDE -> WsSuiteApp.SLIDES
+                    else -> WsSuiteApp.SHEETS
                 }
-                val textColor = when {
-                    !selected -> p.textSecondary
+                val activePill = when {
+                    !active -> Color.Transparent
+                    suite == WsSuiteApp.WRITER -> if (p.isDark) p.writerPillBg else p.writerPillBg.copy(alpha = 0.9f)
+                    suite == WsSuiteApp.SLIDES -> if (p.isDark) p.slidesPillBg else p.slidesPillBg.copy(alpha = 0.9f)
+                    else -> if (p.isDark) p.sheetsPillBg else p.sheetsPillBg.copy(alpha = 0.9f)
+                }
+                val activeInk = when {
+                    !active -> p.textSecondary
                     suite == WsSuiteApp.WRITER -> p.writerBlue
                     suite == WsSuiteApp.SLIDES -> p.slidesOrange
                     else -> p.sheetsGreen
                 }
+                val tabBorder = if (active) activeInk.copy(alpha = 0.30f) else p.divider.copy(alpha = 0.65f)
+
                 Row(
                     modifier = Modifier
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(pillBg)
-                        .clickable { onSelectSuite(suite) }
-                        .padding(horizontal = 10.dp)
-                        .testTag("ws_suite_${suite.name.lowercase()}"),
+                        .height(31.dp)
+                        .widthIn(min = 84.dp, max = 165.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (active) activePill else p.ribbonBg.copy(alpha = if (p.isGlossy) 0.42f else 0.55f))
+                        .border(0.75.dp, tabBorder, RoundedCornerShape(9.dp))
+                        .clickable { onSelectTab(tab.tabId) }
+                        .padding(start = 8.dp, end = 4.dp)
+                        .testTag("ws_open_tab_${tab.tabId}"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    WsSuiteBadgeIcon(suite = suite, size = 16.dp)
+                    WsSuiteBadgeIcon(suite = suite, size = 14.dp)
                     Text(
-                        text = suite.label,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = textColor,
-                        maxLines = 1
+                        text = tab.fileEntry.title,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (active) activeInk else p.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (tab.isDirty) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(activeInk)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .clickable { onCloseTab(tab.tabId) }
+                            .testTag("ws_close_tab_${tab.tabId}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close ${tab.fileEntry.title}",
+                            tint = p.textMuted,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                 }
             }
         }
+
+        Spacer(Modifier.width(4.dp))
+
+        // Quick `+` New Document/Sheet/Slide Tab button
+        Box {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(p.ribbonBg.copy(alpha = if (p.isGlossy) 0.50f else 0.7f))
+                    .border(0.7.dp, p.divider, RoundedCornerShape(8.dp))
+                    .clickable { showNewMenu = true }
+                    .testTag("ws_new_tab_btn"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = "New tab", tint = p.iconTint, modifier = Modifier.size(17.dp))
+            }
+            DropdownMenu(
+                expanded = showNewMenu,
+                onDismissRequest = { showNewMenu = false },
+                containerColor = p.elevatedBg
+            ) {
+                WsMenuItem("New Word Document", { showNewMenu = false; onCreateNew(OfficeFileType.DOC) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.WRITER, 16.dp) })
+                WsMenuItem("New Excel Workbook", { showNewMenu = false; onCreateNew(OfficeFileType.SHEET) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SHEETS, 16.dp) })
+                WsMenuItem("New PowerPoint Slides", { showNewMenu = false; onCreateNew(OfficeFileType.SLIDE) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SLIDES, 16.dp) })
+            }
+        }
     }
-    HorizontalDivider(thickness = 0.7.dp, color = p.divider)
+    HorizontalDivider(thickness = 0.65.dp, color = p.divider)
 }
 
-// Row 2: Exact Quick Access Toolbar (AutoSave toggle, Undo, Redo, Save, Print, Comments, Theme Moon, Share, Search)
+// Row 2: Glossy theme-synced Quick Access Toolbar
 @Composable
 fun WsQuickAccessBar(
     autoSave: Boolean,
@@ -140,8 +224,8 @@ fun WsQuickAccessBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(p.chromeBg)
-            .height(36.dp)
+            .background(p.chromeBrush)
+            .height(34.dp)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -152,14 +236,13 @@ fun WsQuickAccessBar(
             fontWeight = FontWeight.Normal
         )
         Spacer(Modifier.width(6.dp))
-        // Compact pill switch matching video frame 00:00
         Box(
             modifier = Modifier
                 .width(30.dp)
                 .height(17.dp)
                 .clip(CircleShape)
                 .background(if (autoSave) p.sheetsGreen else p.gridHeaderBg)
-                .border(1.dp, if (autoSave) p.sheetsGreen else p.strongDivider, CircleShape)
+                .border(0.9.dp, if (autoSave) p.sheetsGreen else p.strongDivider, CircleShape)
                 .clickable(onClick = onToggleAutoSave)
                 .padding(2.dp)
                 .testTag("ws_autosave_toggle"),
@@ -172,8 +255,7 @@ fun WsQuickAccessBar(
                     .background(if (autoSave) Color.White else p.textMuted)
             )
         }
-        Spacer(Modifier.width(10.dp))
-        // Undo
+        Spacer(Modifier.width(8.dp))
         WsQatIconBtn(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo)
         WsQatIconBtn(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo)
         WsQatIconBtn(Icons.Outlined.Save, "Save", onClick = onSave)
@@ -182,14 +264,12 @@ fun WsQuickAccessBar(
 
         Spacer(Modifier.weight(1f))
 
-        // Theme toggle moon/sun
         WsQatIconBtn(
             icon = if (isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
             desc = "Toggle Theme",
             onClick = onToggleDark
         )
         Spacer(Modifier.width(2.dp))
-        // Share ▾
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(6.dp))
@@ -209,7 +289,7 @@ fun WsQuickAccessBar(
 
 @Composable
 private fun WsQatIconBtn(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     desc: String,
     enabled: Boolean = true,
     onClick: () -> Unit
@@ -225,13 +305,13 @@ private fun WsQatIconBtn(
         Icon(
             imageVector = icon,
             contentDescription = desc,
-            tint = if (enabled) p.iconTint else p.iconMuted.copy(alpha = 0.55f),
+            tint = if (enabled) p.iconTint else p.iconMuted.copy(alpha = 0.45f),
             modifier = Modifier.size(16.dp)
         )
     }
 }
 
-// Row 3: File + Ribbon Tabs Strip (horizontally scrollable, exact active pill highlight)
+// Row 3: File + Ribbon Tabs Strip (glossy theme-tinted active pill)
 @Composable
 fun WsRibbonTabStrip(
     tabs: List<String>,
@@ -243,8 +323,8 @@ fun WsRibbonTabStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(p.chromeBg)
-            .height(34.dp)
+            .background(p.chromeBrush)
+            .height(32.dp)
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -255,7 +335,7 @@ fun WsRibbonTabStrip(
             val active = idx == selectedIndex && !isFile
             Box(
                 modifier = Modifier
-                    .height(28.dp)
+                    .height(26.dp)
                     .clip(RoundedCornerShape(7.dp))
                     .background(if (active) p.activeTabBg else Color.Transparent)
                     .clickable {

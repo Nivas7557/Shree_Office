@@ -2,26 +2,33 @@ package shree.office.worksuite
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import shree.office.ui.theme.CrystalPaletteTokens
 
-// Crisp desktop WorkSuite color tokens matching the reference light Office aesthetic
+// Crisp WorkSuite color tokens dynamically driven by Light, Dark, and Glossy Polymorphic themes
 @Immutable
 data class WsPalette(
     val isDark: Boolean = false,
+    val isGlossy: Boolean = false,
     // Chrome & ribbon surfaces
     val chromeBg: Color = Color(0xFFF3F4F6),
+    val chromeBrush: Brush = Brush.verticalGradient(listOf(Color(0xFFF3F4F6), Color(0xFFECEFF3))),
     val ribbonBg: Color = Color(0xFFFFFFFF),
+    val ribbonBrush: Brush = Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFFFFFFF))),
     val ribbonBorder: Color = Color(0xFFE5E7EB),
     val activeTabBg: Color = Color(0xFFE5E7EB),
     val surfaceBg: Color = Color(0xFFFFFFFF),
     val elevatedBg: Color = Color(0xFFFFFFFF),
     val divider: Color = Color(0xFFE5E7EB),
     val strongDivider: Color = Color(0xFFD1D5DB),
-    // Grid
+    // Grid (always razor-sharp readable paper/dark slate)
     val gridBg: Color = Color(0xFFFFFFFF),
     val gridHeaderBg: Color = Color(0xFFF8F9FA),
     val gridHeaderSelectedBg: Color = Color(0xFFE8F5E9),
     val gridLine: Color = Color(0xFFE5E7EB),
+    val selectionTint: Color = Color(0x18107C41),
     // Text & icons
     val textPrimary: Color = Color(0xFF1F2937),
     val textSecondary: Color = Color(0xFF4B5563),
@@ -31,7 +38,8 @@ data class WsPalette(
     val hoverBg: Color = Color(0xFFF3F4F6),
     val inputBg: Color = Color(0xFFFFFFFF),
     val inputBorder: Color = Color(0xFFD1D5DB),
-    // Brand accents
+    // Brand & theme accents
+    val themeAccent: Color = Color(0xFF107C41),
     val sheetsGreen: Color = Color(0xFF107C41),
     val sheetsSidebar: Color = Color(0xFF185C37),
     val sheetsPillBg: Color = Color(0xFFE6F4EA),
@@ -47,30 +55,35 @@ data class WsPalette(
     val statusBarBg: Color = Color(0xFFF8F9FA)
 )
 
-val LightWsPalette = WsPalette(isDark = false)
+val LightWsPalette = WsPalette(isDark = false, isGlossy = false)
 
 val DarkWsPalette = WsPalette(
     isDark = true,
-    chromeBg = Color(0xFF181A1F),
-    ribbonBg = Color(0xFF22252B),
-    ribbonBorder = Color(0xFF31353D),
-    activeTabBg = Color(0xFF31353D),
-    surfaceBg = Color(0xFF1C1E24),
-    elevatedBg = Color(0xFF262930),
-    divider = Color(0xFF31353D),
-    strongDivider = Color(0xFF3F444E),
-    gridBg = Color(0xFF1A1C21),
-    gridHeaderBg = Color(0xFF23262D),
-    gridHeaderSelectedBg = Color(0xFF1A3A2A),
-    gridLine = Color(0xFF2E323A),
+    isGlossy = false,
+    chromeBg = Color(0xFF161920),
+    chromeBrush = Brush.verticalGradient(listOf(Color(0xFF161920), Color(0xFF12151B))),
+    ribbonBg = Color(0xFF1E222B),
+    ribbonBrush = Brush.verticalGradient(listOf(Color(0xFF1E222B), Color(0xFF1B1F27))),
+    ribbonBorder = Color(0xFF2D3340),
+    activeTabBg = Color(0xFF2C3240),
+    surfaceBg = Color(0xFF1A1D25),
+    elevatedBg = Color(0xFF222630),
+    divider = Color(0xFF2B303C),
+    strongDivider = Color(0xFF3C4352),
+    gridBg = Color(0xFF14171D),
+    gridHeaderBg = Color(0xFF1C2029),
+    gridHeaderSelectedBg = Color(0xFF183827),
+    gridLine = Color(0xFF262B35),
+    selectionTint = Color(0x2822C55E),
     textPrimary = Color(0xFFF3F4F6),
     textSecondary = Color(0xFFD1D5DB),
     textMuted = Color(0xFF9CA3AF),
     iconTint = Color(0xFFE5E7EB),
     iconMuted = Color(0xFF6B7280),
-    hoverBg = Color(0xFF2E323A),
-    inputBg = Color(0xFF1A1C21),
-    inputBorder = Color(0xFF3F444E),
+    hoverBg = Color(0xFF282E3A),
+    inputBg = Color(0xFF15181F),
+    inputBorder = Color(0xFF3A4150),
+    themeAccent = Color(0xFF38BDF8),
     sheetsGreen = Color(0xFF22C55E),
     sheetsSidebar = Color(0xFF14532D),
     sheetsPillBg = Color(0xFF163A26),
@@ -81,8 +94,81 @@ val DarkWsPalette = WsPalette(
     slidesSidebar = Color(0xFF9A3412),
     slidesPillBg = Color(0xFF431407),
     accentBlue = Color(0xFF60A5FA),
-    statusBarBg = Color(0xFF181A1F)
+    statusBarBg = Color(0xFF161920)
 )
+
+// Builds a WorkSuite palette seamlessly synced with Shree Office's Light / Dark / Glossy Polymorphic settings
+fun wsPaletteFromCrystal(crystal: CrystalPaletteTokens): WsPalette {
+    val isDark = crystal.isDark
+    val glossy = crystal.glossyPolymorphic
+    val accent = crystal.accent
+    val stops = crystal.palette.swatchStops
+    val startTint = stops.firstOrNull() ?: accent
+    val endTint = stops.lastOrNull() ?: accent
+
+    if (!glossy) {
+        return if (isDark) DarkWsPalette.copy(themeAccent = accent)
+        else LightWsPalette.copy(themeAccent = accent)
+    }
+
+    return if (isDark) {
+        val chromeTop = lerp(Color(0xFF111827), startTint, 0.22f)
+        val chromeBot = lerp(Color(0xFF0E1420), endTint, 0.14f)
+        val ribbonTop = lerp(Color(0xFF1A2233), startTint, 0.18f).copy(alpha = 0.90f)
+        val ribbonBot = lerp(Color(0xFF141B29), endTint, 0.12f).copy(alpha = 0.94f)
+        val border = Color.White.copy(alpha = 0.14f)
+        DarkWsPalette.copy(
+            isGlossy = true,
+            themeAccent = accent,
+            chromeBg = chromeTop,
+            chromeBrush = Brush.horizontalGradient(listOf(chromeTop, chromeBot)),
+            ribbonBg = ribbonTop,
+            ribbonBrush = Brush.verticalGradient(listOf(ribbonTop, ribbonBot)),
+            ribbonBorder = border,
+            activeTabBg = accent.copy(alpha = 0.26f),
+            surfaceBg = lerp(Color(0xFF121826), startTint, 0.12f),
+            elevatedBg = lerp(Color(0xFF161F30), startTint, 0.14f).copy(alpha = 0.98f),
+            divider = Color.White.copy(alpha = 0.11f),
+            strongDivider = Color.White.copy(alpha = 0.20f),
+            gridBg = Color(0xFF12161E),
+            gridHeaderBg = lerp(Color(0xFF19202D), startTint, 0.10f),
+            gridHeaderSelectedBg = accent.copy(alpha = 0.22f),
+            gridLine = Color.White.copy(alpha = 0.08f),
+            selectionTint = accent.copy(alpha = 0.18f),
+            inputBg = Color(0xFF0E131D).copy(alpha = 0.86f),
+            inputBorder = Color.White.copy(alpha = 0.16f),
+            statusBarBg = chromeBot
+        )
+    } else {
+        val chromeTop = lerp(Color(0xFFF1F5F9), startTint, 0.15f)
+        val chromeBot = lerp(Color(0xFFEEF2F7), endTint, 0.10f)
+        val ribbonTop = Color.White.copy(alpha = 0.90f)
+        val ribbonBot = lerp(Color.White, endTint, 0.05f).copy(alpha = 0.92f)
+        val border = lerp(Color(0xFFCBD5E1), accent, 0.22f).copy(alpha = 0.72f)
+        LightWsPalette.copy(
+            isGlossy = true,
+            themeAccent = accent,
+            chromeBg = chromeTop,
+            chromeBrush = Brush.horizontalGradient(listOf(chromeTop, chromeBot)),
+            ribbonBg = ribbonTop,
+            ribbonBrush = Brush.verticalGradient(listOf(ribbonTop, ribbonBot)),
+            ribbonBorder = border,
+            activeTabBg = accent.copy(alpha = 0.16f),
+            surfaceBg = lerp(Color(0xFFF8FAFC), startTint, 0.07f),
+            elevatedBg = Color.White.copy(alpha = 0.98f),
+            divider = lerp(Color(0xFFE2E8F0), accent, 0.14f),
+            strongDivider = lerp(Color(0xFFCBD5E1), accent, 0.18f),
+            gridBg = Color(0xFFFFFFFF),
+            gridHeaderBg = lerp(Color(0xFFF8FAFC), startTint, 0.06f),
+            gridHeaderSelectedBg = accent.copy(alpha = 0.14f),
+            gridLine = Color(0xFFE5E7EB),
+            selectionTint = accent.copy(alpha = 0.12f),
+            inputBg = Color.White.copy(alpha = 0.92f),
+            inputBorder = lerp(Color(0xFFD1D5DB), accent, 0.22f),
+            statusBarBg = chromeBot
+        )
+    }
+}
 
 val LocalWsPalette = compositionLocalOf { LightWsPalette }
 

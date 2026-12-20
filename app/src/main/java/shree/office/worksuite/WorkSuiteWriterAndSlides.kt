@@ -147,7 +147,7 @@ fun WsWriterCanvas(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(p.chromeBg)
+            .background(p.chromeBrush)
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         contentAlignment = Alignment.TopCenter
@@ -230,7 +230,7 @@ fun WsSlidesCanvas(
     val p = LocalWsPalette.current
     val current = slides.getOrElse(activeIndex) { WsSlideItem() }
     Column(
-        modifier = modifier.fillMaxSize().background(p.chromeBg).padding(16.dp),
+        modifier = modifier.fillMaxSize().background(p.chromeBrush).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Surface(

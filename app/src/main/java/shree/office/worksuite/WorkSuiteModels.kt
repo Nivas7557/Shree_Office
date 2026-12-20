@@ -347,3 +347,146 @@ private fun evalArithmetic(s: String): Double? {
         if (result.isNaN() || result.isInfinite()) null else result
     } catch (_: Exception) { null }
 }
+
+// Dynamic row & column manipulation helpers used by grid tap/long-press menus & Ribbon actions
+
+fun WsSheetData.insertRowAt(targetRow: Int): WsSheetData {
+    val nextCells = mutableMapOf<String, String>()
+    cells.forEach { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@forEach
+        val newR = if (pos.first >= targetRow) pos.first + 1 else pos.first
+        nextCells[wsCellKey(newR, pos.second)] = v
+    }
+    val nextStyles = mutableMapOf<String, WsCellStyle>()
+    styles.forEach { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@forEach
+        val newR = if (pos.first >= targetRow) pos.first + 1 else pos.first
+        nextStyles[wsCellKey(newR, pos.second)] = v
+    }
+    val nextHeights = mutableMapOf<Int, Float>()
+    rowHeightsDp.forEach { (r, h) ->
+        nextHeights[if (r >= targetRow) r + 1 else r] = h
+    }
+    return copy(cells = nextCells, styles = nextStyles, rowHeightsDp = nextHeights)
+}
+
+fun WsSheetData.deleteRowAt(targetRow: Int): WsSheetData {
+    val nextCells = mutableMapOf<String, String>()
+    cells.forEach { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@forEach
+        if (pos.first == targetRow) return@forEach
+        val newR = if (pos.first > targetRow) pos.first - 1 else pos.first
+        nextCells[wsCellKey(newR, pos.second)] = v
+    }
+    val nextStyles = mutableMapOf<String, WsCellStyle>()
+    styles.forEach { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@forEach
+        if (pos.first == targetRow) return@forEach
+        val newR = if (pos.first > targetRow) pos.first - 1 else pos.first
+        nextStyles[wsCellKey(newR, pos.second)] = v
+    }
+    val nextHeights = mutableMapOf<Int, Float>()
+    rowHeightsDp.forEach { (r, h) ->
+        if (r == targetRow) return@forEach
+        nextHeights[if (r > targetRow) r - 1 else r] = h
+    }
+    return copy(cells = nextCells, styles = nextStyles, rowHeightsDp = nextHeights)
+}
+
+fun WsSheetData.insertColAt(targetCol: Int): WsSheetData {
+    val nextCells = mutableMapOf<String, String>()
+    cells.forEach { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@forEach
+        val newC = if (pos.second >= targetCol) pos.second + 1 else pos.second
+        nextCells[wsCellKey(pos.first, newC)] = v
+    }
+    val nextStyles = mutableMapOf<String, WsCellStyle>()
+    styles.forEach { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@forEach
+        val newC = if (pos.second >= targetCol) pos.second + 1 else pos.second
+        nextStyles[wsCellKey(pos.first, newC)] = v
+    }
+    val nextWidths = mutableMapOf<Int, Float>()
+    colWidthsDp.forEach { (c, w) ->
+        nextWidths[if (c >= targetCol) c + 1 else c] = w
+    }
+    return copy(cells = nextCells, styles = nextStyles, colWidthsDp = nextWidths)
+}
+
+fun WsSheetData.deleteColAt(targetCol: Int): WsSheetData {
+    val nextCells = mutableMapOf<String, String>()
+    cells.forEach { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@forEach
+        if (pos.second == targetCol) return@forEach
+        val newC = if (pos.second > targetCol) pos.second - 1 else pos.second
+        nextCells[wsCellKey(pos.first, newC)] = v
+    }
+    val nextStyles = mutableMapOf<String, WsCellStyle>()
+    styles.forEach { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@forEach
+        if (pos.second == targetCol) return@forEach
+        val newC = if (pos.second > targetCol) pos.second - 1 else pos.second
+        nextStyles[wsCellKey(pos.first, newC)] = v
+    }
+    val nextWidths = mutableMapOf<Int, Float>()
+    colWidthsDp.forEach { (c, w) ->
+        if (c == targetCol) return@forEach
+        nextWidths[if (c > targetCol) c - 1 else c] = w
+    }
+    return copy(cells = nextCells, styles = nextStyles, colWidthsDp = nextWidths)
+}
+
+fun WsSheetData.clearRowAt(targetRow: Int): WsSheetData = copy(
+    cells = cells.filterKeys { wsParseCellKey(it)?.first != targetRow }
+)
+
+fun WsSheetData.clearColAt(targetCol: Int): WsSheetData = copy(
+    cells = cells.filterKeys { wsParseCellKey(it)?.second != targetCol }
+)
+
+fun WsSheetData.sortByColumn(targetCol: Int, ascending: Boolean): WsSheetData {
+    val populatedRows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
+    if (populatedRows.size <= 1) return this
+    val rowValues = populatedRows.map { r ->
+        val sortKey = cells[wsCellKey(r, targetCol)].orEmpty()
+        r to sortKey
+    }
+    val sortedPairs = if (ascending) {
+        rowValues.sortedWith { a, b ->
+            val an = a.second.toDoubleOrNull()
+            val bn = b.second.toDoubleOrNull()
+            if (an != null && bn != null) an.compareTo(bn)
+            else a.second.lowercase().compareTo(b.second.lowercase())
+        }
+    } else {
+        rowValues.sortedWith { a, b ->
+            val an = a.second.toDoubleOrNull()
+            val bn = b.second.toDoubleOrNull()
+            if (an != null && bn != null) bn.compareTo(an)
+            else b.second.lowercase().compareTo(a.second.lowercase())
+        }
+    }
+    val rowMapping = sortedPairs.mapIndexed { idx, pair -> pair.first to populatedRows[idx] }.toMap()
+    val nextCells = mutableMapOf<String, String>()
+    cells.forEach { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@forEach
+        val dstR = rowMapping[pos.first] ?: pos.first
+        nextCells[wsCellKey(dstR, pos.second)] = v
+    }
+    val nextStyles = mutableMapOf<String, WsCellStyle>()
+    styles.forEach { (k, v) ->
+        val pos = wsParseCellKey(k) ?: return@forEach
+        val dstR = rowMapping[pos.first] ?: pos.first
+        nextStyles[wsCellKey(dstR, pos.second)] = v
+    }
+    return copy(cells = nextCells, styles = nextStyles)
+}
+
+fun WsSheetData.autoFitCol(targetCol: Int): WsSheetData {
+    val maxLen = cells.entries
+        .filter { wsParseCellKey(it.key)?.second == targetCol }
+        .maxOfOrNull { it.value.length } ?: 6
+    val fitted = (maxLen * 8.5f + 18f).coerceIn(56f, 220f)
+    return copy(colWidthsDp = colWidthsDp + (targetCol to fitted))
+}
+
