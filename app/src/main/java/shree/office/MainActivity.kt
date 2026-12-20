@@ -546,7 +546,8 @@ class MainActivity : ComponentActivity() {
                                                 showRibbonSettings = true
                                             },
                                             ribbonDockPosition = state.ribbonDockPosition,
-                                            onToggleRibbonDockPosition = { vm.toggleRibbonDockPosition() }
+                                            onToggleRibbonDockPosition = { vm.toggleRibbonDockPosition() },
+                                            onCreateFromTemplate = { tpl -> vm.createAndOpenFile(tpl.title, tpl.type, tpl.id) }
                                         )
                                         OfficeFileType.SHEET -> SheetsEditorScreen(
                                             tab = currentActiveTab,
@@ -572,7 +573,8 @@ class MainActivity : ComponentActivity() {
                                                 showRibbonSettings = true
                                             },
                                             ribbonDockPosition = state.ribbonDockPosition,
-                                            onToggleRibbonDockPosition = { vm.toggleRibbonDockPosition() }
+                                            onToggleRibbonDockPosition = { vm.toggleRibbonDockPosition() },
+                                            onCreateFromTemplate = { tpl -> vm.createAndOpenFile(tpl.title, tpl.type, tpl.id) }
                                         )
                                         OfficeFileType.SLIDE -> SlidesEditorScreen(
                                             tab = currentActiveTab,
@@ -593,7 +595,8 @@ class MainActivity : ComponentActivity() {
                                             onOpenLocalShare = { showLocalShareDialog = true },
                                             onPrintClick = { showPrintStudio = true },
                                             ribbonDockPosition = state.ribbonDockPosition,
-                                            onToggleRibbonDockPosition = { vm.toggleRibbonDockPosition() }
+                                            onToggleRibbonDockPosition = { vm.toggleRibbonDockPosition() },
+                                            onCreateFromTemplate = { tpl -> vm.createAndOpenFile(tpl.title, tpl.type, tpl.id) }
                                         )
                                         OfficeFileType.PDF -> PdfViewerScreen(
                                             tab = currentActiveTab,

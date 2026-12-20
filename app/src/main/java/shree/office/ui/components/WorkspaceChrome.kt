@@ -476,74 +476,105 @@ fun OverlayThumbRibbonHost(
                             Spacer(Modifier.weight(1f))
                         }
 
-                        // Right: reverse-L frosted crystal floating controls (readable over dense gridlines & text)
-                        val crystalPill = LocalCrystalTheme.current
-                        val pillFill = crystalPill.dockBg.copy(alpha = if (isDark) 0.90f else 0.94f)
-                        val pillBorder = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF0F172A).copy(alpha = 0.14f)
+                        // Right: translucent glossy crystal floating controls with dual contrast edge (legible on light paper, dark sheets & charts)
+                        val pillFillBrush = if (isDark) {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFF0F172A).copy(alpha = 0.56f),
+                                    Color(0xFF020617).copy(alpha = 0.68f)
+                                )
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.72f),
+                                    Color(0xFFF1F5F9).copy(alpha = 0.58f)
+                                )
+                            )
+                        }
+                        val outerContrastEdge = if (isDark) Color.Black.copy(alpha = 0.42f) else Color(0xFF0F172A).copy(alpha = 0.20f)
+                        val innerSpecularRim = Brush.verticalGradient(
+                            if (isDark) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.46f),
+                                    Color.White.copy(alpha = 0.16f),
+                                    Color.White.copy(alpha = 0.26f)
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 0.96f),
+                                    Color(0xFF0F172A).copy(alpha = 0.10f),
+                                    Color.White.copy(alpha = 0.78f)
+                                )
+                            }
+                        )
+                        val pillIconTint = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
                         Column(
                             horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             if (hasUndoRedo) {
-                                Column(
+                                Box(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(pillFill)
-                                        .border(
-                                            width = 0.75.dp,
-                                            color = pillBorder,
-                                            shape = CircleShape
-                                        ),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                        .border(1.dp, outerContrastEdge, CircleShape)
+                                        .padding(0.75.dp)
+                                        .clip(CircleShape)
+                                        .background(pillFillBrush)
+                                        .border(1.dp, innerSpecularRim, CircleShape)
                                 ) {
-                                    IconButton(
-                                        onClick = onUndo!!,
-                                        enabled = canUndo,
-                                        modifier = Modifier.testTag("editor_undo_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Undo,
-                                            contentDescription = "Undo",
-                                            tint = if (canUndo) colors.onSurface else colors.onSurface.copy(alpha = 0.28f),
-                                            modifier = Modifier.size(19.dp)
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        IconButton(
+                                            onClick = onUndo!!,
+                                            enabled = canUndo,
+                                            modifier = Modifier.testTag("editor_undo_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                                contentDescription = "Undo",
+                                                tint = if (canUndo) pillIconTint else pillIconTint.copy(alpha = 0.30f),
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .width(18.dp)
+                                                .height(0.75.dp)
+                                                .background(if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF0F172A).copy(alpha = 0.16f))
                                         )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .width(16.dp)
-                                            .height(0.6.dp)
-                                            .background(if (isDark) Color.White.copy(alpha = 0.16f) else Color(0xFF0F172A).copy(alpha = 0.12f))
-                                    )
-                                    IconButton(
-                                        onClick = onRedo!!,
-                                        enabled = canRedo,
-                                        modifier = Modifier.testTag("editor_redo_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Redo,
-                                            contentDescription = "Redo",
-                                            tint = if (canRedo) colors.onSurface else colors.onSurface.copy(alpha = 0.28f),
-                                            modifier = Modifier.size(19.dp)
-                                        )
+                                        IconButton(
+                                            onClick = onRedo!!,
+                                            enabled = canRedo,
+                                            modifier = Modifier.testTag("editor_redo_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Redo,
+                                                contentDescription = "Redo",
+                                                tint = if (canRedo) pillIconTint else pillIconTint.copy(alpha = 0.30f),
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
 
                             if (showFloatingTrailing) {
-                                Row(
+                                Box(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(pillFill)
-                                        .border(
-                                            width = 0.75.dp,
-                                            color = pillBorder,
-                                            shape = CircleShape
-                                        )
-                                        .padding(horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(0.dp),
-                                    content = statusTrailingActions
-                                )
+                                        .border(1.dp, outerContrastEdge, CircleShape)
+                                        .padding(0.75.dp)
+                                        .clip(CircleShape)
+                                        .background(pillFillBrush)
+                                        .border(1.dp, innerSpecularRim, CircleShape)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                                        content = statusTrailingActions
+                                    )
+                                }
                             }
                         }
                     }

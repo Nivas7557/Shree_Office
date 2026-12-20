@@ -50,7 +50,7 @@ fun buildWordDeckGroups(
                                     label = style.fontFamily.ifBlank { "Calibri" },
                                     widthDp = 86.dp,
                                     bubbleTitle = "Font Family",
-                                    bubbleOptions = listOf("Calibri", "Jakarta", "Merriweather", "JetBrains").map { f ->
+                                    bubbleOptions = OfficeTokens.PopularFonts.map { f ->
                                         BubbleOption(f, selected = style.fontFamily == f) {
                                             cb.onMutateSelected("Font $f") { it.copy(style = it.style.copy(fontFamily = f)) }
                                         }

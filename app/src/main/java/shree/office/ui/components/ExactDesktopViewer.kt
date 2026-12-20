@@ -296,6 +296,11 @@ fun EmbeddedDesktopWebCanvas(
                                             "caladea.ttf" -> R.font.caladea
                                             "arimo.ttf" -> R.font.arimo
                                             "tinos.ttf" -> R.font.tinos
+                                            "open_sans.ttf" -> R.font.open_sans
+                                            "roboto.ttf" -> R.font.roboto
+                                            "lato.ttf" -> R.font.lato
+                                            "plus_jakarta_sans.ttf" -> R.font.plus_jakarta_sans
+                                            "merriweather.ttf" -> R.font.merriweather
                                             "jetbrains_mono.ttf" -> R.font.jetbrains_mono
                                             else -> null
                                         }

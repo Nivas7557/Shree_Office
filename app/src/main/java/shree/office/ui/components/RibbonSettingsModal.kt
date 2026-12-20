@@ -96,13 +96,13 @@ fun RibbonSettingsModal(
                     .fillMaxWidth(0.95f)
                     .widthIn(max = 680.dp)
                     .heightIn(max = maxHeight * 0.88f)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(crystal.popoverBg)
-                    .border(0.9.dp, suiteAccent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                    .border(0.9.dp, suiteAccent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                     .clickable(enabled = false) {}
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .padding(horizontal = 13.dp, vertical = 11.dp)
                     .testTag("ribbon_settings_modal"),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Header
                 Row(
@@ -233,9 +233,9 @@ fun RibbonSettingsModal(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .glossySurface(shape = CircleShape, elevated = true)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .glossySurface(shape = RoundedCornerShape(12.dp), elevated = true)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     listOf(
                         Triple(OfficeFileType.DOC, "Word (${wordConfig.mode.label})", OfficeTokens.DocBlue to OfficeTokens.DocBlueSoft),
@@ -251,13 +251,13 @@ fun RibbonSettingsModal(
                                 .then(
                                     if (active) {
                                         Modifier.glossyPill(
-                                            shape = CircleShape,
+                                            shape = RoundedCornerShape(9.dp),
                                             colors = listOf(softAccent, accent),
                                             borderColor = Color.White.copy(alpha = 0.55f),
-                                            borderWidth = 1.dp
+                                            borderWidth = 0.9.dp
                                         )
                                     } else {
-                                        Modifier.clip(CircleShape)
+                                        Modifier.clip(RoundedCornerShape(9.dp))
                                     }
                                 )
                                 .clickable { selectedSuite = type }

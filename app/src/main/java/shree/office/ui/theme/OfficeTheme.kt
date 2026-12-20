@@ -75,6 +75,25 @@ val TinosFamily = FontFamily(
     Font(R.font.tinos, FontWeight.Bold)
 )
 
+val OpenSansFamily = FontFamily(
+    Font(R.font.open_sans, FontWeight.Normal),
+    Font(R.font.open_sans, FontWeight.Medium),
+    Font(R.font.open_sans, FontWeight.SemiBold),
+    Font(R.font.open_sans, FontWeight.Bold)
+)
+
+val RobotoFamily = FontFamily(
+    Font(R.font.roboto, FontWeight.Normal),
+    Font(R.font.roboto, FontWeight.Medium),
+    Font(R.font.roboto, FontWeight.Bold)
+)
+
+val LatoFamily = FontFamily(
+    Font(R.font.lato, FontWeight.Normal),
+    Font(R.font.lato, FontWeight.Medium),
+    Font(R.font.lato, FontWeight.Bold)
+)
+
 // 8 curated high-contrast theme palettes: 4 Solid + 4 Gradient
 enum class AppThemePalette(
     val label: String,
@@ -545,13 +564,31 @@ object OfficeTokens {
         }
     }
 
+    // All popular built-in fonts bundled offline in res/font/
+    val PopularFonts = listOf(
+        "Calibri",
+        "Arial",
+        "Times New Roman",
+        "Cambria",
+        "Open Sans",
+        "Roboto",
+        "Lato",
+        "Jakarta",
+        "Merriweather",
+        "JetBrains Mono"
+    )
+
     // Resolves a font key name stored in document/slide JSON to a Compose FontFamily
     fun resolveFontFamily(key: String): FontFamily = when (key.trim().lowercase()) {
         "calibri", "carlito", "aptos", "segoe ui" -> CarlitoFamily
         "cambria", "caladea", "georgia" -> CaladeaFamily
         "arial", "arimo", "helvetica" -> ArimoFamily
-        "times new roman", "tinos", "merriweather", "serif" -> TinosFamily
-        "jakarta", "sans" -> PlusJakartaSansFamily
+        "times new roman", "tinos", "serif" -> TinosFamily
+        "merriweather" -> MerriweatherFamily
+        "open sans", "opensans" -> OpenSansFamily
+        "roboto" -> RobotoFamily
+        "lato" -> LatoFamily
+        "jakarta", "plus jakarta sans", "sans" -> PlusJakartaSansFamily
         "jetbrains", "mono", "consolas", "jetbrains mono" -> JetBrainsMonoFamily
         else -> CarlitoFamily
     }

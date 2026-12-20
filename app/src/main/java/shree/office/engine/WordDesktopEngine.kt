@@ -1432,7 +1432,13 @@ object WordDesktopEngine {
               @font-face{font-family:'Arial';src:url('https://shree.local/font/arimo.ttf') format('truetype');font-weight:400;font-style:normal;}
               @font-face{font-family:'Helvetica';src:url('https://shree.local/font/arimo.ttf') format('truetype');font-weight:400;font-style:normal;}
               @font-face{font-family:'Times New Roman';src:url('https://shree.local/font/tinos.ttf') format('truetype');font-weight:400;font-style:normal;}
+              @font-face{font-family:'Open Sans';src:url('https://shree.local/font/open_sans.ttf') format('truetype');font-weight:400;font-style:normal;}
+              @font-face{font-family:'Roboto';src:url('https://shree.local/font/roboto.ttf') format('truetype');font-weight:400;font-style:normal;}
+              @font-face{font-family:'Lato';src:url('https://shree.local/font/lato.ttf') format('truetype');font-weight:400;font-style:normal;}
+              @font-face{font-family:'Jakarta';src:url('https://shree.local/font/plus_jakarta_sans.ttf') format('truetype');font-weight:400;font-style:normal;}
+              @font-face{font-family:'Merriweather';src:url('https://shree.local/font/merriweather.ttf') format('truetype');font-weight:400;font-style:normal;}
               @font-face{font-family:'Consolas';src:url('https://shree.local/font/jetbrains_mono.ttf') format('truetype');font-weight:400;font-style:normal;}
+              @font-face{font-family:'JetBrains Mono';src:url('https://shree.local/font/jetbrains_mono.ttf') format('truetype');font-weight:400;font-style:normal;}
 
               *{box-sizing:border-box;-webkit-text-size-adjust:none;text-size-adjust:none;}
               html,body{

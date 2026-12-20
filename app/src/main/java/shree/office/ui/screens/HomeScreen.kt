@@ -119,64 +119,64 @@ fun HomeScreen(
             .fillMaxWidth()
             .widthIn(max = 720.dp)
     ) {
-        // Brand Header + Active Windows quick-return pill
+        // Compact Brand Header + Active Windows quick-return pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = hPad, vertical = 10.dp),
+                .padding(horizontal = hPad, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Shree Office",
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = colors.onBackground
                 )
                 Text(
                     text = "Word • Excel • PowerPoint • PDF",
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.primary
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (state.openTabs.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .crystalSurface(shape = CircleShape, accentTint = colors.primary)
+                            .crystalSurface(shape = RoundedCornerShape(10.dp), accentTint = colors.primary)
                             .clickable(onClick = onResumeActiveTab)
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
                             .testTag("home_resume_windows_pill"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Default.FilterNone, contentDescription = "Open Windows", tint = colors.primary, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.FilterNone, contentDescription = "Open Windows", tint = colors.primary, modifier = Modifier.size(13.dp))
                         Text(
                             text = "${state.openTabs.size} Open",
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = colors.primary
                         )
                     }
                 }
                 IconButton(onClick = onImportClick, modifier = Modifier.testTag("home_import_btn")) {
-                    Icon(Icons.Default.UploadFile, contentDescription = "Import Office or PDF File", tint = colors.onBackground)
+                    Icon(Icons.Default.UploadFile, contentDescription = "Import Office or PDF File", tint = colors.onBackground, modifier = Modifier.size(21.dp))
                 }
             }
         }
 
-        // Compact crystal Recent | Folders Segmented Switcher inside Home
+        // Sleek compact crystal Recent | Folders Segmented Switcher inside Home
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = hPad)
-                .padding(bottom = 8.dp)
-                .crystalSurface(shape = RoundedCornerShape(16.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(bottom = 6.dp)
+                .crystalSurface(shape = RoundedCornerShape(11.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             HomeSubView.entries.forEach { sub ->
                 val selected = state.homeSubView == sub
@@ -184,19 +184,19 @@ fun HomeScreen(
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(
                             if (selected) {
                                 if (crystal.isDark) colors.primary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.94f)
                             } else Color.Transparent
                         )
                         .border(
-                            width = if (selected) 0.85.dp else 0.dp,
+                            width = if (selected) 0.8.dp else 0.dp,
                             color = if (selected) colors.primary.copy(alpha = 0.45f) else Color.Transparent,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(8.dp)
                         )
                         .clickable { onSelectSubView(sub) }
-                        .padding(vertical = 8.dp)
+                        .padding(vertical = 5.dp)
                         .testTag("home_sub_${sub.name.lowercase()}"),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
@@ -205,12 +205,12 @@ fun HomeScreen(
                         imageVector = if (sub == HomeSubView.RECENT) Icons.Default.History else Icons.Default.Folder,
                         contentDescription = sub.label,
                         tint = if (selected) colors.primary else colors.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
                         text = sub.label,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) colors.onSurface else colors.onSurfaceVariant
                     )
@@ -250,8 +250,8 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = hPad),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 104.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(top = 2.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Active Windows quick chips if multiple docs are open in RAM
                 if (state.openTabs.isNotEmpty()) {
@@ -344,7 +344,8 @@ fun HomeScreen(
                             },
                             isError = state.globalSearchError != null,
                             singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                            shape = RoundedCornerShape(11.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = crystal.cardElevatedBg,
                                 unfocusedContainerColor = crystal.cardBg,
@@ -457,39 +458,45 @@ fun HomeScreen(
                     }
                 }
 
-                // Suite & Pinned Filter Chips + Contextual Bubble Sort Menu
+                // Compact Suite & Pinned Filter Strip + Contextual Bubble Sort Menu
                 item(key = "filter_chips", contentType = "filters") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FilterChip(
-                            selected = state.typeFilter == null && !state.pinnedOnly,
-                            onClick = { onTypeFilterChange(null) },
-                            label = { Text("All (${state.recentFiles.size})") }
+                        val allSelected = state.typeFilter == null && !state.pinnedOnly
+                        HomeCompactPill(
+                            label = "All (${state.recentFiles.size})",
+                            selected = allSelected,
+                            accent = colors.primary,
+                            onClick = { onTypeFilterChange(null) }
                         )
-                        FilterChip(
+                        HomeCompactPill(
+                            label = "Pinned",
+                            icon = Icons.Default.PushPin,
                             selected = state.pinnedOnly,
-                            onClick = onTogglePinnedOnly,
-                            leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                            label = { Text("Pinned") }
+                            accent = colors.primary,
+                            onClick = onTogglePinnedOnly
                         )
                         OfficeFileType.entries.forEach { t ->
-                            FilterChip(
+                            HomeCompactPill(
+                                label = t.shortBadge,
                                 selected = state.typeFilter == t,
-                                onClick = { onTypeFilterChange(if (state.typeFilter == t) null else t) },
-                                label = { Text(t.shortBadge) }
+                                accent = suiteAccentColor(t),
+                                onClick = { onTypeFilterChange(if (state.typeFilter == t) null else t) }
                             )
                         }
                         var sortBubbleOpen by remember { mutableStateOf(false) }
                         Box {
-                            AssistChip(
-                                onClick = { sortBubbleOpen = true },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text("${state.sortMode.label} ▾") }
+                            HomeCompactPill(
+                                label = "${state.sortMode.label} ▾",
+                                icon = Icons.AutoMirrored.Filled.Sort,
+                                selected = false,
+                                accent = colors.primary,
+                                onClick = { sortBubbleOpen = true }
                             )
                             ContextualBubbleMenu(
                                 expanded = sortBubbleOpen,
@@ -610,41 +617,41 @@ fun OfficeFileRowCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .crystalSurface(shape = RoundedCornerShape(18.dp))
+            .crystalSurface(shape = RoundedCornerShape(13.dp))
             .clickable(onClick = onOpen)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = entry.title, tint = accent, modifier = Modifier.size(24.dp))
+            Icon(icon, contentDescription = entry.title, tint = accent, modifier = Modifier.size(20.dp))
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = entry.title,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
+                    fontSize = 13.5.sp,
                     color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 if (entry.isPinned) {
-                    Spacer(Modifier.width(6.dp))
-                    Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = colors.primary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = colors.primary, modifier = Modifier.size(12.dp))
                 }
             }
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(1.dp))
             Text(
                 text = "${entry.type?.shortBadge ?: "Folder"} • ${entry.relativeFolder} • $sizeStr • $dateStr",
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -716,5 +723,55 @@ fun OfficeFileRowCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun HomeCompactPill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: () -> Unit
+) {
+    val crystal = LocalCrystalTheme.current
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(9.dp))
+            .background(
+                when {
+                    selected && crystal.isDark -> accent.copy(alpha = 0.24f)
+                    selected -> accent.copy(alpha = 0.14f)
+                    crystal.isDark -> Color.White.copy(alpha = 0.06f)
+                    else -> Color.White.copy(alpha = 0.56f)
+                }
+            )
+            .border(
+                width = if (selected) 0.9.dp else 0.7.dp,
+                color = if (selected) accent.copy(alpha = 0.65f) else crystal.hairlineBorder,
+                shape = RoundedCornerShape(9.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) accent else colors.onSurfaceVariant,
+                modifier = Modifier.size(13.dp)
+            )
+        }
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) accent else colors.onSurface,
+            maxLines = 1
+        )
     }
 }

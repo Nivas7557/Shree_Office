@@ -147,13 +147,9 @@ fun WorkSuiteRibbonTabStrip(
         tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (isBottom) {
-                    Modifier.border(
-                        width = 0.75.dp,
-                        color = crystal.hairlineBorder.copy(alpha = 0.7f)
-                    )
-                } else Modifier
+            .border(
+                width = 0.75.dp,
+                color = crystal.hairlineBorder.copy(alpha = if (isBottom) 0.75f else 0.55f)
             )
     ) {
         Row(
@@ -583,6 +579,13 @@ private fun RenderRibbonCellControl(
                     horizontalArrangement = Arrangement.Center
                 ) {
                     when {
+                        action.colorDot != null && action.colorDot != Color.Transparent && action.glyph == null && action.icon == null -> Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(action.colorDot)
+                                .border(0.8.dp, colors.outline.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                        )
                         action.glyph != null -> Text(
                             text = action.glyph,
                             fontSize = 11.5.sp,
@@ -597,7 +600,7 @@ private fun RenderRibbonCellControl(
                             modifier = Modifier.size(16.dp)
                         )
                     }
-                    if (action.colorDot != null && action.colorDot != Color.Transparent) {
+                    if (action.colorDot != null && action.colorDot != Color.Transparent && (action.glyph != null || action.icon != null)) {
                         Box(
                             modifier = Modifier
                                 .padding(start = 2.dp)
@@ -655,8 +658,9 @@ private fun RenderRibbonCellControl(
                             imageVector = control.icon,
                             contentDescription = null,
                             tint = colors.onSurfaceVariant.copy(alpha = alpha),
-                            modifier = Modifier.size(12.dp).padding(end = 2.dp)
+                            modifier = Modifier.size(12.dp)
                         )
+                        Spacer(Modifier.width(3.dp))
                     }
                     Text(
                         text = control.label,
@@ -711,6 +715,13 @@ private fun RenderRibbonCellControl(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     when {
+                        action.colorDot != null && action.colorDot != Color.Transparent && action.glyph == null && action.icon == null -> Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(action.colorDot)
+                                .border(0.75.dp, colors.outline.copy(alpha = 0.45f), RoundedCornerShape(3.dp))
+                        )
                         action.glyph != null -> Text(
                             text = action.glyph,
                             fontSize = 10.sp,
@@ -730,7 +741,8 @@ private fun RenderRibbonCellControl(
                         fontSize = 9.5.sp,
                         fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
                         color = fg,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (control.showDropdownCaret || hasBubble) {
                         Icon(

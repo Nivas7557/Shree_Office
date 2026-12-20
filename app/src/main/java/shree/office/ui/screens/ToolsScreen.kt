@@ -164,8 +164,8 @@ fun ToolsScreen(
             ) { currentTab ->
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     when (currentTab) {
                         SettingsHubTab.THEMES -> {
@@ -189,13 +189,13 @@ fun ToolsScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .glossySurface(shape = RoundedCornerShape(18.dp))
+                                            .glossySurface(shape = RoundedCornerShape(13.dp))
                                             .minimumInteractiveComponentSize()
                                             .clickable(onClick = onOpenRibbonSettings)
-                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                            .padding(horizontal = 11.dp, vertical = 8.dp)
                                             .testTag("settings_ribbon_workspace_row"),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         GlossyJewelIcon(
                                             icon = Icons.Default.Tune,
@@ -233,9 +233,9 @@ fun ToolsScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .glossySurface(shape = RoundedCornerShape(18.dp))
-                                        .padding(horizontal = 12.dp, vertical = 11.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        .glossySurface(shape = RoundedCornerShape(13.dp))
+                                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -288,7 +288,7 @@ fun ToolsScreen(
                                                             }
                                                         )
                                                         .clickable { paletteCategoryGradient = isGrad }
-                                                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                                                        .padding(horizontal = 9.dp, vertical = 3.dp),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Text(
@@ -325,9 +325,9 @@ fun ToolsScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .glossySurface(shape = RoundedCornerShape(18.dp))
-                                        .padding(horizontal = 12.dp, vertical = 11.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        .glossySurface(shape = RoundedCornerShape(13.dp))
+                                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -382,8 +382,8 @@ fun ToolsScreen(
                                                     .weight(1f)
                                                     .scale(tileScale)
                                                     .minimumInteractiveComponentSize()
-                                                    .height(48.dp)
-                                                    .clip(RoundedCornerShape(13.dp))
+                                                    .height(40.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
                                                     .background(pageBg)
                                                     .drawWithCache {
                                                         val strokePx = 1.dp.toPx()
@@ -413,7 +413,7 @@ fun ToolsScreen(
                                                     .border(
                                                         width = if (selected) 2.dp else 0.9.dp,
                                                         color = if (selected) selectedRing else defaultRim,
-                                                        shape = RoundedCornerShape(13.dp)
+                                                        shape = RoundedCornerShape(10.dp)
                                                     )
                                                     .clickable { onSelectDefaultPaper(preset) }
                                                     .padding(horizontal = 6.dp, vertical = 6.dp)
@@ -478,9 +478,9 @@ fun ToolsScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .crystalSurface(shape = RoundedCornerShape(16.dp))
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        .crystalSurface(shape = RoundedCornerShape(13.dp))
+                                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -565,8 +565,8 @@ fun ToolsScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .crystalSurface(shape = RoundedCornerShape(16.dp))
-                                        .padding(vertical = 4.dp)
+                                        .crystalSurface(shape = RoundedCornerShape(13.dp))
+                                        .padding(vertical = 2.dp)
                                 ) {
                                     CompactToolRow(
                                         title = "Import File",
@@ -627,14 +627,14 @@ fun ToolsScreen(
                 }
             }
 
-            // Bottom Thumb-Zone Glossy Pill Switcher (Themes | Tools | AI) with clear right-side FAB spacing
+            // Sleek Compact Bottom Thumb-Zone Pill Switcher (Themes | Tools | AI) with clear right-side FAB spacing
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = 74.dp, bottom = 10.dp, top = 4.dp)
-                    .glossySurface(shape = CircleShape, elevated = true)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .padding(end = 74.dp, bottom = 8.dp, top = 2.dp)
+                    .glossySurface(shape = RoundedCornerShape(13.dp), elevated = true)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 SettingsHubTab.entries.forEach { tab ->
                     val selected = activeTab == tab
@@ -651,17 +651,17 @@ fun ToolsScreen(
                             .then(
                                 if (selected) {
                                     Modifier.glossyPill(
-                                        shape = CircleShape,
+                                        shape = RoundedCornerShape(10.dp),
                                         colors = activeGradient,
                                         borderColor = Color.White.copy(alpha = 0.55f),
-                                        borderWidth = 1.dp
+                                        borderWidth = 0.9.dp
                                     )
                                 } else {
-                                    Modifier.clip(CircleShape)
+                                    Modifier.clip(RoundedCornerShape(10.dp))
                                 }
                             )
                             .clickable { activeTab = tab }
-                            .padding(horizontal = 6.dp, vertical = 8.dp)
+                            .padding(horizontal = 6.dp, vertical = 5.dp)
                             .testTag("settings_tab_${tab.name.lowercase()}"),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
@@ -785,12 +785,12 @@ private fun GlossyJewelIcon(
 ) {
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(30.dp)
             .glossyPill(
-                shape = RoundedCornerShape(11.dp),
+                shape = RoundedCornerShape(9.dp),
                 colors = colors,
                 borderColor = Color.White.copy(alpha = 0.50f),
-                borderWidth = 0.9.dp
+                borderWidth = 0.85.dp
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -798,7 +798,7 @@ private fun GlossyJewelIcon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = Color.White,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(16.dp)
         )
     }
 }
@@ -817,19 +817,19 @@ private fun CompactToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .glossySurface(shape = RoundedCornerShape(18.dp))
+            .glossySurface(shape = RoundedCornerShape(13.dp))
             .clickable(onClick = onToggle)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         GlossyJewelIcon(
             icon = icon,
             colors = listOf(iconAccent, iconAccent.copy(alpha = 0.72f))
         )
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = colors.onSurface)
-            Text(subtitle, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant)
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colors.onSurface)
+            Text(subtitle, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant)
         }
         Switch(
             checked = checked,
@@ -871,8 +871,8 @@ private fun CompactPaletteChip(
         modifier = modifier
             .scale(scale)
             .minimumInteractiveComponentSize()
-            .height(48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .height(40.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(swatchBrush)
             .drawWithCache {
                 val strokePx = 1.1.dp.toPx()
@@ -911,7 +911,7 @@ private fun CompactPaletteChip(
             .border(
                 width = if (selected) 2.dp else 0.9.dp,
                 color = rimColor,
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 6.dp)
@@ -974,10 +974,10 @@ private fun CompactToolRow(
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp)
+            .padding(horizontal = 11.dp, vertical = 7.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         GlossyJewelIcon(
             icon = icon,
@@ -985,10 +985,10 @@ private fun CompactToolRow(
             contentDescription = title
         )
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = colors.onSurface, maxLines = 1)
-            Text(subtitle, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colors.onSurface, maxLines = 1)
+            Text(subtitle, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(17.dp))
     }
 }
 

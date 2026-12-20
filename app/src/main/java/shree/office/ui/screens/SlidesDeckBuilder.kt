@@ -61,7 +61,7 @@ fun buildSlidesDeckGroups(
     cb: SlidesRibbonCallbacks
 ): List<RibbonDeckGroup> {
     val hasSel = selectedElement != null
-    val fonts = listOf("Jakarta", "Merriweather", "JetBrains")
+    val fonts = OfficeTokens.PopularFonts
 
     return when (tabName) {
         "Home" -> listOf(
@@ -92,6 +92,10 @@ fun buildSlidesDeckGroups(
                                 add(RibbonCellControl.MiniAction(RibbonAction("Delete", Icons.Default.DeleteOutline, accent = OfficeTokens.DangerRed) { cb.onDeleteSlide() }))
                             }
                         }
+                    ),
+                    RibbonDeckSlot.DualRow(
+                        topRow = listOf(RibbonCellControl.IconBtn(RibbonAction("Move ←", glyph = "←") { cb.onReorderSlide(-1) })),
+                        bottomRow = listOf(RibbonCellControl.IconBtn(RibbonAction("Move →", glyph = "→") { cb.onReorderSlide(1) }))
                     )
                 )
             ),
@@ -155,9 +159,7 @@ fun buildSlidesDeckGroups(
                             }),
                             RibbonCellControl.IconBtn(RibbonAction("Lock", if (selectedElement?.locked == true) Icons.Default.Lock else Icons.Default.LockOpen, active = selectedElement?.locked == true, enabled = hasSel) {
                                 cb.onMutateElement { it.copy(locked = !it.locked) }
-                            }),
-                            RibbonCellControl.IconBtn(RibbonAction("Move ←", glyph = "←") { cb.onReorderSlide(-1) }),
-                            RibbonCellControl.IconBtn(RibbonAction("Move →", glyph = "→") { cb.onReorderSlide(1) })
+                            })
                         ),
                         bottomRow = listOf(
                             RibbonCellControl.IconBtn(RibbonAction("Left", Icons.AutoMirrored.Filled.FormatAlignLeft, active = selectedElement?.align == HorizontalAlign.LEFT, enabled = hasSel) {

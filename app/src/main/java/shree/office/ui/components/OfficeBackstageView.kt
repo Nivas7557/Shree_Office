@@ -62,6 +62,7 @@ fun OfficeBackstageOverlay(
     onRenameClick: () -> Unit,
     onPropertiesClick: () -> Unit,
     onNewSameType: () -> Unit,
+    onCreateFromTemplate: ((OfficeTemplateItem) -> Unit)? = null,
     onLocalShare: (() -> Unit)? = null,
     onPrintClick: (() -> Unit)? = null,
     onCloseTab: () -> Unit
@@ -96,6 +97,7 @@ fun OfficeBackstageOverlay(
                 else -> "Good evening"
             }
         }
+        var showInfoPane by remember(visible) { mutableStateOf(false) }
 
         Row(
             modifier = Modifier
@@ -142,9 +144,9 @@ fun OfficeBackstageOverlay(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    BackstageSidebarItem(Icons.Default.Home, "Home", active = true, onClick = onGoHome)
-                    BackstageSidebarItem(Icons.AutoMirrored.Filled.NoteAdd, "New", onClick = onNewSameType)
-                    BackstageSidebarItem(Icons.Default.FolderOpen, "Open", onClick = onGoHome)
+                    BackstageSidebarItem(Icons.Default.Home, "Home", active = false, onClick = onGoHome)
+                    BackstageSidebarItem(Icons.AutoMirrored.Filled.NoteAdd, "New", active = !showInfoPane, onClick = { showInfoPane = false })
+                    BackstageSidebarItem(Icons.Default.FolderOpen, "Open", active = false, onClick = onGoHome)
                     HorizontalDivider(color = Color.White.copy(alpha = 0.22f), modifier = Modifier.padding(vertical = 4.dp))
                     BackstageSidebarItem(Icons.Default.Save, "Save", onClick = onSave)
                     BackstageSidebarItem(Icons.Default.FileCopy, "Save As", onClick = onSaveCopy)
@@ -163,7 +165,7 @@ fun OfficeBackstageOverlay(
                     BackstageSidebarItem(Icons.Default.Share, "Share...", onClick = onOpenExportDialog)
                     HorizontalDivider(color = Color.White.copy(alpha = 0.22f), modifier = Modifier.padding(vertical = 4.dp))
                     BackstageSidebarItem(Icons.Default.DriveFileRenameOutline, "Rename", onClick = onRenameClick)
-                    BackstageSidebarItem(Icons.Default.Info, "Info", onClick = onPropertiesClick)
+                    BackstageSidebarItem(Icons.Default.Info, "Info", active = showInfoPane, onClick = { showInfoPane = true })
                     BackstageSidebarItem(Icons.Default.Close, "Close", onClick = onCloseTab)
                 }
 
@@ -207,25 +209,79 @@ fun OfficeBackstageOverlay(
                     }
                 }
 
-                Text(
-                    text = "New",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.onSurfaceVariant
-                )
-
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 110.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    items(templates, key = { it.id }) { tpl ->
-                        BackstageTemplateCard(
-                            item = tpl,
-                            brandColor = suiteBrand,
-                            onClick = { onNewSameType() }
+                if (showInfoPane) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Document Info",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurfaceVariant
                         )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (crystal.isDark) Color(0xFF161F30) else Color.White)
+                                .border(0.85.dp, if (crystal.isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0F172A).copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(tab.fileEntry.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
+                            Text("Format: ${nativeExtLabel.uppercase()} • ${if (tab.isDirty) "Unsaved changes" else "Saved"}", fontSize = 12.sp, color = suiteBrand, fontWeight = FontWeight.SemiBold)
+                            Text(liveStatsSummary, fontSize = 12.sp, color = colors.onSurfaceVariant)
+                            HorizontalDivider(color = colors.outline.copy(alpha = 0.22f))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = onRenameClick) {
+                                    Text("Rename", fontSize = 12.sp)
+                                }
+                                Button(
+                                    onClick = onPropertiesClick,
+                                    colors = ButtonDefaults.buttonColors(containerColor = suiteBrand, contentColor = Color.White)
+                                ) {
+                                    Text("Full Properties", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "New",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurfaceVariant
+                        )
+                        TextButton(onClick = onNewSameType) {
+                            Text("Blank +", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = suiteBrand)
+                        }
+                    }
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 110.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(templates, key = { it.id }) { tpl ->
+                            BackstageTemplateCard(
+                                item = tpl,
+                                brandColor = suiteBrand,
+                                onClick = {
+                                    if (onCreateFromTemplate != null) onCreateFromTemplate(tpl)
+                                    else onNewSameType()
+                                }
+                            )
+                        }
                     }
                 }
             }

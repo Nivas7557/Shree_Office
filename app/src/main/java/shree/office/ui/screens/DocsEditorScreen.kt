@@ -195,7 +195,8 @@ fun DocsEditorScreen(
     wordRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(),
     onOpenRibbonSettings: (() -> Unit)? = null,
     ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
-    onToggleRibbonDockPosition: () -> Unit = {}
+    onToggleRibbonDockPosition: () -> Unit = {},
+    onCreateFromTemplate: ((shree.office.data.OfficeTemplateItem) -> Unit)? = null
 ) {
     val doc = tab.docDocument ?: DocDocument()
     val context = LocalContext.current
@@ -558,7 +559,7 @@ fun DocsEditorScreen(
                     (if (desktopViewMode && !drawModeActive) " • ${desktopTotalPages}p" else "") +
                     (if (doc.pageSetup.columnCount > 1) " • ${doc.pageSetup.columnCount} Col" else "") +
                     (if (doc.trackChangesEnabled) " • Track" else "") +
-                    (if (readingMode) " • Read" else " • ${(zoomScale * 100).toInt()}%"),
+                    (if (readingMode) " • Read" else if ((zoomScale * 100).roundToInt() != 100) " • ${(zoomScale * 100).roundToInt()}%" else ""),
                 accentColor = OfficeTokens.DocBlue,
                 canUndo = tab.undoStack.isNotEmpty(),
                 canRedo = tab.redoStack.isNotEmpty(),
@@ -574,89 +575,6 @@ fun DocsEditorScreen(
                         val speechText = doc.blocks.joinToString(". ") { it.text }.ifBlank { "Document is empty" }
                         onSpeak(speechText)
                     }
-                },
-                secondaryActionIcon = Icons.Default.DesktopWindows,
-                secondaryActionDesc = "Workspace Layout & Monitor",
-                secondaryActionTestTag = "docs_exact_view_btn",
-                secondaryActionActive = showLayoutMenu || (desktopViewMode && !drawModeActive),
-                onSecondaryAction = { showLayoutMenu = !showLayoutMenu },
-                secondaryActionMenu = {
-                    ContextualBubbleMenu(
-                        expanded = showLayoutMenu,
-                        onDismissRequest = { showLayoutMenu = false },
-                        title = "Workspace Layout",
-                        direction = BubbleDirection.ROLL_DOWN,
-                        layoutMode = BubbleLayoutMode.COMPACT_LIST,
-                        accentColor = OfficeTokens.DocBlue,
-                        options = listOf(
-                            BubbleOption(
-                                label = "Desktop Print Layout",
-                                subtitle = "Exact paginated A4/Letter canvas",
-                                icon = Icons.Default.DesktopWindows,
-                                selected = desktopViewMode && !readingMode && !focusMode && !drawModeActive
-                            ) {
-                                desktopViewMode = true
-                                readingMode = false
-                                focusMode = false
-                                drawModeActive = false
-                            },
-                            BubbleOption(
-                                label = "Paragraph Edit Mode",
-                                subtitle = "Interactive block typing & cursor",
-                                icon = Icons.Default.EditNote,
-                                selected = !desktopViewMode && !readingMode && !focusMode
-                            ) {
-                                desktopViewMode = false
-                                readingMode = false
-                                focusMode = false
-                            },
-                            BubbleOption(
-                                label = "Page Break View",
-                                subtitle = if (isPageBreakView) "Single flow active" else "Paginated sheets",
-                                icon = Icons.Default.InsertPageBreak,
-                                selected = isPageBreakView
-                            ) {
-                                isPageBreakView = !isPageBreakView
-                            },
-                            BubbleOption(
-                                label = "Document Ruler",
-                                icon = Icons.Default.Straighten,
-                                selected = showRuler
-                            ) {
-                                showRuler = !showRuler
-                            },
-                            BubbleOption(
-                                label = "Read Mode",
-                                icon = Icons.AutoMirrored.Filled.MenuBook,
-                                selected = readingMode
-                            ) {
-                                readingMode = !readingMode
-                                if (readingMode) drawModeActive = false
-                            },
-                            BubbleOption(
-                                label = "Focus Mode",
-                                icon = Icons.Default.CenterFocusStrong,
-                                selected = focusMode
-                            ) {
-                                focusMode = !focusMode
-                            },
-                            BubbleOption(
-                                label = if (desktopDarkPaper) "Light Paper" else "Dark Paper",
-                                icon = if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                selected = desktopDarkPaper
-                            ) {
-                                desktopDarkPaper = !desktopDarkPaper
-                            },
-                            BubbleOption(
-                                label = "Fullscreen Monitor",
-                                subtitle = "Dedicated distraction-free desktop preview",
-                                icon = Icons.Default.Fullscreen,
-                                selected = showExactDesktopMonitor
-                            ) {
-                                showExactDesktopMonitor = true
-                            }
-                        )
-                    )
                 },
                 ribbonModeBadge = wordRibbonConfig.mode.label,
                 onOpenRibbonSettings = onOpenRibbonSettings
@@ -1084,25 +1002,27 @@ fun DocsEditorScreen(
                             dockPosition = ribbonDockPosition
                         )
                     }
-                    WorkSuiteRibbonTabStrip(
-                        tabs = wordTabs,
-                        selectedTabIndex = safeWordTabIdx,
-                        ribbonExpanded = ribbonExpanded,
-                        dockPosition = ribbonDockPosition,
-                        accentColor = OfficeTokens.DocBlue,
-                        isBackstageOpen = showBackstage,
-                        onSelectTab = handleWordRibbonTabClick,
-                        onToggleExpanded = { ribbonExpanded = !ribbonExpanded },
-                        onToggleDockPosition = onToggleRibbonDockPosition,
-                        leadingContent = {
-                            WorkSuiteTabsSwitcherChip(
-                                openTabCount = openTabs.size,
-                                accentColor = OfficeTokens.DocBlue,
-                                isOpen = winOpen,
-                                onClick = onToggleWin
-                            )
-                        }
-                    )
+                    androidx.compose.animation.AnimatedVisibility(visible = !focusMode && !wordImeOpen) {
+                        WorkSuiteRibbonTabStrip(
+                            tabs = wordTabs,
+                            selectedTabIndex = safeWordTabIdx,
+                            ribbonExpanded = ribbonExpanded,
+                            dockPosition = ribbonDockPosition,
+                            accentColor = OfficeTokens.DocBlue,
+                            isBackstageOpen = showBackstage,
+                            onSelectTab = handleWordRibbonTabClick,
+                            onToggleExpanded = { ribbonExpanded = !ribbonExpanded },
+                            onToggleDockPosition = onToggleRibbonDockPosition,
+                            leadingContent = {
+                                WorkSuiteTabsSwitcherChip(
+                                    openTabCount = openTabs.size,
+                                    accentColor = OfficeTokens.DocBlue,
+                                    isOpen = winOpen,
+                                    onClick = onToggleWin
+                                )
+                            }
+                        )
+                    }
                 } else {
                     WorkSuiteRibbonTabStrip(
                         tabs = wordTabs,
@@ -1163,24 +1083,12 @@ fun DocsEditorScreen(
             onUndo = onUndo,
             onRedo = onRedo,
             topChrome = if (ribbonDockPosition == RibbonDockPosition.TOP && !focusMode) renderWordDeck else null,
-            bottomRibbonOverride = if (ribbonDockPosition == RibbonDockPosition.BOTTOM && !focusMode && !wordImeOpen) renderWordDeck else null,
+            bottomRibbonOverride = if (ribbonDockPosition == RibbonDockPosition.BOTTOM) renderWordDeck else null,
             hideFloatingStatusBar = false,
             statusBarText = null,
             statusTrailingActions = {
                 val docViewAccent = shree.office.ui.theme.rememberAdaptiveAccent(OfficeTokens.DocBlue)
-                if (desktopViewMode && !drawModeActive) {
-                    IconButton(
-                        onClick = { desktopDarkPaper = !desktopDarkPaper },
-                        modifier = Modifier.testTag("docs_view_paper_theme_btn")
-                    ) {
-                        Icon(
-                            if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = if (desktopDarkPaper) "Light Paper" else "Dark Paper",
-                            tint = docViewAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+                val zoomPct = (zoomScale * 100).roundToInt()
                 IconButton(
                     onClick = { isPageBreakView = !isPageBreakView },
                     modifier = Modifier.testTag("docs_view_page_break_btn")
@@ -1188,49 +1096,118 @@ fun DocsEditorScreen(
                     Icon(
                         Icons.Default.InsertPageBreak,
                         contentDescription = "Toggle Page Break View",
-                        tint = if (isPageBreakView) docViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (isPageBreakView) docViewAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(
-                    onClick = { showRuler = !showRuler },
-                    modifier = Modifier.testTag("docs_view_ruler_btn")
-                ) {
-                    Icon(
-                        Icons.Default.Straighten,
-                        contentDescription = "Toggle Ruler",
-                        tint = if (showRuler) docViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                Box(contentAlignment = Alignment.Center) {
+                    IconButton(
+                        onClick = { showLayoutMenu = !showLayoutMenu },
+                        modifier = Modifier.testTag("docs_exact_view_btn")
+                    ) {
+                        Icon(
+                            Icons.Default.DesktopWindows,
+                            contentDescription = "Workspace Layout & Monitor",
+                            tint = if (showLayoutMenu || (desktopViewMode && !drawModeActive)) docViewAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    ContextualBubbleMenu(
+                        expanded = showLayoutMenu,
+                        onDismissRequest = { showLayoutMenu = false },
+                        title = "Workspace Layout",
+                        direction = BubbleDirection.ROLL_UP,
+                        layoutMode = BubbleLayoutMode.COMPACT_LIST,
+                        accentColor = OfficeTokens.DocBlue,
+                        options = listOf(
+                            BubbleOption(
+                                label = "Desktop Print Layout",
+                                subtitle = "Exact paginated A4/Letter canvas",
+                                icon = Icons.Default.DesktopWindows,
+                                selected = desktopViewMode && !readingMode && !focusMode && !drawModeActive
+                            ) {
+                                desktopViewMode = true
+                                readingMode = false
+                                focusMode = false
+                                drawModeActive = false
+                            },
+                            BubbleOption(
+                                label = "Paragraph Edit Mode",
+                                subtitle = "Interactive block typing & cursor",
+                                icon = Icons.Default.EditNote,
+                                selected = !desktopViewMode && !readingMode && !focusMode
+                            ) {
+                                desktopViewMode = false
+                                readingMode = false
+                                focusMode = false
+                            },
+                            BubbleOption(
+                                label = "Page Break View",
+                                subtitle = if (isPageBreakView) "Single flow active" else "Paginated sheets",
+                                icon = Icons.Default.InsertPageBreak,
+                                selected = isPageBreakView
+                            ) {
+                                isPageBreakView = !isPageBreakView
+                            },
+                            BubbleOption(
+                                label = "Document Ruler",
+                                icon = Icons.Default.Straighten,
+                                selected = showRuler
+                            ) {
+                                showRuler = !showRuler
+                            },
+                            BubbleOption(
+                                label = "Read Mode",
+                                icon = Icons.AutoMirrored.Filled.MenuBook,
+                                selected = readingMode
+                            ) {
+                                readingMode = !readingMode
+                                if (readingMode) drawModeActive = false
+                            },
+                            BubbleOption(
+                                label = "Focus Mode",
+                                icon = Icons.Default.CenterFocusStrong,
+                                selected = focusMode
+                            ) {
+                                focusMode = !focusMode
+                            },
+                            BubbleOption(
+                                label = if (desktopDarkPaper) "Light Paper" else "Dark Paper",
+                                icon = if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                selected = desktopDarkPaper
+                            ) {
+                                desktopDarkPaper = !desktopDarkPaper
+                            },
+                            BubbleOption(
+                                label = "Fullscreen Monitor",
+                                subtitle = "Dedicated distraction-free desktop preview",
+                                icon = Icons.Default.Fullscreen,
+                                selected = showExactDesktopMonitor
+                            ) {
+                                showExactDesktopMonitor = true
+                            }
+                        )
                     )
                 }
-                IconButton(
-                    onClick = { readingMode = !readingMode },
-                    modifier = Modifier.testTag("docs_view_read_btn")
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.MenuBook,
-                        contentDescription = "Toggle Read Mode",
-                        tint = if (readingMode) docViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        zoomScale = when {
-                            zoomScale < 0.95f -> 1f
-                            zoomScale < 1.15f -> 1.2f
-                            zoomScale < 1.35f -> 1.4f
-                            else -> 0.85f
-                        }
-                    },
-                    modifier = Modifier.testTag("docs_view_zoom_btn")
-                ) {
-                    Text(
-                        "${(zoomScale * 100).toInt()}%",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = docViewAccent
-                    )
+                if (zoomPct != 100) {
+                    TextButton(
+                        onClick = {
+                            zoomScale = when {
+                                zoomScale < 0.95f -> 1f
+                                zoomScale < 1.15f -> 1.2f
+                                zoomScale < 1.35f -> 1.4f
+                                else -> 0.85f
+                            }
+                        },
+                        modifier = Modifier.testTag("docs_view_zoom_btn")
+                    ) {
+                        Text(
+                            "$zoomPct%",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = docViewAccent
+                        )
+                    }
                 }
             },
             hideBottomDockWhenImeVisible = true,
@@ -1910,6 +1887,7 @@ fun DocsEditorScreen(
         onRenameClick = { renameDocDraft = tab.fileEntry.title; showBackstage = false; showRenameDocDialog = true },
         onPropertiesClick = { showBackstage = false; showDocPropertiesDialog = true },
         onNewSameType = { showBackstage = false; onQuickCreateTab(OfficeFileType.DOC) },
+        onCreateFromTemplate = onCreateFromTemplate?.let { cb -> { tpl -> showBackstage = false; cb(tpl) } },
         onLocalShare = onOpenLocalShare?.let { cb -> { showBackstage = false; cb() } },
         onPrintClick = onPrintClick?.let { cb -> { showBackstage = false; cb() } },
         onCloseTab = { showBackstage = false; onCloseOpenTab(tab.tabId) }

@@ -117,7 +117,8 @@ fun SheetsEditorScreen(
     excelRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(),
     onOpenRibbonSettings: (() -> Unit)? = null,
     ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
-    onToggleRibbonDockPosition: () -> Unit = {}
+    onToggleRibbonDockPosition: () -> Unit = {},
+    onCreateFromTemplate: ((shree.office.data.OfficeTemplateItem) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -871,78 +872,6 @@ fun SheetsEditorScreen(
             onRedo = onRedo,
             onSave = onSave,
             onExport = onExportClick,
-            secondaryActionIcon = Icons.Default.DesktopWindows,
-            secondaryActionDesc = "Sheet Layout & Monitor",
-            secondaryActionTestTag = "sheets_exact_view_btn",
-            secondaryActionActive = showLayoutMenu || desktopViewMode,
-            onSecondaryAction = { showLayoutMenu = !showLayoutMenu },
-            secondaryActionMenu = {
-                ContextualBubbleMenu(
-                    expanded = showLayoutMenu,
-                    onDismissRequest = { showLayoutMenu = false },
-                    title = "Sheet Layout",
-                    direction = BubbleDirection.ROLL_DOWN,
-                    layoutMode = BubbleLayoutMode.COMPACT_LIST,
-                    accentColor = OfficeTokens.SheetGreen,
-                    options = listOf(
-                        BubbleOption(
-                            label = "Desktop Print View",
-                            subtitle = "Exact multi-page desktop sheet canvas",
-                            icon = Icons.Default.DesktopWindows,
-                            selected = desktopViewMode && !isPageBreakView
-                        ) {
-                            desktopViewMode = true
-                            isPageBreakView = false
-                        },
-                        BubbleOption(
-                            label = "Grid Editor",
-                            subtitle = "Interactive high-speed cell editor",
-                            icon = Icons.Default.EditNote,
-                            selected = !desktopViewMode && !isPageBreakView
-                        ) {
-                            desktopViewMode = false
-                            isPageBreakView = false
-                        },
-                        BubbleOption(
-                            label = "Page Break Preview",
-                            subtitle = "Print boundaries & page splits",
-                            icon = Icons.Default.InsertPageBreak,
-                            selected = isPageBreakView
-                        ) {
-                            isPageBreakView = !isPageBreakView
-                        },
-                        BubbleOption(
-                            label = "Gridlines",
-                            icon = Icons.Default.BorderAll,
-                            selected = sheet.showGridlines
-                        ) {
-                            mutateActiveSheet(false) { ws -> ws.copy(showGridlines = !ws.showGridlines) }
-                        },
-                        BubbleOption(
-                            label = "Row & Col Headings",
-                            icon = Icons.Default.ViewHeadline,
-                            selected = showHeadings
-                        ) {
-                            showHeadings = !showHeadings
-                        },
-                        BubbleOption(
-                            label = if (desktopDarkPaper) "Light Sheet Theme" else "Dark Sheet Theme",
-                            icon = if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            selected = desktopDarkPaper
-                        ) {
-                            desktopDarkPaper = !desktopDarkPaper
-                        },
-                        BubbleOption(
-                            label = "Fullscreen Monitor",
-                            subtitle = "Dedicated full-screen workbook preview",
-                            icon = Icons.Default.Fullscreen,
-                            selected = showExactDesktopMonitor
-                        ) {
-                            showExactDesktopMonitor = true
-                        }
-                    )
-                )
-            },
             ribbonModeBadge = excelRibbonConfig.mode.label,
             onOpenRibbonSettings = onOpenRibbonSettings
         )
@@ -1401,20 +1330,27 @@ fun SheetsEditorScreen(
             onUndo = onUndo,
             onRedo = onRedo,
             topChrome = if (ribbonDockPosition == RibbonDockPosition.TOP) renderExcelDeck else null,
-            bottomRibbonOverride = if (ribbonDockPosition == RibbonDockPosition.BOTTOM && !sheetImeOpen) renderExcelDeck else null,
+            bottomRibbonOverride = if (ribbonDockPosition == RibbonDockPosition.BOTTOM) renderExcelDeck else null,
             hideFloatingStatusBar = false,
             statusBarText = null,
             statusTrailingActions = {
                 SheetsViewTrailingActions(
+                    desktopViewMode = desktopViewMode,
                     desktopDarkPaper = desktopDarkPaper,
                     isPageBreakView = isPageBreakView,
                     showGridlines = sheet.showGridlines,
                     showHeadings = showHeadings,
+                    showLayoutMenu = showLayoutMenu,
+                    showExactDesktopMonitor = showExactDesktopMonitor,
                     zoomScale = zoomScale,
+                    onToggleLayoutMenu = { showLayoutMenu = !showLayoutMenu },
+                    onDismissLayoutMenu = { showLayoutMenu = false },
+                    onSetDesktopViewMode = { desktopViewMode = it },
                     onToggleDarkPaper = { desktopDarkPaper = !desktopDarkPaper },
                     onSetPageBreakView = { isPageBreakView = it },
                     onToggleGridlines = { mutateActiveSheet(false) { ws -> ws.copy(showGridlines = !ws.showGridlines) } },
                     onToggleHeadings = { showHeadings = !showHeadings },
+                    onOpenFullscreenMonitor = { showExactDesktopMonitor = true },
                     onCycleZoom = {
                         zoomScale = when {
                             zoomScale < 0.9f -> 1f
@@ -1426,11 +1362,9 @@ fun SheetsEditorScreen(
                 )
             },
             hideBottomDockWhenImeVisible = true,
-            bottomAccessoryBar = {
-                if (sheetImeOpen) {
-                    renderFormulaBarAndQuickStrip()
-                }
-            },
+            // Mount formula bar unconditionally in BOTTOM mode (and in TOP mode inside ExcelWorkSuiteDeckBar)
+            // so opening the soft keyboard NEVER disposes the focused BasicTextField.
+            bottomAccessoryBar = if (ribbonDockPosition == RibbonDockPosition.BOTTOM) renderFormulaBarAndQuickStrip else null,
             mainCanvas = {
                 if (desktopViewMode) {
                     EmbeddedDesktopWebCanvas(
@@ -2510,6 +2444,7 @@ fun SheetsEditorScreen(
         onRenameClick = { renameWorkbookDraft = tab.fileEntry.title; showBackstage = false; showRenameWorkbookDialog = true },
         onPropertiesClick = { showBackstage = false; showDocPropertiesDialog = true },
         onNewSameType = { showBackstage = false; onQuickCreateTab(OfficeFileType.SHEET) },
+        onCreateFromTemplate = onCreateFromTemplate?.let { cb -> { tpl -> showBackstage = false; cb(tpl) } },
         onLocalShare = onOpenLocalShare?.let { cb -> { showBackstage = false; cb() } },
         onPrintClick = onPrintClick?.let { cb -> { showBackstage = false; cb() } },
         onCloseTab = { showBackstage = false; onCloseOpenTab(tab.tabId) }
@@ -3348,31 +3283,31 @@ private fun SheetsPrimaryDialogsHost(
 
 @Composable
 private fun RowScope.SheetsViewTrailingActions(
+    desktopViewMode: Boolean,
     desktopDarkPaper: Boolean,
     isPageBreakView: Boolean,
     showGridlines: Boolean,
     showHeadings: Boolean,
+    showLayoutMenu: Boolean,
+    showExactDesktopMonitor: Boolean,
     zoomScale: Float,
+    onToggleLayoutMenu: () -> Unit,
+    onDismissLayoutMenu: () -> Unit,
+    onSetDesktopViewMode: (Boolean) -> Unit,
     onToggleDarkPaper: () -> Unit,
     onSetPageBreakView: (Boolean) -> Unit,
     onToggleGridlines: () -> Unit,
     onToggleHeadings: () -> Unit,
+    onOpenFullscreenMonitor: () -> Unit,
     onCycleZoom: () -> Unit
 ) {
     val sheetViewAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
-    IconButton(onClick = onToggleDarkPaper, modifier = Modifier.testTag("sheets_view_paper_theme_btn")) {
-        Icon(
-            if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
-            contentDescription = if (desktopDarkPaper) "Light Paper" else "Dark Paper",
-            tint = sheetViewAccent,
-            modifier = Modifier.size(18.dp)
-        )
-    }
+    val zoomPct = (zoomScale * 100).roundToInt()
     IconButton(onClick = { onSetPageBreakView(false) }, modifier = Modifier.testTag("sheets_view_grid_btn")) {
         Icon(
             Icons.Default.GridOn,
             contentDescription = "Normal Grid View",
-            tint = if (!isPageBreakView) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (!isPageBreakView) sheetViewAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
             modifier = Modifier.size(18.dp)
         )
     }
@@ -3380,28 +3315,92 @@ private fun RowScope.SheetsViewTrailingActions(
         Icon(
             Icons.Default.InsertPageBreak,
             contentDescription = "Page Break View",
-            tint = if (isPageBreakView) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (isPageBreakView) sheetViewAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
             modifier = Modifier.size(18.dp)
         )
     }
-    IconButton(onClick = onToggleGridlines, modifier = Modifier.testTag("sheets_view_gridlines_btn")) {
-        Icon(
-            Icons.Default.BorderAll,
-            contentDescription = "Toggle Gridlines",
-            tint = if (showGridlines) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp)
+    Box(contentAlignment = Alignment.Center) {
+        IconButton(
+            onClick = onToggleLayoutMenu,
+            modifier = Modifier.testTag("sheets_exact_view_btn")
+        ) {
+            Icon(
+                Icons.Default.DesktopWindows,
+                contentDescription = "Sheet Layout & Monitor",
+                tint = if (showLayoutMenu || desktopViewMode) sheetViewAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        ContextualBubbleMenu(
+            expanded = showLayoutMenu,
+            onDismissRequest = onDismissLayoutMenu,
+            title = "Sheet Layout",
+            direction = BubbleDirection.ROLL_UP,
+            layoutMode = BubbleLayoutMode.COMPACT_LIST,
+            accentColor = OfficeTokens.SheetGreen,
+            options = listOf(
+                BubbleOption(
+                    label = "Desktop Print View",
+                    subtitle = "Exact multi-page desktop sheet canvas",
+                    icon = Icons.Default.DesktopWindows,
+                    selected = desktopViewMode && !isPageBreakView
+                ) {
+                    onSetDesktopViewMode(true)
+                    onSetPageBreakView(false)
+                },
+                BubbleOption(
+                    label = "Grid Editor",
+                    subtitle = "Interactive high-speed cell editor",
+                    icon = Icons.Default.EditNote,
+                    selected = !desktopViewMode && !isPageBreakView
+                ) {
+                    onSetDesktopViewMode(false)
+                    onSetPageBreakView(false)
+                },
+                BubbleOption(
+                    label = "Page Break Preview",
+                    subtitle = "Print boundaries & page splits",
+                    icon = Icons.Default.InsertPageBreak,
+                    selected = isPageBreakView
+                ) {
+                    onSetPageBreakView(!isPageBreakView)
+                },
+                BubbleOption(
+                    label = "Gridlines",
+                    icon = Icons.Default.BorderAll,
+                    selected = showGridlines
+                ) {
+                    onToggleGridlines()
+                },
+                BubbleOption(
+                    label = "Row & Col Headings",
+                    icon = Icons.Default.ViewHeadline,
+                    selected = showHeadings
+                ) {
+                    onToggleHeadings()
+                },
+                BubbleOption(
+                    label = if (desktopDarkPaper) "Light Sheet Theme" else "Dark Sheet Theme",
+                    icon = if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
+                    selected = desktopDarkPaper
+                ) {
+                    onToggleDarkPaper()
+                },
+                BubbleOption(
+                    label = "Fullscreen Monitor",
+                    subtitle = "Dedicated full-screen workbook preview",
+                    icon = Icons.Default.Fullscreen,
+                    selected = showExactDesktopMonitor
+                ) {
+                    onOpenFullscreenMonitor()
+                }
+            )
         )
     }
-    IconButton(onClick = onToggleHeadings, modifier = Modifier.testTag("sheets_view_headings_btn")) {
-        Icon(
-            Icons.Default.ViewHeadline,
-            contentDescription = "Toggle Row and Column Headings",
-            tint = if (showHeadings) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp)
-        )
-    }
-    TextButton(onClick = onCycleZoom, modifier = Modifier.testTag("sheets_view_zoom_btn")) {
-        Text("${(zoomScale * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sheetViewAccent)
+    if (zoomPct != 100) {
+        TextButton(onClick = onCycleZoom, modifier = Modifier.testTag("sheets_view_zoom_btn")) {
+            Text("$zoomPct%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sheetViewAccent)
+        }
     }
 }
 
@@ -4584,7 +4583,13 @@ private fun SheetsFormulaBarDock(
         }
 
         val safeCursor = cursorPos.coerceIn(0, draftText.length)
-        val tfValue = TextFieldValue(text = draftText, selection = TextRange(safeCursor))
+        var tfState by remember(activeSheetIdx, activeCellKey) {
+            mutableStateOf(TextFieldValue(text = draftText, selection = TextRange(safeCursor)))
+        }
+        // Sync external formula/cell updates without clobbering active IME composition
+        if (tfState.text != draftText) {
+            tfState = TextFieldValue(text = draftText, selection = TextRange(safeCursor), composition = null)
+        }
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -4596,8 +4601,9 @@ private fun SheetsFormulaBarDock(
         ) {
             Box(modifier = Modifier.weight(1f).padding(vertical = 4.dp)) {
                 BasicTextField(
-                    value = tfValue,
+                    value = tfState,
                     onValueChange = { next ->
+                        tfState = next
                         val nextText = next.text
                         if (nextText.trimStart().startsWith("=")) {
                             formulaState.ensureFormulaMode(activeSheetIdx, activeCellKey, activeCellOriginalRaw)

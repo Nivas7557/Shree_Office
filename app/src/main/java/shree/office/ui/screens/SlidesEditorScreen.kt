@@ -72,7 +72,8 @@ fun SlidesEditorScreen(
     onOpenLocalShare: (() -> Unit)? = null,
     onPrintClick: (() -> Unit)? = null,
     ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
-    onToggleRibbonDockPosition: () -> Unit = {}
+    onToggleRibbonDockPosition: () -> Unit = {},
+    onCreateFromTemplate: ((shree.office.data.OfficeTemplateItem) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val deck = tab.slideDeck ?: OfficeTemplates.createSlideDeck("ppt_blank")
@@ -1188,6 +1189,7 @@ fun SlidesEditorScreen(
         onRenameClick = { renameDeckDraft = tab.fileEntry.title; showBackstage = false; showRenameDeckDialog = true },
         onPropertiesClick = { showBackstage = false; showDocPropertiesDialog = true },
         onNewSameType = { showBackstage = false; onQuickCreateTab(OfficeFileType.SLIDE) },
+        onCreateFromTemplate = onCreateFromTemplate?.let { cb -> { tpl -> showBackstage = false; cb(tpl) } },
         onLocalShare = onOpenLocalShare?.let { cb -> { showBackstage = false; cb() } },
         onPrintClick = onPrintClick?.let { cb -> { showBackstage = false; cb() } },
         onCloseTab = { showBackstage = false; onCloseOpenTab(tab.tabId) }

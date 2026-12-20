@@ -78,11 +78,13 @@ fun buildExcelDeckGroups(
                         topRow = buildList {
                             add(
                                 RibbonCellControl.TextCombo(
-                                    label = "Calibri",
+                                    label = style.fontFamily.ifBlank { "Calibri" },
                                     widthDp = 82.dp,
                                     bubbleTitle = "Font Family",
-                                    bubbleOptions = listOf("Calibri", "Arial", "Segoe UI", "Times New Roman", "Consolas").map { f ->
-                                        BubbleOption(f, selected = f == "Calibri") { cb.onToast("Font family: $f") }
+                                    bubbleOptions = OfficeTokens.PopularFonts.map { f ->
+                                        BubbleOption(f, selected = style.fontFamily.ifBlank { "Calibri" } == f) {
+                                            cb.onMutateStyle { it.copy(fontFamily = f) }
+                                        }
                                     }
                                 )
                             )
@@ -380,8 +382,8 @@ fun buildExcelDeckGroups(
             RibbonDeckGroup(
                 "Illustrations",
                 listOf(
-                    RibbonDeckSlot.Hero(RibbonAction("Picture", Icons.Default.Image) { cb.onToast("Insert image into sheet header") }),
-                    RibbonDeckSlot.Hero(RibbonAction("Icons", Icons.Default.EmojiSymbols) { cb.onInsertFormulaText("★") }),
+                    RibbonDeckSlot.Hero(RibbonAction("Spark\nline", Icons.Default.Timeline) { cb.onOpenSparkline() }),
+                    RibbonDeckSlot.Hero(RibbonAction("Symbol", Icons.Default.EmojiSymbols) { cb.onInsertFormulaText("★") }),
                     RibbonDeckSlot.Hero(RibbonAction("Check\nbox", Icons.Default.CheckBox) { cb.onInsertCheckbox() })
                 )
             ),
@@ -473,9 +475,9 @@ fun buildExcelDeckGroups(
 
         "Data" -> listOf(
             RibbonDeckGroup(
-                "Get Data",
+                "Calculation",
                 listOf(
-                    RibbonDeckSlot.Hero(RibbonAction("From\nFile", Icons.Default.UploadFile) { cb.onToast("Import CSV/XLSX from Home → Import") }),
+                    RibbonDeckSlot.Hero(RibbonAction(if (st.manualCalc) "Manual\nCalc" else "Auto\nCalc", Icons.Default.Autorenew, active = st.manualCalc) { cb.onToggleCalcMode() }),
                     RibbonDeckSlot.Hero(RibbonAction("Refresh", Icons.Default.Refresh) { cb.onRefreshCalc() })
                 )
             ),
@@ -527,7 +529,7 @@ fun buildExcelDeckGroups(
             RibbonDeckGroup(
                 "Proofing & AI",
                 listOf(
-                    RibbonDeckSlot.Hero(RibbonAction("Spelling", Icons.Default.Spellcheck) { cb.onToast("No spelling issues found in ${sheet.name}") }),
+                    RibbonDeckSlot.Hero(RibbonAction("Error\nCheck", Icons.Default.BugReport) { cb.onOpenErrorChecker() }),
                     RibbonDeckSlot.Hero(RibbonAction("AI\nCopilot", Icons.Default.AutoAwesome, accent = OfficeTokens.AccentCyan) { cb.onOpenAiCopilot() }),
                     RibbonDeckSlot.TripleList(
                         listOf(
@@ -575,7 +577,6 @@ fun ExcelWorkSuiteDeckBar(
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         if (dockPosition == RibbonDockPosition.BOTTOM) {
-            if (!isImeOpen) formulaBarContent()
             AnimatedVisibility(visible = ribbonExpanded && !isImeOpen && activeTabName != "File") {
                 OfficeDesktopRibbonCard(
                     groups = buildExcelDeckGroups(activeTabName, config, state, callbacks),
@@ -583,25 +584,27 @@ fun ExcelWorkSuiteDeckBar(
                     dockPosition = dockPosition
                 )
             }
-            WorkSuiteRibbonTabStrip(
-                tabs = tabs,
-                selectedTabIndex = selectedTabIndex,
-                ribbonExpanded = ribbonExpanded,
-                dockPosition = dockPosition,
-                accentColor = OfficeTokens.SheetGreen,
-                isBackstageOpen = isBackstageOpen,
-                onSelectTab = onSelectTab,
-                onToggleExpanded = onToggleExpanded,
-                onToggleDockPosition = onToggleDockPosition,
-                leadingContent = {
-                    WorkSuiteTabsSwitcherChip(
-                        openTabCount = openTabCount,
-                        accentColor = OfficeTokens.SheetGreen,
-                        isOpen = windowSwitcherOpen,
-                        onClick = onToggleWindowSwitcher
-                    )
-                }
-            )
+            AnimatedVisibility(visible = !isImeOpen) {
+                WorkSuiteRibbonTabStrip(
+                    tabs = tabs,
+                    selectedTabIndex = selectedTabIndex,
+                    ribbonExpanded = ribbonExpanded,
+                    dockPosition = dockPosition,
+                    accentColor = OfficeTokens.SheetGreen,
+                    isBackstageOpen = isBackstageOpen,
+                    onSelectTab = onSelectTab,
+                    onToggleExpanded = onToggleExpanded,
+                    onToggleDockPosition = onToggleDockPosition,
+                    leadingContent = {
+                        WorkSuiteTabsSwitcherChip(
+                            openTabCount = openTabCount,
+                            accentColor = OfficeTokens.SheetGreen,
+                            isOpen = windowSwitcherOpen,
+                            onClick = onToggleWindowSwitcher
+                        )
+                    }
+                )
+            }
         } else {
             WorkSuiteRibbonTabStrip(
                 tabs = tabs,
@@ -629,7 +632,8 @@ fun ExcelWorkSuiteDeckBar(
                     dockPosition = dockPosition
                 )
             }
-            if (!isImeOpen) formulaBarContent()
+            // Keep formula bar unconditionally mounted in TOP mode so IME open never disposes the focused input
+            formulaBarContent()
         }
     }
 }
