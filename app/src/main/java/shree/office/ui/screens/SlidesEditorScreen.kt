@@ -70,7 +70,9 @@ fun SlidesEditorScreen(
     onRenameTab: (String) -> Unit,
     onExportClick: () -> Unit,
     onOpenLocalShare: (() -> Unit)? = null,
-    onPrintClick: (() -> Unit)? = null
+    onPrintClick: (() -> Unit)? = null,
+    ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
+    onToggleRibbonDockPosition: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val deck = tab.slideDeck ?: OfficeTemplates.createSlideDeck("ppt_blank")
@@ -83,6 +85,8 @@ fun SlidesEditorScreen(
     var paintedStyleSource by remember { mutableStateOf<SlideElement?>(null) }
     var ribbonTabIndex by remember { mutableIntStateOf(1) } // 0 = File, 1 = Home
     var rollupMenuOpen by remember { mutableStateOf(false) }
+    var ribbonExpanded by remember { mutableStateOf(true) }
+    var showBackstage by remember { mutableStateOf(false) }
     var showGridGuides by remember { mutableStateOf(false) }
     var showLayoutMenu by remember { mutableStateOf(false) }
 
@@ -260,6 +264,7 @@ fun SlidesEditorScreen(
     val safeFindIdx = if (slideFindMatches.isEmpty()) 0 else currentFindIdx.coerceIn(0, slideFindMatches.lastIndex)
     val activeSlideMatch = slideFindMatches.getOrNull(safeFindIdx)
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -430,7 +435,158 @@ fun SlidesEditorScreen(
             onClose = { showInlineFind = false }
         )
 
-        // Full-height Slide Stage + Filmstrip with WPS Window Switcher & Dynamic 4-to-8 Column Roll-Up Ribbons
+        val activeSlideTabName = pptTabs.getOrNull(ribbonTabIndex)?.first ?: "Home"
+        val slidesRibbonCallbacks = SlidesRibbonCallbacks(
+            onMutateElement = { fn -> mutateSelectedElement(transform = fn) },
+            onMutateSlide = { fn -> mutateActiveSlide(true, fn) },
+            onUpdateDeck = { fn -> onUpdateDeck(true, fn) },
+            onAddElement = { addElement(it) },
+            onOpenLayoutPicker = { showLayoutPicker = true },
+            onDuplicateSlide = {
+                onUpdateDeck(true) { d ->
+                    val clone = currentSlide.copy(id = newUid("sld"), elements = currentSlide.elements.map { it.copy(id = newUid("el")) })
+                    val next = d.slides.toMutableList().apply { add(activeIdx + 1, clone) }
+                    d.copy(slides = next, activeSlideIndex = activeIdx + 1)
+                }
+            },
+            onDeleteSlide = {
+                if (deck.slides.size > 1) {
+                    onUpdateDeck(true) { d ->
+                        val next = d.slides.filterIndexed { i, _ -> i != activeIdx }
+                        d.copy(slides = next, activeSlideIndex = (activeIdx - 1).coerceAtLeast(0))
+                    }
+                }
+            },
+            onReorderSlide = { delta -> reorderActiveSlide(delta) },
+            onCopy = {
+                copiedElement = selectedElement
+                Toast.makeText(context, "Object copied", Toast.LENGTH_SHORT).show()
+            },
+            onPaste = {
+                copiedElement?.let { src ->
+                    addElement(src.copy(id = newUid("el"), locked = false, x = (src.x + 0.04f).coerceAtMost(0.85f), y = (src.y + 0.04f).coerceAtMost(0.85f)))
+                }
+            },
+            onTogglePainter = {
+                paintedStyleSource = if (paintedStyleSource == null) selectedElement else null
+                if (paintedStyleSource != null) Toast.makeText(context, "Tap another object to paint style", Toast.LENGTH_SHORT).show()
+            },
+            onOpenColors = { showColorDialog = true },
+            onPickImage = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onInsertChart = { insertChart(it) },
+            onInsertSmartArt = { insertSmartArt(it) },
+            onOpenHeaderFooter = { showHeaderFooterDialog = true },
+            onOpenSlideBg = { showSlideBgDialog = true },
+            onToggleGuides = { showGridGuides = !showGridGuides },
+            onOpenActionLink = { showActionLinkDialog = true },
+            onPresentFromStart = { presentStartIdx = 0; presentAutoPlay = false; isPresenting = true },
+            onPresentCurrent = { presentStartIdx = activeIdx; presentAutoPlay = false; isPresenting = true },
+            onPresentAuto = { presentStartIdx = activeIdx; presentAutoPlay = true; isPresenting = true },
+            onOpenSorter = { showSlideSorter = true },
+            onOpenNotes = { showNotesDialog = true },
+            onOpenFind = { showInlineFind = true },
+            onApplyTransitionAll = {
+                val chosen = currentSlide.transition
+                onUpdateDeck(true) { d -> d.copy(slides = d.slides.map { it.copy(transition = chosen) }) }
+            },
+            onOpenAiCopilot = { showSlidesAiDialog = true }
+        )
+        val handleSlideTabClick: (Int) -> Unit = { idx ->
+            val name = pptTabs.getOrNull(idx)?.first ?: "Home"
+            if (name == "File") {
+                showBackstage = true
+                rollupMenuOpen = false
+            } else if (idx == ribbonTabIndex && ribbonExpanded && !showBackstage) {
+                ribbonExpanded = false
+            } else {
+                ribbonTabIndex = idx
+                ribbonExpanded = true
+                showBackstage = false
+            }
+        }
+        val renderSlidesDeck: @Composable (Boolean, () -> Unit) -> Unit = { winOpen, onToggleWin ->
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (ribbonDockPosition == RibbonDockPosition.BOTTOM) {
+                    androidx.compose.animation.AnimatedVisibility(visible = ribbonExpanded && activeSlideTabName != "File") {
+                        OfficeDesktopRibbonCard(
+                            groups = buildSlidesDeckGroups(
+                                tabName = activeSlideTabName,
+                                deck = deck,
+                                currentSlide = currentSlide,
+                                selectedElement = selectedElement,
+                                theme = theme,
+                                copiedAvailable = copiedElement != null,
+                                painterActive = paintedStyleSource != null,
+                                showGridGuides = showGridGuides,
+                                showInlineFind = showInlineFind,
+                                cb = slidesRibbonCallbacks
+                            ),
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            dockPosition = ribbonDockPosition
+                        )
+                    }
+                    WorkSuiteRibbonTabStrip(
+                        tabs = pptTabs,
+                        selectedTabIndex = ribbonTabIndex,
+                        ribbonExpanded = ribbonExpanded,
+                        dockPosition = ribbonDockPosition,
+                        accentColor = OfficeTokens.SlideOrange,
+                        isBackstageOpen = showBackstage,
+                        onSelectTab = handleSlideTabClick,
+                        onToggleExpanded = { ribbonExpanded = !ribbonExpanded },
+                        onToggleDockPosition = onToggleRibbonDockPosition,
+                        leadingContent = {
+                            WorkSuiteTabsSwitcherChip(
+                                openTabCount = openTabs.size,
+                                accentColor = OfficeTokens.SlideOrange,
+                                isOpen = winOpen,
+                                onClick = onToggleWin
+                            )
+                        }
+                    )
+                } else {
+                    WorkSuiteRibbonTabStrip(
+                        tabs = pptTabs,
+                        selectedTabIndex = ribbonTabIndex,
+                        ribbonExpanded = ribbonExpanded,
+                        dockPosition = ribbonDockPosition,
+                        accentColor = OfficeTokens.SlideOrange,
+                        isBackstageOpen = showBackstage,
+                        onSelectTab = handleSlideTabClick,
+                        onToggleExpanded = { ribbonExpanded = !ribbonExpanded },
+                        onToggleDockPosition = onToggleRibbonDockPosition,
+                        leadingContent = {
+                            WorkSuiteTabsSwitcherChip(
+                                openTabCount = openTabs.size,
+                                accentColor = OfficeTokens.SlideOrange,
+                                isOpen = winOpen,
+                                onClick = onToggleWin
+                            )
+                        }
+                    )
+                    androidx.compose.animation.AnimatedVisibility(visible = ribbonExpanded && activeSlideTabName != "File") {
+                        OfficeDesktopRibbonCard(
+                            groups = buildSlidesDeckGroups(
+                                tabName = activeSlideTabName,
+                                deck = deck,
+                                currentSlide = currentSlide,
+                                selectedElement = selectedElement,
+                                theme = theme,
+                                copiedAvailable = copiedElement != null,
+                                painterActive = paintedStyleSource != null,
+                                showGridGuides = showGridGuides,
+                                showInlineFind = showInlineFind,
+                                cb = slidesRibbonCallbacks
+                            ),
+                            defaultAccent = OfficeTokens.SlideOrange,
+                            dockPosition = ribbonDockPosition
+                        )
+                    }
+                }
+            }
+        }
+
+        // Full-height Slide Stage + Filmstrip with Hybrid WorkSuite Ribbon & WPS Window Switcher
         OverlayThumbRibbonHost(
             modifier = Modifier.weight(1f),
             tabs = pptTabs,
@@ -443,12 +599,23 @@ fun SlidesEditorScreen(
             onSelectOpenTab = onSelectOpenTab,
             onCloseOpenTab = onCloseOpenTab,
             onQuickCreateTab = onQuickCreateTab,
-            onSelectTab = { idx -> ribbonTabIndex = idx; rollupMenuOpen = true },
+            onSelectTab = { idx ->
+                val name = pptTabs.getOrNull(idx)?.first ?: "Home"
+                if (name == "File") {
+                    rollupMenuOpen = false
+                    showBackstage = true
+                } else {
+                    ribbonTabIndex = idx
+                    rollupMenuOpen = true
+                }
+            },
             onDismissMenu = { rollupMenuOpen = false },
             canUndo = tab.undoStack.isNotEmpty(),
             canRedo = tab.redoStack.isNotEmpty(),
             onUndo = onUndo,
             onRedo = onRedo,
+            topChrome = if (ribbonDockPosition == RibbonDockPosition.TOP) renderSlidesDeck else null,
+            bottomRibbonOverride = if (ribbonDockPosition == RibbonDockPosition.BOTTOM) renderSlidesDeck else null,
             mainCanvas = {
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Interactive Slide Stage
@@ -1002,6 +1169,29 @@ fun SlidesEditorScreen(
                 }
             }
         )
+    }
+
+    // Exact WorkSuite full-screen File Backstage overlay
+    OfficeBackstageOverlay(
+        visible = showBackstage,
+        tab = tab,
+        liveStatsSummary = "${deck.slides.size} slide(s) • ${deck.aspectRatio.label} • ${theme.name}",
+        nativeExtLabel = "PPTX",
+        onBack = { showBackstage = false },
+        onGoHome = { showBackstage = false; onGoHome() },
+        onSave = { onSave(); showBackstage = false },
+        onSaveCopy = { onSaveCopy(); showBackstage = false },
+        onExportPdfShare = { showBackstage = false; onExportFormat("PDF") },
+        onSavePdfToDevice = { showBackstage = false; onSavePdfToDevice() },
+        onExportNative = { showBackstage = false; onExportFormat("PPTX") },
+        onOpenExportDialog = { showBackstage = false; onExportClick() },
+        onRenameClick = { renameDeckDraft = tab.fileEntry.title; showBackstage = false; showRenameDeckDialog = true },
+        onPropertiesClick = { showBackstage = false; showDocPropertiesDialog = true },
+        onNewSameType = { showBackstage = false; onQuickCreateTab(OfficeFileType.SLIDE) },
+        onLocalShare = onOpenLocalShare?.let { cb -> { showBackstage = false; cb() } },
+        onPrintClick = onPrintClick?.let { cb -> { showBackstage = false; cb() } },
+        onCloseTab = { showBackstage = false; onCloseOpenTab(tab.tabId) }
+    )
     }
 
     // Presentation Properties & Rename Dialogs (opened from File Backstage)

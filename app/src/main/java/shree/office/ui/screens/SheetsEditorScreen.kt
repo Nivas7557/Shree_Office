@@ -115,7 +115,9 @@ fun SheetsEditorScreen(
     onOpenLocalShare: (() -> Unit)? = null,
     onPrintClick: (() -> Unit)? = null,
     excelRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(),
-    onOpenRibbonSettings: (() -> Unit)? = null
+    onOpenRibbonSettings: (() -> Unit)? = null,
+    ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
+    onToggleRibbonDockPosition: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -154,6 +156,8 @@ fun SheetsEditorScreen(
 
     var ribbonTabIndex by remember { mutableIntStateOf(1) } // 0 = File, 1 = Home
     var rollupMenuOpen by remember { mutableStateOf(false) }
+    var ribbonExpanded by remember { mutableStateOf(true) }
+    var showBackstage by remember { mutableStateOf(false) }
     var showFormulasMode by remember { mutableStateOf(false) }
     var tracePrecedents by remember { mutableStateOf(false) }
     var traceDependents by remember { mutableStateOf(false) }
@@ -1159,7 +1163,216 @@ fun SheetsEditorScreen(
             }
         }
 
-        // Full-height spreadsheet pane + Floating Bottom-Right Undo/Redo + Keyboard-Attached Formula Bar + Roll-Up Ribbons
+        val sheetImeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        var imeFormatExpanded by remember { mutableStateOf(false) }
+        LaunchedEffect(sheetImeOpen) {
+            if (!sheetImeOpen) imeFormatExpanded = false
+        }
+        val isMergedNow = sheet.merges.any { it.startRow == minSelRow && it.startCol == minSelCol }
+        val excelRibbonState = ExcelRibbonStateSnapshot(
+            sheet = sheet,
+            activeCell = activeCell,
+            activeKey = activeKey,
+            isMerged = isMergedNow,
+            painterActive = painterStyle != null,
+            showInlineFind = showInlineFind,
+            selectedCol = selectedCol,
+            selectedRow = selectedRow,
+            colWidthScale = colWidthScale,
+            rowHeightScale = rowHeightScale,
+            tracePrecedents = tracePrecedents,
+            traceDependents = traceDependents,
+            showFormulasMode = showFormulasMode,
+            isPageBreakView = isPageBreakView,
+            showFormulaBar = showFormulaBar,
+            showHeadings = showHeadings,
+            manualCalc = workbook.manualCalc,
+            quickFormatOpen = showQuickFormatStrip,
+            workbookProtected = workbook.isProtected
+        )
+        val excelRibbonCallbacks = buildSheetsRibbonCallbacks(
+            context = context,
+            workbook = workbook,
+            sheet = sheet,
+            activeSheetIdx = activeSheetIdx,
+            activeCell = activeCell,
+            activeKey = activeKey,
+            selectedRow = selectedRow,
+            selectedCol = selectedCol,
+            minSelRow = minSelRow,
+            maxSelRow = maxSelRow,
+            minSelCol = minSelCol,
+            maxSelCol = maxSelCol,
+            isMultiRange = isMultiRange,
+            rangeLabel = rangeLabel,
+            effectiveRowCount = effectiveRowCount,
+            evaluatedMap = evaluatedMap,
+            formulaState = formulaState,
+            ensureEditable = ::ensureEditable,
+            selectedCellKeys = ::selectedCellKeys,
+            mutateActiveSheet = ::mutateActiveSheet,
+            mutateSelectedRangeStyle = ::mutateSelectedRangeStyle,
+            applyQuickCellStyle = ::applyQuickCellStyle,
+            onUpdateWorkbook = onUpdateWorkbook,
+            insertRowAtSelected = ::insertRowAtSelected,
+            deleteRowAtSelected = ::deleteRowAtSelected,
+            insertColAtSelected = ::insertColAtSelected,
+            deleteColAtSelected = ::deleteColAtSelected,
+            performAutoSum = ::performAutoSum,
+            sortByActiveColumn = ::sortByActiveColumn,
+            performFillSeriesDown = ::performFillSeriesDown,
+            removeDuplicateRows = ::removeDuplicateRows,
+            commitFormula = ::commitFormula,
+            onPrintClick = onPrintClick,
+            onExportFormat = onExportFormat,
+            getCopiedCell = { copiedCell },
+            setCopiedCell = { copiedCell = it },
+            getCopiedEvaluatedValue = { copiedEvaluatedValue },
+            setCopiedEvaluatedValue = { copiedEvaluatedValue = it },
+            getPainterStyle = { painterStyle },
+            setPainterStyle = { painterStyle = it },
+            onCloseMenu = { rollupMenuOpen = false },
+            onOpenColors = { showColorDialog = true },
+            onOpenCondFmt = { showCondFormatDialog = true },
+            onOpenFilter = { showFilterDialog = true },
+            onOpenFind = { showInlineFind = true },
+            onOpenPivot = { showPivotDialog = true },
+            onOpenChart = { kind -> requestedChartKind = kind; showChartDialog = true },
+            onOpenSparkline = { showSparklineDialog = true },
+            onOpenNote = { showNoteDialog = true },
+            onSetColWidth = { w -> colWidthScale = w },
+            onSetRowHeight = { h -> rowHeightScale = h },
+            onOpenFxPicker = { showFxPicker = true },
+            onOpenNameManager = { showNameManagerDialog = true },
+            onTogglePrecedents = { tracePrecedents = !tracePrecedents },
+            onToggleDependents = { traceDependents = !traceDependents },
+            onToggleShowFormulas = { showFormulasMode = !showFormulasMode },
+            onTextToCols = { showTextToColsDialog = true },
+            onOpenValidation = { showValidationDialog = true },
+            onOpenGoalSeek = { showGoalSeekDialog = true },
+            onOpenStats = { showDocPropertiesDialog = true },
+            onTogglePageBreakView = { isPageBreakView = !isPageBreakView },
+            onSetPageBreakView = { isPageBreakView = it },
+            onToggleFormulaBar = { showFormulaBar = !showFormulaBar },
+            onToggleHeadings = { showHeadings = !showHeadings },
+            onOpenAiCopilot = { showAiCopilotDialog = true },
+            onOpenCustomMargins = { showCustomMarginsDialog = true },
+            onOpenHeaderFooter = { showHeaderFooterDialog = true },
+            onOpenErrorChecker = { showErrorCheckerDialog = true },
+            onIncrementManualCalcRev = { manualCalcRev++ },
+            onOpenPasteSpecial = { showPasteSpecialDialog = true },
+            onToggleQuickFormatStrip = { showQuickFormatStrip = !showQuickFormatStrip },
+            onOpenFlashFill = { showFlashFillDialog = true },
+            onOpenAdvancedFilter = { showAdvFilterDialog = true },
+            onOpenColumnStats = { showColumnStatsDialog = true }
+        )
+        val renderFormulaBarAndQuickStrip: @Composable () -> Unit = {
+            val renderFormatStrip = !sheet.isProtected && (if (sheetImeOpen) imeFormatExpanded else showQuickFormatStrip)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (renderFormatStrip) {
+                    SheetsQuickFormatStrip(
+                        style = activeCell.style,
+                        isMerged = isMergedNow,
+                        accentColor = OfficeTokens.SheetGreen,
+                        onMutateStyle = { fn -> mutateSelectedRangeStyle(fn) },
+                        onToggleMerge = {
+                            if (ensureEditable()) {
+                                val existing = sheet.merges.find { it.startRow == minSelRow && it.startCol == minSelCol }
+                                val spanRows = (maxSelRow - minSelRow + 1).coerceAtLeast(1)
+                                val spanCols = if (spanRows > 1) (maxSelCol - minSelCol + 1).coerceAtLeast(1) else (maxSelCol - minSelCol + 1).coerceAtLeast(2)
+                                mutateActiveSheet(true) { ws ->
+                                    if (existing != null) ws.copy(merges = ws.merges.filterNot { it == existing })
+                                    else ws.copy(merges = ws.merges + CellMerge(minSelRow, minSelCol, spanRows, spanCols))
+                                }
+                            }
+                        },
+                        onOpenColors = { showColorDialog = true }
+                    )
+                }
+                if (showFormulaBar) {
+                    SheetsFormulaBarDock(
+                        formulaState = formulaState,
+                        activeSheetIdx = activeSheetIdx,
+                        activeCellKey = activeKey,
+                        activeCellOriginalRaw = activeCell.rawValue,
+                        rangeLabel = if (formulaState.isFormulaMode) formulaState.originCellKey else rangeLabel,
+                        rangeSelecting = rangeSelecting,
+                        hasListValidation = activeCell.validation?.type == "LIST" && activeCell.validation.allowedValues.isNotEmpty(),
+                        isProtected = sheet.isProtected,
+                        showKeyboardButton = excelRibbonConfig.showFormulaKeyboardBtn,
+                        isRibbonOpen = if (sheetImeOpen) rollupMenuOpen else ribbonExpanded,
+                        onOpenRibbonTabs = {
+                            if (sheetImeOpen) rollupMenuOpen = !rollupMenuOpen
+                            else ribbonExpanded = !ribbonExpanded
+                        },
+                        showImeFormatToggle = sheetImeOpen && !sheet.isProtected,
+                        isImeFormatOpen = imeFormatExpanded,
+                        onToggleImeFormat = { imeFormatExpanded = !imeFormatExpanded },
+                        onTapCellRefChip = {
+                            if (formulaState.isFormulaMode) {
+                                formulaState.rangeBuildArmed = !formulaState.rangeBuildArmed
+                            } else if (activeCell.validation?.type == "LIST" && activeCell.validation.allowedValues.isNotEmpty()) {
+                                showValidationPicker = true
+                            } else if (rangeSelecting) {
+                                rangeSelecting = false
+                                rangeLockArmed = false
+                                rangeEndRow = selectedRow; rangeEndCol = selectedCol
+                            } else {
+                                scope.launch { gridListState.animateScrollToItem(selectedRow.coerceAtLeast(0)) }
+                            }
+                        },
+                        onOpenFxPicker = { showFxPicker = true },
+                        onOpenAiCopilot = { showAiCopilotDialog = true },
+                        onClearCell = {
+                            if (ensureEditable()) {
+                                commitFormula("")
+                                focusManager.clearFocus()
+                            }
+                        },
+                        onCommit = { text ->
+                            commitFormula(text)
+                            focusManager.clearFocus()
+                        }
+                    )
+                }
+            }
+        }
+        val handleExcelRibbonTabClick: (Int) -> Unit = { idx ->
+            val tappedName = excelTabs.getOrNull(idx)?.first ?: "Home"
+            if (tappedName == "File") {
+                showBackstage = true
+                rollupMenuOpen = false
+            } else if (idx == safeExcelTabIdx && ribbonExpanded && !showBackstage) {
+                ribbonExpanded = false
+            } else {
+                ribbonTabIndex = idx
+                ribbonExpanded = true
+                showBackstage = false
+            }
+        }
+        val renderExcelDeck: @Composable (Boolean, () -> Unit) -> Unit = { winOpen, onToggleWin ->
+            ExcelWorkSuiteDeckBar(
+                tabs = excelTabs,
+                selectedTabIndex = safeExcelTabIdx,
+                activeTabName = activeExcelTabName,
+                ribbonExpanded = ribbonExpanded,
+                dockPosition = ribbonDockPosition,
+                isBackstageOpen = showBackstage,
+                isImeOpen = sheetImeOpen,
+                openTabCount = openTabs.size,
+                windowSwitcherOpen = winOpen,
+                onToggleWindowSwitcher = onToggleWin,
+                onSelectTab = handleExcelRibbonTabClick,
+                onToggleExpanded = { ribbonExpanded = !ribbonExpanded },
+                onToggleDockPosition = onToggleRibbonDockPosition,
+                config = excelRibbonConfig,
+                state = excelRibbonState,
+                callbacks = excelRibbonCallbacks,
+                formulaBarContent = renderFormulaBarAndQuickStrip
+            )
+        }
+
+        // Full-height spreadsheet pane + Hybrid WorkSuite Two-Tier Ribbon + Floating Undo/Redo
         OverlayThumbRibbonHost(
             modifier = Modifier.weight(1f),
             tabs = excelTabs,
@@ -1172,166 +1385,50 @@ fun SheetsEditorScreen(
             onSelectOpenTab = onSelectOpenTab,
             onCloseOpenTab = onCloseOpenTab,
             onQuickCreateTab = onQuickCreateTab,
-            onSelectTab = { idx -> ribbonTabIndex = idx; rollupMenuOpen = true },
+            onSelectTab = { idx ->
+                val name = excelTabs.getOrNull(idx)?.first ?: "Home"
+                if (name == "File") {
+                    rollupMenuOpen = false
+                    showBackstage = true
+                } else {
+                    ribbonTabIndex = idx
+                    rollupMenuOpen = true
+                }
+            },
             onDismissMenu = { rollupMenuOpen = false },
             canUndo = tab.undoStack.isNotEmpty(),
             canRedo = tab.redoStack.isNotEmpty(),
             onUndo = onUndo,
             onRedo = onRedo,
+            topChrome = if (ribbonDockPosition == RibbonDockPosition.TOP) renderExcelDeck else null,
+            bottomRibbonOverride = if (ribbonDockPosition == RibbonDockPosition.BOTTOM && !sheetImeOpen) renderExcelDeck else null,
             hideFloatingStatusBar = false,
             statusBarText = null,
             statusTrailingActions = {
-                val sheetViewAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
-                IconButton(
-                    onClick = { desktopDarkPaper = !desktopDarkPaper },
-                    modifier = Modifier.testTag("sheets_view_paper_theme_btn")
-                ) {
-                    Icon(
-                        if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
-                        contentDescription = if (desktopDarkPaper) "Light Paper" else "Dark Paper",
-                        tint = sheetViewAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(
-                    onClick = { isPageBreakView = false },
-                    modifier = Modifier.testTag("sheets_view_grid_btn")
-                ) {
-                    Icon(
-                        Icons.Default.GridOn,
-                        contentDescription = "Normal Grid View",
-                        tint = if (!isPageBreakView) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(
-                    onClick = { isPageBreakView = true },
-                    modifier = Modifier.testTag("sheets_view_page_break_btn")
-                ) {
-                    Icon(
-                        Icons.Default.InsertPageBreak,
-                        contentDescription = "Page Break View",
-                        tint = if (isPageBreakView) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        mutateActiveSheet(false) { ws -> ws.copy(showGridlines = !ws.showGridlines) }
-                    },
-                    modifier = Modifier.testTag("sheets_view_gridlines_btn")
-                ) {
-                    Icon(
-                        Icons.Default.BorderAll,
-                        contentDescription = "Toggle Gridlines",
-                        tint = if (sheet.showGridlines) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(
-                    onClick = { showHeadings = !showHeadings },
-                    modifier = Modifier.testTag("sheets_view_headings_btn")
-                ) {
-                    Icon(
-                        Icons.Default.ViewHeadline,
-                        contentDescription = "Toggle Row and Column Headings",
-                        tint = if (showHeadings) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                TextButton(
-                    onClick = {
+                SheetsViewTrailingActions(
+                    desktopDarkPaper = desktopDarkPaper,
+                    isPageBreakView = isPageBreakView,
+                    showGridlines = sheet.showGridlines,
+                    showHeadings = showHeadings,
+                    zoomScale = zoomScale,
+                    onToggleDarkPaper = { desktopDarkPaper = !desktopDarkPaper },
+                    onSetPageBreakView = { isPageBreakView = it },
+                    onToggleGridlines = { mutateActiveSheet(false) { ws -> ws.copy(showGridlines = !ws.showGridlines) } },
+                    onToggleHeadings = { showHeadings = !showHeadings },
+                    onCycleZoom = {
                         zoomScale = when {
                             zoomScale < 0.9f -> 1f
                             zoomScale < 1.15f -> 1.2f
                             zoomScale < 1.35f -> 1.4f
                             else -> 0.75f
                         }
-                    },
-                    modifier = Modifier.testTag("sheets_view_zoom_btn")
-                ) {
-                    Text(
-                        "${(zoomScale * 100).toInt()}%",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = sheetViewAccent
-                    )
-                }
+                    }
+                )
             },
             hideBottomDockWhenImeVisible = true,
             bottomAccessoryBar = {
-                val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                var imeFormatExpanded by remember { mutableStateOf(false) }
-                LaunchedEffect(imeOpen) {
-                    if (!imeOpen) imeFormatExpanded = false
-                }
-                val renderFormatStrip = !sheet.isProtected && (if (imeOpen) imeFormatExpanded else showQuickFormatStrip)
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    if (renderFormatStrip) {
-                        SheetsQuickFormatStrip(
-                            style = activeCell.style,
-                            isMerged = sheet.merges.any { it.startRow == minSelRow && it.startCol == minSelCol },
-                            accentColor = OfficeTokens.SheetGreen,
-                            onMutateStyle = { fn -> mutateSelectedRangeStyle(fn) },
-                            onToggleMerge = {
-                                if (ensureEditable()) {
-                                    val existing = sheet.merges.find { it.startRow == minSelRow && it.startCol == minSelCol }
-                                    val spanRows = (maxSelRow - minSelRow + 1).coerceAtLeast(1)
-                                    val spanCols = if (spanRows > 1) (maxSelCol - minSelCol + 1).coerceAtLeast(1) else (maxSelCol - minSelCol + 1).coerceAtLeast(2)
-                                    mutateActiveSheet(true) { ws ->
-                                        if (existing != null) ws.copy(merges = ws.merges.filterNot { it == existing })
-                                        else ws.copy(merges = ws.merges + CellMerge(minSelRow, minSelCol, spanRows, spanCols))
-                                    }
-                                }
-                            },
-                            onOpenColors = { showColorDialog = true }
-                        )
-                    }
-                    if (showFormulaBar) {
-                        // Scoped composable reading formulaState — AI Copilot placed cleanly in bottom thumb zone
-                        SheetsFormulaBarDock(
-                            formulaState = formulaState,
-                            activeSheetIdx = activeSheetIdx,
-                            activeCellKey = activeKey,
-                            activeCellOriginalRaw = activeCell.rawValue,
-                            rangeLabel = if (formulaState.isFormulaMode) formulaState.originCellKey else rangeLabel,
-                            rangeSelecting = rangeSelecting,
-                            hasListValidation = activeCell.validation?.type == "LIST" && activeCell.validation.allowedValues.isNotEmpty(),
-                            isProtected = sheet.isProtected,
-                            showKeyboardButton = excelRibbonConfig.showFormulaKeyboardBtn,
-                            isRibbonOpen = rollupMenuOpen,
-                            onOpenRibbonTabs = { rollupMenuOpen = !rollupMenuOpen },
-                            showImeFormatToggle = imeOpen && !sheet.isProtected,
-                            isImeFormatOpen = imeFormatExpanded,
-                            onToggleImeFormat = { imeFormatExpanded = !imeFormatExpanded },
-                            onTapCellRefChip = {
-                                if (formulaState.isFormulaMode) {
-                                    formulaState.rangeBuildArmed = !formulaState.rangeBuildArmed
-                                } else if (activeCell.validation?.type == "LIST" && activeCell.validation.allowedValues.isNotEmpty()) {
-                                    showValidationPicker = true
-                                } else if (rangeSelecting) {
-                                    rangeSelecting = false
-                                    rangeLockArmed = false
-                                    rangeEndRow = selectedRow; rangeEndCol = selectedCol
-                                } else {
-                                    scope.launch { gridListState.animateScrollToItem(selectedRow.coerceAtLeast(0)) }
-                                }
-                            },
-                            onOpenFxPicker = { showFxPicker = true },
-                            onOpenAiCopilot = { showAiCopilotDialog = true },
-                            onClearCell = {
-                                if (ensureEditable()) {
-                                    commitFormula("")
-                                    focusManager.clearFocus()
-                                }
-                            },
-                            onCommit = { text ->
-                                commitFormula(text)
-                                focusManager.clearFocus()
-                            }
-                        )
-                    }
+                if (sheetImeOpen) {
+                    renderFormulaBarAndQuickStrip()
                 }
             },
             mainCanvas = {
@@ -2383,359 +2480,11 @@ fun SheetsEditorScreen(
                         onCloseTab = { rollupMenuOpen = false; onCloseOpenTab(tab.tabId) }
                     )
                 } else {
-                    val isMergedNow = sheet.merges.any { it.startRow == minSelRow && it.startCol == minSelCol }
                     val groups = buildExcelRibbonGroups(
                         tabName = activeExcelTabName,
                         config = excelRibbonConfig,
-                        st = ExcelRibbonStateSnapshot(
-                            sheet = sheet,
-                            activeCell = activeCell,
-                            activeKey = activeKey,
-                            isMerged = isMergedNow,
-                            painterActive = painterStyle != null,
-                            showInlineFind = showInlineFind,
-                            selectedCol = selectedCol,
-                            selectedRow = selectedRow,
-                            colWidthScale = colWidthScale,
-                            rowHeightScale = rowHeightScale,
-                            tracePrecedents = tracePrecedents,
-                            traceDependents = traceDependents,
-                            showFormulasMode = showFormulasMode,
-                            isPageBreakView = isPageBreakView,
-                            showFormulaBar = showFormulaBar,
-                            showHeadings = showHeadings,
-                            manualCalc = workbook.manualCalc,
-                            quickFormatOpen = showQuickFormatStrip,
-                            workbookProtected = workbook.isProtected
-                        ),
-                        cb = ExcelRibbonCallbacks(
-                            onMutateSheet = { rec, fn -> mutateActiveSheet(rec, fn) },
-                            onMutateStyle = { fn -> mutateSelectedRangeStyle(fn) },
-                            onApplyQuickStyle = { code -> applyQuickCellStyle(code) },
-                            onToast = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
-                            onCloseMenu = { rollupMenuOpen = false },
-                            onCut = {
-                                if (ensureEditable()) {
-                                    copiedCell = activeCell; copiedEvaluatedValue = evaluatedMap[activeKey]?.asPlainString().orEmpty()
-                                    formulaState.set(""); commitFormula("")
-                                }
-                            },
-                            onCopy = {
-                                copiedCell = activeCell; copiedEvaluatedValue = evaluatedMap[activeKey]?.asPlainString().orEmpty()
-                                Toast.makeText(context, "Copied $activeKey", Toast.LENGTH_SHORT).show()
-                            },
-                            onPaste = {
-                                if (ensureEditable()) {
-                                    copiedCell?.let { src ->
-                                        mutateActiveSheet(true) { ws ->
-                                            val next = ws.cells.toMutableMap()
-                                            selectedCellKeys().forEach { k -> next[k] = src }
-                                            ws.copy(cells = next)
-                                        }
-                                        formulaState.set(src.rawValue)
-                                    }
-                                }
-                            },
-                            onTogglePainter = { painterStyle = if (painterStyle == null) activeCell.style else null },
-                            onOpenColors = { showColorDialog = true },
-                            onToggleMerge = {
-                                if (ensureEditable()) {
-                                    val existing = sheet.merges.find { it.startRow == minSelRow && it.startCol == minSelCol }
-                                    val spanCols = (maxSelCol - minSelCol + 1).coerceAtLeast(2)
-                                    mutateActiveSheet(true) { ws ->
-                                        if (existing != null) ws.copy(merges = ws.merges.filterNot { it == existing })
-                                        else ws.copy(merges = ws.merges + CellMerge(minSelRow, minSelCol, 1, spanCols))
-                                    }
-                                }
-                            },
-                            onOpenCondFmt = { showCondFormatDialog = true },
-                            onInsertRow = { insertRowAtSelected() },
-                            onDeleteRow = { deleteRowAtSelected() },
-                            onInsertCol = { insertColAtSelected() },
-                            onDeleteCol = { deleteColAtSelected() },
-                            onAutoSum = { performAutoSum() },
-                            onSort = { asc -> sortByActiveColumn(asc) },
-                            onOpenFilter = { showFilterDialog = true },
-                            onOpenFind = { showInlineFind = true },
-                            onFillSeries = { performFillSeriesDown() },
-                            onClearSelected = {
-                                if (ensureEditable()) {
-                                    mutateActiveSheet(true) { ws ->
-                                        val next = ws.cells.toMutableMap()
-                                        selectedCellKeys().forEach { next.remove(it) }
-                                        ws.copy(cells = next)
-                                    }
-                                    formulaState.set("")
-                                }
-                            },
-                            onOpenPivot = { showPivotDialog = true },
-                            onOpenChart = { kind -> requestedChartKind = kind; showChartDialog = true },
-                            onOpenSparkline = { showSparklineDialog = true },
-                            onToggleSlicer = {
-                                mutateActiveSheet(true) { ws ->
-                                    val nextCols = if (selectedCol in ws.slicerCols) ws.slicerCols - selectedCol else ws.slicerCols + selectedCol
-                                    ws.copy(slicerCols = nextCols)
-                                }
-                            },
-                            onOpenNote = { showNoteDialog = true },
-                            onOpenPrint = { onPrintClick?.invoke() ?: onExportFormat("PDF") },
-                            onSetColWidth = { w -> colWidthScale = w },
-                            onSetRowHeight = { h -> rowHeightScale = h },
-                            onOpenFxPicker = { showFxPicker = true },
-                            onOpenNameManager = { showNameManagerDialog = true },
-                            onTogglePrecedents = { tracePrecedents = !tracePrecedents },
-                            onToggleDependents = { traceDependents = !traceDependents },
-                            onToggleShowFormulas = { showFormulasMode = !showFormulasMode },
-                            onDedup = { removeDuplicateRows() },
-                            onTextToCols = { showTextToColsDialog = true },
-                            onOpenValidation = { showValidationDialog = true },
-                            onOpenGoalSeek = { showGoalSeekDialog = true },
-                            onOpenStats = { showDocPropertiesDialog = true },
-                            onTogglePageBreakView = { isPageBreakView = !isPageBreakView },
-                            onToggleFormulaBar = { showFormulaBar = !showFormulaBar },
-                            onToggleHeadings = { showHeadings = !showHeadings },
-                            onOpenAiCopilot = { showAiCopilotDialog = true },
-                            onDuplicateSheet = {
-                                onUpdateWorkbook(true) { wb ->
-                                    wb.copy(sheets = wb.sheets + sheet.copy(id = newUid("sh"), name = "${sheet.name} (2)"), activeSheetIndex = wb.sheets.size)
-                                }
-                            },
-                            onInsertFormulaText = { expr ->
-                                if (ensureEditable()) {
-                                    formulaState.set(expr)
-                                    commitFormula(expr)
-                                }
-                            },
-                            onSetPrintArea = {
-                                val nextArea = if (isMultiRange) rangeLabel else "A1:${SpreadsheetUtils.toCellKey(maxOf(selectedRow, 10), maxOf(selectedCol, 4))}"
-                                mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(printArea = nextArea)) }
-                                isPageBreakView = true
-                                Toast.makeText(context, "Print area set to $nextArea", Toast.LENGTH_SHORT).show()
-                            },
-                            onClearPrintArea = {
-                                mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(printArea = null)) }
-                                Toast.makeText(context, "Print area cleared", Toast.LENGTH_SHORT).show()
-                            },
-                            onToggleManualRowBreak = {
-                                mutateActiveSheet(true) { ws ->
-                                    val next = ws.pageSetup.manualRowBreaks.toMutableSet()
-                                    if (!next.add(selectedRow)) next.remove(selectedRow)
-                                    ws.copy(pageSetup = ws.pageSetup.copy(manualRowBreaks = next))
-                                }
-                                isPageBreakView = true
-                            },
-                            onToggleManualColBreak = {
-                                mutateActiveSheet(true) { ws ->
-                                    val next = ws.pageSetup.manualColBreaks.toMutableSet()
-                                    if (!next.add(selectedCol)) next.remove(selectedCol)
-                                    ws.copy(pageSetup = ws.pageSetup.copy(manualColBreaks = next))
-                                }
-                                isPageBreakView = true
-                            },
-                            onResetPageBreaks = {
-                                mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(manualRowBreaks = emptySet(), manualColBreaks = emptySet())) }
-                                Toast.makeText(context, "Manual page breaks reset", Toast.LENGTH_SHORT).show()
-                            },
-                            onOpenCustomMargins = { showCustomMarginsDialog = true },
-                            onOpenHeaderFooter = { showHeaderFooterDialog = true },
-                            onOpenErrorChecker = { showErrorCheckerDialog = true },
-                            onToggleCalcMode = {
-                                val nextManual = !workbook.manualCalc
-                                onUpdateWorkbook(false) { it.copy(manualCalc = nextManual) }
-                                if (!nextManual) manualCalcRev++
-                                Toast.makeText(context, if (nextManual) "Calculation mode: Manual" else "Calculation mode: Automatic", Toast.LENGTH_SHORT).show()
-                            },
-                            onGroupRows = {
-                                val targetRows = (minSelRow.coerceAtLeast(1)..maxSelRow.coerceAtLeast(1)).toSet()
-                                mutateActiveSheet(true) { it.copy(groupedRows = it.groupedRows + targetRows, collapsedGroups = false) }
-                                Toast.makeText(context, "Grouped ${targetRows.size} row(s)", Toast.LENGTH_SHORT).show()
-                            },
-                            onUngroupRows = {
-                                mutateActiveSheet(true) { it.copy(groupedRows = emptySet(), collapsedGroups = false) }
-                                Toast.makeText(context, "Row groups cleared", Toast.LENGTH_SHORT).show()
-                            },
-                            onToggleCollapseGroups = {
-                                mutateActiveSheet(false) { it.copy(collapsedGroups = !it.collapsedGroups) }
-                            },
-                            onAutoFitCol = {
-                                val maxChars = (0 until effectiveRowCount).maxOfOrNull { r ->
-                                    val k = SpreadsheetUtils.toCellKey(r, selectedCol)
-                                    val evalStr = evaluatedMap[k]?.asPlainString().orEmpty()
-                                    evalStr.length
-                                } ?: 8
-                                val fitDp = (maxChars * 8.2f + 22f).coerceIn(58f, 280f)
-                                mutateActiveSheet(true) { it.copy(colWidthsDp = it.colWidthsDp + (selectedCol to fitDp)) }
-                                Toast.makeText(context, "AutoFit Col ${SpreadsheetUtils.colIndexToName(selectedCol)} (${fitDp.toInt()}dp)", Toast.LENGTH_SHORT).show()
-                            },
-                            onCycleSheets = {
-                                if (workbook.sheets.size > 1) {
-                                    val next = (activeSheetIdx + 1) % workbook.sheets.size
-                                    onUpdateWorkbook(false) { it.copy(activeSheetIndex = next) }
-                                } else {
-                                    Toast.makeText(context, "Add another sheet tab to arrange", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onRefreshCalc = {
-                                manualCalcRev++
-                                Toast.makeText(context, "Workbook recalculated", Toast.LENGTH_SHORT).show()
-                            },
-                            onOpenPasteSpecial = {
-                                if (copiedCell != null) showPasteSpecialDialog = true
-                                else Toast.makeText(context, "Copy a cell first", Toast.LENGTH_SHORT).show()
-                            },
-                            onPasteMode = { mode ->
-                                if (ensureEditable()) {
-                                    val src = copiedCell
-                                    if (src == null) {
-                                        Toast.makeText(context, "Copy a cell first", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        mutateActiveSheet(true) { ws ->
-                                            val next = ws.cells.toMutableMap()
-                                            if (mode == "TRANSPOSE") {
-                                                val vals = selectedCellKeys().map { k -> ws.cells[k] ?: src }
-                                                vals.forEachIndexed { i, cVal ->
-                                                    val destK = SpreadsheetUtils.toCellKey(minSelRow, (minSelCol + i).coerceAtMost(ws.colCount - 1))
-                                                    next[destK] = cVal
-                                                }
-                                            } else {
-                                                selectedCellKeys().forEach { k ->
-                                                    val cur = next[k] ?: SheetCell()
-                                                    next[k] = when (mode) {
-                                                        "VALUES" -> cur.copy(rawValue = copiedEvaluatedValue)
-                                                        "FORMULAS" -> cur.copy(rawValue = src.rawValue)
-                                                        "FORMAT" -> cur.copy(style = src.style)
-                                                        "VALUES_FORMAT" -> cur.copy(rawValue = copiedEvaluatedValue, style = src.style)
-                                                        "NO_BORDERS" -> src.copy(style = src.style.copy(borderStyle = CellBorderStyle.DEFAULT))
-                                                        else -> src
-                                                    }
-                                                }
-                                            }
-                                            ws.copy(cells = next)
-                                        }
-                                        Toast.makeText(context, "Pasted ($mode)", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            onToggleQuickFormatStrip = { showQuickFormatStrip = !showQuickFormatStrip },
-                            onOpenFlashFill = { showFlashFillDialog = true },
-                            onOpenAdvancedFilter = { showAdvFilterDialog = true },
-                            onTrimWhitespace = {
-                                if (ensureEditable()) {
-                                    var trimmedCount = 0
-                                    mutateActiveSheet(true) { ws ->
-                                        val next = ws.cells.mapValues { (k, c) ->
-                                            val rc = SpreadsheetUtils.parseCellKey(k)
-                                            if (rc != null && rc.second == selectedCol && !c.rawValue.startsWith("=")) {
-                                                val cleaned = c.rawValue.trim().replace(Regex("\\s+"), " ")
-                                                if (cleaned != c.rawValue) trimmedCount++
-                                                c.copy(rawValue = cleaned)
-                                            } else c
-                                        }
-                                        ws.copy(cells = next)
-                                    }
-                                    Toast.makeText(context, "Trimmed $trimmedCount cell(s) in Col ${SpreadsheetUtils.colIndexToName(selectedCol)}", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onOpenColumnStats = { showColumnStatsDialog = true },
-                            onInsertCheckbox = {
-                                if (ensureEditable()) {
-                                    val nextVal = if (activeCell.rawValue == "☑") "☐" else "☑"
-                                    mutateActiveSheet(true) { ws ->
-                                        val next = ws.cells.toMutableMap()
-                                        selectedCellKeys().forEach { k ->
-                                            val cur = next[k] ?: SheetCell()
-                                            next[k] = cur.copy(rawValue = nextVal, style = cur.style.copy(align = HorizontalAlign.CENTER))
-                                        }
-                                        ws.copy(cells = next)
-                                    }
-                                    formulaState.set(nextVal)
-                                }
-                            },
-                            onClearMode = { mode ->
-                                if (ensureEditable()) {
-                                    mutateActiveSheet(true) { ws ->
-                                        val next = ws.cells.toMutableMap()
-                                        selectedCellKeys().forEach { k ->
-                                            val cur = next[k] ?: return@forEach
-                                            when (mode) {
-                                                "ALL" -> next.remove(k)
-                                                "CONTENTS" -> next[k] = cur.copy(rawValue = "")
-                                                "FORMATS" -> next[k] = cur.copy(style = CellStyle())
-                                                "NOTES" -> next[k] = cur.copy(note = "")
-                                            }
-                                        }
-                                        ws.copy(cells = next)
-                                    }
-                                    if (mode == "ALL" || mode == "CONTENTS") formulaState.set("")
-                                }
-                            },
-                            onMergeMode = { mode ->
-                                if (ensureEditable()) {
-                                    mutateActiveSheet(true) { ws ->
-                                        val cleared = ws.merges.filterNot { m ->
-                                            m.startRow in minSelRow..maxSelRow && m.startCol in minSelCol..maxSelCol
-                                        }
-                                        when (mode) {
-                                            "UNMERGE" -> ws.copy(merges = cleared)
-                                            "ACROSS" -> {
-                                                val spanC = (maxSelCol - minSelCol + 1).coerceAtLeast(2)
-                                                val added = (minSelRow..maxSelRow).map { r -> CellMerge(r, minSelCol, 1, spanC) }
-                                                ws.copy(merges = cleared + added)
-                                            }
-                                            "VERTICAL" -> {
-                                                val spanR = (maxSelRow - minSelRow + 1).coerceAtLeast(2)
-                                                val added = (minSelCol..maxSelCol).map { c -> CellMerge(minSelRow, c, spanR, 1) }
-                                                ws.copy(merges = cleared + added)
-                                            }
-                                            else -> {
-                                                val spanR = (maxSelRow - minSelRow + 1).coerceAtLeast(1)
-                                                val spanC = (maxSelCol - minSelCol + 1).coerceAtLeast(2)
-                                                ws.copy(merges = cleared + CellMerge(minSelRow, minSelCol, spanR, spanC))
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            onFillRight = {
-                                if (ensureEditable()) {
-                                    val srcRaw = activeCell.rawValue
-                                    val srcStyle = activeCell.style
-                                    val targetCount = if (maxSelCol > minSelCol) (maxSelCol - minSelCol) else 3
-                                    mutateActiveSheet(true) { ws ->
-                                        val next = ws.cells.toMutableMap()
-                                        for (i in 1..targetCount) {
-                                            val c = minSelCol + i
-                                            if (c < ws.colCount) {
-                                                val k = SpreadsheetUtils.toCellKey(selectedRow, c)
-                                                next[k] = (next[k] ?: SheetCell()).copy(rawValue = srcRaw, style = srcStyle)
-                                            }
-                                        }
-                                        ws.copy(cells = next)
-                                    }
-                                    Toast.makeText(context, "Filled $targetCount cell(s) right", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onToggleProtectWorkbook = {
-                                val nextProt = !workbook.isProtected
-                                onUpdateWorkbook(true) { it.copy(isProtected = nextProt) }
-                                Toast.makeText(context, if (nextProt) "Workbook structure locked" else "Workbook structure unlocked", Toast.LENGTH_SHORT).show()
-                            },
-                            onAutoFitRow = {
-                                val maxLines = (0 until sheet.colCount).maxOfOrNull { c ->
-                                    val k = SpreadsheetUtils.toCellKey(selectedRow, c)
-                                    evaluatedMap[k]?.asPlainString()?.lines()?.size ?: 1
-                                } ?: 1
-                                val fitH = (maxLines * 22f + 12f).coerceIn(28f, 120f)
-                                mutateActiveSheet(true) { it.copy(rowHeightsDp = it.rowHeightsDp + (selectedRow to fitH)) }
-                                Toast.makeText(context, "AutoFit Row ${selectedRow + 1} (${fitH.toInt()}dp)", Toast.LENGTH_SHORT).show()
-                            },
-                            onHideCol = {
-                                if (selectedCol < sheet.colCount) {
-                                    mutateActiveSheet(true) { it.copy(hiddenCols = it.hiddenCols + selectedCol) }
-                                    Toast.makeText(context, "Hidden Col ${SpreadsheetUtils.colIndexToName(selectedCol)}", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        )
+                        st = excelRibbonState,
+                        cb = excelRibbonCallbacks
                     )
                     GroupedRibbonStrip(groups = groups, defaultAccent = OfficeTokens.SheetGreen)
                 }
@@ -2743,24 +2492,576 @@ fun SheetsEditorScreen(
         )
     }
 
+    // Exact WorkSuite full-screen File Backstage overlay
+    OfficeBackstageOverlay(
+        visible = showBackstage,
+        tab = tab,
+        liveStatsSummary = "${workbook.sheets.size} sheet(s) • ${sheet.cells.size} cells",
+        nativeExtLabel = "XLSX",
+        onBack = { showBackstage = false },
+        onGoHome = { showBackstage = false; onGoHome() },
+        onSave = { onSave(); showBackstage = false },
+        onSaveCopy = { onSaveCopy(); showBackstage = false },
+        onExportPdfShare = { showBackstage = false; onExportFormat("PDF") },
+        onSavePdfToDevice = { showBackstage = false; onSavePdfToDevice() },
+        onExportNative = { showBackstage = false; onExportFormat("XLSX") },
+        onExportCsv = { showBackstage = false; onExportFormat("CSV") },
+        onOpenExportDialog = { showBackstage = false; onExportClick() },
+        onRenameClick = { renameWorkbookDraft = tab.fileEntry.title; showBackstage = false; showRenameWorkbookDialog = true },
+        onPropertiesClick = { showBackstage = false; showDocPropertiesDialog = true },
+        onNewSameType = { showBackstage = false; onQuickCreateTab(OfficeFileType.SHEET) },
+        onLocalShare = onOpenLocalShare?.let { cb -> { showBackstage = false; cb() } },
+        onPrintClick = onPrintClick?.let { cb -> { showBackstage = false; cb() } },
+        onCloseTab = { showBackstage = false; onCloseOpenTab(tab.tabId) }
+    )
+
     }
 
-    // Sub-dialogs
-    if (showDocPropertiesDialog) {
+    // Primary sub-dialogs extracted for JVM method-size headroom
+    SheetsPrimaryDialogsHost(
+        tab = tab,
+        workbook = workbook,
+        sheet = sheet,
+        activeSheetIdx = activeSheetIdx,
+        activeKey = activeKey,
+        activeCell = activeCell,
+        selectedRow = selectedRow,
+        selectedCol = selectedCol,
+        minSelRow = minSelRow,
+        minSelCol = minSelCol,
+        rangeLabel = rangeLabel,
+        evaluatedMap = evaluatedMap,
+        otherOpenExcelTabs = otherOpenExcelTabs,
+        externalWorkbooksMap = externalWorkbooksMap,
+        formulaState = formulaState,
+        requestedChartKind = requestedChartKind,
+        copiedCell = copiedCell,
+        copiedEvaluatedValue = copiedEvaluatedValue,
+        renameWorkbookDraft = renameWorkbookDraft,
+        flags = SheetsPrimaryDialogFlags(
+            docProperties = showDocPropertiesDialog,
+            renameWorkbook = showRenameWorkbookDialog,
+            fxPicker = showFxPicker,
+            externalRefPicker = showExternalRefPicker,
+            chart = showChartDialog,
+            color = showColorDialog,
+            condFormat = showCondFormatDialog,
+            validation = showValidationDialog,
+            validationPicker = showValidationPicker,
+            find = showFindDialog,
+            pivot = showPivotDialog,
+            flashFill = showFlashFillDialog,
+            textToCols = showTextToColsDialog,
+            advFilter = showAdvFilterDialog,
+            columnStats = showColumnStatsDialog,
+            note = showNoteDialog,
+            nameManager = showNameManagerDialog,
+            goalSeek = showGoalSeekDialog,
+            sparkline = showSparklineDialog,
+            pasteSpecial = showPasteSpecialDialog,
+            aiCopilot = showAiCopilotDialog,
+            aiSettings = showAiSettingsDialog
+        ),
+        ensureEditable = ::ensureEditable,
+        selectedCellKeys = ::selectedCellKeys,
+        mutateActiveSheet = ::mutateActiveSheet,
+        mutateSelectedRangeStyle = ::mutateSelectedRangeStyle,
+        commitFormula = ::commitFormula,
+        onUpdateWorkbook = onUpdateWorkbook,
+        onRenameTab = onRenameTab,
+        onRenameWorkbookDraftChange = { renameWorkbookDraft = it },
+        onDismiss = { id ->
+            when (id) {
+                SheetPrimaryDialogId.DOC_PROPERTIES -> showDocPropertiesDialog = false
+                SheetPrimaryDialogId.RENAME_WORKBOOK -> showRenameWorkbookDialog = false
+                SheetPrimaryDialogId.FX_PICKER -> showFxPicker = false
+                SheetPrimaryDialogId.EXTERNAL_REF -> showExternalRefPicker = false
+                SheetPrimaryDialogId.CHART -> showChartDialog = false
+                SheetPrimaryDialogId.COLOR -> showColorDialog = false
+                SheetPrimaryDialogId.COND_FORMAT -> showCondFormatDialog = false
+                SheetPrimaryDialogId.VALIDATION -> showValidationDialog = false
+                SheetPrimaryDialogId.VALIDATION_PICKER -> showValidationPicker = false
+                SheetPrimaryDialogId.FIND -> showFindDialog = false
+                SheetPrimaryDialogId.PIVOT -> showPivotDialog = false
+                SheetPrimaryDialogId.FLASH_FILL -> showFlashFillDialog = false
+                SheetPrimaryDialogId.TEXT_TO_COLS -> showTextToColsDialog = false
+                SheetPrimaryDialogId.ADV_FILTER -> showAdvFilterDialog = false
+                SheetPrimaryDialogId.COLUMN_STATS -> showColumnStatsDialog = false
+                SheetPrimaryDialogId.NOTE -> showNoteDialog = false
+                SheetPrimaryDialogId.NAME_MANAGER -> showNameManagerDialog = false
+                SheetPrimaryDialogId.GOAL_SEEK -> showGoalSeekDialog = false
+                SheetPrimaryDialogId.SPARKLINE -> showSparklineDialog = false
+                SheetPrimaryDialogId.PASTE_SPECIAL -> showPasteSpecialDialog = false
+                SheetPrimaryDialogId.AI_COPILOT -> showAiCopilotDialog = false
+                SheetPrimaryDialogId.AI_SETTINGS -> showAiSettingsDialog = false
+            }
+        },
+        onOpenAiSettings = { showAiSettingsDialog = true }
+    )
+
+    SheetsSecondaryDialogsHost(
+        tab = tab,
+        workbook = workbook,
+        sheet = sheet,
+        activeSheetIdx = activeSheetIdx,
+        selectedCol = selectedCol,
+        manualCalcRev = manualCalcRev,
+        desktopDarkPaper = desktopDarkPaper,
+        isPageBreakView = isPageBreakView,
+        showFilterDialog = showFilterDialog,
+        showRenameSheetDialog = showRenameSheetDialog,
+        showExactDesktopMonitor = showExactDesktopMonitor,
+        showCustomMarginsDialog = showCustomMarginsDialog,
+        showHeaderFooterDialog = showHeaderFooterDialog,
+        showErrorCheckerDialog = showErrorCheckerDialog,
+        onMutateSheet = { rec, fn -> mutateActiveSheet(rec, fn) },
+        onUpdateWorkbook = onUpdateWorkbook,
+        onSetPageBreakView = { isPageBreakView = it },
+        onJumpToCell = { sheetIdx, r, c ->
+            if (sheetIdx != activeSheetIdx) onUpdateWorkbook(false) { it.copy(activeSheetIndex = sheetIdx) }
+            selectedRow = r; selectedCol = c; rangeEndRow = r; rangeEndCol = c; rangeSelecting = false
+        },
+        onDismissFilter = { showFilterDialog = false },
+        onDismissRenameSheet = { showRenameSheetDialog = false },
+        onDismissMonitor = { showExactDesktopMonitor = false },
+        onDismissMargins = { showCustomMarginsDialog = false },
+        onDismissHeaderFooter = { showHeaderFooterDialog = false },
+        onDismissErrorChecker = { showErrorCheckerDialog = false }
+    )
+}
+
+private enum class SheetPrimaryDialogId {
+    DOC_PROPERTIES, RENAME_WORKBOOK, FX_PICKER, EXTERNAL_REF, CHART, COLOR,
+    COND_FORMAT, VALIDATION, VALIDATION_PICKER, FIND, PIVOT, FLASH_FILL,
+    TEXT_TO_COLS, ADV_FILTER, COLUMN_STATS, NOTE, NAME_MANAGER, GOAL_SEEK,
+    SPARKLINE, PASTE_SPECIAL, AI_COPILOT, AI_SETTINGS
+}
+
+@Immutable
+private data class SheetsPrimaryDialogFlags(
+    val docProperties: Boolean,
+    val renameWorkbook: Boolean,
+    val fxPicker: Boolean,
+    val externalRefPicker: Boolean,
+    val chart: Boolean,
+    val color: Boolean,
+    val condFormat: Boolean,
+    val validation: Boolean,
+    val validationPicker: Boolean,
+    val find: Boolean,
+    val pivot: Boolean,
+    val flashFill: Boolean,
+    val textToCols: Boolean,
+    val advFilter: Boolean,
+    val columnStats: Boolean,
+    val note: Boolean,
+    val nameManager: Boolean,
+    val goalSeek: Boolean,
+    val sparkline: Boolean,
+    val pasteSpecial: Boolean,
+    val aiCopilot: Boolean,
+    val aiSettings: Boolean
+)
+
+private fun buildSheetsRibbonCallbacks(
+    context: android.content.Context,
+    workbook: SheetWorkbook,
+    sheet: Worksheet,
+    activeSheetIdx: Int,
+    activeCell: SheetCell,
+    activeKey: String,
+    selectedRow: Int,
+    selectedCol: Int,
+    minSelRow: Int,
+    maxSelRow: Int,
+    minSelCol: Int,
+    maxSelCol: Int,
+    isMultiRange: Boolean,
+    rangeLabel: String,
+    effectiveRowCount: Int,
+    evaluatedMap: Map<String, EvalValue>,
+    formulaState: FormulaDraftState,
+    ensureEditable: () -> Boolean,
+    selectedCellKeys: () -> List<String>,
+    mutateActiveSheet: (Boolean, (Worksheet) -> Worksheet) -> Unit,
+    mutateSelectedRangeStyle: ((CellStyle) -> CellStyle) -> Unit,
+    applyQuickCellStyle: (String) -> Unit,
+    onUpdateWorkbook: (Boolean, (SheetWorkbook) -> SheetWorkbook) -> Unit,
+    insertRowAtSelected: () -> Unit,
+    deleteRowAtSelected: () -> Unit,
+    insertColAtSelected: () -> Unit,
+    deleteColAtSelected: () -> Unit,
+    performAutoSum: () -> Unit,
+    sortByActiveColumn: (Boolean) -> Unit,
+    performFillSeriesDown: () -> Unit,
+    removeDuplicateRows: () -> Unit,
+    commitFormula: (String) -> Unit,
+    onPrintClick: (() -> Unit)?,
+    onExportFormat: (String) -> Unit,
+    getCopiedCell: () -> SheetCell?,
+    setCopiedCell: (SheetCell?) -> Unit,
+    getCopiedEvaluatedValue: () -> String,
+    setCopiedEvaluatedValue: (String) -> Unit,
+    getPainterStyle: () -> CellStyle?,
+    setPainterStyle: (CellStyle?) -> Unit,
+    onCloseMenu: () -> Unit,
+    onOpenColors: () -> Unit,
+    onOpenCondFmt: () -> Unit,
+    onOpenFilter: () -> Unit,
+    onOpenFind: () -> Unit,
+    onOpenPivot: () -> Unit,
+    onOpenChart: (ChartKind) -> Unit,
+    onOpenSparkline: () -> Unit,
+    onOpenNote: () -> Unit,
+    onSetColWidth: (Float) -> Unit,
+    onSetRowHeight: (Float) -> Unit,
+    onOpenFxPicker: () -> Unit,
+    onOpenNameManager: () -> Unit,
+    onTogglePrecedents: () -> Unit,
+    onToggleDependents: () -> Unit,
+    onToggleShowFormulas: () -> Unit,
+    onTextToCols: () -> Unit,
+    onOpenValidation: () -> Unit,
+    onOpenGoalSeek: () -> Unit,
+    onOpenStats: () -> Unit,
+    onTogglePageBreakView: () -> Unit,
+    onSetPageBreakView: (Boolean) -> Unit,
+    onToggleFormulaBar: () -> Unit,
+    onToggleHeadings: () -> Unit,
+    onOpenAiCopilot: () -> Unit,
+    onOpenCustomMargins: () -> Unit,
+    onOpenHeaderFooter: () -> Unit,
+    onOpenErrorChecker: () -> Unit,
+    onIncrementManualCalcRev: () -> Unit,
+    onOpenPasteSpecial: () -> Unit,
+    onToggleQuickFormatStrip: () -> Unit,
+    onOpenFlashFill: () -> Unit,
+    onOpenAdvancedFilter: () -> Unit,
+    onOpenColumnStats: () -> Unit
+): ExcelRibbonCallbacks = ExcelRibbonCallbacks(
+    onMutateSheet = { rec, fn -> mutateActiveSheet(rec, fn) },
+    onMutateStyle = { fn -> mutateSelectedRangeStyle(fn) },
+    onApplyQuickStyle = { code -> applyQuickCellStyle(code) },
+    onToast = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
+    onCloseMenu = onCloseMenu,
+    onCut = {
+        if (ensureEditable()) {
+            setCopiedCell(activeCell)
+            setCopiedEvaluatedValue(evaluatedMap[activeKey]?.asPlainString().orEmpty())
+            formulaState.set("")
+            commitFormula("")
+        }
+    },
+    onCopy = {
+        setCopiedCell(activeCell)
+        setCopiedEvaluatedValue(evaluatedMap[activeKey]?.asPlainString().orEmpty())
+        Toast.makeText(context, "Copied $activeKey", Toast.LENGTH_SHORT).show()
+    },
+    onPaste = {
+        if (ensureEditable()) {
+            getCopiedCell()?.let { src ->
+                mutateActiveSheet(true) { ws ->
+                    val next = ws.cells.toMutableMap()
+                    selectedCellKeys().forEach { k -> next[k] = src }
+                    ws.copy(cells = next)
+                }
+                formulaState.set(src.rawValue)
+            }
+        }
+    },
+    onTogglePainter = { setPainterStyle(if (getPainterStyle() == null) activeCell.style else null) },
+    onOpenColors = onOpenColors,
+    onToggleMerge = {
+        if (ensureEditable()) {
+            val existing = sheet.merges.find { it.startRow == minSelRow && it.startCol == minSelCol }
+            val spanCols = (maxSelCol - minSelCol + 1).coerceAtLeast(2)
+            mutateActiveSheet(true) { ws ->
+                if (existing != null) ws.copy(merges = ws.merges.filterNot { it == existing })
+                else ws.copy(merges = ws.merges + CellMerge(minSelRow, minSelCol, 1, spanCols))
+            }
+        }
+    },
+    onOpenCondFmt = onOpenCondFmt,
+    onInsertRow = insertRowAtSelected,
+    onDeleteRow = deleteRowAtSelected,
+    onInsertCol = insertColAtSelected,
+    onDeleteCol = deleteColAtSelected,
+    onAutoSum = performAutoSum,
+    onSort = sortByActiveColumn,
+    onOpenFilter = onOpenFilter,
+    onOpenFind = onOpenFind,
+    onFillSeries = performFillSeriesDown,
+    onClearSelected = {
+        if (ensureEditable()) {
+            mutateActiveSheet(true) { ws ->
+                val next = ws.cells.toMutableMap()
+                selectedCellKeys().forEach { next.remove(it) }
+                ws.copy(cells = next)
+            }
+            formulaState.set("")
+        }
+    },
+    onOpenPivot = onOpenPivot,
+    onOpenChart = onOpenChart,
+    onOpenSparkline = onOpenSparkline,
+    onToggleSlicer = {
+        mutateActiveSheet(true) { ws ->
+            val nextCols = if (selectedCol in ws.slicerCols) ws.slicerCols - selectedCol else ws.slicerCols + selectedCol
+            ws.copy(slicerCols = nextCols)
+        }
+    },
+    onOpenNote = onOpenNote,
+    onOpenPrint = { onPrintClick?.invoke() ?: onExportFormat("PDF") },
+    onSetColWidth = onSetColWidth,
+    onSetRowHeight = onSetRowHeight,
+    onOpenFxPicker = onOpenFxPicker,
+    onOpenNameManager = onOpenNameManager,
+    onTogglePrecedents = onTogglePrecedents,
+    onToggleDependents = onToggleDependents,
+    onToggleShowFormulas = onToggleShowFormulas,
+    onDedup = removeDuplicateRows,
+    onTextToCols = onTextToCols,
+    onOpenValidation = onOpenValidation,
+    onOpenGoalSeek = onOpenGoalSeek,
+    onOpenStats = onOpenStats,
+    onTogglePageBreakView = onTogglePageBreakView,
+    onToggleFormulaBar = onToggleFormulaBar,
+    onToggleHeadings = onToggleHeadings,
+    onOpenAiCopilot = onOpenAiCopilot,
+    onDuplicateSheet = {
+        onUpdateWorkbook(true) { wb ->
+            wb.copy(sheets = wb.sheets + sheet.copy(id = newUid("sh"), name = "${sheet.name} (2)"), activeSheetIndex = wb.sheets.size)
+        }
+    },
+    onInsertFormulaText = { expr ->
+        if (ensureEditable()) {
+            formulaState.set(expr)
+            commitFormula(expr)
+        }
+    },
+    onSetPrintArea = {
+        val nextArea = if (isMultiRange) rangeLabel else "A1:${SpreadsheetUtils.toCellKey(maxOf(selectedRow, 10), maxOf(selectedCol, 4))}"
+        mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(printArea = nextArea)) }
+        onSetPageBreakView(true)
+        Toast.makeText(context, "Print area set to $nextArea", Toast.LENGTH_SHORT).show()
+    },
+    onClearPrintArea = {
+        mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(printArea = null)) }
+        Toast.makeText(context, "Print area cleared", Toast.LENGTH_SHORT).show()
+    },
+    onToggleManualRowBreak = {
+        mutateActiveSheet(true) { ws ->
+            val next = ws.pageSetup.manualRowBreaks.toMutableSet()
+            if (!next.add(selectedRow)) next.remove(selectedRow)
+            ws.copy(pageSetup = ws.pageSetup.copy(manualRowBreaks = next))
+        }
+        onSetPageBreakView(true)
+    },
+    onToggleManualColBreak = {
+        mutateActiveSheet(true) { ws ->
+            val next = ws.pageSetup.manualColBreaks.toMutableSet()
+            if (!next.add(selectedCol)) next.remove(selectedCol)
+            ws.copy(pageSetup = ws.pageSetup.copy(manualColBreaks = next))
+        }
+        onSetPageBreakView(true)
+    },
+    onResetPageBreaks = {
+        mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(manualRowBreaks = emptySet(), manualColBreaks = emptySet())) }
+        Toast.makeText(context, "Manual page breaks reset", Toast.LENGTH_SHORT).show()
+    },
+    onOpenCustomMargins = onOpenCustomMargins,
+    onOpenHeaderFooter = onOpenHeaderFooter,
+    onOpenErrorChecker = onOpenErrorChecker,
+    onToggleCalcMode = {
+        val nextManual = !workbook.manualCalc
+        onUpdateWorkbook(false) { it.copy(manualCalc = nextManual) }
+        if (!nextManual) onIncrementManualCalcRev()
+        Toast.makeText(context, if (nextManual) "Calculation mode: Manual" else "Calculation mode: Automatic", Toast.LENGTH_SHORT).show()
+    },
+    onGroupRows = {
+        val targetRows = (minSelRow.coerceAtLeast(1)..maxSelRow.coerceAtLeast(1)).toSet()
+        mutateActiveSheet(true) { it.copy(groupedRows = it.groupedRows + targetRows, collapsedGroups = false) }
+        Toast.makeText(context, "Grouped ${targetRows.size} row(s)", Toast.LENGTH_SHORT).show()
+    },
+    onUngroupRows = {
+        mutateActiveSheet(true) { it.copy(groupedRows = emptySet(), collapsedGroups = false) }
+        Toast.makeText(context, "Row groups cleared", Toast.LENGTH_SHORT).show()
+    },
+    onToggleCollapseGroups = {
+        mutateActiveSheet(false) { it.copy(collapsedGroups = !it.collapsedGroups) }
+    },
+    onAutoFitCol = {
+        val maxChars = (0 until effectiveRowCount).maxOfOrNull { r ->
+            val k = SpreadsheetUtils.toCellKey(r, selectedCol)
+            val evalStr = evaluatedMap[k]?.asPlainString().orEmpty()
+            evalStr.length
+        } ?: 8
+        val fitDp = (maxChars * 8.2f + 22f).coerceIn(58f, 280f)
+        mutateActiveSheet(true) { it.copy(colWidthsDp = it.colWidthsDp + (selectedCol to fitDp)) }
+        Toast.makeText(context, "AutoFit Col ${SpreadsheetUtils.colIndexToName(selectedCol)} (${fitDp.toInt()}dp)", Toast.LENGTH_SHORT).show()
+    },
+    onCycleSheets = {
+        if (workbook.sheets.size > 1) {
+            val next = (activeSheetIdx + 1) % workbook.sheets.size
+            onUpdateWorkbook(false) { it.copy(activeSheetIndex = next) }
+        } else {
+            Toast.makeText(context, "Add another sheet tab to arrange", Toast.LENGTH_SHORT).show()
+        }
+    },
+    onRefreshCalc = {
+        onIncrementManualCalcRev()
+        Toast.makeText(context, "Workbook recalculated", Toast.LENGTH_SHORT).show()
+    },
+    onOpenPasteSpecial = {
+        if (getCopiedCell() != null) onOpenPasteSpecial()
+        else Toast.makeText(context, "Copy a cell first", Toast.LENGTH_SHORT).show()
+    },
+    onPasteMode = { mode ->
+        if (ensureEditable()) {
+            val src = getCopiedCell()
+            if (src == null) Toast.makeText(context, "Copy a cell first", Toast.LENGTH_SHORT).show()
+            else {
+                mutateActiveSheet(true) { ws -> applySheetPasteMode(ws, mode, src, getCopiedEvaluatedValue(), selectedCellKeys(), minSelRow, minSelCol) }
+                Toast.makeText(context, "Pasted ($mode)", Toast.LENGTH_SHORT).show()
+            }
+        }
+    },
+    onToggleQuickFormatStrip = onToggleQuickFormatStrip,
+    onOpenFlashFill = onOpenFlashFill,
+    onOpenAdvancedFilter = onOpenAdvancedFilter,
+    onTrimWhitespace = {
+        if (ensureEditable()) {
+            var trimmedCount = 0
+            mutateActiveSheet(true) { ws ->
+                val next = ws.cells.mapValues { (k, c) ->
+                    val rc = SpreadsheetUtils.parseCellKey(k)
+                    if (rc != null && rc.second == selectedCol && !c.rawValue.startsWith("=")) {
+                        val cleaned = c.rawValue.trim().replace(Regex("\\s+"), " ")
+                        if (cleaned != c.rawValue) trimmedCount++
+                        c.copy(rawValue = cleaned)
+                    } else c
+                }
+                ws.copy(cells = next)
+            }
+            Toast.makeText(context, "Trimmed $trimmedCount cell(s) in Col ${SpreadsheetUtils.colIndexToName(selectedCol)}", Toast.LENGTH_SHORT).show()
+        }
+    },
+    onOpenColumnStats = onOpenColumnStats,
+    onInsertCheckbox = {
+        if (ensureEditable()) {
+            val nextVal = if (activeCell.rawValue == "☑") "☐" else "☑"
+            mutateActiveSheet(true) { ws ->
+                val next = ws.cells.toMutableMap()
+                selectedCellKeys().forEach { k ->
+                    val cur = next[k] ?: SheetCell()
+                    next[k] = cur.copy(rawValue = nextVal, style = cur.style.copy(align = HorizontalAlign.CENTER))
+                }
+                ws.copy(cells = next)
+            }
+            formulaState.set(nextVal)
+        }
+    },
+    onClearMode = { mode ->
+        if (ensureEditable()) {
+            mutateActiveSheet(true) { ws -> applySheetClearMode(ws, mode, selectedCellKeys()) }
+            if (mode == "ALL" || mode == "CONTENTS") formulaState.set("")
+        }
+    },
+    onMergeMode = { mode ->
+        if (ensureEditable()) {
+            mutateActiveSheet(true) { ws -> applySheetMergeMode(ws, mode, minSelRow, maxSelRow, minSelCol, maxSelCol) }
+        }
+    },
+    onFillRight = {
+        if (ensureEditable()) {
+            val srcRaw = activeCell.rawValue
+            val srcStyle = activeCell.style
+            val targetCount = if (maxSelCol > minSelCol) (maxSelCol - minSelCol) else 3
+            mutateActiveSheet(true) { ws ->
+                val next = ws.cells.toMutableMap()
+                for (i in 1..targetCount) {
+                    val c = minSelCol + i
+                    if (c < ws.colCount) {
+                        val k = SpreadsheetUtils.toCellKey(selectedRow, c)
+                        next[k] = (next[k] ?: SheetCell()).copy(rawValue = srcRaw, style = srcStyle)
+                    }
+                }
+                ws.copy(cells = next)
+            }
+            Toast.makeText(context, "Filled $targetCount cell(s) right", Toast.LENGTH_SHORT).show()
+        }
+    },
+    onToggleProtectWorkbook = {
+        val nextProt = !workbook.isProtected
+        onUpdateWorkbook(true) { it.copy(isProtected = nextProt) }
+        Toast.makeText(context, if (nextProt) "Workbook structure locked" else "Workbook structure unlocked", Toast.LENGTH_SHORT).show()
+    },
+    onAutoFitRow = {
+        val maxLines = (0 until sheet.colCount).maxOfOrNull { c ->
+            val k = SpreadsheetUtils.toCellKey(selectedRow, c)
+            evaluatedMap[k]?.asPlainString()?.lines()?.size ?: 1
+        } ?: 1
+        val fitH = (maxLines * 22f + 12f).coerceIn(28f, 120f)
+        mutateActiveSheet(true) { it.copy(rowHeightsDp = it.rowHeightsDp + (selectedRow to fitH)) }
+        Toast.makeText(context, "AutoFit Row ${selectedRow + 1} (${fitH.toInt()}dp)", Toast.LENGTH_SHORT).show()
+    },
+    onHideCol = {
+        if (selectedCol < sheet.colCount) {
+            mutateActiveSheet(true) { it.copy(hiddenCols = it.hiddenCols + selectedCol) }
+            Toast.makeText(context, "Hidden Col ${SpreadsheetUtils.colIndexToName(selectedCol)}", Toast.LENGTH_SHORT).show()
+        }
+    }
+)
+
+@Composable
+private fun SheetsPrimaryDialogsHost(
+    tab: OpenTab,
+    workbook: SheetWorkbook,
+    sheet: Worksheet,
+    activeSheetIdx: Int,
+    activeKey: String,
+    activeCell: SheetCell,
+    selectedRow: Int,
+    selectedCol: Int,
+    minSelRow: Int,
+    minSelCol: Int,
+    rangeLabel: String,
+    evaluatedMap: Map<String, EvalValue>,
+    otherOpenExcelTabs: List<OpenTab>,
+    externalWorkbooksMap: Map<String, SheetWorkbook>,
+    formulaState: FormulaDraftState,
+    requestedChartKind: ChartKind,
+    copiedCell: SheetCell?,
+    copiedEvaluatedValue: String,
+    renameWorkbookDraft: String,
+    flags: SheetsPrimaryDialogFlags,
+    ensureEditable: () -> Boolean,
+    selectedCellKeys: () -> List<String>,
+    mutateActiveSheet: (Boolean, (Worksheet) -> Worksheet) -> Unit,
+    mutateSelectedRangeStyle: ((CellStyle) -> CellStyle) -> Unit,
+    commitFormula: (String) -> Unit,
+    onUpdateWorkbook: (Boolean, (SheetWorkbook) -> SheetWorkbook) -> Unit,
+    onRenameTab: (String) -> Unit,
+    onRenameWorkbookDraftChange: (String) -> Unit,
+    onDismiss: (SheetPrimaryDialogId) -> Unit,
+    onOpenAiSettings: () -> Unit
+) {
+    val context = LocalContext.current
+    if (flags.docProperties) {
         DocumentPropertiesDialog(
             tab = tab,
             liveStatsSummary = "${workbook.sheets.size} worksheet(s) • ${sheet.cells.size} populated cells • ${workbook.namedRanges.size} named range(s)",
-            onDismiss = { showDocPropertiesDialog = false }
+            onDismiss = { onDismiss(SheetPrimaryDialogId.DOC_PROPERTIES) }
         )
     }
-    if (showRenameWorkbookDialog) {
+    if (flags.renameWorkbook) {
         AlertDialog(
-            onDismissRequest = { showRenameWorkbookDialog = false },
+            onDismissRequest = { onDismiss(SheetPrimaryDialogId.RENAME_WORKBOOK) },
             title = { Text("Rename Workbook") },
             text = {
                 OutlinedTextField(
                     value = renameWorkbookDraft,
-                    onValueChange = { renameWorkbookDraft = it },
+                    onValueChange = onRenameWorkbookDraftChange,
                     singleLine = true,
                     label = { Text("Workbook name") }
                 )
@@ -2768,27 +3069,26 @@ fun SheetsEditorScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (renameWorkbookDraft.isNotBlank()) onRenameTab(renameWorkbookDraft)
-                    showRenameWorkbookDialog = false
+                    onDismiss(SheetPrimaryDialogId.RENAME_WORKBOOK)
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { showRenameWorkbookDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { onDismiss(SheetPrimaryDialogId.RENAME_WORKBOOK) }) { Text("Cancel") } }
         )
     }
-    if (showFxPicker) {
+    if (flags.fxPicker) {
         FunctionPickerDialog(
-            onDismiss = { showFxPicker = false },
+            onDismiss = { onDismiss(SheetPrimaryDialogId.FX_PICKER) },
             onInsertFormula = { fnTemplate ->
                 formulaState.ensureFormulaMode(activeSheetIdx, activeKey, activeCell.rawValue)
                 formulaState.applyUserEdit(fnTemplate)
             }
         )
     }
-
-    if (showExternalRefPicker) {
+    if (flags.externalRefPicker) {
         ExternalWorkbookRefPickerDialog(
             otherExcelTabs = otherOpenExcelTabs,
             externalWorkbooksMap = externalWorkbooksMap,
-            onDismiss = { showExternalRefPicker = false },
+            onDismiss = { onDismiss(SheetPrimaryDialogId.EXTERNAL_REF) },
             onInsertReference = { extRef ->
                 formulaState.ensureFormulaMode(activeSheetIdx, activeKey, activeCell.rawValue)
                 if (!formulaState.text.trimStart().startsWith("=")) {
@@ -2799,34 +3099,37 @@ fun SheetsEditorScreen(
             }
         )
     }
-
-    if (showChartDialog) {
+    if (flags.chart) {
         SheetChartDialog(
-            sheet = sheet, evaluated = evaluatedMap, initialKind = requestedChartKind,
-            onDismiss = { showChartDialog = false },
+            sheet = sheet,
+            evaluated = evaluatedMap,
+            initialKind = requestedChartKind,
+            onDismiss = { onDismiss(SheetPrimaryDialogId.CHART) },
             onSaveChart = { chart -> mutateActiveSheet(true) { it.copy(charts = listOf(chart)) } }
         )
     }
-
-    if (showColorDialog) {
+    if (flags.color) {
         SheetColorDialog(
-            currentTextHex = activeCell.style.textColorHex, currentBgHex = activeCell.style.bgColorHex,
-            onDismiss = { showColorDialog = false },
+            currentTextHex = activeCell.style.textColorHex,
+            currentBgHex = activeCell.style.bgColorHex,
+            onDismiss = { onDismiss(SheetPrimaryDialogId.COLOR) },
             onApply = { txtHex, bgHex -> mutateSelectedRangeStyle { it.copy(textColorHex = txtHex, bgColorHex = bgHex) } }
         )
     }
-
-    if (showCondFormatDialog) {
+    if (flags.condFormat) {
         SheetConditionalFormatDialog(
-            activeCol = selectedCol, rules = sheet.conditionalRules, onDismiss = { showCondFormatDialog = false },
+            activeCol = selectedCol,
+            rules = sheet.conditionalRules,
+            onDismiss = { onDismiss(SheetPrimaryDialogId.COND_FORMAT) },
             onAddRule = { rule -> mutateActiveSheet(true) { it.copy(conditionalRules = it.conditionalRules + rule) } },
             onDeleteRule = { rid -> mutateActiveSheet(true) { it.copy(conditionalRules = it.conditionalRules.filterNot { r -> r.id == rid }) } }
         )
     }
-
-    if (showValidationDialog) {
+    if (flags.validation) {
         SheetDataValidationDialog(
-            cellKey = activeKey, current = activeCell.validation, onDismiss = { showValidationDialog = false },
+            cellKey = activeKey,
+            current = activeCell.validation,
+            onDismiss = { onDismiss(SheetPrimaryDialogId.VALIDATION) },
             onSave = { rule ->
                 mutateActiveSheet(true) { ws ->
                     val next = ws.cells.toMutableMap()
@@ -2836,18 +3139,18 @@ fun SheetsEditorScreen(
             }
         )
     }
-
-    if (showValidationPicker && activeCell.validation?.allowedValues?.isNotEmpty() == true) {
+    if (flags.validationPicker && activeCell.validation?.allowedValues?.isNotEmpty() == true) {
         SheetValidationPickerDialog(
-            cellKey = activeKey, options = activeCell.validation.allowedValues,
-            onDismiss = { showValidationPicker = false },
+            cellKey = activeKey,
+            options = activeCell.validation.allowedValues,
+            onDismiss = { onDismiss(SheetPrimaryDialogId.VALIDATION_PICKER) },
             onSelect = { chosen -> formulaState.set(chosen); commitFormula(chosen) }
         )
     }
-
-    if (showFindDialog) {
+    if (flags.find) {
         SheetFindReplaceDialog(
-            sheet = sheet, onDismiss = { showFindDialog = false },
+            sheet = sheet,
+            onDismiss = { onDismiss(SheetPrimaryDialogId.FIND) },
             onReplaceAll = { find, replace ->
                 if (!ensureEditable()) return@SheetFindReplaceDialog
                 val regex = Regex(Regex.escape(find), RegexOption.IGNORE_CASE)
@@ -2855,12 +3158,11 @@ fun SheetsEditorScreen(
             }
         )
     }
-
-    if (showPivotDialog) {
+    if (flags.pivot) {
         SheetPivotWizardDialog(
             sheet = sheet,
             evaluated = evaluatedMap,
-            onDismiss = { showPivotDialog = false },
+            onDismiss = { onDismiss(SheetPrimaryDialogId.PIVOT) },
             onCreatePivotSheet = { title, rows, agg, grandTotal ->
                 onUpdateWorkbook(true) { wb ->
                     val cells = mutableMapOf<String, SheetCell>()
@@ -2885,14 +3187,13 @@ fun SheetsEditorScreen(
             }
         )
     }
-
-    if (showFlashFillDialog) {
+    if (flags.flashFill) {
         SheetFlashFillDialog(
             sheet = sheet,
             evaluated = evaluatedMap,
             selectedRow = selectedRow,
             selectedCol = selectedCol,
-            onDismiss = { showFlashFillDialog = false },
+            onDismiss = { onDismiss(SheetPrimaryDialogId.FLASH_FILL) },
             onApply = { destCol, updates ->
                 if (!ensureEditable()) return@SheetFlashFillDialog
                 mutateActiveSheet(true) { ws ->
@@ -2907,13 +3208,12 @@ fun SheetsEditorScreen(
             }
         )
     }
-
-    if (showTextToColsDialog) {
+    if (flags.textToCols) {
         SheetTextToColumnsDialog(
             sheet = sheet,
             selectedRow = selectedRow,
             selectedCol = selectedCol,
-            onDismiss = { showTextToColsDialog = false },
+            onDismiss = { onDismiss(SheetPrimaryDialogId.TEXT_TO_COLS) },
             onApply = { delim, wholeCol, trimSpaces ->
                 if (!ensureEditable()) return@SheetTextToColumnsDialog
                 var splitCount = 0
@@ -2944,32 +3244,31 @@ fun SheetsEditorScreen(
             }
         )
     }
-
-    if (showAdvFilterDialog) {
+    if (flags.advFilter) {
         SheetAdvancedFilterDialog(
             sheet = sheet,
             evaluated = evaluatedMap,
             selectedCol = selectedCol,
-            onDismiss = { showAdvFilterDialog = false },
+            onDismiss = { onDismiss(SheetPrimaryDialogId.ADV_FILTER) },
             onApply = { rules ->
                 mutateActiveSheet(true) { it.copy(advancedFilters = rules) }
                 Toast.makeText(context, if (rules.isEmpty()) "Advanced filters cleared" else "Applied ${rules.size} filter rule(s)", Toast.LENGTH_SHORT).show()
             }
         )
     }
-
-    if (showColumnStatsDialog) {
+    if (flags.columnStats) {
         SheetColumnStatsDialog(
             sheet = sheet,
             evaluated = evaluatedMap,
             selectedCol = selectedCol,
-            onDismiss = { showColumnStatsDialog = false }
+            onDismiss = { onDismiss(SheetPrimaryDialogId.COLUMN_STATS) }
         )
     }
-
-    if (showNoteDialog) {
+    if (flags.note) {
         SheetCellNoteDialog(
-            cellKey = activeKey, currentNote = activeCell.note, onDismiss = { showNoteDialog = false },
+            cellKey = activeKey,
+            currentNote = activeCell.note,
+            onDismiss = { onDismiss(SheetPrimaryDialogId.NOTE) },
             onSave = { noteText ->
                 mutateActiveSheet(true) { ws ->
                     val next = ws.cells.toMutableMap()
@@ -2979,23 +3278,21 @@ fun SheetsEditorScreen(
             }
         )
     }
-
-    if (showNameManagerDialog) {
+    if (flags.nameManager) {
         SheetNameManagerDialog(
             namedRanges = workbook.namedRanges,
             suggestedRef = rangeLabel,
-            onDismiss = { showNameManagerDialog = false },
+            onDismiss = { onDismiss(SheetPrimaryDialogId.NAME_MANAGER) },
             onAddNamedRange = { name, ref -> onUpdateWorkbook(true) { it.copy(namedRanges = it.namedRanges + (name to ref)) } },
             onDeleteNamedRange = { name -> onUpdateWorkbook(true) { it.copy(namedRanges = it.namedRanges - name) } }
         )
     }
-
-    if (showGoalSeekDialog) {
+    if (flags.goalSeek) {
         SheetGoalSeekDialog(
             workbook = workbook,
             activeSheetIdx = activeSheetIdx,
             defaultTargetCell = activeKey,
-            onDismiss = { showGoalSeekDialog = false },
+            onDismiss = { onDismiss(SheetPrimaryDialogId.GOAL_SEEK) },
             onApplySolution = { changeKey, solved ->
                 if (!ensureEditable()) return@SheetGoalSeekDialog
                 mutateActiveSheet(true) { ws ->
@@ -3007,12 +3304,11 @@ fun SheetsEditorScreen(
             }
         )
     }
-
-    if (showSparklineDialog) {
+    if (flags.sparkline) {
         SheetSparklineDialog(
             cellKey = activeKey,
             currentRange = sheet.sparklines[activeKey].orEmpty(),
-            onDismiss = { showSparklineDialog = false },
+            onDismiss = { onDismiss(SheetPrimaryDialogId.SPARKLINE) },
             onSave = { rangeStr ->
                 mutateActiveSheet(true) { ws ->
                     val next = ws.sparklines.toMutableMap()
@@ -3022,76 +3318,16 @@ fun SheetsEditorScreen(
             }
         )
     }
-
-    if (showPasteSpecialDialog && copiedCell != null) {
+    if (flags.pasteSpecial && copiedCell != null) {
         SheetPasteSpecialDialog(
-            onDismiss = { showPasteSpecialDialog = false },
+            onDismiss = { onDismiss(SheetPrimaryDialogId.PASTE_SPECIAL) },
             onChoose = { mode ->
                 if (!ensureEditable()) return@SheetPasteSpecialDialog
-                val src = copiedCell!!
-                mutateActiveSheet(true) { ws ->
-                    val next = ws.cells.toMutableMap()
-                    if (mode == "TRANSPOSE") {
-                        val vals = selectedCellKeys().map { k -> ws.cells[k] ?: src }
-                        vals.forEachIndexed { i, cVal ->
-                            val destK = SpreadsheetUtils.toCellKey(minSelRow, (minSelCol + i).coerceAtMost(ws.colCount - 1))
-                            next[destK] = cVal
-                        }
-                    } else {
-                        selectedCellKeys().forEach { k ->
-                            val cur = next[k] ?: SheetCell()
-                            next[k] = when (mode) {
-                                "VALUES" -> cur.copy(rawValue = copiedEvaluatedValue)
-                                "FORMULAS" -> cur.copy(rawValue = src.rawValue)
-                                "FORMAT" -> cur.copy(style = src.style)
-                                "VALUES_FORMAT" -> cur.copy(rawValue = copiedEvaluatedValue, style = src.style)
-                                "NO_BORDERS" -> src.copy(style = src.style.copy(borderStyle = CellBorderStyle.DEFAULT))
-                                else -> src
-                            }
-                        }
-                    }
-                    ws.copy(cells = next)
-                }
+                mutateActiveSheet(true) { ws -> applySheetPasteMode(ws, mode, copiedCell, copiedEvaluatedValue, selectedCellKeys(), minSelRow, minSelCol) }
             }
         )
     }
-
-    if (showFilterDialog) {
-        var filterInput by remember { mutableStateOf(sheet.filterQuery) }
-        AlertDialog(
-            onDismissRequest = { showFilterDialog = false },
-            title = { Text("AutoFilter Col ${SpreadsheetUtils.colIndexToName(selectedCol)}") },
-            text = { OutlinedTextField(value = filterInput, onValueChange = { filterInput = it }, label = { Text("Show rows containing...") }, singleLine = true) },
-            confirmButton = {
-                Button(onClick = { mutateActiveSheet(true) { it.copy(filterCol = selectedCol, filterQuery = filterInput) }; showFilterDialog = false }) { Text("Apply") }
-            },
-            dismissButton = {
-                TextButton(onClick = { mutateActiveSheet(true) { it.copy(filterCol = null, filterQuery = "") }; showFilterDialog = false }) { Text("Clear") }
-            }
-        )
-    }
-
-    if (showRenameSheetDialog) {
-        var nameInput by remember { mutableStateOf(sheet.name) }
-        AlertDialog(
-            onDismissRequest = { showRenameSheetDialog = false },
-            title = { Text("Worksheet Options") },
-            text = { OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, label = { Text("Sheet name") }, singleLine = true) },
-            confirmButton = {
-                Button(onClick = { if (nameInput.isNotBlank()) mutateActiveSheet(true) { it.copy(name = nameInput.trim()) }; showRenameSheetDialog = false }) { Text("Rename") }
-            },
-            dismissButton = {
-                if (workbook.sheets.size > 1) {
-                    TextButton(onClick = {
-                        onUpdateWorkbook(true) { wb -> wb.copy(sheets = wb.sheets.filterIndexed { i, _ -> i != activeSheetIdx }, activeSheetIndex = (activeSheetIdx - 1).coerceAtLeast(0)) }
-                        showRenameSheetDialog = false
-                    }) { Text("Delete", color = OfficeTokens.DangerRed) }
-                }
-            }
-        )
-    }
-
-    if (showAiCopilotDialog) {
+    if (flags.aiCopilot) {
         SheetAiCopilotDialog(
             sheet = sheet,
             evaluated = evaluatedMap,
@@ -3101,22 +3337,141 @@ fun SheetsEditorScreen(
                 formulaState.set(f)
                 commitFormula(f)
             },
-            onOpenSettings = { showAiSettingsDialog = true },
-            onDismiss = { showAiCopilotDialog = false }
+            onOpenSettings = onOpenAiSettings,
+            onDismiss = { onDismiss(SheetPrimaryDialogId.AI_COPILOT) }
+        )
+    }
+    if (flags.aiSettings) {
+        AiEngineSettingsDialog(onDismiss = { onDismiss(SheetPrimaryDialogId.AI_SETTINGS) })
+    }
+}
+
+@Composable
+private fun RowScope.SheetsViewTrailingActions(
+    desktopDarkPaper: Boolean,
+    isPageBreakView: Boolean,
+    showGridlines: Boolean,
+    showHeadings: Boolean,
+    zoomScale: Float,
+    onToggleDarkPaper: () -> Unit,
+    onSetPageBreakView: (Boolean) -> Unit,
+    onToggleGridlines: () -> Unit,
+    onToggleHeadings: () -> Unit,
+    onCycleZoom: () -> Unit
+) {
+    val sheetViewAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
+    IconButton(onClick = onToggleDarkPaper, modifier = Modifier.testTag("sheets_view_paper_theme_btn")) {
+        Icon(
+            if (desktopDarkPaper) Icons.Default.LightMode else Icons.Default.DarkMode,
+            contentDescription = if (desktopDarkPaper) "Light Paper" else "Dark Paper",
+            tint = sheetViewAccent,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+    IconButton(onClick = { onSetPageBreakView(false) }, modifier = Modifier.testTag("sheets_view_grid_btn")) {
+        Icon(
+            Icons.Default.GridOn,
+            contentDescription = "Normal Grid View",
+            tint = if (!isPageBreakView) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+    IconButton(onClick = { onSetPageBreakView(true) }, modifier = Modifier.testTag("sheets_view_page_break_btn")) {
+        Icon(
+            Icons.Default.InsertPageBreak,
+            contentDescription = "Page Break View",
+            tint = if (isPageBreakView) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+    IconButton(onClick = onToggleGridlines, modifier = Modifier.testTag("sheets_view_gridlines_btn")) {
+        Icon(
+            Icons.Default.BorderAll,
+            contentDescription = "Toggle Gridlines",
+            tint = if (showGridlines) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+    IconButton(onClick = onToggleHeadings, modifier = Modifier.testTag("sheets_view_headings_btn")) {
+        Icon(
+            Icons.Default.ViewHeadline,
+            contentDescription = "Toggle Row and Column Headings",
+            tint = if (showHeadings) sheetViewAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+    TextButton(onClick = onCycleZoom, modifier = Modifier.testTag("sheets_view_zoom_btn")) {
+        Text("${(zoomScale * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sheetViewAccent)
+    }
+}
+
+@Composable
+private fun SheetsSecondaryDialogsHost(
+    tab: OpenTab,
+    workbook: SheetWorkbook,
+    sheet: Worksheet,
+    activeSheetIdx: Int,
+    selectedCol: Int,
+    manualCalcRev: Int,
+    desktopDarkPaper: Boolean,
+    isPageBreakView: Boolean,
+    showFilterDialog: Boolean,
+    showRenameSheetDialog: Boolean,
+    showExactDesktopMonitor: Boolean,
+    showCustomMarginsDialog: Boolean,
+    showHeaderFooterDialog: Boolean,
+    showErrorCheckerDialog: Boolean,
+    onMutateSheet: (Boolean, (Worksheet) -> Worksheet) -> Unit,
+    onUpdateWorkbook: (Boolean, (SheetWorkbook) -> SheetWorkbook) -> Unit,
+    onSetPageBreakView: (Boolean) -> Unit,
+    onJumpToCell: (Int, Int, Int) -> Unit,
+    onDismissFilter: () -> Unit,
+    onDismissRenameSheet: () -> Unit,
+    onDismissMonitor: () -> Unit,
+    onDismissMargins: () -> Unit,
+    onDismissHeaderFooter: () -> Unit,
+    onDismissErrorChecker: () -> Unit
+) {
+    val context = LocalContext.current
+    if (showFilterDialog) {
+        var filterInput by remember { mutableStateOf(sheet.filterQuery) }
+        AlertDialog(
+            onDismissRequest = onDismissFilter,
+            title = { Text("AutoFilter Col ${SpreadsheetUtils.colIndexToName(selectedCol)}") },
+            text = { OutlinedTextField(value = filterInput, onValueChange = { filterInput = it }, label = { Text("Show rows containing...") }, singleLine = true) },
+            confirmButton = {
+                Button(onClick = { onMutateSheet(true) { it.copy(filterCol = selectedCol, filterQuery = filterInput) }; onDismissFilter() }) { Text("Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = { onMutateSheet(true) { it.copy(filterCol = null, filterQuery = "") }; onDismissFilter() }) { Text("Clear") }
+            }
         )
     }
 
-    if (showAiSettingsDialog) {
-        AiEngineSettingsDialog(onDismiss = { showAiSettingsDialog = false })
+    if (showRenameSheetDialog) {
+        var nameInput by remember { mutableStateOf(sheet.name) }
+        AlertDialog(
+            onDismissRequest = onDismissRenameSheet,
+            title = { Text("Worksheet Options") },
+            text = { OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, label = { Text("Sheet name") }, singleLine = true) },
+            confirmButton = {
+                Button(onClick = { if (nameInput.isNotBlank()) onMutateSheet(true) { it.copy(name = nameInput.trim()) }; onDismissRenameSheet() }) { Text("Rename") }
+            },
+            dismissButton = {
+                if (workbook.sheets.size > 1) {
+                    TextButton(onClick = {
+                        onUpdateWorkbook(true) { wb -> wb.copy(sheets = wb.sheets.filterIndexed { i, _ -> i != activeSheetIdx }, activeSheetIndex = (activeSheetIdx - 1).coerceAtLeast(0)) }
+                        onDismissRenameSheet()
+                    }) { Text("Delete", color = OfficeTokens.DangerRed) }
+                }
+            }
+        )
     }
 
     if (showExactDesktopMonitor) {
         androidx.compose.ui.window.Dialog(
-            onDismissRequest = { showExactDesktopMonitor = false },
-            properties = androidx.compose.ui.window.DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false
-            )
+            onDismissRequest = onDismissMonitor,
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
             ExactDesktopViewer(
                 title = tab.fileEntry.title,
@@ -3127,7 +3482,7 @@ fun SheetsEditorScreen(
                 sheetWorkbook = workbook,
                 initialDarkPaper = desktopDarkPaper,
                 initialSinglePage = isPageBreakView,
-                onDismiss = { showExactDesktopMonitor = false }
+                onDismiss = onDismissMonitor
             )
         }
     }
@@ -3135,10 +3490,10 @@ fun SheetsEditorScreen(
     if (showCustomMarginsDialog) {
         SheetCustomMarginsDialog(
             sheet = sheet,
-            onDismiss = { showCustomMarginsDialog = false },
+            onDismiss = onDismissMargins,
             onApply = { newSetup ->
-                mutateActiveSheet(true) { it.copy(pageSetup = newSetup) }
-                isPageBreakView = true
+                onMutateSheet(true) { it.copy(pageSetup = newSetup) }
+                onSetPageBreakView(true)
                 Toast.makeText(context, "Page Setup & Margins updated • Page Break View Active", Toast.LENGTH_SHORT).show()
             }
         )
@@ -3148,32 +3503,22 @@ fun SheetsEditorScreen(
         var hdrDraft by remember(sheet.id) { mutableStateOf(sheet.pageSetup.headerText) }
         var ftrDraft by remember(sheet.id) { mutableStateOf(sheet.pageSetup.footerText) }
         AlertDialog(
-            onDismissRequest = { showHeaderFooterDialog = false },
+            onDismissRequest = onDismissHeaderFooter,
             title = { Text("Sheet Header & Footer") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = hdrDraft,
-                        onValueChange = { hdrDraft = it },
-                        singleLine = true,
-                        label = { Text("Header Text (Printed top)") }
-                    )
-                    OutlinedTextField(
-                        value = ftrDraft,
-                        onValueChange = { ftrDraft = it },
-                        singleLine = true,
-                        label = { Text("Footer Text (Printed bottom)") }
-                    )
+                    OutlinedTextField(value = hdrDraft, onValueChange = { hdrDraft = it }, singleLine = true, label = { Text("Header Text (Printed top)") })
+                    OutlinedTextField(value = ftrDraft, onValueChange = { ftrDraft = it }, singleLine = true, label = { Text("Footer Text (Printed bottom)") })
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    mutateActiveSheet(true) { it.copy(pageSetup = it.pageSetup.copy(headerText = hdrDraft, footerText = ftrDraft)) }
-                    showHeaderFooterDialog = false
+                    onMutateSheet(true) { it.copy(pageSetup = it.pageSetup.copy(headerText = hdrDraft, footerText = ftrDraft)) }
+                    onDismissHeaderFooter()
                     Toast.makeText(context, "Header & Footer saved", Toast.LENGTH_SHORT).show()
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { showHeaderFooterDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = onDismissHeaderFooter) { Text("Cancel") } }
         )
     }
 
@@ -3183,14 +3528,8 @@ fun SheetsEditorScreen(
         }
         SheetErrorCheckerDialog(
             errors = workbookErrors,
-            onJumpToError = { err ->
-                if (err.sheetIndex != activeSheetIdx) {
-                    onUpdateWorkbook(false) { it.copy(activeSheetIndex = err.sheetIndex) }
-                }
-                selectedRow = err.row; selectedCol = err.col
-                rangeEndRow = err.row; rangeEndCol = err.col; rangeSelecting = false
-            },
-            onDismiss = { showErrorCheckerDialog = false }
+            onJumpToError = { err -> onJumpToCell(err.sheetIndex, err.row, err.col) },
+            onDismiss = onDismissErrorChecker
         )
     }
 }

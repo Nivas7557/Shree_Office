@@ -47,6 +47,13 @@ class OfficeRepository(private val context: Context) {
     fun getRibbonLayoutMode(): String = prefs.getString("ribbon_layout_mode", "ESSENTIAL") ?: "ESSENTIAL"
     fun setRibbonLayoutMode(mode: String) { prefs.edit().putString("ribbon_layout_mode", mode).apply() }
 
+    // Persists Hybrid Ribbon dock position: TOP (Desktop WorkSuite) or BOTTOM (Thumb Zone)
+    fun getRibbonDockPosition(): RibbonDockPosition =
+        RibbonDockPosition.fromId(prefs.getString("ribbon_dock_position", RibbonDockPosition.TOP.name))
+    fun setRibbonDockPosition(position: RibbonDockPosition) {
+        prefs.edit().putString("ribbon_dock_position", position.name).apply()
+    }
+
     // Persists Smart Auto-Save and Default Word Paper preferences
     fun getAutoSaveEnabled(): Boolean = prefs.getBoolean("auto_save_enabled", true)
     fun setAutoSaveEnabled(enabled: Boolean) { prefs.edit().putBoolean("auto_save_enabled", enabled).apply() }

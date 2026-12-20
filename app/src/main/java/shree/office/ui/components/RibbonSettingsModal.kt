@@ -54,6 +54,8 @@ fun RibbonSettingsModal(
     onSelectAllExcelPro: () -> Unit,
     onResetExcelToEssential: () -> Unit,
     onToggleExcelKeyboardBtn: () -> Unit = {},
+    ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
+    onSetRibbonDockPosition: (RibbonDockPosition) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -145,6 +147,85 @@ fun RibbonSettingsModal(
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.testTag("ribbon_settings_close")) {
                         Icon(Icons.Default.Close, contentDescription = "Close Settings", tint = colors.onSurfaceVariant)
+                    }
+                }
+
+                // Hybrid Ribbon Position Selector: Desktop Top (WorkSuite exact) | Thumb Bottom
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "RIBBON POSITION",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 2.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            Triple(
+                                RibbonDockPosition.TOP,
+                                "Desktop Top",
+                                Icons.Default.VerticalAlignTop
+                            ),
+                            Triple(
+                                RibbonDockPosition.BOTTOM,
+                                "Thumb Bottom",
+                                Icons.Default.VerticalAlignBottom
+                            )
+                        ).forEach { (pos, title, icon) ->
+                            val selected = ribbonDockPosition == pos
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .crystalAuraSurface(
+                                        shape = RoundedCornerShape(13.dp),
+                                        accent = suiteInk,
+                                        selected = selected
+                                    )
+                                    .clickable { onSetRibbonDockPosition(pos) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .testTag("ribbon_dock_pos_${pos.name.lowercase()}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = title,
+                                    tint = if (selected) suiteInk else colors.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = title,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (selected) suiteInk else colors.onSurface,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = if (pos == RibbonDockPosition.TOP) "WorkSuite layout" else "One-hand reach",
+                                        fontSize = 9.5.sp,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = suiteInk,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

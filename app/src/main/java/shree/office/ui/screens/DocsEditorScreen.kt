@@ -193,7 +193,9 @@ fun DocsEditorScreen(
     onGenerateSlidesDeck: ((title: String, blocks: List<DocBlock>) -> Unit)? = null,
     onPrintClick: (() -> Unit)? = null,
     wordRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(),
-    onOpenRibbonSettings: (() -> Unit)? = null
+    onOpenRibbonSettings: (() -> Unit)? = null,
+    ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
+    onToggleRibbonDockPosition: () -> Unit = {}
 ) {
     val doc = tab.docDocument ?: DocDocument()
     val context = LocalContext.current
@@ -218,6 +220,8 @@ fun DocsEditorScreen(
     var selectedBlockId by remember(tab.tabId) { mutableStateOf(doc.blocks.firstOrNull()?.id) }
     var ribbonTabIndex by remember { mutableIntStateOf(1) } // 0 = File, 1 = Home
     var rollupMenuOpen by remember { mutableStateOf(false) }
+    var ribbonExpanded by remember { mutableStateOf(true) }
+    var showBackstage by remember { mutableStateOf(false) }
     var copiedStyle by remember { mutableStateOf<TextFormatStyle?>(null) }
     var copiedBlock by remember { mutableStateOf<DocBlock?>(null) }
 
@@ -928,7 +932,209 @@ fun DocsEditorScreen(
             }
         }
 
-        // Full-height document canvas with WPS Window Switcher & Dynamic 4-to-8 Col MS Word Roll-Up Ribbons
+        // Shared Word Ribbon State & Callbacks powering both WorkSuite Two-Tier Deck & IME Roll-Up
+        val wordRibbonState = WordRibbonStateSnapshot(
+            doc = doc,
+            activeBlock = activeBlock,
+            copiedStyleActive = copiedStyle != null,
+            showFormattingMarks = showFormattingMarks,
+            showRuler = showRuler,
+            readingMode = readingMode,
+            focusMode = focusMode,
+            zoomScale = zoomScale,
+            showInlineFind = showInlineFind,
+            drawModeActive = drawModeActive
+        )
+        val wordRibbonCallbacks = WordRibbonCallbacks(
+            onUpdateDoc = onUpdateDoc,
+            onMutateSelected = { note, fn -> mutateSelectedBlock(revNote = note, transform = fn) },
+            onInsertBlock = { blk, note -> insertBlockAfterSelected(blk, note) },
+            onToast = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
+            onCloseMenu = { rollupMenuOpen = false },
+            onCopyBlock = {
+                activeBlock?.let { blk ->
+                    copiedBlock = blk; clipboard.setText(AnnotatedString(blk.text))
+                    Toast.makeText(context, "Copied block", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onCutBlock = {
+                activeBlock?.let { blk ->
+                    copiedBlock = blk; clipboard.setText(AnnotatedString(blk.text))
+                    if (doc.blocks.size > 1) onUpdateDoc(true) { d -> d.copy(blocks = d.blocks.filterNot { it.id == blk.id }) }
+                    else mutateSelectedBlock { it.copy(text = "") }
+                    Toast.makeText(context, "Cut block", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onPasteBlock = {
+                val pasted = copiedBlock?.copy(id = newUid("blk"))
+                    ?: clipboard.getText()?.text?.let { DocBlock(type = DocBlockType.PARAGRAPH, text = it) }
+                if (pasted != null) insertBlockAfterSelected(pasted, "Pasted block")
+            },
+            onTogglePainter = {
+                copiedStyle = if (copiedStyle == null) activeBlock?.style else null
+                Toast.makeText(context, if (copiedStyle != null) "Tap any block to paint style" else "Format Painter off", Toast.LENGTH_SHORT).show()
+            },
+            onOpenColorDialog = { showColorDialog = true },
+            onOpenInlineFind = { showInlineFind = true },
+            onOpenFindDialog = { showFindDialog = true },
+            onOpenTableDialog = { showTableDialog = true },
+            onPickImage = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onOpenCoverPage = { showCoverPageDialog = true },
+            onOpenHyperlink = { showHyperlinkDialog = true },
+            onOpenBookmark = { showBookmarksDialog = true },
+            onOpenQuickParts = { showQuickPartsDialog = true },
+            onOpenSignature = { showSignatureDialog = true },
+            onOpenEquation = { showEquationDialog = true },
+            onOpenSymbols = { showSymbolsDialog = true },
+            onOpenStyleSet = { showStyleSetDialog = true },
+            onOpenPageSetup = { showPageSetupDialog = true },
+            onInsertAutoToc = { insertAutoTableOfContents() },
+            onOpenCitation = { showCitationDialog = true },
+            onOpenProofing = { showProofingDialog = true },
+            onOpenWordCount = { showWordCountDialog = true },
+            onOpenReadability = { showReadabilityDialog = true },
+            onOpenTrackChanges = { showTrackChangesDialog = true },
+            onOpenComments = { showCommentsDialog = true },
+            onOpenOutline = { showOutlineDialog = true },
+            onSpeakAll = { onSpeak(doc.blocks.joinToString(". ") { it.text }.ifBlank { "Document is empty" }) },
+            onToggleRuler = { showRuler = !showRuler },
+            onToggleMarks = { showFormattingMarks = !showFormattingMarks },
+            onToggleReadMode = { readingMode = !readingMode },
+            onToggleFocusMode = { focusMode = !focusMode },
+            onSetZoom = { z -> zoomScale = z },
+            onOpenAiCopilot = { showDocsAiDialog = true },
+            onInsertDateTime = {
+                val dStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
+                mutateSelectedBlock { it.copy(text = if (it.text.isEmpty()) dStr else "${it.text} $dStr") }
+            },
+            onSortBlocks = {
+                onUpdateDoc(true) { d -> d.copy(blocks = d.blocks.sortedBy { it.text.lowercase(Locale.getDefault()) }) }
+                Toast.makeText(context, "Blocks sorted A→Z", Toast.LENGTH_SHORT).show()
+            },
+            onSmartTypography = { applySmartTypography() },
+            onSaveDoc = onSave,
+            onMoveBlockOrder = { delta ->
+                val idx = doc.blocks.indexOfFirst { it.id == activeBlock?.id }
+                val target = idx + delta
+                if (idx >= 0 && target in doc.blocks.indices) {
+                    onUpdateDoc(true) { d ->
+                        val list = d.blocks.toMutableList()
+                        val moved = list.removeAt(idx)
+                        list.add(target, moved)
+                        d.copy(blocks = list)
+                    }
+                    Toast.makeText(context, if (delta < 0) "Moved block forward" else "Moved block backward", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onToggleDrawMode = {
+                if (effectiveReadOnly) {
+                    Toast.makeText(context, "Unlock document before drawing", Toast.LENGTH_SHORT).show()
+                } else {
+                    desktopViewMode = false
+                    drawModeActive = !drawModeActive
+                    inkIsEraser = false
+                }
+            },
+            onSetInkTool = { hex, isHl, isEraser ->
+                if (effectiveReadOnly) {
+                    Toast.makeText(context, "Unlock document before drawing", Toast.LENGTH_SHORT).show()
+                } else {
+                    desktopViewMode = false
+                    drawModeActive = true
+                    inkColorHex = hex
+                    inkIsHighlighter = isHl
+                    inkIsEraser = isEraser
+                    inkWidthDp = if (isHl) 14f else 3.2f
+                }
+            },
+            onUndoInk = {
+                onUpdateDoc(true) { d -> if (d.inkStrokes.isNotEmpty()) d.copy(inkStrokes = d.inkStrokes.dropLast(1)) else d }
+            },
+            onClearInk = {
+                onUpdateDoc(true) { d -> d.copy(inkStrokes = emptyList()) }
+            },
+            onToggleRestrict = {
+                val next = !doc.isReadOnly
+                onUpdateDoc(false) { it.copy(isReadOnly = next) }
+                if (next) drawModeActive = false
+                Toast.makeText(context, if (next) "Document locked (Read-Only)" else "Editing unlocked", Toast.LENGTH_SHORT).show()
+            }
+        )
+        val wordImeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val handleWordRibbonTabClick: (Int) -> Unit = { idx ->
+            val tappedName = wordTabs.getOrNull(idx)?.first ?: "Home"
+            if (tappedName == "File") {
+                showBackstage = true
+                rollupMenuOpen = false
+            } else if (idx == safeWordTabIdx && ribbonExpanded && !showBackstage) {
+                ribbonExpanded = false
+            } else {
+                ribbonTabIndex = idx
+                ribbonExpanded = true
+                showBackstage = false
+            }
+        }
+        val renderWordDeck: @Composable (Boolean, () -> Unit) -> Unit = { winOpen, onToggleWin ->
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (ribbonDockPosition == RibbonDockPosition.BOTTOM) {
+                    androidx.compose.animation.AnimatedVisibility(visible = !focusMode && ribbonExpanded && !wordImeOpen && activeWordTabName != "File") {
+                        OfficeDesktopRibbonCard(
+                            groups = buildWordDeckGroups(activeWordTabName, wordRibbonConfig, wordRibbonState, wordRibbonCallbacks),
+                            defaultAccent = OfficeTokens.DocBlue,
+                            dockPosition = ribbonDockPosition
+                        )
+                    }
+                    WorkSuiteRibbonTabStrip(
+                        tabs = wordTabs,
+                        selectedTabIndex = safeWordTabIdx,
+                        ribbonExpanded = ribbonExpanded,
+                        dockPosition = ribbonDockPosition,
+                        accentColor = OfficeTokens.DocBlue,
+                        isBackstageOpen = showBackstage,
+                        onSelectTab = handleWordRibbonTabClick,
+                        onToggleExpanded = { ribbonExpanded = !ribbonExpanded },
+                        onToggleDockPosition = onToggleRibbonDockPosition,
+                        leadingContent = {
+                            WorkSuiteTabsSwitcherChip(
+                                openTabCount = openTabs.size,
+                                accentColor = OfficeTokens.DocBlue,
+                                isOpen = winOpen,
+                                onClick = onToggleWin
+                            )
+                        }
+                    )
+                } else {
+                    WorkSuiteRibbonTabStrip(
+                        tabs = wordTabs,
+                        selectedTabIndex = safeWordTabIdx,
+                        ribbonExpanded = ribbonExpanded,
+                        dockPosition = ribbonDockPosition,
+                        accentColor = OfficeTokens.DocBlue,
+                        isBackstageOpen = showBackstage,
+                        onSelectTab = handleWordRibbonTabClick,
+                        onToggleExpanded = { ribbonExpanded = !ribbonExpanded },
+                        onToggleDockPosition = onToggleRibbonDockPosition,
+                        leadingContent = {
+                            WorkSuiteTabsSwitcherChip(
+                                openTabCount = openTabs.size,
+                                accentColor = OfficeTokens.DocBlue,
+                                isOpen = winOpen,
+                                onClick = onToggleWin
+                            )
+                        }
+                    )
+                    androidx.compose.animation.AnimatedVisibility(visible = !focusMode && ribbonExpanded && !wordImeOpen && activeWordTabName != "File") {
+                        OfficeDesktopRibbonCard(
+                            groups = buildWordDeckGroups(activeWordTabName, wordRibbonConfig, wordRibbonState, wordRibbonCallbacks),
+                            defaultAccent = OfficeTokens.DocBlue,
+                            dockPosition = ribbonDockPosition
+                        )
+                    }
+                }
+            }
+        }
+
+        // Full-height document canvas with Hybrid WorkSuite Two-Tier Ribbon & WPS Window Switcher
         OverlayThumbRibbonHost(
             modifier = Modifier.weight(1f),
             tabs = wordTabs,
@@ -941,12 +1147,23 @@ fun DocsEditorScreen(
             onSelectOpenTab = onSelectOpenTab,
             onCloseOpenTab = onCloseOpenTab,
             onQuickCreateTab = onQuickCreateTab,
-            onSelectTab = { idx -> ribbonTabIndex = idx; rollupMenuOpen = true },
+            onSelectTab = { idx ->
+                val name = wordTabs.getOrNull(idx)?.first ?: "Home"
+                if (name == "File") {
+                    rollupMenuOpen = false
+                    showBackstage = true
+                } else {
+                    ribbonTabIndex = idx
+                    rollupMenuOpen = true
+                }
+            },
             onDismissMenu = { rollupMenuOpen = false },
             canUndo = tab.undoStack.isNotEmpty(),
             canRedo = tab.redoStack.isNotEmpty(),
             onUndo = onUndo,
             onRedo = onRedo,
+            topChrome = if (ribbonDockPosition == RibbonDockPosition.TOP && !focusMode) renderWordDeck else null,
+            bottomRibbonOverride = if (ribbonDockPosition == RibbonDockPosition.BOTTOM && !focusMode && !wordImeOpen) renderWordDeck else null,
             hideFloatingStatusBar = false,
             statusBarText = null,
             statusTrailingActions = {
@@ -1667,139 +1884,36 @@ fun DocsEditorScreen(
                     val groups = buildWordRibbonGroups(
                         tabName = activeWordTabName,
                         config = wordRibbonConfig,
-                        st = WordRibbonStateSnapshot(
-                            doc = doc,
-                            activeBlock = activeBlock,
-                            copiedStyleActive = copiedStyle != null,
-                            showFormattingMarks = showFormattingMarks,
-                            showRuler = showRuler,
-                            readingMode = readingMode,
-                            focusMode = focusMode,
-                            zoomScale = zoomScale,
-                            showInlineFind = showInlineFind,
-                            drawModeActive = drawModeActive
-                        ),
-                        cb = WordRibbonCallbacks(
-                            onUpdateDoc = onUpdateDoc,
-                            onMutateSelected = { note, fn -> mutateSelectedBlock(revNote = note, transform = fn) },
-                            onInsertBlock = { blk, note -> insertBlockAfterSelected(blk, note) },
-                            onToast = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
-                            onCloseMenu = { rollupMenuOpen = false },
-                            onCopyBlock = {
-                                activeBlock?.let { blk ->
-                                    copiedBlock = blk; clipboard.setText(AnnotatedString(blk.text))
-                                    Toast.makeText(context, "Copied block", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onCutBlock = {
-                                activeBlock?.let { blk ->
-                                    copiedBlock = blk; clipboard.setText(AnnotatedString(blk.text))
-                                    if (doc.blocks.size > 1) onUpdateDoc(true) { d -> d.copy(blocks = d.blocks.filterNot { it.id == blk.id }) }
-                                    else mutateSelectedBlock { it.copy(text = "") }
-                                    Toast.makeText(context, "Cut block", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onPasteBlock = {
-                                val pasted = copiedBlock?.copy(id = newUid("blk"))
-                                    ?: clipboard.getText()?.text?.let { DocBlock(type = DocBlockType.PARAGRAPH, text = it) }
-                                if (pasted != null) insertBlockAfterSelected(pasted, "Pasted block")
-                            },
-                            onTogglePainter = {
-                                copiedStyle = if (copiedStyle == null) activeBlock?.style else null
-                                Toast.makeText(context, if (copiedStyle != null) "Tap any block to paint style" else "Format Painter off", Toast.LENGTH_SHORT).show()
-                            },
-                            onOpenColorDialog = { showColorDialog = true },
-                            onOpenInlineFind = { showInlineFind = true },
-                            onOpenFindDialog = { showFindDialog = true },
-                            onOpenTableDialog = { showTableDialog = true },
-                            onPickImage = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            onOpenCoverPage = { showCoverPageDialog = true },
-                            onOpenHyperlink = { showHyperlinkDialog = true },
-                            onOpenBookmark = { showBookmarksDialog = true },
-                            onOpenQuickParts = { showQuickPartsDialog = true },
-                            onOpenSignature = { showSignatureDialog = true },
-                            onOpenEquation = { showEquationDialog = true },
-                            onOpenSymbols = { showSymbolsDialog = true },
-                            onOpenStyleSet = { showStyleSetDialog = true },
-                            onOpenPageSetup = { showPageSetupDialog = true },
-                            onInsertAutoToc = { insertAutoTableOfContents() },
-                            onOpenCitation = { showCitationDialog = true },
-                            onOpenProofing = { showProofingDialog = true },
-                            onOpenWordCount = { showWordCountDialog = true },
-                            onOpenReadability = { showReadabilityDialog = true },
-                            onOpenTrackChanges = { showTrackChangesDialog = true },
-                            onOpenComments = { showCommentsDialog = true },
-                            onOpenOutline = { showOutlineDialog = true },
-                            onSpeakAll = { onSpeak(doc.blocks.joinToString(". ") { it.text }.ifBlank { "Document is empty" }) },
-                            onToggleRuler = { showRuler = !showRuler },
-                            onToggleMarks = { showFormattingMarks = !showFormattingMarks },
-                            onToggleReadMode = { readingMode = !readingMode },
-                            onToggleFocusMode = { focusMode = !focusMode },
-                            onSetZoom = { z -> zoomScale = z },
-                            onOpenAiCopilot = { showDocsAiDialog = true },
-                            onInsertDateTime = {
-                                val dStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
-                                mutateSelectedBlock { it.copy(text = if (it.text.isEmpty()) dStr else "${it.text} $dStr") }
-                            },
-                            onSortBlocks = {
-                                onUpdateDoc(true) { d -> d.copy(blocks = d.blocks.sortedBy { it.text.lowercase(Locale.getDefault()) }) }
-                                Toast.makeText(context, "Blocks sorted A→Z", Toast.LENGTH_SHORT).show()
-                            },
-                            onSmartTypography = { applySmartTypography() },
-                            onSaveDoc = onSave,
-                            onMoveBlockOrder = { delta ->
-                                val idx = doc.blocks.indexOfFirst { it.id == activeBlock?.id }
-                                val target = idx + delta
-                                if (idx >= 0 && target in doc.blocks.indices) {
-                                    onUpdateDoc(true) { d ->
-                                        val list = d.blocks.toMutableList()
-                                        val moved = list.removeAt(idx)
-                                        list.add(target, moved)
-                                        d.copy(blocks = list)
-                                    }
-                                    Toast.makeText(context, if (delta < 0) "Moved block forward" else "Moved block backward", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onToggleDrawMode = {
-                                if (effectiveReadOnly) {
-                                    Toast.makeText(context, "Unlock document before drawing", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    desktopViewMode = false
-                                    drawModeActive = !drawModeActive
-                                    inkIsEraser = false
-                                }
-                            },
-                            onSetInkTool = { hex, isHl, isEraser ->
-                                if (effectiveReadOnly) {
-                                    Toast.makeText(context, "Unlock document before drawing", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    desktopViewMode = false
-                                    drawModeActive = true
-                                    inkColorHex = hex
-                                    inkIsHighlighter = isHl
-                                    inkIsEraser = isEraser
-                                    inkWidthDp = if (isHl) 14f else 3.2f
-                                }
-                            },
-                            onUndoInk = {
-                                onUpdateDoc(true) { d -> if (d.inkStrokes.isNotEmpty()) d.copy(inkStrokes = d.inkStrokes.dropLast(1)) else d }
-                            },
-                            onClearInk = {
-                                onUpdateDoc(true) { d -> d.copy(inkStrokes = emptyList()) }
-                            },
-                            onToggleRestrict = {
-                                val next = !doc.isReadOnly
-                                onUpdateDoc(false) { it.copy(isReadOnly = next) }
-                                if (next) drawModeActive = false
-                                Toast.makeText(context, if (next) "Document locked (Read-Only)" else "Editing unlocked", Toast.LENGTH_SHORT).show()
-                            }
-                        )
+                        st = wordRibbonState,
+                        cb = wordRibbonCallbacks
                     )
                     GroupedRibbonStrip(groups = groups, defaultAccent = OfficeTokens.DocBlue)
                 }
             }
         )
     }
+
+    // Exact WorkSuite full-screen File Backstage overlay
+    OfficeBackstageOverlay(
+        visible = showBackstage,
+        tab = tab,
+        liveStatsSummary = "${docStats.first} words • ${doc.blocks.size} blocks • ${doc.pageSetup.paperSize}",
+        nativeExtLabel = "DOCX",
+        onBack = { showBackstage = false },
+        onGoHome = { showBackstage = false; onGoHome() },
+        onSave = { onSave(); showBackstage = false },
+        onSaveCopy = { onSaveCopy(); showBackstage = false },
+        onExportPdfShare = { showBackstage = false; onExportFormat("PDF") },
+        onSavePdfToDevice = { showBackstage = false; onSavePdfToDevice() },
+        onExportNative = { showBackstage = false; onExportFormat("DOCX") },
+        onOpenExportDialog = { showBackstage = false; onExportClick() },
+        onRenameClick = { renameDocDraft = tab.fileEntry.title; showBackstage = false; showRenameDocDialog = true },
+        onPropertiesClick = { showBackstage = false; showDocPropertiesDialog = true },
+        onNewSameType = { showBackstage = false; onQuickCreateTab(OfficeFileType.DOC) },
+        onLocalShare = onOpenLocalShare?.let { cb -> { showBackstage = false; cb() } },
+        onPrintClick = onPrintClick?.let { cb -> { showBackstage = false; cb() } },
+        onCloseTab = { showBackstage = false; onCloseOpenTab(tab.tabId) }
+    )
 
     }
 

@@ -544,7 +544,9 @@ class MainActivity : ComponentActivity() {
                                             onOpenRibbonSettings = {
                                                 ribbonSettingsInitialSuite = OfficeFileType.DOC
                                                 showRibbonSettings = true
-                                            }
+                                            },
+                                            ribbonDockPosition = state.ribbonDockPosition,
+                                            onToggleRibbonDockPosition = { vm.toggleRibbonDockPosition() }
                                         )
                                         OfficeFileType.SHEET -> SheetsEditorScreen(
                                             tab = currentActiveTab,
@@ -568,7 +570,9 @@ class MainActivity : ComponentActivity() {
                                             onOpenRibbonSettings = {
                                                 ribbonSettingsInitialSuite = OfficeFileType.SHEET
                                                 showRibbonSettings = true
-                                            }
+                                            },
+                                            ribbonDockPosition = state.ribbonDockPosition,
+                                            onToggleRibbonDockPosition = { vm.toggleRibbonDockPosition() }
                                         )
                                         OfficeFileType.SLIDE -> SlidesEditorScreen(
                                             tab = currentActiveTab,
@@ -587,7 +591,9 @@ class MainActivity : ComponentActivity() {
                                             onRenameTab = { newName -> vm.renameActiveTab(newName) },
                                             onExportClick = { showExportDialog = true },
                                             onOpenLocalShare = { showLocalShareDialog = true },
-                                            onPrintClick = { showPrintStudio = true }
+                                            onPrintClick = { showPrintStudio = true },
+                                            ribbonDockPosition = state.ribbonDockPosition,
+                                            onToggleRibbonDockPosition = { vm.toggleRibbonDockPosition() }
                                         )
                                         OfficeFileType.PDF -> PdfViewerScreen(
                                             tab = currentActiveTab,
@@ -653,6 +659,8 @@ class MainActivity : ComponentActivity() {
                         onSelectAllExcelPro = { vm.selectAllExcelPro() },
                         onResetExcelToEssential = { vm.resetExcelToEssential() },
                         onToggleExcelKeyboardBtn = { vm.toggleExcelFormulaKeyboardBtn() },
+                        ribbonDockPosition = state.ribbonDockPosition,
+                        onSetRibbonDockPosition = { vm.setRibbonDockPosition(it) },
                         onDismiss = { showRibbonSettings = false }
                     )
                 }

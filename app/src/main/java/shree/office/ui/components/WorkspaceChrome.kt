@@ -392,6 +392,8 @@ fun OverlayThumbRibbonHost(
     hideFloatingStatusBar: Boolean = false,
     hideBottomDockWhenImeVisible: Boolean = false,
     bottomAccessoryBar: (@Composable () -> Unit)? = null,
+    topChrome: (@Composable (windowSwitcherOpen: Boolean, onToggleWindowSwitcher: () -> Unit) -> Unit)? = null,
+    bottomRibbonOverride: (@Composable (windowSwitcherOpen: Boolean, onToggleWindowSwitcher: () -> Unit) -> Unit)? = null,
     mainCanvas: @Composable BoxScope.() -> Unit,
     rollupMenuContent: @Composable ColumnScope.() -> Unit
 ) {
@@ -404,6 +406,10 @@ fun OverlayThumbRibbonHost(
     // Independent toggle for the WPS bottom-left Window Switcher roll-up stack
     var windowSwitcherOpen by remember { mutableStateOf(false) }
     val anyOverlayOpen = isMenuOpen || windowSwitcherOpen
+    val toggleWindowSwitcher: () -> Unit = {
+        if (!windowSwitcherOpen) onDismissMenu()
+        windowSwitcherOpen = !windowSwitcherOpen
+    }
 
     // Hardware Back dismisses open ribbon/window switcher overlays before leaving the editor
     BackHandler(enabled = anyOverlayOpen) {
@@ -412,6 +418,9 @@ fun OverlayThumbRibbonHost(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
+        // Optional WorkSuite Desktop TOP Ribbon + Formula Bar above the canvas
+        topChrome?.invoke(windowSwitcherOpen, toggleWindowSwitcher)
+
         // Stable full-height canvas container — neither Ribbon Roll-Up nor Window Switcher shrinks or reflows the pane
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             mainCanvas()
@@ -865,6 +874,9 @@ fun OverlayThumbRibbonHost(
             bottomAccessoryBar?.invoke()
 
             val showRibbonDock = !(hideBottomDockWhenImeVisible && isImeVisible)
+            if (bottomRibbonOverride != null) {
+                bottomRibbonOverride.invoke(windowSwitcherOpen, toggleWindowSwitcher)
+            } else if (topChrome == null) {
             AnimatedVisibility(
                 visible = showRibbonDock,
                 enter = MotionTokens.dockEnter(),
@@ -999,6 +1011,58 @@ fun OverlayThumbRibbonHost(
                     }
                 }
             }
+            }
+        }
+    }
+}
+
+// Compact reusable WPS Window/Tab Switcher badge chip for WorkSuite ribbon tab strips
+@Composable
+fun WorkSuiteTabsSwitcherChip(
+    openTabCount: Int,
+    accentColor: Color,
+    isOpen: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val adaptiveAccent = rememberAdaptiveAccent(accentColor)
+    Row(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (isOpen) adaptiveAccent.copy(alpha = 0.16f) else Color.Transparent)
+            .border(
+                width = if (isOpen) 0.85.dp else 0.dp,
+                color = if (isOpen) adaptiveAccent.copy(alpha = 0.6f) else Color.Transparent,
+                shape = RoundedCornerShape(9.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 5.dp)
+            .testTag("editor_window_switcher_btn"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.FilterNone,
+            contentDescription = "Open Windows & Home",
+            tint = if (isOpen) adaptiveAccent else colors.onSurface,
+            modifier = Modifier.size(14.dp)
+        )
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (isOpen) adaptiveAccent else adaptiveAccent.copy(alpha = 0.20f))
+                .padding(horizontal = 4.dp, vertical = 1.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "$openTabCount",
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (isOpen) OfficeTokens.contrastInkOn(adaptiveAccent) else adaptiveAccent,
+                maxLines = 1
+            )
         }
     }
 }

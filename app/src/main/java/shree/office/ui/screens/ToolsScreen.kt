@@ -210,7 +210,7 @@ fun ToolsScreen(
                                                 color = colors.onSurface
                                             )
                                             Text(
-                                                text = "Word: ${state.wordRibbonConfig.mode.label} • Excel: ${state.excelRibbonConfig.mode.label}",
+                                                text = "${state.ribbonDockPosition.label} • Word: ${state.wordRibbonConfig.mode.label} • Excel: ${state.excelRibbonConfig.mode.label}",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 color = colors.onSurfaceVariant,

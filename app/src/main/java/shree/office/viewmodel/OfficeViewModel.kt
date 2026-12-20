@@ -57,6 +57,7 @@ data class OfficeUiState(
     val isDarkTheme: Boolean = true,
     val themePalette: AppThemePalette = AppThemePalette.AURORA_MIST,
     val ribbonLayoutMode: RibbonLayoutMode = RibbonLayoutMode.ESSENTIAL,
+    val ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
     val wordRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(),
     val excelRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(),
     val autoSaveEnabled: Boolean = true,
@@ -111,6 +112,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val savedDark = repository.getIsDarkTheme()
         val savedPalette = AppThemePalette.fromId(repository.getThemePaletteId())
         val savedLayout = RibbonLayoutMode.fromId(repository.getRibbonLayoutMode())
+        val savedDockPos = repository.getRibbonDockPosition()
         val savedWordCfg = repository.getWordRibbonConfig()
         val savedExcelCfg = repository.getExcelRibbonConfig()
         val savedAutoSave = repository.getAutoSaveEnabled()
@@ -120,6 +122,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 isDarkTheme = savedDark,
                 themePalette = savedPalette,
                 ribbonLayoutMode = savedLayout,
+                ribbonDockPosition = savedDockPos,
                 wordRibbonConfig = savedWordCfg,
                 excelRibbonConfig = savedExcelCfg,
                 autoSaveEnabled = savedAutoSave,
@@ -179,6 +182,16 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(ribbonLayoutMode = mode, wordRibbonConfig = nextWord, excelRibbonConfig = nextExcel)
         }
+    }
+
+    // Switches Hybrid Ribbon dock position between TOP (Desktop WorkSuite) and BOTTOM (Thumb Zone)
+    fun setRibbonDockPosition(position: RibbonDockPosition) {
+        repository.setRibbonDockPosition(position)
+        _uiState.update { it.copy(ribbonDockPosition = position) }
+    }
+
+    fun toggleRibbonDockPosition() {
+        setRibbonDockPosition(_uiState.value.ribbonDockPosition.toggled())
     }
 
     // Independent Word Ribbon & Workspace Mode mutations (real-time + persisted)
