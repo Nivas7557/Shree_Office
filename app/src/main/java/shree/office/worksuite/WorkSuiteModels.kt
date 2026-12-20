@@ -24,7 +24,9 @@ enum class WsSheetsRibbonTab(val label: String) {
     DRAW("Draw"),
     PAGE_LAYOUT("Page Layout"),
     FORMULAS("Formulas"),
-    DATA("Data")
+    DATA("Data"),
+    REVIEW("Review"),
+    VIEW("View")
 }
 
 enum class WsWriterRibbonTab(val label: String) {
@@ -211,7 +213,9 @@ data class WsSheetData(
     val pictureUris: List<String> = emptyList(),
     val headerText: String = "",
     val footerText: String = "",
-    val strokes: List<WsInkStroke> = emptyList()
+    val strokes: List<WsInkStroke> = emptyList(),
+    val frozenRows: Int = 0,
+    val frozenCols: Int = 0
 )
 
 data class WsPageSetup(
@@ -279,7 +283,7 @@ data class WsSlideItem(
     val textHex: Long? = null
 )
 
-// Helper for column index -> Excel letter (0 -> A, 25 -> Z, 26 -> AA)
+// Helper for column index -> spreadsheet letter (0 -> A, 25 -> Z, 26 -> AA)
 fun wsColLetter(col: Int): String {
     var n = col
     val sb = StringBuilder()
@@ -306,7 +310,7 @@ fun wsParseCellKey(key: String): Pair<Int, Int>? {
     return (rowNum - 1).coerceAtLeast(0) to (col - 1).coerceAtLeast(0)
 }
 
-// Evaluates entire worksheet using Shree Office's full 190+ Excel 2021 FormulaEngine!
+// Evaluates entire worksheet using Shree Office's 190+ formula engine
 fun wsEvaluateSheetWithEngine(workbook: SheetWorkbook, sheetIndex: Int): Map<String, String> {
     return try {
         val result = FormulaEngine.evaluateWorksheetFull(workbook, sheetIndex)
@@ -618,7 +622,7 @@ fun WsSheetData.autoFitRow(targetRow: Int): WsSheetData {
     return copy(rowHeightsDp = rowHeightsDp + (targetRow to fitted))
 }
 
-// Auto-detects contiguous numeric cells directly above or left of (row, col) just like Excel AutoSum!
+// Auto-detects contiguous numeric cells directly above or left of (row, col) for AutoSum
 fun WsSheetData.autoDetectRange(row: Int, col: Int, evaluated: Map<String, String>): String {
     // Check directly above
     var top = row - 1
@@ -673,7 +677,7 @@ fun WsSheetData.findDependents(targetKey: String): Set<String> {
         .toSet()
 }
 
-// Finds all cells evaluating to Excel errors (#REF!, #DIV/0!, #VALUE!, #NAME?, #NUM!, #N/A)
+// Finds all cells evaluating to formula errors (#REF!, #DIV/0!, #VALUE!, #NAME?, #NUM!, #N/A)
 fun wsFindFormulaErrors(sheet: WsSheetData, evaluated: Map<String, String>): List<Pair<String, String>> {
     val errorCodes = setOf("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#NUM!", "#N/A", "#SPILL!")
     return sheet.cells.keys.mapNotNull { key ->
@@ -771,7 +775,7 @@ fun WsSheetData.flashFillColumn(targetCol: Int): Pair<WsSheetData, Int> {
     return copy(cells = nextCells) to filled
 }
 
-// Applies clean Excel-style formatted Table styling to active data block
+// Applies clean formatted Table styling to active data block
 fun WsSheetData.applyFormattedTable(
     headerBg: Color,
     headerFg: Color,
@@ -970,7 +974,7 @@ fun WsSheetData.uniqueValuesInCol(col: Int, evaluated: Map<String, String>): Lis
         .take(20)
 }
 
-// Live selection stats shown in Bottom Status Bar (Sum / Avg / Count just like Excel!)
+// Live selection stats shown in Bottom Status Bar (Sum / Avg / Count)
 fun WsSheetData.computeSelectionStatus(
     selectedRow: Int,
     selectedCol: Int,

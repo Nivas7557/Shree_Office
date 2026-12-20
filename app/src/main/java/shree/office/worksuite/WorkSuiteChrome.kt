@@ -194,9 +194,9 @@ fun WsOpenTabsBar(
                 onDismissRequest = { showNewMenu = false },
                 containerColor = p.elevatedBg
             ) {
-                WsMenuItem("New Word Document", { showNewMenu = false; onCreateNew(OfficeFileType.DOC) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.WRITER, 16.dp) })
-                WsMenuItem("New Excel Workbook", { showNewMenu = false; onCreateNew(OfficeFileType.SHEET) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SHEETS, 16.dp) })
-                WsMenuItem("New PowerPoint Slides", { showNewMenu = false; onCreateNew(OfficeFileType.SLIDE) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SLIDES, 16.dp) })
+                WsMenuItem("New Document", { showNewMenu = false; onCreateNew(OfficeFileType.DOC) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.WRITER, 16.dp) })
+                WsMenuItem("New Spreadsheet", { showNewMenu = false; onCreateNew(OfficeFileType.SHEET) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SHEETS, 16.dp) })
+                WsMenuItem("New Presentation", { showNewMenu = false; onCreateNew(OfficeFileType.SLIDE) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SLIDES, 16.dp) })
             }
         }
     }

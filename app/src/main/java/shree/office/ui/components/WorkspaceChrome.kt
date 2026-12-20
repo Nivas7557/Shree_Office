@@ -292,7 +292,7 @@ fun BoxScope.HomeCreateRollupOverlay(
                 onClick = { onDismiss(); onCreateSheet() }
             )
             RollupCreateItem(
-                title = "PowerPoint PPT",
+                title = "Slides (.pptx)",
                 subtitle = ".pptx • 16:9 Slides",
                 icon = Icons.Default.Slideshow,
                 accent = OfficeTokens.SlideOrange,
@@ -1751,9 +1751,9 @@ fun ExportDocumentDialog(
                     )
                 }
                 val options = when (type) {
-                    OfficeFileType.DOC -> listOf("PDF" to "Convert & Share PDF (.pdf)", "DOCX" to "Microsoft Word (.docx)")
-                    OfficeFileType.SHEET -> listOf("PDF" to "Convert & Share PDF (.pdf)", "XLSX" to "Microsoft Excel (.xlsx)", "CSV" to "Comma Separated (.csv)")
-                    OfficeFileType.SLIDE -> listOf("PDF" to "Convert & Share Slides PDF (.pdf)", "PPTX" to "Microsoft PowerPoint (.pptx)")
+                    OfficeFileType.DOC -> listOf("PDF" to "Convert & Share PDF (.pdf)", "DOCX" to "Rich Document (.docx)")
+                    OfficeFileType.SHEET -> listOf("PDF" to "Convert & Share PDF (.pdf)", "XLSX" to "Open Spreadsheet (.xlsx)", "CSV" to "Comma Separated (.csv)")
+                    OfficeFileType.SLIDE -> listOf("PDF" to "Convert & Share Slides PDF (.pdf)", "PPTX" to "Presentation Deck (.pptx)")
                     OfficeFileType.PDF -> listOf("PDF" to "Share PDF (.pdf)")
                 }
                 options.forEach { (fmt, desc) ->

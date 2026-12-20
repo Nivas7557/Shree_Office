@@ -101,7 +101,13 @@ fun WsSheetsRibbon(
     onDataAction: (String) -> Unit,
     onInsertRowOrCol: (String) -> Unit,
     onCellFormatAction: (String) -> Unit,
-    onFindAction: (String) -> Unit
+    onFindAction: (String) -> Unit,
+    sheetViewMode: WsSheetViewMode = WsSheetViewMode.NORMAL,
+    onSetSheetViewMode: (WsSheetViewMode) -> Unit = {},
+    onFreezeAction: (String) -> Unit = {},
+    onZoomPreset: (Int) -> Unit = {},
+    onReviewAction: (String) -> Unit = {},
+    onOpenMasterCommands: () -> Unit = {}
 ) {
     WsRibbonCard {
         when (tab) {
@@ -153,6 +159,26 @@ fun WsSheetsRibbon(
                 onSortColumn = onSortColumn,
                 onToggleFilter = onToggleFilter,
                 onDataAction = onDataAction
+            )
+            WsSheetsRibbonTab.REVIEW -> WsSheetsReviewContent(
+                hasFilter = hasFilter,
+                onFormulaAction = onFormulaAction,
+                onInsertAction = onInsertAction,
+                onReviewAction = onReviewAction,
+                onOpenMasterCommands = onOpenMasterCommands
+            )
+            WsSheetsRibbonTab.VIEW -> WsSheetsViewContent(
+                sheetViewMode = sheetViewMode,
+                showGridlines = showGridlines,
+                showHeadings = showHeadings,
+                showFormulas = showFormulas,
+                onSetSheetViewMode = onSetSheetViewMode,
+                onToggleGridlines = onToggleGridlines,
+                onToggleHeadings = onToggleHeadings,
+                onToggleShowFormulas = onToggleShowFormulas,
+                onFreezeAction = onFreezeAction,
+                onZoomPreset = onZoomPreset,
+                onOpenMasterCommands = onOpenMasterCommands
             )
             WsSheetsRibbonTab.FILE -> Unit
         }

@@ -24,7 +24,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Complete MS Word 2021 document options, Paragraph Tools (all 12 exact video commands),
+// Complete desktop document editor options, Paragraph Tools (all 12 commands),
 // Equation gallery, Styles, Themes, Change Case, Proofing/Editor analyzer, and rich inline rendering.
 
 enum class WsWriterDrawKind(val label: String) {
@@ -136,7 +136,7 @@ val WsWriterInkColors = listOf(
     WsWriterColorPaletteItem("Auto", "", Color(0xFF111827)),
     WsWriterColorPaletteItem("Slate", "#334155", Color(0xFF334155)),
     WsWriterColorPaletteItem("Navy", "#1E3A8A", Color(0xFF1E3A8A)),
-    WsWriterColorPaletteItem("Word Blue", "#185ABD", Color(0xFF185ABD)),
+    WsWriterColorPaletteItem("Royal Blue", "#185ABD", Color(0xFF185ABD)),
     WsWriterColorPaletteItem("Sky", "#0284C7", Color(0xFF0284C7)),
     WsWriterColorPaletteItem("Teal", "#0F766E", Color(0xFF0F766E)),
     WsWriterColorPaletteItem("Green", "#15803D", Color(0xFF15803D)),
@@ -166,7 +166,7 @@ val WsWriterPageColors = listOf(
     WsWriterColorPaletteItem("Obsidian", "DARK", Color(0xFF0F172A))
 )
 
-// Exact 12 Paragraph Tools from MS Word / WPS Writer Desktop reference video!
+// Exact 12 Paragraph Tools for the desktop document editor
 enum class WsParagraphToolAction(val label: String, val wholeDoc: Boolean = false) {
     SPLIT_LINES("Split Lines into Paragraphs"),
     ADD_BLANK_BETWEEN("Add Blank Paragraphs Between"),

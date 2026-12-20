@@ -85,7 +85,7 @@ import shree.office.ui.screens.computeDocPageMetrics
 import shree.office.ui.screens.paginateDocBlocks
 import kotlin.math.roundToInt
 
-// TRUE Desktop MS Word 2021 Paginated Print Layout Canvas (with rulers, margins, columns,
+// Desktop Print Layout Paginated Canvas (with rulers, margins, columns,
 // rich per-block editing, tables, watermarks, headers/footers, ink overlay) + Mobile Read Mode!
 @Composable
 fun WsWriterDesktopCanvas(
@@ -166,7 +166,7 @@ fun WsWriterDesktopCanvas(
         val hScroll = rememberScrollState()
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Horizontal Desktop Ruler (matches MS Word / reference video)
+            // Horizontal Desktop Ruler
             if (showRuler && viewMode == WsWriterViewMode.PRINT_LAYOUT) {
                 WsHorizontalRuler(
                     pageWidthDp = scaledPageW,
@@ -872,7 +872,7 @@ private fun WsWriterReadModeCanvas(
     }
 }
 
-// Authentic MS Word 2021 Bottom Status Bar (Page X of Y | N words | English | Read/Print toggles | Zoom Slider)
+// Desktop Document Bottom Status Bar (Page X of Y | N words | Read/Print toggles | Zoom Slider)
 @Composable
 fun WsWriterStatusBar(
     currentPage: Int,

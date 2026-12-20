@@ -52,7 +52,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Clean WPS-inspired Home Hub combining Recent documents, lightning-fast Global Regex Search across all local files,
+// Clean Home Hub combining Recent documents, Global Regex Search across all local files,
 // active window jump pill, contextual bubble sort menu, and Folders toggle
 @Composable
 fun HomeScreen(
@@ -180,7 +180,7 @@ fun HomeScreen(
             }
         }
 
-        // Compact 4-tile Suite Counter & Quick Filter Grid (Word | Excel | PPT | PDF)
+        // Compact 4-tile Suite Counter & Quick Filter Grid (Docs | Sheets | Slides | PDF)
         val docCount = remember(state.recentFiles) { state.recentFiles.count { it.type == OfficeFileType.DOC } }
         val xlCount = remember(state.recentFiles) { state.recentFiles.count { it.type == OfficeFileType.SHEET } }
         val pptCount = remember(state.recentFiles) { state.recentFiles.count { it.type == OfficeFileType.SLIDE } }
@@ -193,8 +193,8 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             listOf(
-                Triple(OfficeFileType.DOC, "Word", docCount),
-                Triple(OfficeFileType.SHEET, "Excel", xlCount),
+                Triple(OfficeFileType.DOC, "Docs", docCount),
+                Triple(OfficeFileType.SHEET, "Sheets", xlCount),
                 Triple(OfficeFileType.SLIDE, "Slides", pptCount),
                 Triple(OfficeFileType.PDF, "PDF", pdfCount)
             ).forEach { (type, lbl, cnt) ->
@@ -423,7 +423,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Instant Global Content Matches across all local Word, Excel & PowerPoint files
+                // Instant Global Content Matches across all local document, sheet & slide files
                 if (state.searchQuery.isNotBlank() && (state.globalSearchHits.isNotEmpty() || state.isGlobalSearching)) {
                     val compiledForHighlight = SearchEngine.compile(
                         SearchOptions(
@@ -592,7 +592,7 @@ fun HomeScreen(
                             Spacer(Modifier.height(10.dp))
                             Text("No matching files", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Tap the + button at bottom-right to create Word, Excel, or PPT.",
+                                "Tap the + button at bottom-right to create a document, sheet, or slide.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.onSurfaceVariant
                             )
@@ -715,7 +715,7 @@ fun OfficeFileRowCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        // Quick 1-tap Convert to PDF button directly on Word, Excel & PowerPoint file cards
+        // Quick 1-tap Convert to PDF button directly on document, sheet & slide file cards
         if (!entry.isFolder && entry.type != OfficeFileType.PDF && onExportPdfShare != null) {
             IconButton(
                 onClick = onExportPdfShare,

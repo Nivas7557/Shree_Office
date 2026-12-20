@@ -45,7 +45,7 @@ enum class FileSortMode(val label: String) {
 // Customizable Ribbon & Menu density mode selectable in Settings
 enum class RibbonLayoutMode(val label: String, val subtitle: String) {
     ESSENTIAL("Essential", "Core everyday tools"),
-    ADVANCED("Advanced", "Full desktop MS Office tree");
+    ADVANCED("Advanced", "Full desktop suite tree");
 
     companion object {
         fun fromId(id: String?): RibbonLayoutMode =

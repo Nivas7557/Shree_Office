@@ -87,7 +87,7 @@ fun WsSuiteBadgeIcon(suite: WsSuiteApp, size: Dp = 18.dp) {
     }
 }
 
-// Multi-color Paste clipboard icon matching the exact Excel/WorkSuite ribbon graphic
+// Multi-color Paste clipboard icon matching the desktop suite ribbon graphic
 @Composable
 fun WsPasteIcon(size: Dp = 28.dp) {
     Canvas(modifier = Modifier.size(size)) {

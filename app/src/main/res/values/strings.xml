@@ -10,5 +10,5 @@
     <string name="action_import">Import File</string>
     <string name="action_export">Export</string>
     <string name="empty_recent_title">Your workspace is ready</string>
-    <string name="empty_recent_subtitle">Create a Word document, Excel spreadsheet, or PowerPoint presentation below</string>
+    <string name="empty_recent_subtitle">Create a document, spreadsheet, or presentation below</string>
 </resources>

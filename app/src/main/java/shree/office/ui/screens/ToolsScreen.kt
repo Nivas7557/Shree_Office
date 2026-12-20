@@ -209,7 +209,7 @@ fun ToolsScreen(
                                                 color = colors.onSurface
                                             )
                                             Text(
-                                                text = "${state.ribbonDockPosition.label} • Word: ${state.wordRibbonConfig.mode.label} • Excel: ${state.excelRibbonConfig.mode.label}",
+                                                text = "${state.ribbonDockPosition.label} • Docs: ${state.wordRibbonConfig.mode.label} • Sheets: ${state.excelRibbonConfig.mode.label}",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 color = colors.onSurfaceVariant,
@@ -328,7 +328,7 @@ fun ToolsScreen(
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = "Default Word Paper",
+                                            text = "Default Document Paper",
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = colors.onSurface
@@ -675,7 +675,7 @@ fun ToolsScreen(
         )
     }
 
-    // Crystal Excel Formula Reference Modal (%-based)
+    // Formula Reference Modal (%-based)
     if (showFormulaRefDialog) {
         var query by remember { mutableStateOf("") }
         val filtered = remember(query) {

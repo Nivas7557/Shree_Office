@@ -285,7 +285,7 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Add,
-                                        contentDescription = if (createRollupOpen) "Close create menu" else "Create Word, Excel, or PowerPoint",
+                                        contentDescription = if (createRollupOpen) "Close create menu" else "Create Document, Sheet, or Slide",
                                         tint = Color.White,
                                         modifier = Modifier.rotate(fabRotation)
                                     )

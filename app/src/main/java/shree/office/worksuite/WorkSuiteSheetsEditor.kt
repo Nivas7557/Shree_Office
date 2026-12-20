@@ -646,7 +646,7 @@ fun WsSheetsGrid(
                                                     )
                                                 }
                                             }
-                                            // Classic Excel red comment corner triangle!
+                                            // Red note corner triangle indicator
                                             if (hasComment) {
                                                 Canvas(Modifier.align(Alignment.TopEnd).size(7.dp)) {
                                                     val tri = Path().apply {

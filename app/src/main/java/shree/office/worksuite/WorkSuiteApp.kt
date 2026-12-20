@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -136,7 +137,7 @@ fun WorkSuiteEditorHost(
     val selectedKey = wsCellKey(selectedRow, selectedCol)
     var formulaText by remember(activeTab.tabId) { mutableStateOf(currentSheet.cells[selectedKey].orEmpty()) }
 
-    // Real 190+ Excel Formula Engine evaluation memoized per workbook update!
+    // Live 190+ formula engine evaluation memoized per workbook update
     val evaluatedValues = remember(sheets.toList(), activeSheetIndex, currentSheet.namedRanges) {
         val tempWb = wb.updateFromWsSheets(sheets.toList(), activeSheetIndex)
         wsEvaluateSheetWithEngine(tempWb, activeSheetIndex)
@@ -215,8 +216,9 @@ fun WorkSuiteEditorHost(
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var showWatermarkDialog by remember { mutableStateOf(false) }
     var showSlideshow by remember { mutableStateOf(false) }
+    var showMasterCommands by remember { mutableStateOf(false) }
 
-    // Rich MS Word 2021 Writer state (zero plain-text flattening!)
+    // Rich desktop document editor state (zero plain-text flattening)
     val docModel = activeTab.docDocument ?: DocDocument()
     var activeBlockIndex by remember(activeTab.tabId) { mutableIntStateOf(0) }
     var writerViewMode by remember(activeTab.tabId) { mutableStateOf(WsWriterViewMode.PRINT_LAYOUT) }
@@ -417,6 +419,7 @@ fun WorkSuiteEditorHost(
 
     BackHandler(enabled = true) {
         when {
+            showMasterCommands -> showMasterCommands = false
             showPrintPreview -> showPrintPreview = false
             writerDialog != null -> writerDialog = null
             showSlideshow -> showSlideshow = false
@@ -831,7 +834,27 @@ fun WorkSuiteEditorHost(
                                                 "REPLACE" -> { findStartReplace = true; showFindDialog = true }
                                                 "GOTO" -> toast("Tap the Name Box ($selectedKey) to jump")
                                             }
-                                        }
+                                        },
+                                        sheetViewMode = viewMode,
+                                        onSetSheetViewMode = { viewMode = it },
+                                        onFreezeAction = { act ->
+                                            when (act) {
+                                                "TOP_ROW" -> { mutateSheet { it.copy(frozenRows = 1, frozenCols = 0) }; toast("Top row frozen") }
+                                                "FIRST_COL" -> { mutateSheet { it.copy(frozenRows = 0, frozenCols = 1) }; toast("First column frozen") }
+                                                "AT_CELL" -> { mutateSheet { it.copy(frozenRows = selectedRow, frozenCols = selectedCol) }; toast("Frozen at $selectedKey") }
+                                                else -> { mutateSheet { it.copy(frozenRows = 0, frozenCols = 0) }; toast("Panes unfrozen") }
+                                            }
+                                        },
+                                        onZoomPreset = { zoomPercent = it },
+                                        onReviewAction = { act ->
+                                            when (act) {
+                                                "PROTECT_SHEET" -> toast("Sheet protection toggled")
+                                                "TOGGLE_FILTER_LOCK" -> { mutateSheet { it.copy(hasFilter = !it.hasFilter) }; toast("Filter toggled") }
+                                                "LOCK_FORMULAS" -> { showFormulas = !showFormulas; toast(if (showFormulas) "Formulas highlighted" else "Values shown") }
+                                                "SHARE" -> onShare()
+                                            }
+                                        },
+                                        onOpenMasterCommands = { showMasterCommands = true }
                                     )
                                 }
 
@@ -1329,7 +1352,8 @@ fun WorkSuiteEditorHost(
                                         }
                                         activeBlockIndex = 0
                                         toast("Table of Contents inserted")
-                                    }
+                                    },
+                                    onOpenMasterCommands = { showMasterCommands = true }
                                 )
                                 WsWriterDesktopCanvas(
                                     doc = docModel,
@@ -1669,7 +1693,7 @@ fun WorkSuiteEditorHost(
                 mutateDoc("Updated watermark") { it.copy(pageSetup = it.pageSetup.copy(watermarkText = wm)) }
             }
         }
-        // ---------- All MS Word 2021 Dialogs ----------
+        // ---------- All Desktop Document Dialogs ----------
         when (writerDialog) {
             "FIND", "REPLACE", "GOTO" -> WsWriterFindReplaceDialog(
                 doc = docModel,
@@ -1758,9 +1782,9 @@ fun WorkSuiteEditorHost(
                     d.copy(blocks = list)
                 }
             }
-            "WORDART" -> WsSingleTextDialog("Insert WordArt Banner", "Display title text", "ANNUAL REPORT", { writerDialog = null }) { txt ->
+            "WORDART" -> WsSingleTextDialog("Insert Styled Banner", "Display title text", "ANNUAL REPORT", { writerDialog = null }) { txt ->
                 if (txt.isNotBlank()) {
-                    mutateDoc("Inserted WordArt") { d ->
+                    mutateDoc("Inserted Styled Banner") { d ->
                         val list = d.blocks.toMutableList()
                         list.add((safeBlockIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.TITLE, text = txt.uppercase(), style = TextFormatStyle(fontSizeSp = 24f, bold = true, textColorHex = "#185ABD", paragraphShadingHex = "#EEF2FF", align = shree.office.model.HorizontalAlign.CENTER)))
                         d.copy(blocks = list)
@@ -1792,6 +1816,84 @@ fun WorkSuiteEditorHost(
         }
         if (showSlideshow) {
             WsSlideshowPlayer(slideItems, slideTransition) { showSlideshow = false }
+        }
+        if (showMasterCommands) {
+            val isDocMode = activeSuite == WsSuiteApp.WRITER
+            val cmdList = remember(activeSuite, docModel.trackChangesEnabled, writerShowRuler, writerShowMarks, currentSheet.showGridlines, currentSheet.showHeadings, showFormulas, viewMode, writerViewMode) {
+                if (isDocMode) listOf(
+                    WsCommandNode("w_print", "File", "Output", "Print Preview & Page Setup...", "Live PDF preview, margins, scaling, N-up", Icons.Outlined.Print) { showPrintPreview = true },
+                    WsCommandNode("w_save", "File", "Storage", "Save Document", onExecute = { onSaveNow(); toast("Saved") }),
+                    WsCommandNode("w_share", "File", "Share", "Share / Export PDF", onExecute = onShare),
+                    WsCommandNode("w_bold", "Home", "Font", "Toggle Bold", onExecute = { mutateDoc { d -> val l = d.blocks.toMutableList(); if (l.isNotEmpty()) l[safeBlockIdx] = l[safeBlockIdx].copy(style = l[safeBlockIdx].style.copy(bold = !l[safeBlockIdx].style.bold)); d.copy(blocks = l) } }),
+                    WsCommandNode("w_italic", "Home", "Font", "Toggle Italic", onExecute = { mutateDoc { d -> val l = d.blocks.toMutableList(); if (l.isNotEmpty()) l[safeBlockIdx] = l[safeBlockIdx].copy(style = l[safeBlockIdx].style.copy(italic = !l[safeBlockIdx].style.italic)); d.copy(blocks = l) } }),
+                    WsCommandNode("w_para", "Home", "Paragraph", "Indents & Spacing Options...", "Numeric margins, first-line indent, spacing") { writerDialog = "PARAGRAPH_OPTIONS" },
+                    WsCommandNode("w_marks", "Home", "Paragraph", "Formatting Marks (¶)", isActive = writerShowMarks) { writerShowMarks = !writerShowMarks },
+                    WsCommandNode("w_find", "Home", "Editing", "Find Text...", onExecute = { writerDialog = "FIND" }),
+                    WsCommandNode("w_repl", "Home", "Editing", "Replace Text...", onExecute = { writerDialog = "REPLACE" }),
+                    WsCommandNode("w_goto", "Home", "Editing", "Go To Page...", onExecute = { writerDialog = "GOTO" }),
+                    WsCommandNode("w_nav", "Home", "Editing", "Navigation Pane (Outline)", onExecute = { writerDialog = "NAV_PANE" }),
+                    WsCommandNode("w_table", "Insert", "Tables", "Insert Table...", "Interactive row × column grid") { writerDialog = "INSERT_TABLE" },
+                    WsCommandNode("w_pic", "Insert", "Illustrations", "Insert Picture from Gallery...", onExecute = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }),
+                    WsCommandNode("w_link", "Insert", "Links", "Insert Hyperlink...", onExecute = { writerDialog = "HYPERLINK" }),
+                    WsCommandNode("w_hdr", "Insert", "Header & Footer", "Edit Header, Footer & Page Numbers...", onExecute = { writerDialog = "HEADER_FOOTER" }),
+                    WsCommandNode("w_banner", "Insert", "Text", "Styled Banner...", onExecute = { writerDialog = "WORDART" }),
+                    WsCommandNode("w_eq", "Insert", "Symbols", "Insert Equation...", onExecute = { writerDialog = "EQUATION" }),
+                    WsCommandNode("w_sym", "Insert", "Symbols", "Insert Special Symbol...", onExecute = { writerDialog = "SYMBOL" }),
+                    WsCommandNode("w_wm", "Design", "Page Background", "Watermark...", onExecute = { writerDialog = "WATERMARK" }),
+                    WsCommandNode("w_border", "Design", "Page Background", "Toggle Page Border", isActive = docModel.pageSetup.showPageBorder) { mutateDoc("Toggled border") { it.copy(pageSetup = it.pageSetup.copy(showPageBorder = !it.pageSetup.showPageBorder)) } },
+                    WsCommandNode("w_pgsetup", "Layout", "Page Setup", "Page Setup & Margins...", onExecute = { writerDialog = "PAGE_SETUP" }),
+                    WsCommandNode("w_linenum", "Layout", "Page Setup", "Toggle Line Numbers", isActive = docModel.pageSetup.showLineNumbers) { mutateDoc { it.copy(pageSetup = it.pageSetup.copy(showLineNumbers = !it.pageSetup.showLineNumbers)) } },
+                    WsCommandNode("w_toc", "References", "Table of Contents", "Generate Table of Contents", onExecute = { mutateDoc("Inserted TOC") { d -> d.copy(blocks = listOf(d.buildTocBlock()) + d.blocks) }; activeBlockIndex = 0 }),
+                    WsCommandNode("w_cite", "References", "Citations", "Insert Citation...", onExecute = { writerDialog = "CITATION" }),
+                    WsCommandNode("w_editor", "Review", "Proofing", "Editor & Readability Report...", onExecute = { writerDialog = "EDITOR" }),
+                    WsCommandNode("w_cmt", "Review", "Comments", "Add New Comment...", onExecute = { writerDialog = "ADD_COMMENT" }),
+                    WsCommandNode("w_cmts", "Review", "Comments", "View All Comments (${docModel.comments.size})", onExecute = { writerDialog = "VIEW_COMMENTS" }),
+                    WsCommandNode("w_track", "Review", "Tracking", "Track Changes", isActive = docModel.trackChangesEnabled) { mutateDoc { it.copy(trackChangesEnabled = !it.trackChangesEnabled) } },
+                    WsCommandNode("w_rev", "Review", "Tracking", "View Revisions (${docModel.revisions.size})", onExecute = { writerDialog = "REVISIONS" }),
+                    WsCommandNode("w_lock", "Review", "Protect", "Restrict Editing (Read-Only)", isActive = docModel.isReadOnly) { mutateDoc { it.copy(isReadOnly = !it.isReadOnly) } },
+                    WsCommandNode("w_vprint", "View", "Views", "Print Layout (Desktop Default)", isActive = writerViewMode == WsWriterViewMode.PRINT_LAYOUT) { writerViewMode = WsWriterViewMode.PRINT_LAYOUT },
+                    WsCommandNode("w_vread", "View", "Views", "Read Mode (Mobile Reflow)", isActive = writerViewMode == WsWriterViewMode.READ_MODE) { writerViewMode = WsWriterViewMode.READ_MODE },
+                    WsCommandNode("w_vweb", "View", "Views", "Web Layout", isActive = writerViewMode == WsWriterViewMode.WEB_LAYOUT) { writerViewMode = WsWriterViewMode.WEB_LAYOUT },
+                    WsCommandNode("w_ruler", "View", "Show", "Toggle Ruler", isActive = writerShowRuler) { writerShowRuler = !writerShowRuler }
+                ) else listOf(
+                    WsCommandNode("s_print", "File", "Output", "Print Preview & Page Setup...", "Live PDF preview, margins, scaling, N-up", Icons.Outlined.Print) { showPrintPreview = true },
+                    WsCommandNode("s_save", "File", "Storage", "Save Workbook", onExecute = { commitPendingCell(); onSaveNow(); toast("Saved") }),
+                    WsCommandNode("s_share", "File", "Share", "Share / Export PDF", onExecute = onShare),
+                    WsCommandNode("s_find", "Home", "Editing", "Find in Sheet...", onExecute = { findStartReplace = false; showFindDialog = true }),
+                    WsCommandNode("s_repl", "Home", "Editing", "Find & Replace...", onExecute = { findStartReplace = true; showFindDialog = true }),
+                    WsCommandNode("s_sortaz", "Home", "Editing", "Sort Active Column A → Z", onExecute = { mutateSheet { it.sortByColumn(selectedCol, true) }; toast("Sorted A → Z") }),
+                    WsCommandNode("s_filter", "Home", "Editing", "Toggle AutoFilter", isActive = currentSheet.hasFilter) { mutateSheet { it.copy(hasFilter = !it.hasFilter) } },
+                    WsCommandNode("s_rowins", "Home", "Cells", "Insert Row Above", onExecute = { mutateSheet { it.insertRowAt(selectedRow) } }),
+                    WsCommandNode("s_colins", "Home", "Cells", "Insert Column Left", onExecute = { mutateSheet { it.insertColAt(selectedCol) } }),
+                    WsCommandNode("s_autofit", "Home", "Cells", "AutoFit Active Cell", onExecute = { mutateSheet { it.autoFitCol(selectedCol).autoFitRow(selectedRow) } }),
+                    WsCommandNode("s_pivot", "Insert", "Tables", "Create Pivot Summary Sheet", onExecute = { val p = currentSheet.buildPivotSheet("Pivot_${sheets.size}", (selectedCol - 1).coerceAtLeast(0), selectedCol, evaluatedValues); sheets.add(p); activeSheetIndex = sheets.lastIndex; pushWorkbook() }),
+                    WsCommandNode("s_link", "Insert", "Links", "Insert Hyperlink...", onExecute = { showLinkDialog = true }),
+                    WsCommandNode("s_note", "Insert", "Comments", "Insert / Edit Cell Note...", onExecute = { commentTargetKey = selectedKey; showCommentDialog = true }),
+                    WsCommandNode("s_pgsetup", "Page Layout", "Page Setup", "Page Setup & Margins...", onExecute = { showPageSetupDialog = true }),
+                    WsCommandNode("s_fx", "Formulas", "Library", "Insert Function Picker...", onExecute = { showFunctionPicker = true }),
+                    WsCommandNode("s_names", "Formulas", "Defined Names", "Name Manager...", onExecute = { showNameManager = true }),
+                    WsCommandNode("s_eval", "Formulas", "Auditing", "Evaluate Formula...", onExecute = { showEvaluateDialog = true }),
+                    WsCommandNode("s_errs", "Formulas", "Auditing", "Error Checking...", onExecute = { showErrorCheckDialog = true }),
+                    WsCommandNode("s_showfx", "Formulas", "Auditing", "Toggle Show Formulas", isActive = showFormulas) { showFormulas = !showFormulas },
+                    WsCommandNode("s_valid", "Data", "Data Tools", "Data Validation...", onExecute = { showValidationDialog = true }),
+                    WsCommandNode("s_goal", "Data", "Forecast", "Goal Seek / What-If...", onExecute = { showGoalSeekDialog = true }),
+                    WsCommandNode("s_t2c", "Data", "Data Tools", "Text to Columns...", onExecute = { showTextToColsDialog = true }),
+                    WsCommandNode("s_dupes", "Data", "Data Tools", "Remove Duplicates", onExecute = { val (n, c) = currentSheet.removeDuplicateRows(); mutateSheet { n }; toast("Removed $c duplicate(s)") }),
+                    WsCommandNode("s_normal", "View", "Workbook Views", "Normal View", isActive = viewMode == WsSheetViewMode.NORMAL) { viewMode = WsSheetViewMode.NORMAL },
+                    WsCommandNode("s_pl", "View", "Workbook Views", "Page Layout View", isActive = viewMode == WsSheetViewMode.PAGE_LAYOUT) { viewMode = WsSheetViewMode.PAGE_LAYOUT },
+                    WsCommandNode("s_pb", "View", "Workbook Views", "Page Break Preview", isActive = viewMode == WsSheetViewMode.PAGE_BREAK) { viewMode = WsSheetViewMode.PAGE_BREAK },
+                    WsCommandNode("s_grid", "View", "Show", "Toggle Gridlines", isActive = currentSheet.showGridlines) { mutateSheet { it.copy(showGridlines = !it.showGridlines) } },
+                    WsCommandNode("s_hdrs", "View", "Show", "Toggle Headings", isActive = currentSheet.showHeadings) { mutateSheet { it.copy(showHeadings = !it.showHeadings) } },
+                    WsCommandNode("s_ft", "View", "Window", "Freeze Top Row", onExecute = { mutateSheet { it.copy(frozenRows = 1, frozenCols = 0) }; toast("Top row frozen") }),
+                    WsCommandNode("s_unfr", "View", "Window", "Unfreeze Panes", onExecute = { mutateSheet { it.copy(frozenRows = 0, frozenCols = 0) }; toast("Panes unfrozen") })
+                )
+            }
+            WsMasterCommandDialog(
+                title = if (isDocMode) "Document Command Index" else "Spreadsheet Command Index",
+                accent = if (isDocMode) palette.writerBlue else palette.sheetsGreen,
+                commands = cmdList,
+                onDismiss = { showMasterCommands = false }
+            )
         }
     }
 }

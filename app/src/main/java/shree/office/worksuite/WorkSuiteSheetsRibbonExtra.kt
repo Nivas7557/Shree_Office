@@ -41,6 +41,14 @@ import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material.icons.outlined.ViewHeadline
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.RateReview
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Spellcheck
+import androidx.compose.material.icons.automirrored.outlined.ViewQuilt
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.automirrored.outlined.Comment
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -341,3 +349,95 @@ fun WsSheetsDataContent(
     WsRibbonLargeBtn("Data\nAnalysis", icon = Icons.Outlined.Analytics, onClick = { onDataAction("STATS") })
     WsRibbonLargeBtn("Solver", icon = Icons.Outlined.Functions, onClick = { onDataAction("GOAL_SEEK") })
 }
+
+@Composable
+fun WsSheetsReviewContent(
+    hasFilter: Boolean,
+    onFormulaAction: (String) -> Unit,
+    onInsertAction: (String) -> Unit,
+    onReviewAction: (String) -> Unit,
+    onOpenMasterCommands: () -> Unit
+) {
+    var showProtectMenu by remember { mutableStateOf(false) }
+
+    WsRibbonLargeBtn("Error\nCheck", icon = Icons.Outlined.Spellcheck, onClick = { onFormulaAction("CHECK_ERRORS") })
+    WsRibbonLargeBtn("Formula\nAudit", icon = Icons.Outlined.BugReport, onClick = { onFormulaAction("EVALUATE") })
+    WsRibbonDivider()
+    WsRibbonLargeBtn("New\nNote", icon = Icons.AutoMirrored.Outlined.Comment, onClick = { onInsertAction("COMMENT") })
+    WsRibbonLargeBtn("Trace\nPrecedents", icon = Icons.AutoMirrored.Outlined.TrendingUp, onClick = { onFormulaAction("TRACE_PREC") })
+    WsRibbonLargeBtn("Trace\nDependents", icon = Icons.Outlined.AccountTree, onClick = { onFormulaAction("TRACE_DEP") })
+    WsRibbonDivider()
+    WsRibbonLargeBtn(
+        label = "Protect\nSheet",
+        icon = Icons.Outlined.Lock,
+        hasDropdown = true,
+        expanded = showProtectMenu,
+        onDismiss = { showProtectMenu = false },
+        onClick = { showProtectMenu = true },
+        menuContent = { d ->
+            WsMenuItem("Protect Active Sheet", { onReviewAction("PROTECT_SHEET"); d() })
+            WsMenuItem("Allow Filter Edit (${if (hasFilter) "On" else "Off"})", { onReviewAction("TOGGLE_FILTER_LOCK"); d() })
+            WsMenuItem("Lock Formula Cells", { onReviewAction("LOCK_FORMULAS"); d() })
+        }
+    )
+    WsRibbonLargeBtn("Share\nWorkbook", icon = Icons.Outlined.Share, onClick = { onReviewAction("SHARE") })
+    WsRibbonLargeBtn("All\nCommands", icon = Icons.AutoMirrored.Outlined.MenuBook, onClick = onOpenMasterCommands)
+}
+
+@Composable
+fun WsSheetsViewContent(
+    sheetViewMode: WsSheetViewMode,
+    showGridlines: Boolean,
+    showHeadings: Boolean,
+    showFormulas: Boolean,
+    onSetSheetViewMode: (WsSheetViewMode) -> Unit,
+    onToggleGridlines: () -> Unit,
+    onToggleHeadings: () -> Unit,
+    onToggleShowFormulas: () -> Unit,
+    onFreezeAction: (String) -> Unit,
+    onZoomPreset: (Int) -> Unit,
+    onOpenMasterCommands: () -> Unit
+) {
+    var showFreezeMenu by remember { mutableStateOf(false) }
+    var showZoomMenu by remember { mutableStateOf(false) }
+
+    WsRibbonLargeBtn("Normal", icon = Icons.Outlined.GridOn, active = sheetViewMode == WsSheetViewMode.NORMAL, onClick = { onSetSheetViewMode(WsSheetViewMode.NORMAL) })
+    WsRibbonLargeBtn("Page\nLayout", icon = Icons.Outlined.Description, active = sheetViewMode == WsSheetViewMode.PAGE_LAYOUT, onClick = { onSetSheetViewMode(WsSheetViewMode.PAGE_LAYOUT) })
+    WsRibbonLargeBtn("Page Break\nPreview", icon = Icons.AutoMirrored.Outlined.ViewQuilt, active = sheetViewMode == WsSheetViewMode.PAGE_BREAK, onClick = { onSetSheetViewMode(WsSheetViewMode.PAGE_BREAK) })
+    WsRibbonDivider()
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        WsRibbonMiniRowBtn("Gridlines", icon = if (showGridlines) Icons.Outlined.CheckBox else Icons.Outlined.GridOn, active = showGridlines, onClick = onToggleGridlines)
+        WsRibbonMiniRowBtn("Headings", icon = if (showHeadings) Icons.Outlined.CheckBox else Icons.Outlined.ViewHeadline, active = showHeadings, onClick = onToggleHeadings)
+        WsRibbonMiniRowBtn("Formulas", leadingText = "fx", active = showFormulas, onClick = onToggleShowFormulas)
+    }
+    WsRibbonDivider()
+    WsRibbonLargeBtn(
+        label = "Freeze\nPanes",
+        icon = Icons.Outlined.RateReview,
+        hasDropdown = true,
+        expanded = showFreezeMenu,
+        onDismiss = { showFreezeMenu = false },
+        onClick = { showFreezeMenu = true },
+        menuContent = { d ->
+            WsMenuItem("Freeze Top Row", { onFreezeAction("TOP_ROW"); d() })
+            WsMenuItem("Freeze First Column", { onFreezeAction("FIRST_COL"); d() })
+            WsMenuItem("Freeze at Active Cell", { onFreezeAction("AT_CELL"); d() })
+            WsMenuItem("Unfreeze Panes", { onFreezeAction("UNFREEZE"); d() })
+        }
+    )
+    WsRibbonLargeBtn(
+        label = "Zoom",
+        icon = Icons.Outlined.ZoomIn,
+        hasDropdown = true,
+        expanded = showZoomMenu,
+        onDismiss = { showZoomMenu = false },
+        onClick = { showZoomMenu = true },
+        menuContent = { d ->
+            listOf(75 to "75%", 100 to "100%", 125 to "125%", 150 to "150%").forEach { (z, lbl) ->
+                WsMenuItem(lbl, { onZoomPreset(z); d() })
+            }
+        }
+    )
+    WsRibbonLargeBtn("All\nCommands", icon = Icons.AutoMirrored.Outlined.MenuBook, onClick = onOpenMasterCommands)
+}
+

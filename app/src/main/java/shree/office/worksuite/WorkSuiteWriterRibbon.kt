@@ -90,7 +90,7 @@ import shree.office.model.HorizontalAlign
 import shree.office.model.PaperTheme
 import shree.office.model.TextFormatStyle
 
-// Complete MS Word 2021 Ribbon with expandable floating sub-menus (ZERO dummy controls!)
+// Complete Desktop Document Ribbon with nested drill-down sub-menus and master command index
 @Composable
 fun WsWriterWordRibbon(
     tab: WsWriterRibbonTab,
@@ -139,10 +139,12 @@ fun WsWriterWordRibbon(
     onToggleReadOnly: () -> Unit,
     onStartVoiceDictation: () -> Unit,
     onReadAloud: () -> Unit,
-    onInsertToc: () -> Unit
+    onInsertToc: () -> Unit,
+    onOpenMasterCommands: () -> Unit = {}
 ) {
     val p = LocalWsPalette.current
     var openMenu by remember(tab) { mutableStateOf<String?>(null) }
+    var paraSubPage by remember(openMenu) { mutableStateOf("ROOT") }
     val st = activeBlock.style
 
     WsRibbonCard {
@@ -165,7 +167,7 @@ fun WsWriterWordRibbon(
                 )
                 WsRibbonDivider()
 
-                // 2. Font (Authentic Desktop MS Word Floating Panel!)
+                // 2. Font (Desktop Floating Mini-Panel)
                 WsRibbonLargeBtn(
                     label = "Font", icon = Icons.Outlined.Title, hasDropdown = true,
                     expanded = openMenu == "font", onDismiss = { openMenu = null }, onClick = { openMenu = "font" },
@@ -175,9 +177,9 @@ fun WsWriterWordRibbon(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text("Font Formatting", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.textSecondary)
-                            // Family selector chips
+                            // Family selector chips (brand-free open display labels)
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                listOf("Calibri", "Georgia", "Times New Roman", "Courier New").forEach { fam ->
+                                listOf("Sans" to "Calibri", "Serif" to "Georgia", "Classic" to "Times New Roman", "Mono" to "Courier New").forEach { (disp, fam) ->
                                     val sel = st.fontFamily.equals(fam, true)
                                     Box(
                                         modifier = Modifier
@@ -189,7 +191,7 @@ fun WsWriterWordRibbon(
                                             .padding(vertical = 5.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(fam.substringBefore(" "), fontSize = 10.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) p.writerBlue else p.textPrimary, maxLines = 1)
+                                        Text(disp, fontSize = 10.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) p.writerBlue else p.textPrimary, maxLines = 1)
                                     }
                                 }
                             }
@@ -294,58 +296,59 @@ fun WsWriterWordRibbon(
                 // 3. Paragraph
                 WsRibbonLargeBtn(
                     label = "Paragraph", icon = Icons.AutoMirrored.Outlined.FormatAlignLeft, hasDropdown = true,
-                    expanded = openMenu == "para", onDismiss = { openMenu = null }, onClick = { openMenu = "para" },
+                    expanded = openMenu == "para", onDismiss = { openMenu = null }, onClick = { openMenu = "para"; paraSubPage = "ROOT" },
                     menuContent = { d ->
-                        Column(
-                            modifier = Modifier.width(260.dp).padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Text("Lists & Indents", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.textSecondary)
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                MiniIconToggle(Icons.AutoMirrored.Outlined.FormatListBulleted, activeBlock.type == DocBlockType.BULLET) { onApplyBlockType(if (activeBlock.type == DocBlockType.BULLET) DocBlockType.PARAGRAPH else DocBlockType.BULLET) }
-                                MiniIconToggle(Icons.Outlined.FormatListNumbered, activeBlock.type == DocBlockType.NUMBERED) { onApplyBlockType(if (activeBlock.type == DocBlockType.NUMBERED) DocBlockType.PARAGRAPH else DocBlockType.NUMBERED) }
-                                MiniIconToggle(Icons.Outlined.CheckBox, activeBlock.type == DocBlockType.CHECKLIST) { onApplyBlockType(if (activeBlock.type == DocBlockType.CHECKLIST) DocBlockType.PARAGRAPH else DocBlockType.CHECKLIST) }
-                                MiniIconToggle(Icons.AutoMirrored.Outlined.FormatIndentDecrease, false) { onUpdateBlockStyle { copy(indentLevel = (indentLevel - 1).coerceAtLeast(0)) } }
-                                MiniIconToggle(Icons.AutoMirrored.Outlined.FormatIndentIncrease, false) { onUpdateBlockStyle { copy(indentLevel = (indentLevel + 1).coerceAtMost(6)) } }
-                            }
-                            Text("Alignment", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.textSecondary)
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                MiniIconToggle(Icons.AutoMirrored.Outlined.FormatAlignLeft, st.align == HorizontalAlign.LEFT) { onUpdateBlockStyle { copy(align = HorizontalAlign.LEFT) } }
-                                MiniIconToggle(Icons.Outlined.FormatAlignCenter, st.align == HorizontalAlign.CENTER) { onUpdateBlockStyle { copy(align = HorizontalAlign.CENTER) } }
-                                MiniIconToggle(Icons.AutoMirrored.Outlined.FormatAlignRight, st.align == HorizontalAlign.RIGHT) { onUpdateBlockStyle { copy(align = HorizontalAlign.RIGHT) } }
-                                MiniIconToggle(Icons.Outlined.FormatAlignJustify, st.align == HorizontalAlign.JUSTIFY) { onUpdateBlockStyle { copy(align = HorizontalAlign.JUSTIFY) } }
-                            }
-                            Text("Line Spacing", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.textSecondary)
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                listOf(1.0f to "1.0", 1.15f to "1.15", 1.5f to "1.5", 2.0f to "2.0").forEach { (valSp, lbl) ->
-                                    val sel = kotlin.math.abs(st.lineSpacing - valSp) < 0.05f
-                                    Box(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).background(if (sel) p.writerBlue else p.inputBg).clickable { onUpdateBlockStyle { copy(lineSpacing = valSp) } }.padding(vertical = 5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(lbl, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = if (sel) Color.White else p.textPrimary)
+                        when (paraSubPage) {
+                            "SPACING" -> {
+                                Column(Modifier.width(245.dp)) {
+                                    WsNestedMenuHeader("Line & Paragraph Spacing") { paraSubPage = "ROOT" }
+                                    listOf(1.0f to "1.0 (Single)", 1.15f to "1.15 (Default)", 1.5f to "1.5 (Medium)", 2.0f to "2.0 (Double)").forEach { (valSp, lbl) ->
+                                        WsMenuItem(lbl, { onUpdateBlockStyle { copy(lineSpacing = valSp) }; d() }, selected = kotlin.math.abs(st.lineSpacing - valSp) < 0.05f)
                                     }
+                                    HorizontalDivider(color = p.divider)
+                                    WsMenuItem("Add Space After (+6 dp)", { onUpdateBlockStyle { copy(spaceAfterDp = (spaceAfterDp + 6).coerceAtMost(36)) }; d() })
+                                    WsMenuItem("Remove Space After", { onUpdateBlockStyle { copy(spaceAfterDp = 0) }; d() })
+                                    WsMenuItem("Indents & Spacing Options...", { onOpenDialog("PARAGRAPH_OPTIONS"); d() })
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(
-                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).background(if (st.paragraphBorder) p.writerPillBg else p.inputBg).clickable { onUpdateBlockStyle { copy(paragraphBorder = !paragraphBorder) } }.padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("Border", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (st.paragraphBorder) p.writerBlue else p.textPrimary)
-                                }
-                                Box(
-                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).background(if (st.paragraphShadingHex.isNotBlank()) p.writerPillBg else p.inputBg).clickable { onUpdateBlockStyle { copy(paragraphShadingHex = if (paragraphShadingHex.isNotBlank()) "" else "#EEF2FF") } }.padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("Shading", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (st.paragraphShadingHex.isNotBlank()) p.writerBlue else p.textPrimary)
+                            "BORDERS" -> {
+                                Column(Modifier.width(245.dp)) {
+                                    WsNestedMenuHeader("Borders, Shading & Sort") { paraSubPage = "ROOT" }
+                                    WsMenuItem("Toggle Paragraph Border", { onUpdateBlockStyle { copy(paragraphBorder = !paragraphBorder) }; d() }, selected = st.paragraphBorder)
+                                    WsMenuItem("Toggle Shading Tint", { onUpdateBlockStyle { copy(paragraphShadingHex = if (paragraphShadingHex.isNotBlank()) "" else "#EEF2FF") }; d() }, selected = st.paragraphShadingHex.isNotBlank())
+                                    WsMenuItem("Toggle Page Border", { onTogglePageBorder(); d() }, selected = doc.pageSetup.showPageBorder)
+                                    HorizontalDivider(color = p.divider)
+                                    WsMenuItem("Sort Paragraphs A → Z", { onSortParagraphs(true); d() })
+                                    WsMenuItem("Sort Paragraphs Z → A", { onSortParagraphs(false); d() })
                                 }
                             }
-                            HorizontalDivider(color = p.divider)
-                            WsMenuItem("Sort Paragraphs A → Z", { onSortParagraphs(true); d() })
-                            WsMenuItem("Sort Paragraphs Z → A", { onSortParagraphs(false); d() })
-                            WsMenuItem(if (showFormattingMarks) "Hide Formatting Marks (¶)" else "Show Formatting Marks (¶)", { onToggleFormattingMarks(); d() }, selected = showFormattingMarks)
-                            WsMenuItem("Indents & Spacing Options...", { onOpenDialog("PARAGRAPH_OPTIONS"); d() })
+                            else -> {
+                                Column(
+                                    modifier = Modifier.width(260.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Text("Lists & Indents", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.textSecondary)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        MiniIconToggle(Icons.AutoMirrored.Outlined.FormatListBulleted, activeBlock.type == DocBlockType.BULLET) { onApplyBlockType(if (activeBlock.type == DocBlockType.BULLET) DocBlockType.PARAGRAPH else DocBlockType.BULLET) }
+                                        MiniIconToggle(Icons.Outlined.FormatListNumbered, activeBlock.type == DocBlockType.NUMBERED) { onApplyBlockType(if (activeBlock.type == DocBlockType.NUMBERED) DocBlockType.PARAGRAPH else DocBlockType.NUMBERED) }
+                                        MiniIconToggle(Icons.Outlined.CheckBox, activeBlock.type == DocBlockType.CHECKLIST) { onApplyBlockType(if (activeBlock.type == DocBlockType.CHECKLIST) DocBlockType.PARAGRAPH else DocBlockType.CHECKLIST) }
+                                        MiniIconToggle(Icons.AutoMirrored.Outlined.FormatIndentDecrease, false) { onUpdateBlockStyle { copy(indentLevel = (indentLevel - 1).coerceAtLeast(0)) } }
+                                        MiniIconToggle(Icons.AutoMirrored.Outlined.FormatIndentIncrease, false) { onUpdateBlockStyle { copy(indentLevel = (indentLevel + 1).coerceAtMost(6)) } }
+                                    }
+                                    Text("Alignment", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.textSecondary)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        MiniIconToggle(Icons.AutoMirrored.Outlined.FormatAlignLeft, st.align == HorizontalAlign.LEFT) { onUpdateBlockStyle { copy(align = HorizontalAlign.LEFT) } }
+                                        MiniIconToggle(Icons.Outlined.FormatAlignCenter, st.align == HorizontalAlign.CENTER) { onUpdateBlockStyle { copy(align = HorizontalAlign.CENTER) } }
+                                        MiniIconToggle(Icons.AutoMirrored.Outlined.FormatAlignRight, st.align == HorizontalAlign.RIGHT) { onUpdateBlockStyle { copy(align = HorizontalAlign.RIGHT) } }
+                                        MiniIconToggle(Icons.Outlined.FormatAlignJustify, st.align == HorizontalAlign.JUSTIFY) { onUpdateBlockStyle { copy(align = HorizontalAlign.JUSTIFY) } }
+                                    }
+                                    HorizontalDivider(color = p.divider)
+                                    WsMenuItem("Line & Paragraph Spacing  ▸", { paraSubPage = "SPACING" })
+                                    WsMenuItem("Borders, Shading & Sort  ▸", { paraSubPage = "BORDERS" })
+                                    WsMenuItem(if (showFormattingMarks) "Hide Formatting Marks (¶)" else "Show Formatting Marks (¶)", { onToggleFormattingMarks(); d() }, selected = showFormattingMarks)
+                                    WsMenuItem("Indents & Spacing Options...", { onOpenDialog("PARAGRAPH_OPTIONS"); d() })
+                                }
+                            }
                         }
                     }
                 )
@@ -387,7 +390,7 @@ fun WsWriterWordRibbon(
                 )
                 WsRibbonDivider()
 
-                // 6. Editing (Find, Replace, Go To, Select)
+                // 6. Editing (Find, Replace, Go To, Select) + All Commands Master Tree
                 WsRibbonLargeBtn(
                     label = "Editing", icon = Icons.Outlined.Search, hasDropdown = true,
                     expanded = openMenu == "editing", onDismiss = { openMenu = null }, onClick = { openMenu = "editing" },
@@ -397,11 +400,13 @@ fun WsWriterWordRibbon(
                         WsMenuItem("Go To Page...", { onOpenDialog("GOTO"); d() })
                         HorizontalDivider(color = p.divider)
                         WsMenuItem("Navigation Pane (Outline)", { onOpenDialog("NAV_PANE"); d() })
-                        WsMenuItem("Select Word Count", { onOpenDialog("EDITOR"); d() })
+                        WsMenuItem("Statistics & Editor...", { onOpenDialog("EDITOR"); d() })
+                        WsMenuItem("Browse All Commands...", { onOpenMasterCommands(); d() })
                     }
                 )
                 WsRibbonLargeBtn("Voice", icon = Icons.Outlined.Mic, onClick = onStartVoiceDictation)
                 WsRibbonLargeBtn("Editor", icon = Icons.Outlined.Spellcheck, onClick = { onOpenDialog("EDITOR") })
+                WsRibbonLargeBtn("All\nCommands", icon = Icons.AutoMirrored.Outlined.MenuBook, onClick = onOpenMasterCommands)
             }
 
             WsWriterRibbonTab.INSERT -> {
@@ -445,7 +450,7 @@ fun WsWriterWordRibbon(
                     expanded = openMenu == "text", onDismiss = { openMenu = null }, onClick = { openMenu = "text" },
                     menuContent = { d ->
                         WsMenuItem("Text Box / Callout", { onInsertBlock(DocBlockType.TEXT_BOX, "Note: Add highlight text here."); d() })
-                        WsMenuItem("WordArt Banner...", { onOpenDialog("WORDART"); d() })
+                        WsMenuItem("Styled Banner...", { onOpenDialog("WORDART"); d() })
                         WsMenuItem("Drop Cap (Toggle)", { onUpdateBlockStyle { copy(dropCap = !dropCap) }; d() }, selected = st.dropCap)
                         WsMenuItem("Signature Line", { onInsertBlock(DocBlockType.SIGNATURE, "Yours faithfully,\n\n______________________\nName & Designation"); d() })
                         HorizontalDivider(color = p.divider)
@@ -626,6 +631,7 @@ fun WsWriterWordRibbon(
                         }
                     }
                 )
+                WsRibbonLargeBtn("All\nCommands", icon = Icons.AutoMirrored.Outlined.MenuBook, onClick = onOpenMasterCommands)
             }
 
             WsWriterRibbonTab.FILE -> Unit
