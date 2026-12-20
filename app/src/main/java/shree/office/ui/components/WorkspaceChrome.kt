@@ -741,36 +741,41 @@ fun OverlayThumbRibbonHost(
                     .gpuAcceleratedLayer()
             ) {
                 BoxWithConstraints(contentAlignment = Alignment.BottomCenter) {
-                    val dynamicMaxH = (maxHeight * 0.56f).coerceIn(240.dp, 420.dp)
+                    val imeCompact = hideBottomDockWhenImeVisible && isImeVisible
+                    val dynamicMaxH = if (imeCompact) {
+                        (maxHeight * 0.36f).coerceIn(170.dp, 260.dp)
+                    } else {
+                        (maxHeight * 0.56f).coerceIn(240.dp, 420.dp)
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth(0.98f)
                             .widthIn(max = 680.dp)
                             .heightIn(max = dynamicMaxH)
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(if (imeCompact) 18.dp else 22.dp))
                             .background(glassSurfaceBrush)
-                            .border(0.85.dp, glassRimBrush, RoundedCornerShape(22.dp))
+                            .border(0.85.dp, glassRimBrush, RoundedCornerShape(if (imeCompact) 18.dp else 22.dp))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = {}
                             )
-                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                            .padding(horizontal = 10.dp, vertical = if (imeCompact) 6.dp else 9.dp)
                     ) {
                     // Compact glossy header strip showing active MS Office Ribbon title & roll-down button
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = if (imeCompact) 4.dp else 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         val activePair = tabs.getOrNull(selectedTabIndex)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (activePair != null) {
-                                Icon(activePair.second, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                                Icon(activePair.second, contentDescription = null, tint = accentColor, modifier = Modifier.size(15.dp))
                                 Text(
                                     text = activePair.first,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
+                                    fontSize = if (imeCompact) 12.sp else 13.sp,
                                     color = colors.onSurface
                                 )
                             }
@@ -789,14 +794,14 @@ fun OverlayThumbRibbonHost(
                         }
                     }
 
-                    // When soft keyboard hides the bottom Ribbon dock, render a quick Ribbon Tab switcher strip inside the roll-up
-                    if (hideBottomDockWhenImeVisible && isImeVisible && tabs.size > 1) {
+                    // When soft keyboard hides the bottom Ribbon dock, render a sleek compact Ribbon Tab capsule strip inside the roll-up
+                    if (imeCompact && tabs.size > 1) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 6.dp)
+                                .padding(bottom = 4.dp)
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             tabs.forEachIndexed { idx, (tabTitle, tabIcon) ->
@@ -805,27 +810,27 @@ fun OverlayThumbRibbonHost(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .clip(CircleShape)
-                                        .background(if (isSel) adaptiveAccent.copy(alpha = 0.22f) else colors.surfaceVariant.copy(alpha = 0.45f))
+                                        .background(if (isSel) adaptiveAccent.copy(alpha = 0.22f) else colors.surfaceVariant.copy(alpha = 0.40f))
                                         .border(
                                             width = if (isSel) 1.dp else 0.7.dp,
-                                            color = if (isSel) adaptiveAccent else colors.outline.copy(alpha = 0.30f),
+                                            color = if (isSel) adaptiveAccent else colors.outline.copy(alpha = 0.25f),
                                             shape = CircleShape
                                         )
                                         .clickable { onSelectTab(idx) }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        .padding(horizontal = 9.dp, vertical = 3.dp)
                                         .testTag("ime_ribbon_tab_chip_$idx"),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(
                                         imageVector = tabIcon,
                                         contentDescription = tabTitle,
                                         tint = if (isSel) adaptiveAccent else colors.onSurfaceVariant,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                     Text(
                                         text = tabTitle,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.5.sp,
                                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                                         color = if (isSel) adaptiveAccent else colors.onSurface,
                                         maxLines = 1

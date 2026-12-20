@@ -97,6 +97,8 @@ fun SlidesEditorScreen(
     var showDocPropertiesDialog by remember { mutableStateOf(false) }
     var showRenameDeckDialog by remember { mutableStateOf(false) }
     var renameDeckDraft by remember { mutableStateOf("") }
+    var showSlidesAiDialog by remember { mutableStateOf(false) }
+    var showAiSettingsDialog by remember { mutableStateOf(false) }
 
     // Live Regex Find & Replace across all slides in presentation
     var showInlineFind by remember { mutableStateOf(false) }
@@ -612,6 +614,12 @@ fun SlidesEditorScreen(
                         }
 
                         FilledTonalIconButton(
+                            onClick = { showSlidesAiDialog = true },
+                            modifier = Modifier.testTag("slides_ai_btn")
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = "Slides AI Copilot", tint = OfficeTokens.SlideOrange)
+                        }
+                        FilledTonalIconButton(
                             onClick = { showLayoutPicker = true },
                             modifier = Modifier.testTag("slides_add_slide_btn")
                         ) {
@@ -796,6 +804,7 @@ fun SlidesEditorScreen(
                         SubmenuActionGrid(
                             defaultAccent = OfficeTokens.SlideOrange,
                             items = buildList {
+                                add(RibbonAction("AI Copilot", Icons.Default.AutoAwesome) { rollupMenuOpen = false; showSlidesAiDialog = true })
                                 add(RibbonAction("New Slide", Icons.Default.AddToPhotos) { rollupMenuOpen = false; showLayoutPicker = true })
                                 add(RibbonAction("Dup Slide", Icons.Default.ContentCopy) {
                                     onUpdateDeck(true) { d ->
@@ -1278,5 +1287,43 @@ fun SlidesEditorScreen(
             },
             confirmButton = { TextButton(onClick = { showLayoutPicker = false }) { Text("Cancel") } }
         )
+    }
+
+    if (showSlidesAiDialog) {
+        SlidesAiCopilotDialog(
+            deck = deck,
+            activeSlideIndex = activeIdx,
+            onInsertSlide = { createdSlide ->
+                onUpdateDeck(true) { d ->
+                    val next = d.slides.toMutableList().apply { add(activeIdx + 1, createdSlide) }
+                    d.copy(slides = next, activeSlideIndex = activeIdx + 1)
+                }
+                selectedElementId = null
+            },
+            onSaveSpeakerNotes = { notes ->
+                mutateActiveSlide(true) { it.copy(speakerNotes = notes) }
+                Toast.makeText(context, "Speaker notes updated", Toast.LENGTH_SHORT).show()
+            },
+            onAddTextToSlide = { txt ->
+                addElement(
+                    SlideElement(
+                        kind = SlideElementKind.TEXT,
+                        x = 0.08f,
+                        y = 0.28f,
+                        width = 0.84f,
+                        height = 0.48f,
+                        text = txt,
+                        fontSizeSp = 14f,
+                        textColorHex = theme.bodyHex
+                    )
+                )
+            },
+            onOpenSettings = { showAiSettingsDialog = true },
+            onDismiss = { showSlidesAiDialog = false }
+        )
+    }
+
+    if (showAiSettingsDialog) {
+        AiEngineSettingsDialog(onDismiss = { showAiSettingsDialog = false })
     }
 }

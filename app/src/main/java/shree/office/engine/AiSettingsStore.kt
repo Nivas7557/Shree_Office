@@ -45,7 +45,7 @@ enum class CustomApiPreset(
     GEMINI(
         "Google Gemini",
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        "gemini-2.0-flash",
+        "gemini-2.5-flash",
         "Get a free API key from aistudio.google.com and paste it below."
     ),
     GROQ(
@@ -153,10 +153,32 @@ object AiSettingsStore {
 
     fun modelFile(context: Context, spec: LocalModelSpec): File = File(modelsDir(context), spec.fileName)
 
-    fun isModelDownloaded(context: Context, spec: LocalModelSpec): Boolean {
-        val f = modelFile(context, spec)
-        return f.exists() && f.length() > 1024L
+    fun hasValidModelHeader(file: File, spec: LocalModelSpec): Boolean {
+        if (!file.exists() || file.length() < 1024L * 1024L) return false
+        return runCatching {
+            file.inputStream().use { ins ->
+                val head = ByteArray(16)
+                val read = ins.read(head)
+                if (read < 4) return@runCatching false
+                val textHead = String(head, 0, read, Charsets.US_ASCII)
+                // Reject HTML error pages mistakenly saved during redirects
+                if (textHead.trimStart().startsWith("<html", ignoreCase = true) ||
+                    textHead.trimStart().startsWith("<!doc", ignoreCase = true)
+                ) return@runCatching false
+                if (spec.fileName.endsWith(".gguf", ignoreCase = true)) {
+                    head[0] == 'G'.code.toByte() &&
+                        head[1] == 'G'.code.toByte() &&
+                        head[2] == 'U'.code.toByte() &&
+                        head[3] == 'F'.code.toByte()
+                } else {
+                    true
+                }
+            }
+        }.getOrDefault(false)
     }
+
+    fun isModelDownloaded(context: Context, spec: LocalModelSpec): Boolean =
+        hasValidModelHeader(modelFile(context, spec), spec)
 
     fun downloadedSizeMb(context: Context, spec: LocalModelSpec): String {
         val f = modelFile(context, spec)
@@ -234,12 +256,14 @@ object AiSettingsStore {
                     }
                 }
             }
-            if (tmp.exists()) {
-                if (target.exists()) target.delete()
-                if (!tmp.renameTo(target)) {
-                    tmp.copyTo(target, overwrite = true)
-                    tmp.delete()
-                }
+            if (!tmp.exists() || !hasValidModelHeader(tmp, spec)) {
+                tmp.delete()
+                error("Downloaded file is incomplete or invalid format")
+            }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
             }
             Result.success(target)
         } catch (ce: CancellationException) {

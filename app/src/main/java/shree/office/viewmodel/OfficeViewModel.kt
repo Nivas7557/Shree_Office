@@ -281,6 +281,22 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         refreshFiles()
     }
 
+    // Called when Navigation Compose pops back from Editor -> Home/Tools via system Back
+    fun syncBackFromNavEditor(landedTab: HomeNavTab) {
+        if (_uiState.value.isViewingEditor) {
+            flushActiveTabSave()
+            _uiState.update { it.copy(isViewingEditor = false, selectedHomeTab = landedTab) }
+            refreshFiles()
+        }
+    }
+
+    // Called when Navigation Compose pops back between Tools <-> Home via system Back
+    fun syncHomeTabFromNav(landedTab: HomeNavTab) {
+        if (!_uiState.value.isViewingEditor && _uiState.value.selectedHomeTab != landedTab) {
+            _uiState.update { it.copy(selectedHomeTab = landedTab) }
+        }
+    }
+
     // Updates search text and triggers lightning-fast debounced global search across all local Docs, Sheets & Slides
     fun setSearchQuery(q: String) {
         _uiState.update { it.copy(searchQuery = q) }

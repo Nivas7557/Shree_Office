@@ -12,9 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -40,9 +38,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import shree.office.engine.AiCopilotEngine
 import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
-import shree.office.engine.AiCopilotEngine
+import shree.office.navigation.AppRoute
 import shree.office.ui.components.ExportDocumentDialog
 import shree.office.ui.components.HomeCreateRollupOverlay
 import shree.office.ui.components.LocalShareDialog
@@ -171,20 +177,17 @@ class MainActivity : ComponentActivity() {
                 vm.createAndOpenFile("", type, tpl, inCurrentFolder = inFolder)
             }
 
-            // Smart hardware Back handling: closes templates/create rollup -> returns from editor to Home -> navigates up folders -> returns from Tools to Home
+            // Smart hardware Back handling for overlays and File Manager folder hierarchy;
+            // screen transitions (Editor -> Home/Tools -> Home) are handled natively by Jetpack Navigation Compose
             BackHandler(
                 enabled = showHomeTemplatesDialog ||
                     createRollupOpen ||
-                    state.isViewingEditor ||
-                    (state.selectedHomeTab == HomeNavTab.HOME && state.homeSubView == HomeSubView.FILES && state.currentFolder.isNotEmpty()) ||
-                    state.selectedHomeTab == HomeNavTab.TOOLS
+                    (!state.isViewingEditor && state.selectedHomeTab == HomeNavTab.HOME && state.homeSubView == HomeSubView.FILES && state.currentFolder.isNotEmpty())
             ) {
                 when {
                     showHomeTemplatesDialog -> showHomeTemplatesDialog = false
                     createRollupOpen -> createRollupOpen = false
-                    state.isViewingEditor -> vm.showDashboard()
-                    state.selectedHomeTab == HomeNavTab.HOME && state.homeSubView == HomeSubView.FILES && state.currentFolder.isNotEmpty() -> vm.navigateUpFolder()
-                    state.selectedHomeTab == HomeNavTab.TOOLS -> vm.selectHomeNav(HomeNavTab.HOME)
+                    else -> vm.navigateUpFolder()
                 }
             }
 
@@ -205,210 +208,183 @@ class MainActivity : ComponentActivity() {
 
             ShreeOfficeTheme(darkTheme = state.isDarkTheme, palette = state.themePalette) {
                 val activeTab = state.activeTab
-                // Route key drives hardware-accelerated spring transitions between Home shell and single-mounted Editor windows
-                val routeKey = if (state.isViewingEditor && activeTab != null) "editor_${activeTab.tabId}" else "home_shell"
+                val navController = rememberNavController()
+                val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val currentDestination = navBackStackEntry?.destination
+                val isEditorRoute = currentDestination?.hasRoute<AppRoute.Editor>() == true
+                val isToolsRoute = currentDestination?.hasRoute<AppRoute.Tools>() == true
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                AnimatedContent(
-                    targetState = routeKey,
-                    transitionSpec = {
-                        MotionTokens.documentWindowEnter().togetherWith(MotionTokens.documentWindowExit())
-                    },
-                    modifier = Modifier.fillMaxSize().gpuAcceleratedLayer(),
-                    label = "root_navigation_transition"
-                ) { targetRoute ->
-                    // Resolve the exact tab matching targetRoute so outgoing windows never flicker during crossfades
-                    val currentActiveTab = if (targetRoute.startsWith("editor_")) {
-                        val id = targetRoute.removePrefix("editor_")
-                        state.openTabs.find { it.tabId == id } ?: state.activeTab
-                    } else null
-                    if (targetRoute.startsWith("editor_") && currentActiveTab != null) {
-                        // Mount ONLY the currently active editor tree in RAM for zero background lag
-                        when (currentActiveTab.type) {
-                            OfficeFileType.DOC -> DocsEditorScreen(
-                                tab = currentActiveTab,
-                                openTabs = state.openTabs,
-                                onGoHome = { vm.showDashboard() },
-                                onSelectOpenTab = { vm.selectTab(it) },
-                                onCloseOpenTab = { vm.closeTab(it) },
-                                onQuickCreateTab = { quickCreateAndOpen(it) },
-                                onUpdateDoc = { rec, fn -> vm.updateActiveDoc(rec, fn) },
-                                onUndo = { vm.undoActiveTab() },
-                                onRedo = { vm.redoActiveTab() },
-                                onSave = { vm.saveActiveTab() },
-                                onSaveCopy = { vm.duplicateActiveTab() },
-                                onExportFormat = { fmt -> vm.exportActiveTab(fmt) },
-                                onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
-                                onRenameTab = { newName -> vm.renameActiveTab(newName) },
-                                onExportClick = { showExportDialog = true },
-                                onSpeak = { text -> tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "shree_tts") },
-                                onOpenLocalShare = { showLocalShareDialog = true },
-                                onGenerateSlidesDeck = { title, blocks ->
-                                    val deck = AiCopilotEngine.convertDocBlocksToSlideDeck(title, blocks)
-                                    vm.createAndOpenSlideDeck("${title}_Slides", deck)
-                                },
-                                onPrintClick = { showPrintStudio = true },
-                                wordRibbonConfig = state.wordRibbonConfig,
-                                onOpenRibbonSettings = {
-                                    ribbonSettingsInitialSuite = OfficeFileType.DOC
-                                    showRibbonSettings = true
-                                }
-                            )
-                            OfficeFileType.SHEET -> SheetsEditorScreen(
-                                tab = currentActiveTab,
-                                openTabs = state.openTabs,
-                                onGoHome = { vm.showDashboard() },
-                                onSelectOpenTab = { vm.selectTab(it) },
-                                onCloseOpenTab = { vm.closeTab(it) },
-                                onQuickCreateTab = { quickCreateAndOpen(it) },
-                                onUpdateWorkbook = { rec, fn -> vm.updateActiveSheet(rec, fn) },
-                                onUndo = { vm.undoActiveTab() },
-                                onRedo = { vm.redoActiveTab() },
-                                onSave = { vm.saveActiveTab() },
-                                onSaveCopy = { vm.duplicateActiveTab() },
-                                onExportFormat = { fmt -> vm.exportActiveTab(fmt) },
-                                onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
-                                onRenameTab = { newName -> vm.renameActiveTab(newName) },
-                                onExportClick = { showExportDialog = true },
-                                onOpenLocalShare = { showLocalShareDialog = true },
-                                onPrintClick = { showPrintStudio = true },
-                                excelRibbonConfig = state.excelRibbonConfig,
-                                onOpenRibbonSettings = {
-                                    ribbonSettingsInitialSuite = OfficeFileType.SHEET
-                                    showRibbonSettings = true
-                                }
-                            )
-                            OfficeFileType.SLIDE -> SlidesEditorScreen(
-                                tab = currentActiveTab,
-                                openTabs = state.openTabs,
-                                onGoHome = { vm.showDashboard() },
-                                onSelectOpenTab = { vm.selectTab(it) },
-                                onCloseOpenTab = { vm.closeTab(it) },
-                                onQuickCreateTab = { quickCreateAndOpen(it) },
-                                onUpdateDeck = { rec, fn -> vm.updateActiveSlides(rec, fn) },
-                                onUndo = { vm.undoActiveTab() },
-                                onRedo = { vm.redoActiveTab() },
-                                onSave = { vm.saveActiveTab() },
-                                onSaveCopy = { vm.duplicateActiveTab() },
-                                onExportFormat = { fmt -> vm.exportActiveTab(fmt) },
-                                onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
-                                onRenameTab = { newName -> vm.renameActiveTab(newName) },
-                                onExportClick = { showExportDialog = true },
-                                onOpenLocalShare = { showLocalShareDialog = true },
-                                onPrintClick = { showPrintStudio = true }
-                            )
-                            OfficeFileType.PDF -> PdfViewerScreen(
-                                tab = currentActiveTab,
-                                onGoHome = { vm.showDashboard() },
-                                onSharePdf = { vm.exportActiveTab("PDF") },
-                                onSavePdfCopy = { launchSavePdfAs(currentActiveTab.fileEntry) },
-                                onPrintClick = { showPrintStudio = true }
-                            )
+                // Keep OfficeViewModel synced when hardware Back pops NavHost entries (Editor -> Home/Tools, Tools -> Home)
+                DisposableEffect(navController) {
+                    var wasEditor = false
+                    val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
+                        val nowEditor = destination.hasRoute<AppRoute.Editor>()
+                        val nowTools = destination.hasRoute<AppRoute.Tools>()
+                        val landedTab = if (nowTools) HomeNavTab.TOOLS else HomeNavTab.HOME
+                        if (wasEditor && !nowEditor) {
+                            vm.syncBackFromNavEditor(landedTab)
+                        } else if (!nowEditor) {
+                            vm.syncHomeTabFromNav(landedTab)
+                        }
+                        wasEditor = nowEditor
+                    }
+                    navController.addOnDestinationChangedListener(listener)
+                    onDispose { navController.removeOnDestinationChangedListener(listener) }
+                }
+
+                // Drive NavController forward / tab switches from ViewModel state
+                LaunchedEffect(state.isViewingEditor, state.activeTabId, state.selectedHomeTab) {
+                    val targetTabId = state.activeTabId
+                    if (state.isViewingEditor && targetTabId != null) {
+                        val currentEntry = navController.currentBackStackEntry
+                        val currentEditorId = if (currentEntry?.destination?.hasRoute<AppRoute.Editor>() == true) {
+                            currentEntry.toRoute<AppRoute.Editor>().tabId
+                        } else null
+                        if (currentEditorId != targetTabId) {
+                            navController.navigate(AppRoute.Editor(targetTabId)) {
+                                popUpTo<AppRoute.Editor> { inclusive = true }
+                                launchSingleTop = true
+                            }
                         }
                     } else {
-                        // Home Shell: Left = Home, Right = Tools, plus Bottom-Right `+` FAB with Spring Glossy Roll-Up Menu
-                        val fabRotation by animateFloatAsState(
-                            targetValue = if (createRollupOpen) 45f else 0f,
-                            animationSpec = MotionTokens.FloatingPillSpring,
-                            label = "fab_rotation"
-                        )
+                        val targetRoute: AppRoute = if (state.selectedHomeTab == HomeNavTab.TOOLS) AppRoute.Tools else AppRoute.Home
+                        val alreadyAtTarget = when (targetRoute) {
+                            AppRoute.Home -> navController.currentDestination?.hasRoute<AppRoute.Home>() == true
+                            AppRoute.Tools -> navController.currentDestination?.hasRoute<AppRoute.Tools>() == true
+                            is AppRoute.Editor -> false
+                        }
+                        if (!alreadyAtTarget) {
+                            if (navController.currentDestination?.hasRoute<AppRoute.Editor>() == true) {
+                                navController.popBackStack<AppRoute.Editor>(inclusive = true)
+                            }
+                            val nowAtTarget = when (targetRoute) {
+                                AppRoute.Home -> navController.currentDestination?.hasRoute<AppRoute.Home>() == true
+                                AppRoute.Tools -> navController.currentDestination?.hasRoute<AppRoute.Tools>() == true
+                                is AppRoute.Editor -> false
+                            }
+                            if (!nowAtTarget) {
+                                navController.navigate(targetRoute) {
+                                    popUpTo<AppRoute.Home> { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        }
+                    }
+                }
 
-                    val crystalChrome = LocalCrystalTheme.current
-                    val fabAccent = MaterialTheme.colorScheme.primary
-                    val fabInk = OfficeTokens.contrastInkOn(fabAccent)
+                val fabRotation by animateFloatAsState(
+                    targetValue = if (createRollupOpen) 45f else 0f,
+                    animationSpec = MotionTokens.FloatingPillSpring,
+                    label = "fab_rotation"
+                )
+                val crystalChrome = LocalCrystalTheme.current
+                val fabAccent = MaterialTheme.colorScheme.primary
+                val fabInk = OfficeTokens.contrastInkOn(fabAccent)
+                val showHomeChrome = !isEditorRoute && !state.isViewingEditor
+
+                Box(modifier = Modifier.fillMaxSize()) {
                     Scaffold(
                         modifier = Modifier.fillMaxSize().crystalBackground(),
                         containerColor = Color.Transparent,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         floatingActionButton = {
-                            FloatingActionButton(
-                                onClick = { createRollupOpen = !createRollupOpen },
-                                containerColor = Color.Transparent,
-                                contentColor = fabInk,
-                                elevation = FloatingActionButtonDefaults.elevation(
-                                    defaultElevation = 6.dp,
-                                    pressedElevation = 10.dp
-                                ),
-                                modifier = Modifier
-                                    .glossyPill(
-                                        shape = RoundedCornerShape(16.dp),
-                                        colors = listOf(
-                                            fabAccent,
-                                            state.themePalette.swatchStops.lastOrNull() ?: fabAccent
-                                        ),
-                                        borderColor = Color.White.copy(alpha = if (crystalChrome.isDark) 0.48f else 0.72f),
-                                        borderWidth = 1.1.dp
+                            if (showHomeChrome) {
+                                FloatingActionButton(
+                                    onClick = { createRollupOpen = !createRollupOpen },
+                                    containerColor = Color.Transparent,
+                                    contentColor = fabInk,
+                                    elevation = FloatingActionButtonDefaults.elevation(
+                                        defaultElevation = 6.dp,
+                                        pressedElevation = 10.dp
+                                    ),
+                                    modifier = Modifier
+                                        .glossyPill(
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = listOf(
+                                                fabAccent,
+                                                state.themePalette.swatchStops.lastOrNull() ?: fabAccent
+                                            ),
+                                            borderColor = Color.White.copy(alpha = if (crystalChrome.isDark) 0.48f else 0.72f),
+                                            borderWidth = 1.1.dp
+                                        )
+                                        .testTag("home_create_fab")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = if (createRollupOpen) "Close create menu" else "Create Word, Excel, or PowerPoint",
+                                        tint = Color.White,
+                                        modifier = Modifier.rotate(fabRotation)
                                     )
-                                    .testTag("home_create_fab")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = if (createRollupOpen) "Close create menu" else "Create Word, Excel, or PowerPoint",
-                                    tint = Color.White,
-                                    modifier = Modifier.rotate(fabRotation)
-                                )
+                                }
                             }
                         },
                         bottomBar = {
-                            NavigationBar(
-                                containerColor = crystalChrome.dockBg,
-                                tonalElevation = 0.dp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                                    .border(
-                                        width = 0.9.dp,
-                                        brush = crystalChrome.specularRim,
-                                        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                            if (showHomeChrome) {
+                                NavigationBar(
+                                    containerColor = crystalChrome.dockBg,
+                                    tonalElevation = 0.dp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                                        .border(
+                                            width = 0.9.dp,
+                                            brush = crystalChrome.specularRim,
+                                            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                                        )
+                                        .testTag("home_bottom_nav")
+                                ) {
+                                    NavigationBarItem(
+                                        selected = !isToolsRoute && state.selectedHomeTab == HomeNavTab.HOME,
+                                        onClick = {
+                                            createRollupOpen = false
+                                            vm.selectHomeNav(HomeNavTab.HOME)
+                                        },
+                                        icon = {
+                                            Icon(
+                                                if (!isToolsRoute && state.selectedHomeTab == HomeNavTab.HOME) Icons.Default.Home else Icons.Outlined.Home,
+                                                contentDescription = "Home"
+                                            )
+                                        },
+                                        label = { Text("Home") },
+                                        modifier = Modifier.testTag("nav_home")
                                     )
-                                    .testTag("home_bottom_nav")
-                            ) {
-                                // Left: Home 🏠 (Recent & Folders)
-                                NavigationBarItem(
-                                    selected = state.selectedHomeTab == HomeNavTab.HOME,
-                                    onClick = {
-                                        createRollupOpen = false
-                                        vm.selectHomeNav(HomeNavTab.HOME)
-                                    },
-                                    icon = {
-                                        Icon(
-                                            if (state.selectedHomeTab == HomeNavTab.HOME) Icons.Default.Home else Icons.Outlined.Home,
-                                            contentDescription = "Home"
-                                        )
-                                    },
-                                    label = { Text("Home") },
-                                    modifier = Modifier.testTag("nav_home")
-                                )
-                                // Right: Tools (Settings, Templates, Utilities, RAM Window Manager)
-                                NavigationBarItem(
-                                    selected = state.selectedHomeTab == HomeNavTab.TOOLS,
-                                    onClick = {
-                                        createRollupOpen = false
-                                        vm.selectHomeNav(HomeNavTab.TOOLS)
-                                    },
-                                    icon = {
-                                        Icon(
-                                            if (state.selectedHomeTab == HomeNavTab.TOOLS) Icons.Default.Build else Icons.Outlined.Build,
-                                            contentDescription = "Tools and Settings"
-                                        )
-                                    },
-                                    label = { Text("Tools") },
-                                    modifier = Modifier.testTag("nav_tools")
-                                )
+                                    NavigationBarItem(
+                                        selected = isToolsRoute || state.selectedHomeTab == HomeNavTab.TOOLS,
+                                        onClick = {
+                                            createRollupOpen = false
+                                            vm.selectHomeNav(HomeNavTab.TOOLS)
+                                        },
+                                        icon = {
+                                            Icon(
+                                                if (isToolsRoute || state.selectedHomeTab == HomeNavTab.TOOLS) Icons.Default.Build else Icons.Outlined.Build,
+                                                contentDescription = "Tools and Settings"
+                                            )
+                                        },
+                                        label = { Text("Tools") },
+                                        modifier = Modifier.testTag("nav_tools")
+                                    )
+                                }
                             }
                         }
                     ) { innerPadding ->
-                        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                            AnimatedContent(
-                                targetState = state.selectedHomeTab,
-                                transitionSpec = {
-                                    val forward = targetState == HomeNavTab.TOOLS
-                                    MotionTokens.horizontalTabEnter(forward).togetherWith(MotionTokens.horizontalTabExit(forward))
-                                },
-                                modifier = Modifier.fillMaxSize().gpuAcceleratedLayer(),
-                                label = "home_tab_transition"
-                            ) { navTab ->
-                                when (navTab) {
-                                    HomeNavTab.HOME -> HomeScreen(
+                        val contentModifier = if (showHomeChrome) {
+                            Modifier.fillMaxSize().padding(innerPadding).gpuAcceleratedLayer()
+                        } else {
+                            Modifier.fillMaxSize().gpuAcceleratedLayer()
+                        }
+
+                        NavHost(
+                            navController = navController,
+                            startDestination = AppRoute.Home,
+                            modifier = contentModifier,
+                            enterTransition = { MotionTokens.horizontalTabEnter(true) },
+                            exitTransition = { MotionTokens.horizontalTabExit(true) },
+                            popEnterTransition = { MotionTokens.horizontalTabEnter(false) },
+                            popExitTransition = { MotionTokens.horizontalTabExit(false) }
+                        ) {
+                            composable<AppRoute.Home> {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    HomeScreen(
                                         state = state,
                                         onSelectSubView = { vm.selectHomeSubView(it) },
                                         onResumeActiveTab = {
@@ -436,7 +412,60 @@ class MainActivity : ComponentActivity() {
                                         onExportPdfShare = { vm.exportFileEntryToPdf(it) },
                                         onSavePdfToDevice = { launchSavePdfAs(it) }
                                     )
-                                    HomeNavTab.TOOLS -> ToolsScreen(
+
+                                    if (!createRollupOpen) {
+                                        Surface(
+                                            color = crystalChrome.popoverBg,
+                                            tonalElevation = 0.dp,
+                                            shadowElevation = 6.dp,
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(start = 16.dp, bottom = 16.dp)
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .border(1.dp, crystalChrome.specularRim, RoundedCornerShape(16.dp))
+                                                .clickable {
+                                                    createRollupOpen = false
+                                                    showHomeTemplatesDialog = true
+                                                }
+                                                .testTag("home_templates_fab")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.AutoAwesomeMosaic,
+                                                    contentDescription = "Starter Templates",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Text(
+                                                    text = "Templates",
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    HomeCreateRollupOverlay(
+                                        visible = createRollupOpen,
+                                        onDismiss = { createRollupOpen = false },
+                                        onCreateDoc = { quickCreateAndOpen(OfficeFileType.DOC) },
+                                        onCreateSheet = { quickCreateAndOpen(OfficeFileType.SHEET) },
+                                        onCreateSlide = { quickCreateAndOpen(OfficeFileType.SLIDE) },
+                                        onImportFile = { importLauncher.launch(arrayOf("*/*")) }
+                                    )
+                                }
+                            }
+
+                            composable<AppRoute.Tools> {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    ToolsScreen(
                                         state = state,
                                         onToggleTheme = { vm.toggleDarkTheme() },
                                         onSelectThemePalette = { vm.setThemePalette(it) },
@@ -459,65 +488,115 @@ class MainActivity : ComponentActivity() {
                                             showRibbonSettings = true
                                         }
                                     )
+
+                                    HomeCreateRollupOverlay(
+                                        visible = createRollupOpen,
+                                        onDismiss = { createRollupOpen = false },
+                                        onCreateDoc = { quickCreateAndOpen(OfficeFileType.DOC) },
+                                        onCreateSheet = { quickCreateAndOpen(OfficeFileType.SHEET) },
+                                        onCreateSlide = { quickCreateAndOpen(OfficeFileType.SLIDE) },
+                                        onImportFile = { importLauncher.launch(arrayOf("*/*")) }
+                                    )
                                 }
                             }
 
-                            // Bottom-Left Quick Templates pill on Home (symmetric to bottom-right `+` FAB)
-                            if (state.selectedHomeTab == HomeNavTab.HOME && !createRollupOpen) {
-                                Surface(
-                                    color = crystalChrome.popoverBg,
-                                    tonalElevation = 0.dp,
-                                    shadowElevation = 6.dp,
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(start = 16.dp, bottom = 16.dp)
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .border(1.dp, crystalChrome.specularRim, RoundedCornerShape(16.dp))
-                                        .clickable {
-                                            createRollupOpen = false
-                                            showHomeTemplatesDialog = true
-                                        }
-                                        .testTag("home_templates_fab")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.AutoAwesomeMosaic,
-                                            contentDescription = "Starter Templates",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
+                            composable<AppRoute.Editor>(
+                                enterTransition = { MotionTokens.documentWindowEnter() },
+                                exitTransition = { MotionTokens.documentWindowExit() },
+                                popEnterTransition = { MotionTokens.documentWindowEnter() },
+                                popExitTransition = { MotionTokens.documentWindowExit() }
+                            ) { backStackEntry ->
+                                val route = backStackEntry.toRoute<AppRoute.Editor>()
+                                val currentActiveTab = state.openTabs.find { it.tabId == route.tabId } ?: state.activeTab
+                                if (currentActiveTab != null) {
+                                    when (currentActiveTab.type) {
+                                        OfficeFileType.DOC -> DocsEditorScreen(
+                                            tab = currentActiveTab,
+                                            openTabs = state.openTabs,
+                                            onGoHome = { vm.showDashboard() },
+                                            onSelectOpenTab = { vm.selectTab(it) },
+                                            onCloseOpenTab = { vm.closeTab(it) },
+                                            onQuickCreateTab = { quickCreateAndOpen(it) },
+                                            onUpdateDoc = { rec, fn -> vm.updateActiveDoc(rec, fn) },
+                                            onUndo = { vm.undoActiveTab() },
+                                            onRedo = { vm.redoActiveTab() },
+                                            onSave = { vm.saveActiveTab() },
+                                            onSaveCopy = { vm.duplicateActiveTab() },
+                                            onExportFormat = { fmt -> vm.exportActiveTab(fmt) },
+                                            onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
+                                            onRenameTab = { newName -> vm.renameActiveTab(newName) },
+                                            onExportClick = { showExportDialog = true },
+                                            onSpeak = { text -> tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "shree_tts") },
+                                            onOpenLocalShare = { showLocalShareDialog = true },
+                                            onGenerateSlidesDeck = { title, blocks ->
+                                                val deck = AiCopilotEngine.convertDocBlocksToSlideDeck(title, blocks)
+                                                vm.createAndOpenSlideDeck("${title}_Slides", deck)
+                                            },
+                                            onPrintClick = { showPrintStudio = true },
+                                            wordRibbonConfig = state.wordRibbonConfig,
+                                            onOpenRibbonSettings = {
+                                                ribbonSettingsInitialSuite = OfficeFileType.DOC
+                                                showRibbonSettings = true
+                                            }
                                         )
-                                        Text(
-                                            text = "Templates",
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                        OfficeFileType.SHEET -> SheetsEditorScreen(
+                                            tab = currentActiveTab,
+                                            openTabs = state.openTabs,
+                                            onGoHome = { vm.showDashboard() },
+                                            onSelectOpenTab = { vm.selectTab(it) },
+                                            onCloseOpenTab = { vm.closeTab(it) },
+                                            onQuickCreateTab = { quickCreateAndOpen(it) },
+                                            onUpdateWorkbook = { rec, fn -> vm.updateActiveSheet(rec, fn) },
+                                            onUndo = { vm.undoActiveTab() },
+                                            onRedo = { vm.redoActiveTab() },
+                                            onSave = { vm.saveActiveTab() },
+                                            onSaveCopy = { vm.duplicateActiveTab() },
+                                            onExportFormat = { fmt -> vm.exportActiveTab(fmt) },
+                                            onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
+                                            onRenameTab = { newName -> vm.renameActiveTab(newName) },
+                                            onExportClick = { showExportDialog = true },
+                                            onOpenLocalShare = { showLocalShareDialog = true },
+                                            onPrintClick = { showPrintStudio = true },
+                                            excelRibbonConfig = state.excelRibbonConfig,
+                                            onOpenRibbonSettings = {
+                                                ribbonSettingsInitialSuite = OfficeFileType.SHEET
+                                                showRibbonSettings = true
+                                            }
+                                        )
+                                        OfficeFileType.SLIDE -> SlidesEditorScreen(
+                                            tab = currentActiveTab,
+                                            openTabs = state.openTabs,
+                                            onGoHome = { vm.showDashboard() },
+                                            onSelectOpenTab = { vm.selectTab(it) },
+                                            onCloseOpenTab = { vm.closeTab(it) },
+                                            onQuickCreateTab = { quickCreateAndOpen(it) },
+                                            onUpdateDeck = { rec, fn -> vm.updateActiveSlides(rec, fn) },
+                                            onUndo = { vm.undoActiveTab() },
+                                            onRedo = { vm.redoActiveTab() },
+                                            onSave = { vm.saveActiveTab() },
+                                            onSaveCopy = { vm.duplicateActiveTab() },
+                                            onExportFormat = { fmt -> vm.exportActiveTab(fmt) },
+                                            onSavePdfToDevice = { launchSavePdfAs(currentActiveTab.fileEntry) },
+                                            onRenameTab = { newName -> vm.renameActiveTab(newName) },
+                                            onExportClick = { showExportDialog = true },
+                                            onOpenLocalShare = { showLocalShareDialog = true },
+                                            onPrintClick = { showPrintStudio = true }
+                                        )
+                                        OfficeFileType.PDF -> PdfViewerScreen(
+                                            tab = currentActiveTab,
+                                            onGoHome = { vm.showDashboard() },
+                                            onSharePdf = { vm.exportActiveTab("PDF") },
+                                            onSavePdfCopy = { launchSavePdfAs(currentActiveTab.fileEntry) },
+                                            onPrintClick = { showPrintStudio = true }
                                         )
                                     }
                                 }
                             }
-
-                            // Glossy Translucent Roll-Up Menu hovering directly above the bottom-right `+` FAB
-                            HomeCreateRollupOverlay(
-                                visible = createRollupOpen,
-                                onDismiss = { createRollupOpen = false },
-                                onCreateDoc = { quickCreateAndOpen(OfficeFileType.DOC) },
-                                onCreateSheet = { quickCreateAndOpen(OfficeFileType.SHEET) },
-                                onCreateSlide = { quickCreateAndOpen(OfficeFileType.SLIDE) },
-                                onImportFile = { importLauncher.launch(arrayOf("*/*")) }
-                            )
                         }
                     }
-                    }
-                }
 
-                // Floating hardware-accelerated progress pill while converting/saving PDFs in background
-                PdfExportStatusOverlay(message = state.exportingLabel)
+                    // Floating hardware-accelerated progress pill while converting/saving PDFs in background
+                    PdfExportStatusOverlay(message = state.exportingLabel)
                 }
 
                 // Export / Share Dialog for the currently active document window

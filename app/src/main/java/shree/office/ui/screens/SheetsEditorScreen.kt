@@ -1257,8 +1257,15 @@ fun SheetsEditorScreen(
             },
             hideBottomDockWhenImeVisible = true,
             bottomAccessoryBar = {
+                val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                var imeFormatExpanded by remember { mutableStateOf(false) }
+                LaunchedEffect(imeOpen) {
+                    if (!imeOpen) imeFormatExpanded = false
+                }
+                val renderFormatStrip = !sheet.isProtected && (if (imeOpen) imeFormatExpanded else showQuickFormatStrip)
+
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    if (showQuickFormatStrip && !sheet.isProtected) {
+                    if (renderFormatStrip) {
                         SheetsQuickFormatStrip(
                             style = activeCell.style,
                             isMerged = sheet.merges.any { it.startRow == minSelRow && it.startCol == minSelCol },
@@ -1292,6 +1299,9 @@ fun SheetsEditorScreen(
                             showKeyboardButton = excelRibbonConfig.showFormulaKeyboardBtn,
                             isRibbonOpen = rollupMenuOpen,
                             onOpenRibbonTabs = { rollupMenuOpen = !rollupMenuOpen },
+                            showImeFormatToggle = imeOpen && !sheet.isProtected,
+                            isImeFormatOpen = imeFormatExpanded,
+                            onToggleImeFormat = { imeFormatExpanded = !imeFormatExpanded },
                             onTapCellRefChip = {
                                 if (formulaState.isFormulaMode) {
                                     formulaState.rangeBuildArmed = !formulaState.rangeBuildArmed
@@ -4138,6 +4148,9 @@ private fun SheetsFormulaBarDock(
     showKeyboardButton: Boolean = true,
     isRibbonOpen: Boolean = false,
     onOpenRibbonTabs: () -> Unit = {},
+    showImeFormatToggle: Boolean = false,
+    isImeFormatOpen: Boolean = false,
+    onToggleImeFormat: () -> Unit = {},
     onTapCellRefChip: () -> Unit,
     onOpenFxPicker: () -> Unit,
     onOpenAiCopilot: () -> Unit,
@@ -4179,6 +4192,23 @@ private fun SheetsFormulaBarDock(
                 tint = if (isRibbonOpen) sheetAccent else colors.onSurface.copy(alpha = 0.88f),
                 modifier = Modifier.size(19.dp)
             )
+        }
+
+        if (showImeFormatToggle) {
+            IconButton(
+                onClick = onToggleImeFormat,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isImeFormatOpen) sheetAccent.copy(alpha = 0.20f) else Color.Transparent)
+                    .testTag("sheets_ime_fmt_toggle_btn")
+            ) {
+                Text(
+                    text = "Aa",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isImeFormatOpen) sheetAccent else colors.onSurface.copy(alpha = 0.88f)
+                )
+            }
         }
 
         Box(

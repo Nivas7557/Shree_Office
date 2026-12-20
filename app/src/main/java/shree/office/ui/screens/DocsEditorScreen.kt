@@ -45,6 +45,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
@@ -196,6 +198,8 @@ fun DocsEditorScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val docVScroll = rememberScrollState()
     val docHScroll = rememberScrollState()
@@ -1085,6 +1089,15 @@ fun DocsEditorScreen(
                             mutateSelectedBlock(recordUndo = true, revNote = "Cleared formatting") { b ->
                                 b.copy(type = DocBlockType.PARAGRAPH, style = TextFormatStyle(), inlineSpans = emptyList())
                             }
+                        },
+                        onOpenAiCopilot = { showDocsAiDialog = true },
+                        onInsertTable = { showTableDialog = true },
+                        onInsertDivider = {
+                            insertBlockAfterSelected(DocBlock(type = DocBlockType.DIVIDER), "Inserted divider")
+                        },
+                        onDismissKeyboard = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
                         }
                     )
                 }
@@ -2050,6 +2063,13 @@ fun DocsEditorScreen(
             onInsertText = { generated ->
                 insertBlockAfterSelected(DocBlock(type = DocBlockType.PARAGRAPH, text = generated), "AI Copilot insert")
             },
+            onReplaceBlock = if (activeBlock != null && !effectiveReadOnly) {
+                { generated ->
+                    mutateSelectedBlock(recordUndo = true, revNote = "AI Copilot replace") { b ->
+                        b.copy(text = generated, inlineSpans = emptyList())
+                    }
+                }
+            } else null,
             onGenerateSlidesDeck = onGenerateSlidesDeck?.let { cb ->
                 { cb(tab.fileEntry.title, doc.blocks) }
             },

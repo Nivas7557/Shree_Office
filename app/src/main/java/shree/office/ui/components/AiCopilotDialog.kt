@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,6 +32,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import shree.office.engine.*
+import shree.office.model.SlideDeck
+import shree.office.model.SlidePage
 import shree.office.model.Worksheet
 import shree.office.ui.theme.JetBrainsMonoFamily
 import shree.office.ui.theme.LocalCrystalTheme
@@ -120,6 +123,47 @@ private fun CrystalModalShell(
     }
 }
 
+@Composable
+private fun AiFallbackNoticeBanner(
+    notice: String,
+    onOpenEngine: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+    val warnAccent = OfficeTokens.adaptiveAccent(OfficeTokens.FolderAmber, crystal.isDark)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(warnAccent.copy(alpha = 0.14f))
+            .border(0.75.dp, warnAccent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(Icons.Default.WarningAmber, contentDescription = null, tint = warnAccent, modifier = Modifier.size(17.dp))
+        Text(
+            text = notice,
+            fontSize = 11.sp,
+            color = colors.onSurface,
+            lineHeight = 15.sp,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = "Fix",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = warnAccent,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(CircleShape)
+                .background(warnAccent.copy(alpha = 0.16f))
+                .clickable(onClick = onOpenEngine)
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
 // In-editor Excel AI Copilot panel supporting Telugu, Tanglish & English formula generation + sheet analysis
 @Composable
 fun SheetAiCopilotDialog(
@@ -137,8 +181,9 @@ fun SheetAiCopilotDialog(
     var prompt by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var reply by remember { mutableStateOf<AiReply?>(null) }
+    val activeConfig = remember { AiSettingsStore.load(context) }
 
-    val quickChips = listOf("Unique values", "Filter > 5000", "Sort desc", "Analyze sheet", "GST 18%", "Loan EMI")
+    val quickChips = listOf("Analyze sheet", "Unique values", "Filter > 5000", "Sort desc", "GST 18%", "Loan EMI")
 
     fun runPrompt(text: String) {
         val q = text.trim()
@@ -153,7 +198,7 @@ fun SheetAiCopilotDialog(
 
     CrystalModalShell(
         title = "Excel AI Copilot",
-        subtitle = "${AiSettingsStore.load(context).activeTier.label} • $activeRange",
+        subtitle = "${activeConfig.activeTier.label} • $activeRange",
         accent = OfficeTokens.SheetGreen,
         headerAction = {
             Text(
@@ -193,7 +238,7 @@ fun SheetAiCopilotDialog(
             value = prompt,
             onValueChange = { prompt = it },
             label = { Text("Ask in English / Telugu / Tanglish") },
-            placeholder = { Text("e.g., unique values in C2:C7 or mottam sum") },
+            placeholder = { Text("e.g., total sales, unique values, or mottam sum") },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -216,6 +261,12 @@ fun SheetAiCopilotDialog(
         }
 
         reply?.let { r ->
+            r.errorNotice?.let { err ->
+                AiFallbackNoticeBanner(notice = err) {
+                    onDismiss()
+                    onOpenSettings()
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -248,11 +299,12 @@ fun SheetAiCopilotDialog(
     }
 }
 
-// In-editor Word AI Copilot panel (Summarize, Fix Grammar, Formal Letter, Bullet Points, Word-to-Slides Auto-Deck)
+// In-editor Word AI Copilot panel (Summarize, Action Items, Fix Grammar, Q&A, Formal Letter, Bullet Points, Word-to-Slides)
 @Composable
 fun DocsAiCopilotDialog(
     documentText: String,
     onInsertText: (String) -> Unit,
+    onReplaceBlock: ((String) -> Unit)? = null,
     onGenerateSlidesDeck: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit
@@ -264,8 +316,9 @@ fun DocsAiCopilotDialog(
     var prompt by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var reply by remember { mutableStateOf<AiReply?>(null) }
+    val activeConfig = remember { AiSettingsStore.load(context) }
 
-    val quickChips = listOf("Summarize", "Fix Grammar", "Bullet Points", "Formal Letter")
+    val quickChips = listOf("Summarize", "Action Items", "Fix Grammar", "Bullet Points", "Make Concise", "Formal Letter")
 
     fun runPrompt(text: String) {
         val q = text.trim()
@@ -280,7 +333,7 @@ fun DocsAiCopilotDialog(
 
     CrystalModalShell(
         title = "Word AI Copilot",
-        subtitle = AiSettingsStore.load(context).activeTier.label,
+        subtitle = activeConfig.activeTier.label,
         accent = OfficeTokens.DocBlue,
         headerAction = {
             Text(
@@ -336,7 +389,8 @@ fun DocsAiCopilotDialog(
         OutlinedTextField(
             value = prompt,
             onValueChange = { prompt = it },
-            label = { Text("Write, summarize, or polish...") },
+            label = { Text("Ask about doc, rewrite, or draft...") },
+            placeholder = { Text("e.g., summarize, extract dates, or draft formal memo") },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -358,6 +412,12 @@ fun DocsAiCopilotDialog(
             else Text("Generate", fontWeight = FontWeight.Bold)
         }
         reply?.let { r ->
+            r.errorNotice?.let { err ->
+                AiFallbackNoticeBanner(notice = err) {
+                    onDismiss()
+                    onOpenSettings()
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -367,11 +427,166 @@ fun DocsAiCopilotDialog(
             ) {
                 Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = docAccent)
                 Text(r.text, fontSize = 12.5.sp, color = colors.onSurface)
-                Button(
-                    onClick = { onInsertText(r.text); onDismiss() },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Insert into Document", fontWeight = FontWeight.Bold) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onReplaceBlock != null) {
+                        OutlinedButton(
+                            onClick = { onReplaceBlock(r.text); onDismiss() },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) { Text("Replace Block", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                    }
+                    Button(
+                        onClick = { onInsertText(r.text); onDismiss() },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) { Text("Insert Below", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                }
+            }
+        }
+    }
+}
+
+// In-editor PowerPoint Slides AI Copilot (Speaker Notes, Tighten Bullets, Create New Slide, Deck Review)
+@Composable
+fun SlidesAiCopilotDialog(
+    deck: SlideDeck,
+    activeSlideIndex: Int,
+    onInsertSlide: (SlidePage) -> Unit,
+    onSaveSpeakerNotes: (String) -> Unit,
+    onAddTextToSlide: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+    var prompt by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var reply by remember { mutableStateOf<AiReply?>(null) }
+    val activeConfig = remember { AiSettingsStore.load(context) }
+    val slideAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SlideOrange, crystal.isDark)
+
+    val quickChips = listOf("Speaker Notes", "Tighten Bullets", "Review Deck", "Create Slide: Q4 Growth")
+
+    fun runPrompt(text: String) {
+        val q = text.trim()
+        if (q.isEmpty()) return
+        prompt = q
+        busy = true
+        scope.launch {
+            reply = AiCopilotEngine.askSlidesCopilot(context, q, deck, activeSlideIndex)
+            busy = false
+        }
+    }
+
+    CrystalModalShell(
+        title = "Slides AI Copilot",
+        subtitle = "${activeConfig.activeTier.label} • Slide ${activeSlideIndex + 1}/${deck.slides.size}",
+        accent = OfficeTokens.SlideOrange,
+        headerAction = {
+            Text(
+                text = "Engine",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = slideAccent,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .background(slideAccent.copy(alpha = 0.14f))
+                    .clickable { onDismiss(); onOpenSettings() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        },
+        onDismiss = onDismiss
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            quickChips.forEach { chip ->
+                Text(
+                    text = chip,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurface,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .crystalSurface(shape = CircleShape, accentTint = OfficeTokens.SlideOrange)
+                        .clickable { runPrompt(chip) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
+        }
+        OutlinedTextField(
+            value = prompt,
+            onValueChange = { prompt = it },
+            label = { Text("Create a slide, speaker notes, or polish...") },
+            placeholder = { Text("e.g., Create slide on Product Launch") },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = crystal.cardBg,
+                unfocusedContainerColor = crystal.cardBg,
+                focusedBorderColor = slideAccent,
+                unfocusedBorderColor = crystal.hairlineBorder
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(
+            onClick = { runPrompt(prompt) },
+            enabled = !busy && prompt.isNotBlank(),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SlideOrange, contentColor = Color.White),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        ) {
+            if (busy) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+            else Text("Generate", fontWeight = FontWeight.Bold)
+        }
+        reply?.let { r ->
+            r.errorNotice?.let { err ->
+                AiFallbackNoticeBanner(notice = err) {
+                    onDismiss()
+                    onOpenSettings()
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .crystalAuraSurface(shape = RoundedCornerShape(16.dp), accent = slideAccent, selected = true)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = slideAccent)
+                Text(r.text, fontSize = 12.5.sp, color = colors.onSurface)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (r.suggestedSlide != null) {
+                        Button(
+                            onClick = { onInsertSlide(r.suggestedSlide); onDismiss() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SlideOrange, contentColor = Color.White),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) { Text("Add New Slide", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                    } else if (r.suggestedNotes != null) {
+                        Button(
+                            onClick = { onSaveSpeakerNotes(r.suggestedNotes); onDismiss() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SlideOrange, contentColor = Color.White),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) { Text("Save Notes", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                    }
+                    OutlinedButton(
+                        onClick = { onAddTextToSlide(r.text); onDismiss() },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) { Text("Add Text Box", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                }
             }
         }
     }
@@ -402,11 +617,19 @@ fun AiEngineInteractivePanel(
     var downloadedVersion by remember { mutableIntStateOf(0) }
     var testingApi by remember { mutableStateOf(false) }
     var apiTestMessage by remember { mutableStateOf<String?>(null) }
+    var showApiKeyPlain by remember { mutableStateOf(false) }
 
     fun persist(next: AiConfig) {
         config = next
         AiSettingsStore.save(context, next)
         onConfigChanged?.invoke(next)
+    }
+
+    val latestConfig by rememberUpdatedState(config)
+    DisposableEffect(Unit) {
+        onDispose {
+            AiSettingsStore.save(context, latestConfig)
+        }
     }
 
     val sheetAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SheetGreen, crystal.isDark)
@@ -667,11 +890,14 @@ fun AiEngineInteractivePanel(
                                         .background(if (picked) slideAccent.copy(alpha = 0.20f) else crystal.cardBg)
                                         .border(0.7.dp, if (picked) slideAccent else crystal.hairlineBorder, CircleShape)
                                         .clickable {
-                                            config = config.copy(
-                                                preset = preset,
-                                                apiBaseUrl = preset.baseUrl,
-                                                modelId = preset.defaultModel
+                                            persist(
+                                                config.copy(
+                                                    preset = preset,
+                                                    apiBaseUrl = preset.baseUrl,
+                                                    modelId = preset.defaultModel
+                                                )
                                             )
+                                            apiTestMessage = null
                                         }
                                         .padding(horizontal = 12.dp, vertical = 7.dp)
                                 )
@@ -686,7 +912,7 @@ fun AiEngineInteractivePanel(
                         )
                         OutlinedTextField(
                             value = config.apiBaseUrl,
-                            onValueChange = { config = config.copy(apiBaseUrl = it) },
+                            onValueChange = { persist(config.copy(apiBaseUrl = it)) },
                             label = { Text("Base URL") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -695,7 +921,7 @@ fun AiEngineInteractivePanel(
                         )
                         OutlinedTextField(
                             value = config.modelId,
-                            onValueChange = { config = config.copy(modelId = it) },
+                            onValueChange = { persist(config.copy(modelId = it)) },
                             label = { Text("Model ID") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -705,9 +931,17 @@ fun AiEngineInteractivePanel(
                         if (config.preset != CustomApiPreset.OLLAMA) {
                             OutlinedTextField(
                                 value = config.apiKey,
-                                onValueChange = { config = config.copy(apiKey = it) },
+                                onValueChange = { persist(config.copy(apiKey = it)) },
                                 label = { Text("Your Private API Key") },
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (showApiKeyPlain) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showApiKeyPlain = !showApiKeyPlain }) {
+                                        Icon(
+                                            if (showApiKeyPlain) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (showApiKeyPlain) "Hide key" else "Show key"
+                                        )
+                                    }
+                                },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = fieldColors,
@@ -719,6 +953,7 @@ fun AiEngineInteractivePanel(
                                 enabled = !testingApi,
                                 shape = RoundedCornerShape(12.dp),
                                 onClick = {
+                                    persist(config)
                                     testingApi = true
                                     apiTestMessage = null
                                     scope.launch {
@@ -766,7 +1001,10 @@ fun AiEngineSettingsDialog(onDismiss: () -> Unit) {
         title = "AI Engine Studio",
         subtitle = "Active: ${latestConfig.activeTier.label}",
         accent = OfficeTokens.AccentViolet,
-        onDismiss = onDismiss,
+        onDismiss = {
+            AiSettingsStore.save(context, latestConfig)
+            onDismiss()
+        },
         footer = {
             Button(
                 onClick = {
