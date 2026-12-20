@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import shree.office.engine.CompiledPattern
+import shree.office.engine.OoxmlEngine
 import shree.office.engine.SearchEngine
 import shree.office.engine.SearchOptions
 import shree.office.model.*
@@ -223,6 +224,7 @@ fun DocsEditorScreen(
     var showFormattingMarks by remember { mutableStateOf(false) }
     var readingMode by remember { mutableStateOf(false) }
     var focusMode by remember { mutableStateOf(false) }
+    var showExactDesktopView by remember(tab.tabId) { mutableStateOf(false) }
 
     // Inline character-range selection & freehand ink drawing state
     var activeSelectionBlockId by remember(tab.tabId) { mutableStateOf<String?>(null) }
@@ -511,6 +513,7 @@ fun DocsEditorScreen(
     val safeWordTabIdx = ribbonTabIndex.coerceIn(0, (wordTabs.size - 1).coerceAtLeast(0))
     val activeWordTabName = wordTabs.getOrNull(safeWordTabIdx)?.first ?: "Home"
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -554,6 +557,10 @@ fun DocsEditorScreen(
                         onSpeak(speechText)
                     }
                 },
+                secondaryActionIcon = Icons.Default.DesktopWindows,
+                secondaryActionDesc = "Exact Desktop View",
+                secondaryActionTestTag = "docs_exact_view_btn",
+                onSecondaryAction = { showExactDesktopView = true },
                 ribbonModeBadge = wordRibbonConfig.mode.label,
                 onOpenRibbonSettings = onOpenRibbonSettings
             )
@@ -1586,6 +1593,22 @@ fun DocsEditorScreen(
                 }
             }
         )
+    }
+
+    if (showExactDesktopView) {
+        ExactDesktopViewer(
+            title = tab.fileEntry.title,
+            sourceFilePath = tab.fileEntry.path,
+            isDirty = tab.isDirty,
+            isSpreadsheet = false,
+            accentColor = OfficeTokens.DocBlue,
+            tempExportProvider = { outFile ->
+                OoxmlEngine.exportDocx(doc, outFile)
+                outFile
+            },
+            onDismiss = { showExactDesktopView = false }
+        )
+    }
     }
 
     // Sub-dialogs

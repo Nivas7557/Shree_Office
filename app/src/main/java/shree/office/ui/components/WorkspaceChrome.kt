@@ -101,6 +101,10 @@ fun EditorTopActionBar(
     extraActionIcon: ImageVector? = null,
     extraActionDesc: String? = null,
     onExtraAction: (() -> Unit)? = null,
+    secondaryActionIcon: ImageVector? = null,
+    secondaryActionDesc: String? = null,
+    secondaryActionTestTag: String = "editor_secondary_btn",
+    onSecondaryAction: (() -> Unit)? = null,
     ribbonModeBadge: String? = null,
     onOpenRibbonSettings: (() -> Unit)? = null
 ) {
@@ -146,6 +150,19 @@ fun EditorTopActionBar(
                     Icons.AutoMirrored.Filled.Redo,
                     contentDescription = "Redo",
                     tint = if (canRedo) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        if (secondaryActionIcon != null && onSecondaryAction != null) {
+            IconButton(
+                onClick = onSecondaryAction,
+                modifier = Modifier.testTag(secondaryActionTestTag)
+            ) {
+                Icon(
+                    secondaryActionIcon,
+                    contentDescription = secondaryActionDesc ?: "Secondary Action",
+                    tint = resolvedAccent,
                     modifier = Modifier.size(20.dp)
                 )
             }

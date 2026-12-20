@@ -8,7 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,10 +44,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
@@ -60,12 +66,14 @@ import androidx.compose.ui.unit.sp
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import shree.office.engine.CompiledPattern
 import shree.office.engine.EvalValue
 import shree.office.engine.FormulaCatalog
 import shree.office.engine.FormulaEngine
+import shree.office.engine.OoxmlEngine
 import shree.office.engine.PrintEngine
 import shree.office.engine.SearchEngine
 import shree.office.engine.SearchOptions
@@ -204,6 +212,8 @@ fun SheetsEditorScreen(
     var rowMenuIndex by remember { mutableStateOf<Int?>(null) }
     var activeResizeInfo by remember { mutableStateOf<String?>(null) }
     var manualCalcRev by remember { mutableIntStateOf(0) }
+    var showExactDesktopView by remember(tab.tabId) { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
 
     // Single source of truth for per-column widths and per-row heights (scaled by zoom)
     val colWidthForDp: (Int) -> Float = { c -> ((sheet.colWidthsDp[c] ?: colWidthScale) * zoomScale).coerceIn(48f, 320f) }
@@ -296,6 +306,26 @@ fun SheetsEditorScreen(
         onUpdateWorkbook(recordUndo) { wb ->
             wb.copy(sheets = wb.sheets.mapIndexed { idx, ws -> if (idx == activeSheetIdx) transform(ws) else ws })
         }
+    }
+
+    // Shared AutoFit helpers reused by both long-press menus and border double-tap gestures
+    val autoFitColumnWidth: (Int) -> Unit = { cIdx ->
+        val maxChars = (0 until effectiveRowCount).maxOfOrNull { r ->
+            evaluatedMap[SpreadsheetUtils.toCellKey(r, cIdx)]?.asPlainString()?.lines()?.maxOfOrNull { it.length } ?: 0
+        } ?: 6
+        val fitDp = (maxChars * 7.6f + 22f).coerceIn(58f, 280f)
+        mutateActiveSheet(true) { ws -> ws.copy(colWidthsDp = ws.colWidthsDp + (cIdx to fitDp)) }
+        Toast.makeText(context, "AutoFit Col ${SpreadsheetUtils.colIndexToName(cIdx)} (${fitDp.toInt()}dp)", Toast.LENGTH_SHORT).show()
+    }
+    val autoFitRowHeight: (Int) -> Unit = { rIdx ->
+        val maxLines = (0 until sheet.colCount).maxOfOrNull { c ->
+            val k = SpreadsheetUtils.toCellKey(rIdx, c)
+            val lines = evaluatedMap[k]?.asPlainString()?.lines()?.size ?: 1
+            if (sheet.cells[k]?.style?.wrapText == true) maxOf(lines, 2) else lines
+        } ?: 1
+        val fitH = (maxLines * 22f + 12f).coerceIn(28f, 140f)
+        mutateActiveSheet(true) { ws -> ws.copy(rowHeightsDp = ws.rowHeightsDp + (rIdx to fitH)) }
+        Toast.makeText(context, "AutoFit Row ${rIdx + 1} (${fitH.toInt()}dp)", Toast.LENGTH_SHORT).show()
     }
 
     // Enumerates all cell keys in the current selection (single cell or multi-cell range)
@@ -745,6 +775,7 @@ fun SheetsEditorScreen(
 
     val colors = MaterialTheme.colorScheme
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -826,6 +857,10 @@ fun SheetsEditorScreen(
             onRedo = onRedo,
             onSave = onSave,
             onExport = onExportClick,
+            secondaryActionIcon = Icons.Default.DesktopWindows,
+            secondaryActionDesc = "Exact Desktop View",
+            secondaryActionTestTag = "sheets_exact_view_btn",
+            onSecondaryAction = { showExactDesktopView = true },
             ribbonModeBadge = excelRibbonConfig.mode.label,
             onOpenRibbonSettings = onOpenRibbonSettings
         )
@@ -1263,22 +1298,25 @@ fun SheetsEditorScreen(
                                             .align(Alignment.CenterEnd)
                                             .width(14.dp)
                                             .fillMaxHeight()
-                                            .pointerInput(zoomScale) {
-                                                detectDragGestures(
-                                                    onDragEnd = { activeResizeInfo = null },
-                                                    onDragCancel = { activeResizeInfo = null }
-                                                ) { change, dragAmount ->
-                                                    change.consume()
-                                                    val deltaDp = (dragAmount.x / density.density) / zoomScale.coerceAtLeast(0.4f)
-                                                    val cur = sheet.colWidthsDp[0] ?: colWidthScale
-                                                    val nextW = (cur + deltaDp).coerceIn(48f, 320f)
-                                                    activeResizeInfo = "↔ Col A: ${nextW.toInt()}dp"
-                                                    mutateActiveSheet(false) { ws ->
-                                                        val cW = ws.colWidthsDp[0] ?: colWidthScale
-                                                        ws.copy(colWidthsDp = ws.colWidthsDp + (0 to (cW + deltaDp).coerceIn(48f, 320f)))
-                                                    }
+                                        .pointerInput(0, zoomScale) {
+                                            detectTapGestures(onDoubleTap = { autoFitColumnWidth(0) })
+                                        }
+                                        .pointerInput(zoomScale) {
+                                            detectDragGestures(
+                                                onDragEnd = { activeResizeInfo = null },
+                                                onDragCancel = { activeResizeInfo = null }
+                                            ) { change, dragAmount ->
+                                                change.consume()
+                                                val deltaDp = (dragAmount.x / density.density) / zoomScale.coerceAtLeast(0.4f)
+                                                val cur = sheet.colWidthsDp[0] ?: colWidthScale
+                                                val nextW = (cur + deltaDp).coerceIn(48f, 320f)
+                                                activeResizeInfo = "↔ Col A: ${nextW.toInt()}dp"
+                                                mutateActiveSheet(false) { ws ->
+                                                    val cW = ws.colWidthsDp[0] ?: colWidthScale
+                                                    ws.copy(colWidthsDp = ws.colWidthsDp + (0 to (cW + deltaDp).coerceIn(48f, 320f)))
                                                 }
                                             }
+                                        }
                                     )
                                 }
                             }
@@ -1334,21 +1372,102 @@ fun SheetsEditorScreen(
                                                     )
                                                 }
                                             }
-                                            .combinedClickable(
-                                                onClick = {
-                                                    selectedRow = 0; selectedCol = c
-                                                    rangeEndRow = (effectiveRowCount - 1).coerceAtLeast(0); rangeEndCol = c
-                                                    rangeSelecting = true
-                                                },
-                                                onLongClick = {
-                                                    if (!isColSelected) {
+                                            .pointerInput(c, sheet.colCount, effectiveRowCount, sheet.colWidthsDp, sheet.hiddenCols, zoomScale) {
+                                                val touchSlop = viewConfiguration.touchSlop
+                                                awaitEachGesture {
+                                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                                    val startX = down.position.x
+                                                    val startY = down.position.y
+                                                    var movedEarly = false
+                                                    var releasedEarly = false
+                                                    try {
+                                                        withTimeout(viewConfiguration.longPressTimeoutMillis) {
+                                                            while (true) {
+                                                                val ev = awaitPointerEvent()
+                                                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                                                if (!ch.pressed) {
+                                                                    releasedEarly = true
+                                                                    break
+                                                                }
+                                                                if (abs(ch.position.x - startX) > touchSlop || abs(ch.position.y - startY) > touchSlop) {
+                                                                    movedEarly = true
+                                                                    break
+                                                                }
+                                                            }
+                                                        }
+                                                    } catch (_: PointerEventTimeoutCancellationException) {
+                                                        // Held past long-press threshold: enter sweep-or-menu mode
+                                                    }
+                                                    if (releasedEarly && !movedEarly) {
                                                         selectedRow = 0; selectedCol = c
                                                         rangeEndRow = (effectiveRowCount - 1).coerceAtLeast(0); rangeEndCol = c
                                                         rangeSelecting = true
+                                                        return@awaitEachGesture
                                                     }
-                                                    colMenuIndex = c
+                                                    if (movedEarly) {
+                                                        // Let horizontal scroll handle normal swipes
+                                                        return@awaitEachGesture
+                                                    }
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    var swept = false
+                                                    var currentTarget = c
+                                                    selectedRow = 0
+                                                    rangeEndRow = (effectiveRowCount - 1).coerceAtLeast(0)
+                                                    selectedCol = c
+                                                    rangeEndCol = c
+                                                    rangeSelecting = true
+                                                    while (true) {
+                                                        val ev = awaitPointerEvent()
+                                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                                        if (!ch.pressed) break
+                                                        val totalDx = ch.position.x - startX
+                                                        if (swept || abs(totalDx) > touchSlop) {
+                                                            swept = true
+                                                            ch.consume()
+                                                            // Map cumulative horizontal drag to target column index
+                                                            var targetCol = c
+                                                            var rem = totalDx
+                                                            if (rem > 0f) {
+                                                                var next = c + 1
+                                                                while (next < sheet.colCount) {
+                                                                    if (next in sheet.hiddenCols) { next++; continue }
+                                                                    val wPx = colWidthForDp(next) * density.density
+                                                                    if (rem >= wPx * 0.45f) {
+                                                                        targetCol = next
+                                                                        rem -= wPx
+                                                                        next++
+                                                                    } else break
+                                                                }
+                                                            } else if (rem < 0f) {
+                                                                var prev = c - 1
+                                                                while (prev >= 0) {
+                                                                    if (prev in sheet.hiddenCols) { prev--; continue }
+                                                                    val wPx = colWidthForDp(prev) * density.density
+                                                                    if (-rem >= wPx * 0.45f) {
+                                                                        targetCol = prev
+                                                                        rem += wPx
+                                                                        prev--
+                                                                    } else break
+                                                                }
+                                                            }
+                                                            if (targetCol != currentTarget) {
+                                                                currentTarget = targetCol
+                                                                selectedCol = minOf(c, targetCol)
+                                                                rangeEndCol = maxOf(c, targetCol)
+                                                                rangeSelecting = true
+                                                            }
+                                                            val lo = SpreadsheetUtils.colIndexToName(minOf(c, currentTarget))
+                                                            val hi = SpreadsheetUtils.colIndexToName(maxOf(c, currentTarget))
+                                                            activeResizeInfo = if (lo == hi) "↔ Col $lo selected" else "↔ Cols $lo:$hi"
+                                                        }
+                                                    }
+                                                    if (swept) {
+                                                        activeResizeInfo = null
+                                                    } else {
+                                                        colMenuIndex = c
+                                                    }
                                                 }
-                                            )
+                                            }
                                             .testTag("col_header_$c")
                                     ) {
                                         Text(
@@ -1358,13 +1477,16 @@ fun SheetsEditorScreen(
                                             color = if (isColSelected) sheetAccent else colors.onSurfaceVariant,
                                             modifier = Modifier.align(Alignment.Center)
                                         )
-                                        // Visible ↔ resize badge on selected column + generous drag handle
+                                        // Visible ↔ resize badge on selected column + double-tap AutoFit & generous drag handle
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.CenterEnd)
                                                 .width(16.dp)
                                                 .fillMaxHeight()
                                                 .testTag("col_resize_handle_$c")
+                                                .pointerInput(c, zoomScale) {
+                                                    detectTapGestures(onDoubleTap = { autoFitColumnWidth(c) })
+                                                }
                                                 .pointerInput(c, zoomScale) {
                                                     detectDragGestures(
                                                         onDragEnd = { activeResizeInfo = null },
@@ -1519,7 +1641,17 @@ fun SheetsEditorScreen(
                                             ws.copy(rowHeightsDp = ws.rowHeightsDp + (rowIdx to (cur + deltaDp).coerceIn(22f, 160f)))
                                         }
                                     },
-                                    onResizeRowEnd = { activeResizeInfo = null }
+                                    onResizeRowEnd = { activeResizeInfo = null },
+                                    onAutoFitRow = autoFitRowHeight,
+                                    onSweepRowRange = { anchorR, targetR, isFinished ->
+                                        val lo = minOf(anchorR, targetR).coerceAtLeast(0)
+                                        val hi = maxOf(anchorR, targetR).coerceAtMost((effectiveRowCount - 1).coerceAtLeast(0))
+                                        selectedRow = lo; selectedCol = 0
+                                        rangeEndRow = hi; rangeEndCol = (sheet.colCount - 1).coerceAtLeast(0)
+                                        rangeSelecting = true
+                                        activeResizeInfo = if (isFinished) null else if (lo == hi) "↕ Row ${lo + 1} selected" else "↕ Rows ${lo + 1}:${hi + 1}"
+                                    },
+                                    effectiveRowCount = effectiveRowCount
                                 )
                             }
 
@@ -1566,7 +1698,17 @@ fun SheetsEditorScreen(
                                                 ws.copy(rowHeightsDp = ws.rowHeightsDp + (rowIdx to (cur + deltaDp).coerceIn(22f, 160f)))
                                             }
                                         },
-                                        onResizeRowEnd = { activeResizeInfo = null }
+                                        onResizeRowEnd = { activeResizeInfo = null },
+                                        onAutoFitRow = autoFitRowHeight,
+                                        onSweepRowRange = { anchorR, targetR, isFinished ->
+                                            val lo = minOf(anchorR, targetR).coerceAtLeast(0)
+                                            val hi = maxOf(anchorR, targetR).coerceAtMost((effectiveRowCount - 1).coerceAtLeast(0))
+                                            selectedRow = lo; selectedCol = 0
+                                            rangeEndRow = hi; rangeEndCol = (sheet.colCount - 1).coerceAtLeast(0)
+                                            rangeSelecting = true
+                                            activeResizeInfo = if (isFinished) null else if (lo == hi) "↕ Row ${lo + 1} selected" else "↕ Rows ${lo + 1}:${hi + 1}"
+                                        },
+                                        effectiveRowCount = effectiveRowCount
                                     )
                                 }
                                 // Bottom breathing space so last rows never sit behind the floating transparent icons
@@ -1740,11 +1882,7 @@ fun SheetsEditorScreen(
                             BubbleOption("Insert Column Left", icon = Icons.Default.ViewColumn) { selectedCol = cIdx; insertColAtSelected() },
                             BubbleOption("Delete Column", icon = Icons.Default.DeleteSweep, accent = OfficeTokens.DangerRed) { selectedCol = cIdx; deleteColAtSelected() },
                             BubbleOption("AutoFit Width", icon = Icons.Default.SwapHoriz) {
-                                val maxChars = (0 until effectiveRowCount).maxOfOrNull { r ->
-                                    evaluatedMap[SpreadsheetUtils.toCellKey(r, cIdx)]?.asPlainString()?.length ?: 0
-                                } ?: 6
-                                val fitDp = (maxChars * 7.6f + 22f).coerceIn(58f, 260f)
-                                mutateActiveSheet(true) { ws -> ws.copy(colWidthsDp = ws.colWidthsDp + (cIdx to fitDp)) }
+                                autoFitColumnWidth(cIdx)
                             },
                             BubbleOption("Wider (+16dp)", icon = Icons.Default.UnfoldMore) {
                                 mutateActiveSheet(false) { ws ->
@@ -1806,9 +1944,7 @@ fun SheetsEditorScreen(
                             BubbleOption("Insert Row Above", icon = Icons.Default.TableRows) { selectedRow = rIdx; insertRowAtSelected() },
                             BubbleOption("Delete Row", icon = Icons.Default.DeleteSweep, accent = OfficeTokens.DangerRed) { selectedRow = rIdx; deleteRowAtSelected() },
                             BubbleOption("AutoFit Height", icon = Icons.Default.SwapVert) {
-                                val hasWrap = (0 until sheet.colCount).any { c -> sheet.cells[SpreadsheetUtils.toCellKey(rIdx, c)]?.style?.wrapText == true }
-                                val fitH = if (hasWrap) 54f else 32f
-                                mutateActiveSheet(true) { ws -> ws.copy(rowHeightsDp = ws.rowHeightsDp + (rIdx to fitH)) }
+                                autoFitRowHeight(rIdx)
                             },
                             BubbleOption("Taller (+10dp)", icon = Icons.Default.UnfoldMore) {
                                 mutateActiveSheet(false) { ws ->
@@ -2242,6 +2378,22 @@ fun SheetsEditorScreen(
                 }
             }
         )
+    }
+
+    if (showExactDesktopView) {
+        ExactDesktopViewer(
+            title = tab.fileEntry.title,
+            sourceFilePath = tab.fileEntry.path,
+            isDirty = tab.isDirty,
+            isSpreadsheet = true,
+            accentColor = OfficeTokens.SheetGreen,
+            tempExportProvider = { outFile ->
+                OoxmlEngine.exportXlsx(workbook, outFile)
+                outFile
+            },
+            onDismiss = { showExactDesktopView = false }
+        )
+    }
     }
 
     // Sub-dialogs
@@ -2832,10 +2984,14 @@ private fun SpreadsheetGridRow(
     onSelectRow: (rowIndex: Int) -> Unit,
     onLongPressRow: (rowIndex: Int) -> Unit,
     onResizeRow: (rowIndex: Int, deltaPx: Float) -> Unit,
-    onResizeRowEnd: () -> Unit = {}
+    onResizeRowEnd: () -> Unit = {},
+    onAutoFitRow: (rowIndex: Int) -> Unit = {},
+    onSweepRowRange: (anchorRow: Int, targetRow: Int, isFinished: Boolean) -> Unit = { _, _, _ -> },
+    effectiveRowCount: Int = 200
 ) {
     val colors = MaterialTheme.colorScheme
     val sheetAccent = rememberAdaptiveAccent(OfficeTokens.SheetGreen)
+    val rowHaptic = LocalHapticFeedback.current
     val isRowSelected = rowIndex in minSelRow..maxSelRow
     val isRowBreakAfter = pageBreakPlan != null && rowIndex in pageBreakPlan.rowBreakAfter
     val isGroupedRow = rowIndex in sheet.groupedRows
@@ -2856,10 +3012,88 @@ private fun SpreadsheetGridRow(
                     .width(38.dp).height(rowHeightDp)
                     .background(if (isRowSelected) sheetAccent.copy(alpha = 0.24f) else colors.surfaceVariant.copy(alpha = 0.85f))
                     .border(0.5.dp, colors.outline.copy(alpha = 0.35f))
-                    .combinedClickable(
-                        onClick = { onSelectRow(rowIndex) },
-                        onLongClick = { onLongPressRow(rowIndex) }
-                    )
+                    .pointerInput(rowIndex, effectiveRowCount, sheet.rowHeightsDp, sheet.hiddenRows, rowHeightDp) {
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val startX = down.position.x
+                            val startY = down.position.y
+                            var movedEarly = false
+                            var releasedEarly = false
+                            try {
+                                withTimeout(viewConfiguration.longPressTimeoutMillis) {
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!ch.pressed) {
+                                            releasedEarly = true
+                                            break
+                                        }
+                                        if (abs(ch.position.x - startX) > touchSlop || abs(ch.position.y - startY) > touchSlop) {
+                                            movedEarly = true
+                                            break
+                                        }
+                                    }
+                                }
+                            } catch (_: PointerEventTimeoutCancellationException) {
+                                // Long-press reached: enter sweep-or-menu mode
+                            }
+                            if (releasedEarly && !movedEarly) {
+                                onSelectRow(rowIndex)
+                                return@awaitEachGesture
+                            }
+                            if (movedEarly) {
+                                return@awaitEachGesture
+                            }
+                            rowHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            var swept = false
+                            var currentTarget = rowIndex
+                            onSweepRowRange(rowIndex, rowIndex, false)
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) break
+                                val totalDy = ch.position.y - startY
+                                if (swept || abs(totalDy) > touchSlop) {
+                                    swept = true
+                                    ch.consume()
+                                    var targetRow = rowIndex
+                                    var rem = totalDy
+                                    if (rem > 0f) {
+                                        var next = rowIndex + 1
+                                        while (next < effectiveRowCount) {
+                                            if (next in sheet.hiddenRows) { next++; continue }
+                                            val hPx = rowHeightForDp(next) * rowDensity.density
+                                            if (rem >= hPx * 0.45f) {
+                                                targetRow = next
+                                                rem -= hPx
+                                                next++
+                                            } else break
+                                        }
+                                    } else if (rem < 0f) {
+                                        var prev = rowIndex - 1
+                                        while (prev >= 0) {
+                                            if (prev in sheet.hiddenRows) { prev--; continue }
+                                            val hPx = rowHeightForDp(prev) * rowDensity.density
+                                            if (-rem >= hPx * 0.45f) {
+                                                targetRow = prev
+                                                rem += hPx
+                                                prev--
+                                            } else break
+                                        }
+                                    }
+                                    currentTarget = targetRow
+                                    onSweepRowRange(rowIndex, currentTarget, false)
+                                }
+                            }
+                            if (swept) {
+                                onSweepRowRange(rowIndex, currentTarget, true)
+                            } else {
+                                onSweepRowRange(rowIndex, rowIndex, true)
+                                onLongPressRow(rowIndex)
+                            }
+                        }
+                    }
                     .drawWithContent {
                         drawContent()
                         // Subtle bottom divider grip so users never drag row borders blindly
@@ -2918,6 +3152,9 @@ private fun SpreadsheetGridRow(
                         .fillMaxWidth()
                         .height(12.dp)
                         .testTag("row_resize_handle_$rowIndex")
+                        .pointerInput(rowIndex) {
+                            detectTapGestures(onDoubleTap = { onAutoFitRow(rowIndex) })
+                        }
                         .pointerInput(rowIndex) {
                             detectDragGestures(
                                 onDragEnd = onResizeRowEnd,

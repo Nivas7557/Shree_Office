@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "shree.office"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "shree.office"
@@ -52,6 +52,17 @@ android {
     }
 }
 
+configurations.all {
+    resolutionStrategy {
+        force(
+            "org.jetbrains.kotlin:kotlin-stdlib:2.0.20",
+            "org.jetbrains.kotlin:kotlin-stdlib-common:2.0.20",
+            "org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.0.20",
+            "org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.0.20"
+        )
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(composeBom)
@@ -66,5 +77,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("app.opendocument:odr-core-android:7.12.3")
     testImplementation("junit:junit:4.13.2")
 }
