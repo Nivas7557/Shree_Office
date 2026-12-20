@@ -224,7 +224,7 @@ fun SheetsEditorScreen(
     var activeColExtendAnchor by remember { mutableStateOf<Int?>(null) }
     var activeRowExtendAnchor by remember { mutableStateOf<Int?>(null) }
     var manualCalcRev by remember { mutableIntStateOf(0) }
-    var desktopViewMode by remember(tab.tabId) { mutableStateOf(true) }
+    var desktopViewMode by remember(tab.tabId) { mutableStateOf(false) }
     var desktopDarkPaper by remember(tab.tabId) { mutableStateOf(false) }
     var showLayoutMenu by remember { mutableStateOf(false) }
     var showExactDesktopMonitor by remember { mutableStateOf(false) }
@@ -1345,7 +1345,6 @@ fun SheetsEditorScreen(
                     zoomScale = zoomScale,
                     onToggleLayoutMenu = { showLayoutMenu = !showLayoutMenu },
                     onDismissLayoutMenu = { showLayoutMenu = false },
-                    onSetDesktopViewMode = { desktopViewMode = it },
                     onToggleDarkPaper = { desktopDarkPaper = !desktopDarkPaper },
                     onSetPageBreakView = { isPageBreakView = it },
                     onToggleGridlines = { mutateActiveSheet(false) { ws -> ws.copy(showGridlines = !ws.showGridlines) } },
@@ -3293,7 +3292,6 @@ private fun RowScope.SheetsViewTrailingActions(
     zoomScale: Float,
     onToggleLayoutMenu: () -> Unit,
     onDismissLayoutMenu: () -> Unit,
-    onSetDesktopViewMode: (Boolean) -> Unit,
     onToggleDarkPaper: () -> Unit,
     onSetPageBreakView: (Boolean) -> Unit,
     onToggleGridlines: () -> Unit,
@@ -3340,26 +3338,8 @@ private fun RowScope.SheetsViewTrailingActions(
             accentColor = OfficeTokens.SheetGreen,
             options = listOf(
                 BubbleOption(
-                    label = "Desktop Print View",
-                    subtitle = "Exact multi-page desktop sheet canvas",
-                    icon = Icons.Default.DesktopWindows,
-                    selected = desktopViewMode && !isPageBreakView
-                ) {
-                    onSetDesktopViewMode(true)
-                    onSetPageBreakView(false)
-                },
-                BubbleOption(
-                    label = "Grid Editor",
-                    subtitle = "Interactive high-speed cell editor",
-                    icon = Icons.Default.EditNote,
-                    selected = !desktopViewMode && !isPageBreakView
-                ) {
-                    onSetDesktopViewMode(false)
-                    onSetPageBreakView(false)
-                },
-                BubbleOption(
                     label = "Page Break Preview",
-                    subtitle = "Print boundaries & page splits",
+                    subtitle = if (isPageBreakView) "Print boundaries active" else "Print boundaries & page splits",
                     icon = Icons.Default.InsertPageBreak,
                     selected = isPageBreakView
                 ) {

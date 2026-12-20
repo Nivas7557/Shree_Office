@@ -233,7 +233,7 @@ fun DocsEditorScreen(
     var showFormattingMarks by remember { mutableStateOf(false) }
     var readingMode by remember { mutableStateOf(false) }
     var focusMode by remember { mutableStateOf(false) }
-    var desktopViewMode by remember(tab.tabId) { mutableStateOf(true) }
+    var desktopViewMode by remember(tab.tabId) { mutableStateOf(false) }
     var desktopTotalPages by remember(tab.tabId) { mutableIntStateOf(1) }
     var desktopDarkPaper by remember(tab.tabId) {
         mutableStateOf(doc.pageSetup.paperTheme == PaperTheme.DARK || doc.pageSetup.paperTheme == PaperTheme.SLATE)
@@ -1121,33 +1121,13 @@ fun DocsEditorScreen(
                         accentColor = OfficeTokens.DocBlue,
                         options = listOf(
                             BubbleOption(
-                                label = "Desktop Print Layout",
-                                subtitle = "Exact paginated A4/Letter canvas",
-                                icon = Icons.Default.DesktopWindows,
-                                selected = desktopViewMode && !readingMode && !focusMode && !drawModeActive
-                            ) {
-                                desktopViewMode = true
-                                readingMode = false
-                                focusMode = false
-                                drawModeActive = false
-                            },
-                            BubbleOption(
-                                label = "Paragraph Edit Mode",
-                                subtitle = "Interactive block typing & cursor",
-                                icon = Icons.Default.EditNote,
-                                selected = !desktopViewMode && !readingMode && !focusMode
-                            ) {
-                                desktopViewMode = false
-                                readingMode = false
-                                focusMode = false
-                            },
-                            BubbleOption(
                                 label = "Page Break View",
-                                subtitle = if (isPageBreakView) "Single flow active" else "Paginated sheets",
+                                subtitle = if (isPageBreakView) "Paginated print sheets active" else "Switch to paginated print view",
                                 icon = Icons.Default.InsertPageBreak,
                                 selected = isPageBreakView
                             ) {
                                 isPageBreakView = !isPageBreakView
+                                desktopViewMode = isPageBreakView
                             },
                             BubbleOption(
                                 label = "Document Ruler",

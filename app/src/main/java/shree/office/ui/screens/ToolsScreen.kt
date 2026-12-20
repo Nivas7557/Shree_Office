@@ -25,8 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -49,6 +47,7 @@ import shree.office.ui.components.TemplatesGalleryDialog
 import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.components.suiteAccentColor
 import shree.office.ui.components.suiteIcon
+import shree.office.ui.theme.AppThemeMode
 import shree.office.ui.theme.AppThemePalette
 import shree.office.ui.theme.JetBrainsMonoFamily
 import shree.office.ui.theme.LocalCrystalTheme
@@ -75,6 +74,7 @@ private enum class SettingsHubTab(val label: String, val icon: ImageVector) {
 fun ToolsScreen(
     state: OfficeUiState,
     onToggleTheme: () -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
     onSelectThemePalette: (AppThemePalette) -> Unit,
     onToggleAutoSave: () -> Unit,
     onSelectDefaultPaper: (PaperTheme) -> Unit,
@@ -169,16 +169,15 @@ fun ToolsScreen(
                 ) {
                     when (currentTab) {
                         SettingsHubTab.THEMES -> {
-                            // 1) First Row: Glossy Dark Mode ON/OFF Toggle
-                            item(key = "dark_mode_row") {
-                                CompactToggleRow(
-                                    icon = if (state.isDarkTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
-                                    iconAccent = colors.primary,
-                                    title = "Dark Mode",
-                                    subtitle = if (state.isDarkTheme) "Crystal dark glass" else "Bright studio glass",
-                                    checked = state.isDarkTheme,
-                                    switchTag = "settings_theme_switch",
-                                    onToggle = onToggleTheme
+                            // 1) Compact 3-way Theme Mode Selector: Light | Dark | Glossy Polymorphic
+                            item(key = "theme_mode_card") {
+                                CompactThemeModeCard(
+                                    currentMode = state.appThemeMode,
+                                    isDarkPolarity = state.isDarkTheme,
+                                    accent = colors.primary,
+                                    paletteStops = state.themePalette.swatchStops,
+                                    onSelectMode = onSelectThemeMode,
+                                    onTogglePolarity = onToggleTheme
                                 )
                             }
 
@@ -261,13 +260,12 @@ fun ToolsScreen(
                                         }
                                         Row(
                                             modifier = Modifier
-                                                .clip(CircleShape)
+                                                .clip(RoundedCornerShape(8.dp))
                                                 .background(
-                                                    if (crystal.isDark) Color.Black.copy(alpha = 0.28f)
-                                                    else Color(0xFF0F172A).copy(alpha = 0.07f)
+                                                    if (crystal.isDark) Color.Black.copy(alpha = 0.24f)
+                                                    else Color(0xFF0F172A).copy(alpha = 0.06f)
                                                 )
-                                                .border(0.8.dp, crystal.hairlineBorder, CircleShape)
-                                                .padding(3.dp),
+                                                .padding(2.dp),
                                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             listOf(false to "Solid", true to "Gradient").forEach { (isGrad, label) ->
@@ -275,27 +273,17 @@ fun ToolsScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .minimumInteractiveComponentSize()
-                                                        .then(
-                                                            if (active) {
-                                                                Modifier.glossyPill(
-                                                                    shape = CircleShape,
-                                                                    colors = state.themePalette.swatchStops,
-                                                                    borderColor = Color.White.copy(alpha = 0.50f),
-                                                                    borderWidth = 0.9.dp
-                                                                )
-                                                            } else {
-                                                                Modifier.clip(CircleShape)
-                                                            }
-                                                        )
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(if (active) colors.primary else Color.Transparent)
                                                         .clickable { paletteCategoryGradient = isGrad }
-                                                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                                                        .padding(horizontal = 10.dp, vertical = 4.dp),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Text(
                                                         text = label,
                                                         fontSize = 11.sp,
-                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                                                        color = if (active) Color.White else colors.onSurface.copy(alpha = 0.86f)
+                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (active) OfficeTokens.contrastInkOn(colors.primary) else colors.onSurfaceVariant
                                                     )
                                                 }
                                             }
@@ -385,33 +373,8 @@ fun ToolsScreen(
                                                     .height(40.dp)
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .background(pageBg)
-                                                    .drawWithCache {
-                                                        val strokePx = 1.dp.toPx()
-                                                        val corner = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx(), 12.dp.toPx())
-                                                        val innerBevel = Brush.verticalGradient(
-                                                            colorStops = arrayOf(
-                                                                0.0f to Color.White.copy(alpha = if (paperInk == Color(0xFFF8FAFC)) 0.34f else 0.90f),
-                                                                0.24f to Color.Transparent,
-                                                                1.0f to Color.Black.copy(alpha = 0.08f)
-                                                            ),
-                                                            startY = 0f,
-                                                            endY = size.height
-                                                        )
-                                                        onDrawBehind {
-                                                            drawRoundRect(
-                                                                brush = innerBevel,
-                                                                topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
-                                                                size = Size(
-                                                                    (size.width - 2.dp.toPx()).coerceAtLeast(1f),
-                                                                    (size.height - 2.dp.toPx()).coerceAtLeast(1f)
-                                                                ),
-                                                                cornerRadius = corner,
-                                                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx)
-                                                            )
-                                                        }
-                                                    }
                                                     .border(
-                                                        width = if (selected) 2.dp else 0.9.dp,
+                                                        width = if (selected) 1.8.dp else 0.75.dp,
                                                         color = if (selected) selectedRing else defaultRim,
                                                         shape = RoundedCornerShape(10.dp)
                                                     )
@@ -640,7 +603,9 @@ fun ToolsScreen(
                     val selected = activeTab == tab
                     val activeGradient = state.themePalette.swatchStops
                     val contentTint by animateColorAsState(
-                        targetValue = if (selected) Color.White else colors.onSurface.copy(alpha = 0.86f),
+                        targetValue = if (selected) {
+                            if (crystal.glossyPolymorphic) Color.White else OfficeTokens.contrastInkOn(colors.primary)
+                        } else colors.onSurfaceVariant,
                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                         label = "hub_bottom_tab_ink"
                     )
@@ -650,14 +615,20 @@ fun ToolsScreen(
                             .minimumInteractiveComponentSize()
                             .then(
                                 if (selected) {
-                                    Modifier.glossyPill(
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = activeGradient,
-                                        borderColor = Color.White.copy(alpha = 0.55f),
-                                        borderWidth = 0.9.dp
-                                    )
+                                    if (crystal.glossyPolymorphic) {
+                                        Modifier.glossyPill(
+                                            shape = RoundedCornerShape(9.dp),
+                                            colors = activeGradient,
+                                            borderColor = Color.White.copy(alpha = 0.40f),
+                                            borderWidth = 0.7.dp
+                                        )
+                                    } else {
+                                        Modifier
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(colors.primary)
+                                    }
                                 } else {
-                                    Modifier.clip(RoundedCornerShape(10.dp))
+                                    Modifier.clip(RoundedCornerShape(9.dp))
                                 }
                             )
                             .clickable { activeTab = tab }
@@ -845,7 +816,168 @@ private fun CompactToggleRow(
     }
 }
 
-// Compact full-palette glossy swatch tile (4 across — entire tile filled with rich glossy palette gradient)
+@Composable
+private fun CompactThemeModeCard(
+    currentMode: AppThemeMode,
+    isDarkPolarity: Boolean,
+    accent: Color,
+    paletteStops: List<Color>,
+    onSelectMode: (AppThemeMode) -> Unit,
+    onTogglePolarity: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .crystalSurface(shape = RoundedCornerShape(13.dp))
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = when (currentMode) {
+                        AppThemeMode.LIGHT -> Icons.Default.LightMode
+                        AppThemeMode.DARK -> Icons.Default.DarkMode
+                        AppThemeMode.GLOSSY -> Icons.Default.AutoAwesome
+                    },
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        text = "Appearance",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                    Text(
+                        text = when (currentMode) {
+                            AppThemeMode.LIGHT -> "Clean flat studio light"
+                            AppThemeMode.DARK -> "Clean matte desktop dark"
+                            AppThemeMode.GLOSSY -> if (isDarkPolarity) "Custom dark glossy polymorphic" else "Custom light glossy polymorphic"
+                        },
+                        fontSize = 10.5.sp,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (currentMode == AppThemeMode.GLOSSY) {
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (crystal.isDark) Color.White.copy(alpha = 0.08f)
+                            else Color(0xFF0F172A).copy(alpha = 0.06f)
+                        )
+                        .clickable(onClick = onTogglePolarity)
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                        .testTag("settings_glossy_polarity_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isDarkPolarity) Icons.Default.DarkMode else Icons.Default.LightMode,
+                        contentDescription = if (isDarkPolarity) "Switch glossy to light" else "Switch glossy to dark",
+                        tint = accent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = if (isDarkPolarity) "Dark" else "Light",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                }
+            }
+        }
+
+        // Compact 3-way segmented bar: Light | Dark | Glossy
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(9.dp))
+                .background(
+                    if (crystal.isDark) Color.Black.copy(alpha = 0.28f)
+                    else Color(0xFF0F172A).copy(alpha = 0.06f)
+                )
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            AppThemeMode.entries.forEach { mode ->
+                val selected = currentMode == mode
+                val icon = when (mode) {
+                    AppThemeMode.LIGHT -> Icons.Default.LightMode
+                    AppThemeMode.DARK -> Icons.Default.DarkMode
+                    AppThemeMode.GLOSSY -> Icons.Default.AutoAwesome
+                }
+                val contentInk = if (selected) {
+                    if (mode == AppThemeMode.GLOSSY) Color.White
+                    else OfficeTokens.contrastInkOn(accent)
+                } else {
+                    colors.onSurfaceVariant
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .then(
+                            if (selected) {
+                                if (mode == AppThemeMode.GLOSSY) {
+                                    Modifier.glossyPill(
+                                        shape = RoundedCornerShape(7.dp),
+                                        colors = paletteStops,
+                                        borderColor = Color.White.copy(alpha = 0.38f),
+                                        borderWidth = 0.7.dp
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(accent)
+                                }
+                            } else {
+                                Modifier.clip(RoundedCornerShape(7.dp))
+                            }
+                        )
+                        .clickable { onSelectMode(mode) }
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("settings_theme_mode_${mode.name.lowercase()}"),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = mode.label,
+                        tint = contentInk,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = mode.label,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = contentInk,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Compact full-palette glossy swatch tile (4 across — entire tile filled with rich palette gradient, single clean border)
 @Composable
 private fun CompactPaletteChip(
     palette: AppThemePalette,
@@ -864,7 +996,7 @@ private fun CompactPaletteChip(
     val rimColor = if (selected) {
         if (isDark) Color.White else Color(0xFF0F172A)
     } else {
-        Color.White.copy(alpha = if (isDark) 0.28f else 0.75f)
+        crystal.hairlineBorder
     }
 
     Box(
@@ -875,41 +1007,17 @@ private fun CompactPaletteChip(
             .clip(RoundedCornerShape(10.dp))
             .background(swatchBrush)
             .drawWithCache {
-                val strokePx = 1.1.dp.toPx()
-                val inset = 1.1.dp.toPx()
-                val corner = androidx.compose.ui.geometry.CornerRadius(12.8.dp.toPx(), 12.8.dp.toPx())
-                // Razor-thin top specular rim for true lacquered glass feel without white paint wash
-                val innerBevel = Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color.White.copy(alpha = 0.68f),
-                        0.22f to Color.White.copy(alpha = 0.10f),
-                        0.68f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.24f)
-                    ),
-                    startY = 0f,
-                    endY = size.height
-                )
                 val bottomScrim = Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f)),
-                    startY = size.height * 0.46f,
+                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.38f)),
+                    startY = size.height * 0.48f,
                     endY = size.height
                 )
                 onDrawBehind {
                     drawRect(brush = bottomScrim)
-                    drawRoundRect(
-                        brush = innerBevel,
-                        topLeft = Offset(inset, inset),
-                        size = Size(
-                            (size.width - inset * 2f).coerceAtLeast(1f),
-                            (size.height - inset * 2f).coerceAtLeast(1f)
-                        ),
-                        cornerRadius = corner,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx)
-                    )
                 }
             }
             .border(
-                width = if (selected) 2.dp else 0.9.dp,
+                width = if (selected) 1.8.dp else 0.75.dp,
                 color = rimColor,
                 shape = RoundedCornerShape(10.dp)
             )

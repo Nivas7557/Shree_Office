@@ -40,6 +40,9 @@ class OfficeRepository(private val context: Context) {
     fun getIsDarkTheme(): Boolean = prefs.getBoolean("is_dark_theme", true)
     fun setIsDarkTheme(dark: Boolean) { prefs.edit().putBoolean("is_dark_theme", dark).apply() }
 
+    fun getGlossyPolymorphic(): Boolean = prefs.getBoolean("glossy_polymorphic", true)
+    fun setGlossyPolymorphic(enabled: Boolean) { prefs.edit().putBoolean("glossy_polymorphic", enabled).apply() }
+
     fun getThemePaletteId(): String = prefs.getString("theme_palette_id", "AURORA_MIST") ?: "AURORA_MIST"
     fun setThemePaletteId(id: String) { prefs.edit().putString("theme_palette_id", id).apply() }
 

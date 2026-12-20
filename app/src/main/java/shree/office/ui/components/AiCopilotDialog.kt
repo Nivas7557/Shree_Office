@@ -71,10 +71,10 @@ private fun CrystalModalShell(
                     .fillMaxWidth(0.92f)
                     .widthIn(max = 520.dp)
                     .heightIn(max = maxDialogHeight)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(crystal.popoverBg)
-                    .border(0.8.dp, crystal.specularRim, RoundedCornerShape(24.dp))
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                    .border(0.7.dp, crystal.hairlineBorder, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -644,13 +644,17 @@ fun AiEngineInteractivePanel(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Sleek Glossy 3-Tier Segmented Pill
+        // Compact 3-Tier Segmented Bar (flat recessed track, single clean pill)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .crystalSurface(shape = CircleShape, elevated = true)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (crystal.isDark) Color.Black.copy(alpha = 0.28f)
+                    else Color(0xFF0F172A).copy(alpha = 0.06f)
+                )
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             tierTabs.forEachIndexed { idx, label ->
                 val active = selectedSection == idx
@@ -661,26 +665,32 @@ fun AiEngineInteractivePanel(
                         .minimumInteractiveComponentSize()
                         .then(
                             if (active) {
-                                Modifier.glossyPill(
-                                    shape = CircleShape,
-                                    colors = listOf(tint, tint.copy(alpha = 0.78f)),
-                                    borderColor = Color.White.copy(alpha = 0.55f),
-                                    borderWidth = 0.9.dp
-                                )
+                                if (crystal.glossyPolymorphic) {
+                                    Modifier.glossyPill(
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = listOf(tint, tint.copy(alpha = 0.80f)),
+                                        borderColor = Color.White.copy(alpha = 0.35f),
+                                        borderWidth = 0.65.dp
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(tint)
+                                }
                             } else {
-                                Modifier.clip(CircleShape)
+                                Modifier.clip(RoundedCornerShape(8.dp))
                             }
                         )
                         .clickable { selectedSection = idx }
-                        .padding(vertical = 8.dp)
+                        .padding(vertical = 7.dp)
                         .testTag("ai_tier_tab_$idx"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         fontSize = 11.5.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (active) Color.White else colors.onSurface.copy(alpha = 0.85f),
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) Color.White else colors.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
@@ -701,9 +711,9 @@ fun AiEngineInteractivePanel(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .crystalAuraSurface(shape = RoundedCornerShape(20.dp), accent = sheetAccent, selected = active)
+                            .crystalAuraSurface(shape = RoundedCornerShape(13.dp), accent = sheetAccent, selected = active)
                             .clickable { persist(config.copy(activeTier = AiTier.ZERO_RAM)) }
-                            .padding(16.dp),
+                            .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -762,8 +772,8 @@ fun AiEngineInteractivePanel(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .crystalAuraSurface(shape = RoundedCornerShape(20.dp), accent = docAccent, selected = isActive)
-                                    .padding(14.dp),
+                                    .crystalAuraSurface(shape = RoundedCornerShape(13.dp), accent = docAccent, selected = isActive)
+                                    .padding(13.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -869,8 +879,8 @@ fun AiEngineInteractivePanel(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .crystalAuraSurface(shape = RoundedCornerShape(20.dp), accent = slideAccent, selected = apiSelected)
-                            .padding(14.dp),
+                            .crystalAuraSurface(shape = RoundedCornerShape(13.dp), accent = slideAccent, selected = apiSelected)
+                            .padding(13.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(

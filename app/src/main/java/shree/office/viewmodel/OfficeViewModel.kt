@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import shree.office.data.OfficeRepository
 import shree.office.model.*
+import shree.office.ui.theme.AppThemeMode
 import shree.office.ui.theme.AppThemePalette
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -55,6 +56,7 @@ enum class RibbonLayoutMode(val label: String, val subtitle: String) {
 // Immutable UI state snapshot driving the entire Shree Office workspace
 data class OfficeUiState(
     val isDarkTheme: Boolean = true,
+    val glossyPolymorphic: Boolean = true,
     val themePalette: AppThemePalette = AppThemePalette.AURORA_MIST,
     val ribbonLayoutMode: RibbonLayoutMode = RibbonLayoutMode.ESSENTIAL,
     val ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
@@ -86,6 +88,14 @@ data class OfficeUiState(
     // Returns the currently active OpenTab when in editor mode
     val activeTab: OpenTab?
         get() = openTabs.find { it.tabId == activeTabId }
+
+    // Derived 3-way theme mode for compact Settings switcher
+    val appThemeMode: AppThemeMode
+        get() = when {
+            glossyPolymorphic -> AppThemeMode.GLOSSY
+            isDarkTheme -> AppThemeMode.DARK
+            else -> AppThemeMode.LIGHT
+        }
 }
 
 // Central MVVM ViewModel coordinating multi-tab document sessions, debounced low-RAM persistence, undo/redo, and File Manager storage
@@ -110,6 +120,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     init {
         // Restore persisted crystal theme, paper, auto-save & ribbon preferences immediately so first frame matches user choice
         val savedDark = repository.getIsDarkTheme()
+        val savedGlossy = repository.getGlossyPolymorphic()
         val savedPalette = AppThemePalette.fromId(repository.getThemePaletteId())
         val savedLayout = RibbonLayoutMode.fromId(repository.getRibbonLayoutMode())
         val savedDockPos = repository.getRibbonDockPosition()
@@ -120,6 +131,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 isDarkTheme = savedDark,
+                glossyPolymorphic = savedGlossy,
                 themePalette = savedPalette,
                 ribbonLayoutMode = savedLayout,
                 ribbonDockPosition = savedDockPos,
@@ -158,11 +170,31 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Toggles between Dark and Light crystal workspace modes and persists preference
+    // Toggles between Dark and Light polarity (preserves Glossy Polymorphic state) and persists preference
     fun toggleDarkTheme() {
         val next = !_uiState.value.isDarkTheme
         repository.setIsDarkTheme(next)
         _uiState.update { it.copy(isDarkTheme = next) }
+    }
+
+    // Switches between clean Light, clean Dark, and custom Glossy Polymorphic themes
+    fun setThemeMode(mode: AppThemeMode) {
+        when (mode) {
+            AppThemeMode.LIGHT -> {
+                repository.setIsDarkTheme(false)
+                repository.setGlossyPolymorphic(false)
+                _uiState.update { it.copy(isDarkTheme = false, glossyPolymorphic = false) }
+            }
+            AppThemeMode.DARK -> {
+                repository.setIsDarkTheme(true)
+                repository.setGlossyPolymorphic(false)
+                _uiState.update { it.copy(isDarkTheme = true, glossyPolymorphic = false) }
+            }
+            AppThemeMode.GLOSSY -> {
+                repository.setGlossyPolymorphic(true)
+                _uiState.update { it.copy(glossyPolymorphic = true) }
+            }
+        }
     }
 
     // Selects one of the 4 Solid or 4 Gradient crystal theme palettes and persists preference

@@ -207,7 +207,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            ShreeOfficeTheme(darkTheme = state.isDarkTheme, palette = state.themePalette) {
+            ShreeOfficeTheme(
+                darkTheme = state.isDarkTheme,
+                palette = state.themePalette,
+                glossyPolymorphic = state.glossyPolymorphic
+            ) {
                 val activeTab = state.activeTab
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -328,18 +332,13 @@ class MainActivity : ComponentActivity() {
                         },
                         bottomBar = {
                             if (showHomeChrome) {
-                                NavigationBar(
-                                    containerColor = crystalChrome.dockBg,
-                                    tonalElevation = 0.dp,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                                        .border(
-                                            width = 0.9.dp,
-                                            brush = crystalChrome.specularRim,
-                                            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
-                                        )
-                                        .testTag("home_bottom_nav")
-                                ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    HorizontalDivider(thickness = 0.65.dp, color = crystalChrome.hairlineBorder)
+                                    NavigationBar(
+                                        containerColor = crystalChrome.dockBg,
+                                        tonalElevation = 0.dp,
+                                        modifier = Modifier.testTag("home_bottom_nav")
+                                    ) {
                                     NavigationBarItem(
                                         selected = !isToolsRoute && state.selectedHomeTab == HomeNavTab.HOME,
                                         onClick = {
@@ -370,6 +369,7 @@ class MainActivity : ComponentActivity() {
                                         label = { Text("Tools") },
                                         modifier = Modifier.testTag("nav_tools")
                                     )
+                                    }
                                 }
                             }
                         }
@@ -475,6 +475,7 @@ class MainActivity : ComponentActivity() {
                                     ToolsScreen(
                                         state = state,
                                         onToggleTheme = { vm.toggleDarkTheme() },
+                                        onSelectThemeMode = { vm.setThemeMode(it) },
                                         onSelectThemePalette = { vm.setThemePalette(it) },
                                         onToggleAutoSave = { vm.toggleAutoSave() },
                                         onSelectDefaultPaper = { vm.setDefaultPaperTheme(it) },

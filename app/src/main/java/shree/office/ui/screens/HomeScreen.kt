@@ -300,8 +300,10 @@ fun HomeScreen(
                             onValueChange = onSearchChange,
                             placeholder = {
                                 Text(
-                                    if (state.searchUseRegex) "Regex across all Docs, Sheets & Slides..."
-                                    else "Search file names & inside all Docs, Sheets, Slides..."
+                                    text = if (state.searchUseRegex) "Regex search..." else "Search files & content...",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontSize = 12.5.sp
                                 )
                             },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },

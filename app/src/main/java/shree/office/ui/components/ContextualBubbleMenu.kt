@@ -133,11 +133,12 @@ fun ContextualBubbleMenu(
     }
 
     val crystal = LocalCrystalTheme.current
-    // Crisp high-opacity frosted crystal surface matching active theme palette so underlying text never bleeds through
+    val resolvedAccent = shree.office.ui.theme.rememberAdaptiveAccent(accentColor)
+    // Crisp high-opacity frosted surface matching active theme palette so underlying text never bleeds through
     val cardBg = crystal.popoverBg
     val tileBg = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.05f)
-    val rimColor = if (isDark) accentColor.copy(alpha = 0.55f) else accentColor.copy(alpha = 0.42f)
-    val shape = RoundedCornerShape(16.dp)
+    val rimColor = crystal.hairlineBorder.copy(alpha = if (isDark) 0.85f else 0.75f)
+    val shape = RoundedCornerShape(14.dp)
 
     Popup(
         popupPositionProvider = provider,
@@ -188,7 +189,7 @@ fun ContextualBubbleMenu(
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.65.sp,
-                            color = accentColor,
+                            color = resolvedAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(
@@ -254,7 +255,7 @@ fun ContextualBubbleMenu(
                                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                             ) {
                                 options.forEachIndexed { idx, opt ->
-                                    val rowAccent = opt.accent ?: accentColor
+                                    val rowAccent = shree.office.ui.theme.rememberAdaptiveAccent(opt.accent ?: accentColor)
                                     if (idx > 0) {
                                         HorizontalDivider(
                                             thickness = 0.5.dp,

@@ -93,26 +93,26 @@ fun DocRichTextToolbar(
         HorizontalAlign.JUSTIFY -> Icons.Default.FormatAlignJustify
     }
 
-    val dividerColor = colors.outline.copy(alpha = if (crystal.isDark) 0.25f else 0.16f)
-    val barBg = crystal.popoverBg.copy(alpha = if (crystal.isDark) 0.90f else 0.95f)
-    val rimColor = crystal.specularRim
+    val dividerColor = crystal.hairlineBorder
+    val barBg = crystal.popoverBg
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center
+            .background(barBg)
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.6.dp)
+                .background(dividerColor)
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 620.dp)
-                .clip(CircleShape)
-                .background(barBg)
-                .border(0.85.dp, rimColor, CircleShape)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             // Far-Left: Ribbon Tabs Drawer Toggle
             RichFormatToggleButton(
@@ -124,35 +124,28 @@ fun DocRichTextToolbar(
                 onClick = onOpenRibbonTabs
             )
 
-            // Compact 3-mode segment switcher capsule (Aa | ≡ | ✨)
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(colors.surfaceVariant.copy(alpha = if (crystal.isDark) 0.48f else 0.65f))
-                    .padding(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
-                ImeDockSegment.entries.forEach { seg ->
-                    val selected = activeSegment == seg
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(width = 30.dp, height = 28.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) accent else Color.Transparent)
-                            .clickable(onClickLabel = seg.desc) { activeSegment = seg }
-                            .testTag("docs_ime_seg_${seg.name.lowercase()}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = seg.label,
-                            fontSize = if (seg == ImeDockSegment.QUICK) 11.5.sp else 11.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                            color = if (selected) Color.White else colors.onSurface.copy(alpha = 0.80f),
-                            maxLines = 1
-                        )
-                    }
+            ToolbarHairlineDivider(dividerColor)
+
+            // Compact inline mode switchers (Aa | ≡ | ✨) — NO nested capsule inside capsule!
+            ImeDockSegment.entries.forEach { seg ->
+                val selected = activeSegment == seg
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable(onClickLabel = seg.desc) { activeSegment = seg }
+                        .padding(horizontal = 7.dp, vertical = 6.dp)
+                        .testTag("docs_ime_seg_${seg.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = seg.label,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) accent else colors.onSurfaceVariant,
+                        maxLines = 1
+                    )
                 }
             }
 
@@ -372,8 +365,7 @@ private fun RichFormatToggleButton(
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val pillBg = if (active) accent.copy(alpha = 0.20f) else Color.Transparent
-    val pillBorder = if (active) accent.copy(alpha = 0.55f) else Color.Transparent
+    val pillBg = if (active) accent.copy(alpha = 0.18f) else Color.Transparent
     val iconTint = when {
         !enabled -> colors.onSurfaceVariant.copy(alpha = 0.30f)
         active -> accent
@@ -383,10 +375,9 @@ private fun RichFormatToggleButton(
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(width = 36.dp, height = 32.dp)
-            .clip(CircleShape)
+            .size(width = 34.dp, height = 30.dp)
+            .clip(RoundedCornerShape(6.dp))
             .background(pillBg)
-            .border(0.9.dp, pillBorder, CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center
@@ -423,12 +414,11 @@ private fun RichFormatPillAction(
     Row(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .heightIn(min = 32.dp)
-            .clip(CircleShape)
+            .heightIn(min = 30.dp)
+            .clip(RoundedCornerShape(6.dp))
             .background(accent.copy(alpha = 0.12f))
-            .border(0.75.dp, accent.copy(alpha = 0.35f), CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)

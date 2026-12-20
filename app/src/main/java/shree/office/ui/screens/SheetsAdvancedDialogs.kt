@@ -344,6 +344,7 @@ fun SheetCustomMarginsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = shree.office.ui.theme.LocalCrystalTheme.current.popoverBg,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
