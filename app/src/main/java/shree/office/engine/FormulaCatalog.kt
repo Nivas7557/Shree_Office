@@ -134,7 +134,7 @@ object SpreadsheetUtils {
         return row to col
     }
 
-    // Formats an evaluated EvalValue according to the cell's NumberFormatType and decimal precision
+    // Formats an evaluated EvalValue according to custom Excel formatCode or NumberFormatType
     fun formatValue(value: EvalValue, style: CellStyle): String {
         val scalar = value.toScalar()
         if (scalar is EvalValue.Err) return scalar.code
@@ -143,6 +143,12 @@ object SpreadsheetUtils {
 
         val num = scalar.value
         if (num.isNaN() || num.isInfinite()) return "#NUM!"
+
+        val rawCode = style.customFormatCode.trim()
+        if (rawCode.isNotEmpty() && !rawCode.equals("General", ignoreCase = true) && rawCode != "@") {
+            formatWithExcelCode(num, rawCode)?.let { return it }
+        }
+
         val dec = style.decimals.coerceIn(0, 6)
         val decPattern = if (dec > 0) "." + "0".repeat(dec) else ""
 
@@ -153,12 +159,105 @@ object SpreadsheetUtils {
             NumberFormatType.CURRENCY_USD -> "$" + DecimalFormat("#,##0$decPattern", US_DECIMAL_SYMBOLS).format(num)
             NumberFormatType.PERCENT -> DecimalFormat("0$decPattern", US_DECIMAL_SYMBOLS).format(num * 100.0) + "%"
             NumberFormatType.SCIENTIFIC -> DecimalFormat("0.${"0".repeat(dec.coerceAtLeast(1))}E0", US_DECIMAL_SYMBOLS).format(num)
-            NumberFormatType.DATE -> {
-                // Excel serial date epoch offset (days since 1899-12-30)
-                val millis = ((num - 25569.0) * 86400000.0).toLong()
-                SimpleDateFormat("dd-MMM-yyyy", Locale.US).format(Date(millis))
+            NumberFormatType.DATE -> formatExcelSerialDate(num, "dd-MMM-yyyy")
+        }
+    }
+
+    private fun formatExcelSerialDate(serial: Double, pattern: String): String {
+        // Excel serial date epoch offset (days since 1899-12-30)
+        val millis = ((serial - 25569.0) * 86400000.0).toLong()
+        return SimpleDateFormat(pattern, Locale.US).format(Date(millis))
+    }
+
+    private fun formatWithExcelCode(num: Double, fullCode: String): String? {
+        val sections = fullCode.split(";")
+        val sect = when {
+            num < 0 && sections.size >= 2 -> sections[1]
+            num == 0.0 && sections.size >= 3 -> sections[2]
+            else -> sections.first()
+        }
+        val clean = sect
+            .replace(Regex("""\[[^\]]*\]"""), "")
+            .replace(Regex("""\\."""), "")
+            .replace(Regex("""_.|\*."""), "")
+            .trim()
+        if (clean.isEmpty() || clean.equals("General", true)) return null
+
+        val absVal = if (num < 0 && sections.size >= 2) -num else num
+
+        // 1) Date / Time detection (outside quoted literals)
+        val unquoted = clean.replace(Regex("\"[^\"]*\""), "")
+        val hasDateTokens = unquoted.contains(Regex("""[ymdhs]{1,4}""", RegexOption.IGNORE_CASE)) &&
+            !unquoted.contains("0") && !unquoted.contains("#") && !unquoted.contains("E+", ignoreCase = true)
+        if (hasDateTokens && absVal >= 0.0 && absVal < 2958466.0) {
+            var pat = unquoted
+                .replace("mmmm", "MMMM").replace("mmm", "MMM").replace("mm", "MM")
+                .replace("dddd", "EEEE").replace("ddd", "EEE").replace("dd", "dd")
+                .replace("yyyy", "yyyy").replace("yy", "yy")
+                .replace("hh", "HH").replace("ss", "ss")
+            if (pat.contains("AM/PM", ignoreCase = true)) {
+                pat = pat.replace(Regex("""AM/PM""", RegexOption.IGNORE_CASE), "a").replace("HH", "hh")
+            }
+            if (pat.contains("M") || pat.contains("d") || pat.contains("y") || pat.contains("H") || pat.contains("h")) {
+                return runCatching { formatExcelSerialDate(absVal, pat.trim()) }.getOrNull()
             }
         }
+
+        // 2) Scientific
+        if (unquoted.contains("E+", ignoreCase = true) || unquoted.contains("E-", ignoreCase = true)) {
+            val decCount = unquoted.substringAfter('.', "").takeWhile { it == '0' || it == '#' }.length.coerceIn(1, 6)
+            return DecimalFormat("0.${"0".repeat(decCount)}E0", US_DECIMAL_SYMBOLS).format(num)
+        }
+
+        // 3) Percentage
+        if ('%' in unquoted) {
+            val decCount = unquoted.substringAfter('.', "").takeWhile { it == '0' || it == '#' }.length.coerceIn(0, 6)
+            val dp = if (decCount > 0) "." + "0".repeat(decCount) else ""
+            return DecimalFormat("#,##0$dp", US_DECIMAL_SYMBOLS).format(num * 100.0) + "%"
+        }
+
+        // 4) Zero-padded fixed integers (e.g. 0000)
+        if (unquoted.all { it == '0' } && unquoted.length >= 2) {
+            return String.format(Locale.US, "%0${unquoted.length}d", num.toLong())
+        }
+
+        // 5) Numeric with comma grouping, Indian grouping, & currency symbol extraction
+        val prefix = buildString {
+            for (sym in listOf("₹", "$", "€", "£", "¥")) {
+                if (sym in clean) { append(sym); break }
+            }
+            val quoteMatch = Regex("\"([^\"]+)\"").find(clean)
+            if (isEmpty() && quoteMatch != null && clean.indexOf('"') < clean.indexOfAny(charArrayOf('0', '#'))) {
+                append(quoteMatch.groupValues[1])
+            }
+        }
+        val useGrouping = ',' in unquoted
+        val isIndianGrouping = "##,##0" in unquoted
+        val fracPart = unquoted.substringAfter('.', "")
+        val decCount = fracPart.takeWhile { it == '0' || it == '#' }.length.coerceIn(0, 6)
+        val dp = if (decCount > 0) "." + "0".repeat(decCount) else ""
+
+        val formattedNum = if (isIndianGrouping) {
+            formatIndianNumber(absVal, decCount)
+        } else {
+            val pat = if (useGrouping) "#,##0$dp" else "0$dp"
+            DecimalFormat(pat, US_DECIMAL_SYMBOLS).format(absVal)
+        }
+        return if (num < 0 && sections.size < 2 && !formattedNum.startsWith("-")) "-$prefix$formattedNum"
+        else "$prefix$formattedNum"
+    }
+
+    private fun formatIndianNumber(value: Double, decimals: Int): String {
+        val raw = String.format(Locale.US, "%.${decimals}f", value)
+        val parts = raw.split('.')
+        val intPart = parts[0].removePrefix("-")
+        val sign = if (raw.startsWith("-")) "-" else ""
+        val grouped = if (intPart.length <= 3) intPart else {
+            val last3 = intPart.takeLast(3)
+            val rest = intPart.dropLast(3)
+            rest.reversed().chunked(2).joinToString(",").reversed() + "," + last3
+        }
+        return if (parts.size > 1 && decimals > 0) "$sign$grouped.${parts[1]}" else "$sign$grouped"
     }
 
     // Shifts relative cell references inside an Excel formula by (rowDelta, colDelta) during Fill Handle drag or Copy/Paste,

@@ -15,6 +15,7 @@ import java.io.InputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.math.roundToInt
 
 // Handles real OOXML (.docx, .xlsx, .pptx), CSV, and multi-page PDF export & import offline
 object OoxmlEngine {
@@ -226,13 +227,26 @@ object OoxmlEngine {
         val fontXmls = mutableListOf("""<font><sz val="11"/><name val="Calibri"/></font>""")
         val fillKeys = mutableListOf<String>()
         val fillXmls = mutableListOf("""<fill><patternFill patternType="none"/></fill>""", """<fill><patternFill patternType="gray125"/></fill>""")
+        val borderKeys = mutableListOf<String>()
+        val borderXmls = mutableListOf("""<border><left/><right/><top/><bottom/><diagonal/></border>""")
+        val customFmtMap = linkedMapOf<String, Int>()
+        var nextCustomFmtId = 166
         val xfIndexMap = mutableMapOf<CellStyle, Int>()
         val xfXmls = mutableListOf("""<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>""")
 
+        fun sideXml(tag: String, spec: String): String {
+            if (spec.isBlank()) return "<$tag/>"
+            val parts = spec.trim().split(Regex("\\s+"))
+            val styleName = parts.firstOrNull().orEmpty().ifBlank { "thin" }
+            val hex = parts.getOrNull(1)?.removePrefix("#")?.takeIf { it.length == 6 }?.uppercase()
+            return if (hex != null) """<$tag style="$styleName"><color rgb="FF$hex"/></$tag>""" else """<$tag style="$styleName"/>"""
+        }
+
         fun registerStyle(st: CellStyle): Int {
             xfIndexMap[st]?.let { return it }
+            val fontName = st.fontFamily.ifBlank { "Calibri" }
             val colorHex = st.textColorHex.removePrefix("#").takeIf { it.length == 6 }?.uppercase()
-            val fKey = "${st.bold}|${st.italic}|${st.underline}|${st.fontSizeSp.toInt()}|$colorHex"
+            val fKey = "${st.bold}|${st.italic}|${st.underline}|${st.strikethrough}|${st.fontSizeSp.toInt()}|$fontName|$colorHex"
             val fontId = fontKeys.indexOf(fKey).let { idx ->
                 if (idx >= 0) idx + 1 else {
                     fontKeys.add(fKey)
@@ -241,9 +255,10 @@ object OoxmlEngine {
                         if (st.bold) append("<b/>")
                         if (st.italic) append("<i/>")
                         if (st.underline) append("<u/>")
+                        if (st.strikethrough) append("<strike/>")
                         append("<sz val=\"${st.fontSizeSp.toInt().coerceIn(8, 36)}\"/>")
                         if (colorHex != null) append("<color rgb=\"FF$colorHex\"/>")
-                        append("<name val=\"Calibri\"/></font>")
+                        append("<name val=\"${xmlEscape(fontName)}\"/></font>")
                     }
                     fontXmls.add(fb)
                     fontXmls.lastIndex
@@ -257,12 +272,15 @@ object OoxmlEngine {
                     fillXmls.lastIndex
                 }
             }
-            val numFmtId = when (st.numberFormat) {
+            val numFmtId = if (st.customFormatCode.isNotBlank()) {
+                customFmtMap.getOrPut(st.customFormatCode) { nextCustomFmtId++ }
+            } else when (st.numberFormat) {
                 NumberFormatType.CURRENCY_INR -> 164
                 NumberFormatType.CURRENCY_USD -> 165
                 NumberFormatType.PERCENT -> 10
                 NumberFormatType.NUMBER -> 4
                 NumberFormatType.DATE -> 14
+                NumberFormatType.SCIENTIFIC -> 11
                 else -> 0
             }
             val hAlign = when (st.align) {
@@ -271,9 +289,44 @@ object OoxmlEngine {
                 HorizontalAlign.JUSTIFY -> "justify"
                 else -> "left"
             }
-            val borderId = if (st.borderStyle == CellBorderStyle.DEFAULT) 0 else 1
+            val vAlign = when (st.vAlign) {
+                VerticalAlign.TOP -> "top"
+                VerticalAlign.BOTTOM -> "bottom"
+                VerticalAlign.MIDDLE -> "center"
+            }
+            val fallbackSide = when (st.borderStyle) {
+                CellBorderStyle.ALL -> "thin"
+                CellBorderStyle.THICK_BOX -> "medium"
+                else -> ""
+            }
+            val effLeft = st.borderLeft.ifBlank { fallbackSide }
+            val effRight = st.borderRight.ifBlank { fallbackSide }
+            val effTop = st.borderTop.ifBlank { fallbackSide }
+            val effBottom = st.borderBottom.ifBlank {
+                if (st.borderStyle == CellBorderStyle.BOTTOM_DOUBLE) "double" else fallbackSide
+            }
+            val bKey = "$effLeft|$effRight|$effTop|$effBottom"
+            val borderId = if (effLeft.isEmpty() && effRight.isEmpty() && effTop.isEmpty() && effBottom.isEmpty()) 0 else {
+                borderKeys.indexOf(bKey).let { idx ->
+                    if (idx >= 0) idx + 1 else {
+                        borderKeys.add(bKey)
+                        borderXmls.add(
+                            "<border>${sideXml("left", effLeft)}${sideXml("right", effRight)}${sideXml("top", effTop)}${sideXml("bottom", effBottom)}<diagonal/></border>"
+                        )
+                        borderXmls.lastIndex
+                    }
+                }
+            }
             val wrapAttr = if (st.wrapText) """ wrapText="1"""" else ""
-            val xf = """<xf numFmtId="$numFmtId" fontId="$fontId" fillId="$fillId" borderId="$borderId" xfId="0" applyFont="1" applyFill="1" applyAlignment="1" applyNumberFormat="${if (numFmtId > 0) 1 else 0}"><alignment horizontal="$hAlign"$wrapAttr/></xf>"""
+            val shrinkAttr = if (st.shrinkToFit) """ shrinkToFit="1"""" else ""
+            val indentAttr = if (st.indent > 0) """ indent="${st.indent}"""" else ""
+            val rotVal = when {
+                st.textRotationDeg > 0f -> st.textRotationDeg.roundToInt().coerceIn(0, 90)
+                st.textRotationDeg < 0f -> (90 + (-st.textRotationDeg).roundToInt()).coerceIn(91, 180)
+                else -> 0
+            }
+            val rotAttr = if (rotVal != 0) """ textRotation="$rotVal"""" else ""
+            val xf = """<xf numFmtId="$numFmtId" fontId="$fontId" fillId="$fillId" borderId="$borderId" xfId="0" applyFont="1" applyFill="${if (fillId > 0) 1 else 0}" applyBorder="${if (borderId > 0) 1 else 0}" applyAlignment="1" applyNumberFormat="${if (numFmtId > 0) 1 else 0}"><alignment horizontal="$hAlign" vertical="$vAlign"$wrapAttr$shrinkAttr$indentAttr$rotAttr/></xf>"""
             xfXmls.add(xf)
             val id = xfXmls.lastIndex
             xfIndexMap[st] = id
@@ -285,18 +338,20 @@ object OoxmlEngine {
             sheet.cells.mapValues { (_, c) -> if (c.style == CellStyle()) 0 else registerStyle(c.style) }
         }
 
+        val numFmtXmls = buildList {
+            add("""<numFmt numFmtId="164" formatCode="₹#,##0.00"/>""")
+            add("""<numFmt numFmtId="165" formatCode="$#,##0.00"/>""")
+            customFmtMap.forEach { (code, id) ->
+                add("""<numFmt numFmtId="$id" formatCode="${xmlEscape(code)}"/>""")
+            }
+        }
+
         val stylesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="2">
-    <numFmt numFmtId="164" formatCode="₹#,##0.00"/>
-    <numFmt numFmtId="165" formatCode="$#,##0.00"/>
-  </numFmts>
+  <numFmts count="${numFmtXmls.size}">${numFmtXmls.joinToString("")}</numFmts>
   <fonts count="${fontXmls.size}">${fontXmls.joinToString("")}</fonts>
   <fills count="${fillXmls.size}">${fillXmls.joinToString("")}</fills>
-  <borders count="2">
-    <border><left/><right/><top/><bottom/><diagonal/></border>
-    <border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border>
-  </borders>
+  <borders count="${borderXmls.size}">${borderXmls.joinToString("")}</borders>
   <cellXfs count="${xfXmls.size}">${xfXmls.joinToString("")}</cellXfs>
 </styleSheet>"""
 

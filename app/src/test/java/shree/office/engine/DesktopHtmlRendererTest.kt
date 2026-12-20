@@ -101,4 +101,65 @@ class DesktopHtmlRendererTest {
         assertTrue(page.html.contains("applyViewportScale()"))
         assertTrue(page.html.contains("ShreeDeskBridge.onDocMetrics"))
     }
+
+    @Test
+    fun renderWorkbookPagesHandlesPerSideBordersPtFontsDecorationsAndRotation() {
+        val ws = Worksheet(
+            name = "Financials",
+            cells = mapOf(
+                "A1" to SheetCell(
+                    "Header",
+                    style = CellStyle(
+                        bold = true,
+                        underline = true,
+                        strikethrough = true,
+                        fontSizeSp = 14f,
+                        fontFamily = "Cambria",
+                        indent = 2,
+                        textRotationDeg = 45f,
+                        borderTop = "medium #1D4ED8",
+                        borderBottom = "double #107C41"
+                    )
+                ),
+                "B1" to SheetCell(
+                    "123456.5",
+                    style = CellStyle(customFormatCode = "₹#,##,##0.00")
+                )
+            )
+        )
+        val wb = SheetWorkbook(sheets = listOf(ws))
+        val html = DesktopHtmlRenderer.renderWorkbookPages(wb, darkPaper = false, gridlines = DesktopGridlinesMode.SOFT)[0].html
+
+        assertTrue(html.contains("font-size:14.0pt;"))
+        assertTrue(html.contains("font-family:'Cambria'"))
+        assertTrue(html.contains("text-decoration:underline line-through;"))
+        assertTrue(html.contains("border-top:2px solid #1D4ED8;"))
+        assertTrue(html.contains("border-bottom:3px double #107C41;"))
+        assertTrue(html.contains("transform:rotate(-45deg);"))
+        assertTrue(html.contains("₹1,23,456.50"))
+    }
+
+    @Test
+    fun spreadsheetCustomFormatCodeAndShiftFormulaReferencesWorkAccurately() {
+        val inrFormatted = SpreadsheetUtils.formatValue(
+            EvalValue.Num(1234567.8),
+            CellStyle(customFormatCode = "₹#,##,##0.00")
+        )
+        assertTrue(inrFormatted == "₹12,34,567.80")
+
+        val pctFormatted = SpreadsheetUtils.formatValue(
+            EvalValue.Num(0.125),
+            CellStyle(customFormatCode = "0.0%")
+        )
+        assertTrue(pctFormatted == "12.5%")
+
+        val dateFormatted = SpreadsheetUtils.formatValue(
+            EvalValue.Num(45292.0), // 2024-01-01
+            CellStyle(customFormatCode = "dd-mmm-yyyy")
+        )
+        assertTrue(dateFormatted.contains("Jan") && dateFormatted.contains("2024"))
+
+        val shifted = SpreadsheetUtils.shiftFormulaReferences("=SUM(B2:D2)+A$1", rowDelta = 2, colDelta = 1)
+        assertTrue(shifted == "=SUM(C4:E4)+B$1")
+    }
 }

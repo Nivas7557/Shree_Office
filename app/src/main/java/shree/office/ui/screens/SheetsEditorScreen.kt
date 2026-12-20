@@ -3228,9 +3228,30 @@ private fun SpreadsheetGridRow(
     val isRowBreakAfter = pageBreakPlan != null && rowIndex in pageBreakPlan.rowBreakAfter
     val isGroupedRow = rowIndex in sheet.groupedRows
     val baseRowHeightDp = rowHeightForDp(rowIndex)
-    val rowHeightDp = remember(rowIndex, sheet.cells, baseRowHeightDp) {
-        val anyWrapped = (0 until sheet.colCount).any { c -> sheet.cells[SpreadsheetUtils.toCellKey(rowIndex, c)]?.style?.wrapText == true }
-        if (anyWrapped) (baseRowHeightDp + 18f).dp else baseRowHeightDp.dp
+    val rowHeightDp = remember(rowIndex, sheet.cells, sheet.merges, evaluatedMap, baseRowHeightDp) {
+        var maxNeeded = baseRowHeightDp
+        for (c in 0 until sheet.colCount) {
+            val key = SpreadsheetUtils.toCellKey(rowIndex, c)
+            val cell = sheet.cells[key] ?: continue
+            if (!cell.style.wrapText) continue
+            val merge = sheet.merges.find { it.startRow == rowIndex && it.startCol == c }
+            val availW = if (merge != null) {
+                (c until (c + merge.colSpan).coerceAtMost(sheet.colCount)).sumOf { colWidthForDp(it).toDouble() }.toFloat()
+            } else {
+                colWidthForDp(c)
+            }
+            val displayTxt = evaluatedMap[key]?.let { SpreadsheetUtils.formatValue(it, cell.style) } ?: cell.rawValue
+            if (displayTxt.isEmpty()) continue
+            val fSp = cell.style.fontSizeSp.coerceIn(8f, 36f)
+            val charsPerLine = ((availW - 10f) / (fSp * 0.56f)).toInt().coerceAtLeast(4)
+            val lineCount = displayTxt.split('\n').sumOf { part ->
+                ((part.length + charsPerLine - 1) / charsPerLine).coerceAtLeast(1)
+            }.coerceAtLeast(1)
+            val rowSpanDiv = (merge?.rowSpan ?: 1).coerceAtLeast(1)
+            val needed = (lineCount * (fSp * 1.32f) + 10f) / rowSpanDiv
+            if (needed > maxNeeded) maxNeeded = needed
+        }
+        maxNeeded.coerceIn(baseRowHeightDp, 240f).dp
     }
 
     Row(modifier = Modifier.fillMaxWidth().background(if (isFrozen) colors.surfaceVariant.copy(alpha = 0.35f) else Color.Transparent)) {
@@ -3652,6 +3673,30 @@ private fun SpreadsheetCellBox(
         sheet.showGridlines -> colors.outline.copy(alpha = 0.32f)
         else -> Color.Transparent
     }
+    val hasExplicitSideBorders = style.borderTop.isNotBlank() || style.borderRight.isNotBlank() ||
+        style.borderBottom.isNotBlank() || style.borderLeft.isNotBlank()
+
+    fun parseGridSideBorder(spec: String): Triple<Float, Color, String>? {
+        if (spec.isBlank()) return null
+        val parts = spec.trim().split(Regex("\\s+"))
+        val stName = parts.firstOrNull().orEmpty().lowercase()
+        if (stName.isEmpty() || stName == "none") return null
+        val rawCol = OfficeTokens.parseHexColor(parts.getOrNull(1), Color.Unspecified)
+        val col = when {
+            rawCol == Color.Unspecified -> colors.onSurface.copy(alpha = 0.78f)
+            baseBg == Color.Transparent && isDark && rawCol.luminance() < 0.14f -> colors.onSurface.copy(alpha = 0.82f)
+            else -> rawCol
+        }
+        val wDp = when (stName) {
+            "hair" -> 0.7f
+            "thin", "dashed", "dotted", "dashdot", "dashdotdot" -> 1.1f
+            "medium", "mediumdashed", "mediumdashdot", "mediumdashdotdot", "slantdashdot" -> 2.0f
+            "thick" -> 2.8f
+            "double" -> 1.0f
+            else -> 1.1f
+        }
+        return Triple(wDp, col, stName)
+    }
 
     val boxAlignment = when (style.vAlign) {
         VerticalAlign.TOP -> when (style.align) {
@@ -3691,6 +3736,46 @@ private fun SpreadsheetCellBox(
                         drawLine(borderColor, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokeWidth = bw)
                     }
                 }
+                if (hasExplicitSideBorders) {
+                    fun drawSide(spec: String, isHoriz: Boolean, edgeEnd: Boolean) {
+                        val parsed = parseGridSideBorder(spec) ?: return
+                        val (wDp, bCol, stName) = parsed
+                        val sw = wDp.dp.toPx()
+                        val effect = when {
+                            "dotted" in stName -> PathEffect.dashPathEffect(floatArrayOf(2f, 3f))
+                            "dash" in stName -> PathEffect.dashPathEffect(floatArrayOf(7f, 4f))
+                            else -> null
+                        }
+                        if (stName == "double") {
+                            val o1 = 1.5f
+                            val o2 = 5.0f
+                            if (isHoriz) {
+                                val yA = if (edgeEnd) size.height - o1 else o1
+                                val yB = if (edgeEnd) size.height - o2 else o2
+                                drawLine(bCol, Offset(0f, yA), Offset(size.width, yA), strokeWidth = 1.4f)
+                                drawLine(bCol, Offset(0f, yB), Offset(size.width, yB), strokeWidth = 1.4f)
+                            } else {
+                                val xA = if (edgeEnd) size.width - o1 else o1
+                                val xB = if (edgeEnd) size.width - o2 else o2
+                                drawLine(bCol, Offset(xA, 0f), Offset(xA, size.height), strokeWidth = 1.4f)
+                                drawLine(bCol, Offset(xB, 0f), Offset(xB, size.height), strokeWidth = 1.4f)
+                            }
+                        } else {
+                            val half = sw / 2f
+                            if (isHoriz) {
+                                val y = if (edgeEnd) size.height - half else half
+                                drawLine(bCol, Offset(0f, y), Offset(size.width, y), strokeWidth = sw, pathEffect = effect)
+                            } else {
+                                val x = if (edgeEnd) size.width - half else half
+                                drawLine(bCol, Offset(x, 0f), Offset(x, size.height), strokeWidth = sw, pathEffect = effect)
+                            }
+                        }
+                    }
+                    if (!isMergeContinuation && style.borderTop.isNotBlank()) drawSide(style.borderTop, isHoriz = true, edgeEnd = false)
+                    if (!hideMergeBottomSeam && style.borderBottom.isNotBlank()) drawSide(style.borderBottom, isHoriz = true, edgeEnd = true)
+                    if (style.borderLeft.isNotBlank()) drawSide(style.borderLeft, isHoriz = false, edgeEnd = false)
+                    if (style.borderRight.isNotBlank()) drawSide(style.borderRight, isHoriz = false, edgeEnd = true)
+                }
                 // In-cell Excel Data Bar (conditional formatting visual bar)
                 val barRatio = condVisual?.dataBarRatio
                 if (barRatio != null && barRatio > 0f) {
@@ -3701,8 +3786,8 @@ private fun SpreadsheetCellBox(
                         size = androidx.compose.ui.geometry.Size((size.width - 2f) * barRatio, (size.height - 4f).coerceAtLeast(2f))
                     )
                 }
-                // Accounting double bottom border for Total cells
-                if (style.borderStyle == CellBorderStyle.BOTTOM_DOUBLE && !hideMergeBottomSeam) {
+                // Accounting double bottom border for Total cells (only if explicit borderBottom didn't already draw double)
+                if (style.borderStyle == CellBorderStyle.BOTTOM_DOUBLE && style.borderBottom.isBlank() && !hideMergeBottomSeam) {
                     val y1 = size.height - 2f
                     val y2 = size.height - 6f
                     drawLine(OfficeTokens.SheetGreen, Offset(0f, y1), Offset(size.width, y1), strokeWidth = 1.6f)
@@ -3763,7 +3848,12 @@ private fun SpreadsheetCellBox(
                 onClick = { onSelectCell(mergeAnchorRow, mergeAnchorCol) },
                 onLongClick = { onLongPressCell(mergeAnchorRow, mergeAnchorCol) }
             )
-            .padding(horizontal = 5.dp, vertical = 2.dp),
+            .padding(
+                start = (5 + style.indent * 8).dp,
+                end = 5.dp,
+                top = 2.dp,
+                bottom = 2.dp
+            ),
         contentAlignment = boxAlignment
     ) {
         if (!sparkSpec.isNullOrBlank()) {
@@ -3818,11 +3908,26 @@ private fun SpreadsheetCellBox(
                 Text("Spark?", fontSize = 9.sp, color = OfficeTokens.SheetGreen)
             }
         } else {
+            val cellFontFamily = when {
+                evalVal is EvalValue.Num || showFormulas -> JetBrainsMonoFamily
+                style.fontFamily.contains("Times", true) || style.fontFamily.contains("Cambria", true) ||
+                    style.fontFamily.contains("Georgia", true) || style.fontFamily.contains("Caladea", true) ||
+                    style.fontFamily.contains("Tinos", true) || style.fontFamily.contains("Serif", true) ->
+                    OfficeTokens.resolveFontFamily("Merriweather")
+                style.fontFamily.contains("Mono", true) || style.fontFamily.contains("Consolas", true) ||
+                    style.fontFamily.contains("Courier", true) -> JetBrainsMonoFamily
+                else -> MaterialTheme.typography.bodyMedium.fontFamily
+            }
+            val effectiveFontSp = if (style.shrinkToFit && !style.wrapText && display.isNotEmpty()) {
+                val estW = display.length * style.fontSizeSp * 0.56f
+                val availW = (colWidthDp * colSpan - 12f).coerceAtLeast(24f)
+                if (estW > availW) (style.fontSizeSp * (availW / estW)).coerceAtLeast(7.5f) else style.fontSizeSp
+            } else style.fontSizeSp
             Text(
                 text = display,
                 color = ink,
-                fontSize = style.fontSizeSp.sp,
-                fontFamily = if (evalVal is EvalValue.Num || showFormulas) JetBrainsMonoFamily else MaterialTheme.typography.bodyMedium.fontFamily,
+                fontSize = effectiveFontSp.sp,
+                fontFamily = cellFontFamily,
                 fontWeight = if (style.bold) FontWeight.Bold else FontWeight.Normal,
                 fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal,
                 textDecoration = if (decorations.isEmpty()) TextDecoration.None else TextDecoration.combine(decorations),

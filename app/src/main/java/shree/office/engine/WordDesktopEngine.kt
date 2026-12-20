@@ -41,6 +41,9 @@ object WordDesktopEngine {
         var italic: Boolean? = null,
         var underline: Boolean? = null,
         var strike: Boolean? = null,
+        var caps: Boolean? = null,
+        var smallCaps: Boolean? = null,
+        var vanish: Boolean? = null,
         var color: String? = null,
         var highlight: String? = null,
         var bg: String? = null,
@@ -53,6 +56,9 @@ object WordDesktopEngine {
             italic = over.italic ?: italic,
             underline = over.underline ?: underline,
             strike = over.strike ?: strike,
+            caps = over.caps ?: caps,
+            smallCaps = over.smallCaps ?: smallCaps,
+            vanish = over.vanish ?: vanish,
             color = over.color ?: color,
             highlight = over.highlight ?: highlight,
             bg = over.bg ?: bg,
@@ -72,13 +78,18 @@ object WordDesktopEngine {
                 false -> append("font-style:normal;")
                 null -> Unit
             }
+            if (caps == true) append("text-transform:uppercase;")
+            if (smallCaps == true) append("font-variant:small-caps;")
             val deco = ArrayList<String>(2)
             if (underline == true) deco.add("underline")
             if (strike == true) deco.add("line-through")
             if (deco.isNotEmpty()) append("text-decoration:${deco.joinToString(" ")};")
             color?.let { c ->
-                val adapted = if (dark && (c.equals("#000000", true) || c.equals("#111111", true) || c.equals("#222222", true))) "#F1F5F9" else c
-                append("color:$adapted;")
+                if (c == "inherit") append("color:inherit;")
+                else {
+                    val adapted = if (dark && (c.equals("#000000", true) || c.equals("#111111", true) || c.equals("#222222", true))) "#F1F5F9" else c
+                    append("color:$adapted;")
+                }
             }
             (highlight ?: bg)?.let { append("background-color:$it;") }
             when (vertAlign) {
@@ -273,11 +284,30 @@ object WordDesktopEngine {
                 }
             }
 
-            // 4. Stylesheet (docDefaults + style inheritance)
+            // 4. Stylesheet (docDefaults + paragraph/character/table style inheritance)
             val defaultRun = RunStyle(fontFamily = minorFont, fontSizePt = 11f)
             val defaultPara = ParaDefaults(align = "left", spaceBeforePt = 0f, spaceAfterPt = 0f, lineMult = 1.15f)
             val styleMap = HashMap<String, StyleDef>()
+            val tblStyleBorders = HashMap<String, MutableMap<String, String>>()
+            val tblStyleFirstRowBold = HashSet<String>()
+            val tblStyleFirstRowFill = HashMap<String, String>()
             var normalStyleId: String? = null
+
+            fun borderCssQuick(styleVal: String?, szEighths: String?, colorVal: String?): String? {
+                if (styleVal == null) return null
+                if (styleVal.equals("none", true) || styleVal.equals("nil", true)) return "none"
+                val wPt = (szEighths?.toFloatOrNull()?.div(8f) ?: 0.5f).coerceIn(0.4f, 4f)
+                val col = safeHex(colorVal)?.let { c ->
+                    if (darkPaper && (c.equals("#000000", true) || c.equals("#111111", true))) "#475569" else c
+                } ?: if (darkPaper) "#475569" else "#94A3B8"
+                val cssType = when {
+                    styleVal.contains("dash", true) -> "dashed"
+                    styleVal.contains("dot", true) -> "dotted"
+                    styleVal.contains("double", true) -> "double"
+                    else -> "solid"
+                }
+                return "${fmt2(wPt)}pt $cssType $col"
+            }
 
             zipText(zip, "word/styles.xml")?.let { xml ->
                 val p = newParser(xml)
@@ -285,7 +315,10 @@ object WordDesktopEngine {
                 var inRPr = false
                 var inPPr = false
                 var inTabs = false
+                var inTblBorders = false
+                var inTblStylePr: String? = null
                 var curStyleId: String? = null
+                var curStyleType: String? = null
                 val styleTabs = ArrayList<WordTabStop>()
 
                 while (p.eventType != XmlPullParser.END_DOCUMENT) {
@@ -295,32 +328,40 @@ object WordDesktopEngine {
                             "docDefaults" -> inDocDef = true
                             "style" -> {
                                 curStyleId = attr(p, "styleId")
+                                curStyleType = attr(p, "type")?.lowercase()
                                 styleTabs.clear()
-                                val isDef = parseBool(attr(p, "default")) && attr(p, "type") == "paragraph"
+                                val isDef = parseBool(attr(p, "default")) && curStyleType == "paragraph"
                                 if (isDef && curStyleId != null) normalStyleId = curStyleId
                                 if (curStyleId != null && curStyleId !in styleMap) styleMap[curStyleId] = StyleDef()
                             }
-                            "basedOn" -> curStyleId?.let { styleMap[it]?.basedOn = attr(p, "val") }
+                            "tblStylePr" -> inTblStylePr = attr(p, "type")?.lowercase()
+                            "tblBorders" -> if (curStyleType == "table" && inTblStylePr == null) inTblBorders = true
+                            "top", "bottom", "left", "right", "insideH", "insideV" -> if (inTblBorders && curStyleId != null) {
+                                borderCssQuick(attr(p, "val"), attr(p, "sz"), attr(p, "color"))?.let { css ->
+                                    tblStyleBorders.getOrPut(curStyleId) { HashMap() }[tag] = css
+                                }
+                            }
+                            "basedOn" -> if (inTblStylePr == null) curStyleId?.let { styleMap[it]?.basedOn = attr(p, "val") }
                             "rPr" -> inRPr = true
                             "pPr" -> inPPr = true
                             "tabs" -> inTabs = true
-                            "contextualSpacing" -> if (inPPr && curStyleId != null) {
+                            "contextualSpacing" -> if (inPPr && curStyleId != null && inTblStylePr == null) {
                                 styleMap[curStyleId]?.para?.contextualSpacing = parseBool(attr(p, "val"))
                             }
-                            "tab" -> if (inTabs && inPPr && curStyleId != null) {
+                            "tab" -> if (inTabs && inPPr && curStyleId != null && inTblStylePr == null) {
                                 val pos = attr(p, "pos")?.toFloatOrNull()?.div(20f)
                                 val tabVal = attr(p, "val")?.lowercase() ?: "left"
                                 if (pos != null) {
                                     styleTabs.add(WordTabStop(posPt = pos, align = tabVal, isClear = tabVal == "clear"))
                                 }
                             }
-                            "rFonts" -> if (inRPr) {
+                            "rFonts" -> if (inRPr && inTblStylePr == null) {
                                 resolveFont(p)?.let { f ->
                                     if (inDocDef) defaultRun.fontFamily = f
                                     else curStyleId?.let { styleMap[it]?.run?.fontFamily = f }
                                 }
                             }
-                            "sz", "szCs" -> if (inRPr) {
+                            "sz", "szCs" -> if (inRPr && inTblStylePr == null) {
                                 val pt = attr(p, "val")?.toFloatOrNull()?.div(2f)
                                 if (pt != null && pt in 4f..144f) {
                                     if (tag == "sz") {
@@ -332,23 +373,32 @@ object WordDesktopEngine {
                                     }
                                 }
                             }
-                            "b" -> if (inRPr && curStyleId != null) styleMap[curStyleId]?.run?.bold = parseBool(attr(p, "val"))
-                            "i" -> if (inRPr && curStyleId != null) styleMap[curStyleId]?.run?.italic = parseBool(attr(p, "val"))
-                            "u" -> if (inRPr && curStyleId != null) {
+                            "b" -> if (inRPr && curStyleId != null) {
+                                val bv = parseBool(attr(p, "val"))
+                                if (inTblStylePr == "firstRow" && bv) tblStyleFirstRowBold.add(curStyleId)
+                                else if (inTblStylePr == null) styleMap[curStyleId]?.run?.bold = bv
+                            }
+                            "i" -> if (inRPr && curStyleId != null && inTblStylePr == null) styleMap[curStyleId]?.run?.italic = parseBool(attr(p, "val"))
+                            "u" -> if (inRPr && curStyleId != null && inTblStylePr == null) {
                                 val uv = attr(p, "val")
                                 styleMap[curStyleId]?.run?.underline = uv == null || !uv.equals("none", true)
                             }
-                            "strike" -> if (inRPr && curStyleId != null) styleMap[curStyleId]?.run?.strike = parseBool(attr(p, "val"))
-                            "color" -> if (inRPr) {
+                            "strike", "dstrike" -> if (inRPr && curStyleId != null && inTblStylePr == null) styleMap[curStyleId]?.run?.strike = parseBool(attr(p, "val"))
+                            "caps" -> if (inRPr && curStyleId != null && inTblStylePr == null) styleMap[curStyleId]?.run?.caps = parseBool(attr(p, "val"))
+                            "smallCaps" -> if (inRPr && curStyleId != null && inTblStylePr == null) styleMap[curStyleId]?.run?.smallCaps = parseBool(attr(p, "val"))
+                            "shd" -> if (curStyleType == "table" && inTblStylePr == "firstRow" && curStyleId != null) {
+                                resolveShd(p)?.let { tblStyleFirstRowFill[curStyleId] = it }
+                            }
+                            "color" -> if (inRPr && inTblStylePr == null) {
                                 resolveColor(p)?.let { col ->
                                     if (inDocDef) defaultRun.color = col
                                     else curStyleId?.let { styleMap[it]?.run?.color = col }
                                 }
                             }
-                            "jc" -> if (inPPr && curStyleId != null) {
+                            "jc" -> if (inPPr && curStyleId != null && inTblStylePr == null) {
                                 styleMap[curStyleId]?.para?.align = mapJc(attr(p, "val"))
                             }
-                            "spacing" -> if (inPPr) {
+                            "spacing" -> if (inPPr && inTblStylePr == null) {
                                 val b = attr(p, "before")?.toFloatOrNull()?.div(20f)
                                 val a = attr(p, "after")?.toFloatOrNull()?.div(20f)
                                 val lv = attr(p, "line")?.toFloatOrNull()
@@ -367,22 +417,25 @@ object WordDesktopEngine {
                                     lh?.let { styleMap[sid]?.para?.lineHeightPt = it }
                                 }
                             }
-                            "ind" -> if (inPPr && curStyleId != null) {
+                            "ind" -> if (inPPr && curStyleId != null && inTblStylePr == null) {
                                 (attr(p, "left") ?: attr(p, "start"))?.toFloatOrNull()?.let { styleMap[curStyleId]?.para?.leftPt = it / 20f }
                                 (attr(p, "right") ?: attr(p, "end"))?.toFloatOrNull()?.let { styleMap[curStyleId]?.para?.rightPt = it / 20f }
                                 attr(p, "firstLine")?.toFloatOrNull()?.let { styleMap[curStyleId]?.para?.firstLinePt = it / 20f }
                                 attr(p, "hanging")?.toFloatOrNull()?.let { styleMap[curStyleId]?.para?.hangingPt = it / 20f }
                             }
-                            "numId" -> if (inPPr && curStyleId != null) styleMap[curStyleId]?.para?.numId = attr(p, "val")
-                            "ilvl" -> if (inPPr && curStyleId != null) styleMap[curStyleId]?.para?.ilvl = attr(p, "val")?.toIntOrNull()
+                            "numId" -> if (inPPr && curStyleId != null && inTblStylePr == null) styleMap[curStyleId]?.para?.numId = attr(p, "val")
+                            "ilvl" -> if (inPPr && curStyleId != null && inTblStylePr == null) styleMap[curStyleId]?.para?.ilvl = attr(p, "val")?.toIntOrNull()
                         }
                         XmlPullParser.END_TAG -> when (tag) {
                             "docDefaults" -> inDocDef = false
+                            "tblStylePr" -> inTblStylePr = null
+                            "tblBorders" -> inTblBorders = false
                             "style" -> {
                                 if (curStyleId != null && styleTabs.isNotEmpty()) {
                                     styleMap[curStyleId]?.para?.tabStops = styleTabs.toList()
                                 }
                                 curStyleId = null
+                                curStyleType = null
                             }
                             "rPr" -> inRPr = false
                             "pPr" -> inPPr = false
@@ -402,8 +455,8 @@ object WordDesktopEngine {
                     chain.add(def)
                     cur = def.basedOn
                 }
-                var r = defaultRun
-                var pr = defaultPara
+                var r = defaultRun.copy()
+                var pr = defaultPara.copy()
                 for (i in chain.indices.reversed()) {
                     r = r.mergeFrom(chain[i].run)
                     pr = pr.mergeFrom(chain[i].para)
@@ -525,7 +578,7 @@ object WordDesktopEngine {
                     fun flushRun() {
                         val rs = curRun ?: return
                         val txt = curRunText.toString()
-                        if (txt.isNotEmpty()) {
+                        if (rs.vanish != true && txt.isNotEmpty()) {
                             val css = rs.toCss(darkPaper)
                             val rendered = buildString {
                                 for (ch in txt) {
@@ -545,7 +598,7 @@ object WordDesktopEngine {
                     }
 
                     var depth = 1
-                    while (p.next() != XmlPullParser.END_DOCUMENT && depth > 0) {
+                    while (depth > 0 && p.next() != XmlPullParser.END_DOCUMENT) {
                         val t = p.eventType
                         val tag = local(p.name)
                         if (t == XmlPullParser.START_TAG) {
@@ -555,7 +608,7 @@ object WordDesktopEngine {
                                 continue
                             }
                             when (tag) {
-                                "instrText", "delText", "del", "moveFrom" -> {
+                                "instrText", "delText", "del", "moveFrom", "Fallback" -> {
                                     skipDepth = 1
                                 }
                                 "pPr" -> inPPr = true
@@ -644,6 +697,12 @@ object WordDesktopEngine {
                                     curRun = baseRunStyle.copy()
                                 }
                                 "rPr" -> inRPr = true
+                                "rStyle" -> if (inRPr && inRun && curRun != null) {
+                                    attr(p, "val")?.let { rsId ->
+                                        val cRun = resolveStyle(rsId).first
+                                        curRun = curRun?.mergeFrom(cRun)
+                                    }
+                                }
                                 "t" -> if (inRun) inText = true
                                 "rFonts" -> if (inRPr) {
                                     resolveFont(p)?.let { f ->
@@ -651,10 +710,14 @@ object WordDesktopEngine {
                                         else if (inPPr) baseRunStyle.fontFamily = f
                                     }
                                 }
-                                "sz" -> if (inRPr) {
+                                "sz", "szCs" -> if (inRPr) {
                                     attr(p, "val")?.toFloatOrNull()?.div(2f)?.let { pt ->
-                                        if (inRun && curRun != null) curRun?.fontSizePt = pt
-                                        else if (inPPr) baseRunStyle.fontSizePt = pt
+                                        if (pt in 4f..144f) {
+                                            if (tag == "sz" || (inRun && curRun?.fontSizePt == null)) {
+                                                if (inRun && curRun != null) curRun?.fontSizePt = pt
+                                                else if (inPPr) baseRunStyle.fontSizePt = pt
+                                            }
+                                        }
                                     }
                                 }
                                 "b" -> if (inRPr) {
@@ -673,15 +736,35 @@ object WordDesktopEngine {
                                     if (inRun && curRun != null) curRun?.underline = on
                                     else if (inPPr) baseRunStyle.underline = on
                                 }
-                                "strike" -> if (inRPr) {
+                                "strike", "dstrike" -> if (inRPr) {
                                     val sv = parseBool(attr(p, "val"))
                                     if (inRun && curRun != null) curRun?.strike = sv
                                     else if (inPPr) baseRunStyle.strike = sv
                                 }
+                                "caps" -> if (inRPr) {
+                                    val cv = parseBool(attr(p, "val"))
+                                    if (inRun && curRun != null) curRun?.caps = cv
+                                    else if (inPPr) baseRunStyle.caps = cv
+                                }
+                                "smallCaps" -> if (inRPr) {
+                                    val cv = parseBool(attr(p, "val"))
+                                    if (inRun && curRun != null) curRun?.smallCaps = cv
+                                    else if (inPPr) baseRunStyle.smallCaps = cv
+                                }
+                                "vanish" -> if (inRPr) {
+                                    val vv = parseBool(attr(p, "val"))
+                                    if (inRun && curRun != null) curRun?.vanish = vv
+                                }
                                 "color" -> if (inRPr) {
-                                    resolveColor(p)?.let { c ->
-                                        if (inRun && curRun != null) curRun?.color = c
-                                        else if (inPPr) baseRunStyle.color = c
+                                    val rawCol = attr(p, "val")
+                                    if (rawCol.equals("auto", true)) {
+                                        if (inRun && curRun != null) curRun?.color = "inherit"
+                                        else if (inPPr) baseRunStyle.color = "inherit"
+                                    } else {
+                                        resolveColor(p)?.let { c ->
+                                            if (inRun && curRun != null) curRun?.color = c
+                                            else if (inPPr) baseRunStyle.color = c
+                                        }
                                     }
                                 }
                                 "highlight" -> if (inRPr && curRun != null) curRun?.highlight = highlightToHex(attr(p, "val"))
@@ -848,17 +931,26 @@ object WordDesktopEngine {
                 fun readTableHtml(): String {
                     val colWidthsPt = ArrayList<Float>()
                     val tblBorders = HashMap<String, String>()
+                    var tblStyleId: String? = null
+                    var tblJc: String? = null
+                    var tblWidthPct: Float? = null
+                    var tblWidthPt: Float? = null
                     var tblMarTop = 2.5f; var tblMarBot = 2.5f; var tblMarLeft = 5.4f; var tblMarRight = 5.4f
+                    var inTblPr = false
                     var inTblBorders = false
                     var inTblCellMar = false
+                    var inTrPr = false
                     var inTcPr = false
                     var inTcBorders = false
+                    var inTcMar = false
                     var depth = 1
 
                     val gridRows = ArrayList<ArrayList<CellSpec>>()
                     val headerRowFlags = ArrayList<Boolean>()
+                    val rowHeightsPt = ArrayList<Float?>()
                     var curRow = ArrayList<CellSpec>()
                     var curRowIsHeader = false
+                    var curRowHeightPt: Float? = null
                     var inRow = false
                     var inCell = false
                     var cellFill: String? = null
@@ -869,20 +961,34 @@ object WordDesktopEngine {
                     var cellWidthPt: Float? = null
                     val cellContent = StringBuilder()
 
-                    while (p.next() != XmlPullParser.END_DOCUMENT && depth > 0) {
+                    while (depth > 0 && p.next() != XmlPullParser.END_DOCUMENT) {
                         val t = p.eventType
                         val tag = local(p.name)
                         if (t == XmlPullParser.START_TAG) {
                             depth++
                             when (tag) {
-                                "gridCol" -> attr(p, "w")?.toFloatOrNull()?.let { colWidthsPt.add(it / 20f) }
-                                "tblBorders" -> inTblBorders = true
-                                "tblCellMar" -> inTblCellMar = true
-                                "tblHeader" -> if (inRow && !inCell && parseBool(attr(p, "val"))) curRowIsHeader = true
+                                "tblPr" -> if (!inCell) inTblPr = true
+                                "tblStyle" -> if (inTblPr && !inCell) tblStyleId = attr(p, "val")
+                                "tblW" -> if (inTblPr && !inCell) {
+                                    val wVal = attr(p, "w")?.toFloatOrNull()
+                                    val wType = attr(p, "type")?.lowercase()
+                                    if (wVal != null && wVal > 0f) {
+                                        if (wType == "pct") tblWidthPct = (wVal / 50f).coerceIn(10f, 100f)
+                                        else if (wType == "dxa" || wType == null) tblWidthPt = wVal / 20f
+                                    }
+                                }
+                                "jc" -> if (inTblPr && !inCell) tblJc = mapJc(attr(p, "val"))
+                                "gridCol" -> if (!inCell) attr(p, "w")?.toFloatOrNull()?.let { colWidthsPt.add(it / 20f) }
+                                "tblBorders" -> if (!inCell) inTblBorders = true
+                                "tblCellMar" -> if (!inCell) inTblCellMar = true
+                                "trPr" -> if (inRow && !inCell) inTrPr = true
+                                "tblHeader" -> if (inTrPr && parseBool(attr(p, "val"))) curRowIsHeader = true
+                                "trHeight" -> if (inTrPr) attr(p, "val")?.toFloatOrNull()?.let { curRowHeightPt = it / 20f }
                                 "tr" -> {
                                     inRow = true
                                     curRow = ArrayList()
                                     curRowIsHeader = false
+                                    curRowHeightPt = null
                                 }
                                 "tc" -> {
                                     inCell = true
@@ -892,6 +998,7 @@ object WordDesktopEngine {
                                 }
                                 "tcPr" -> if (inCell) inTcPr = true
                                 "tcBorders" -> if (inTcPr) inTcBorders = true
+                                "tcMar" -> if (inTcPr) inTcMar = true
                                 "tcW" -> if (inTcPr && attr(p, "type") != "pct") {
                                     attr(p, "w")?.toFloatOrNull()?.let { cellWidthPt = it / 20f }
                                 }
@@ -906,7 +1013,7 @@ object WordDesktopEngine {
                                 }
                                 "shd" -> if (inTcPr) resolveShd(p)?.let { cellFill = it }
                                 "top", "bottom", "left", "right", "insideH", "insideV" -> {
-                                    if (inTblCellMar && !inTcPr) {
+                                    if (inTblCellMar && !inTcPr && !inCell) {
                                         val wPt = attr(p, "w")?.toFloatOrNull()?.div(20f)
                                         if (wPt != null) when (tag) {
                                             "top" -> tblMarTop = wPt
@@ -914,7 +1021,7 @@ object WordDesktopEngine {
                                             "left" -> tblMarLeft = wPt
                                             "right" -> tblMarRight = wPt
                                         }
-                                    } else {
+                                    } else if (!inTcMar) {
                                         val bCss = borderCss(attr(p, "val"), attr(p, "sz"), attr(p, "color"))
                                         if (inTcBorders && bCss != null) cellBorderMap[tag] = bCss
                                         else if (inTblBorders && bCss != null) tblBorders[tag] = bCss
@@ -924,11 +1031,18 @@ object WordDesktopEngine {
                                     cellContent.append(readParagraphHtml(inTable = true))
                                     depth--
                                 }
+                                "tbl" -> if (inCell) {
+                                    cellContent.append(readTableHtml())
+                                    depth--
+                                }
                             }
                         } else if (t == XmlPullParser.END_TAG) {
                             when (tag) {
-                                "tblBorders" -> inTblBorders = false
-                                "tblCellMar" -> inTblCellMar = false
+                                "tblPr" -> if (!inCell) inTblPr = false
+                                "tblBorders" -> if (!inCell) inTblBorders = false
+                                "tblCellMar" -> if (!inCell) inTblCellMar = false
+                                "trPr" -> if (!inCell) inTrPr = false
+                                "tcMar" -> inTcMar = false
                                 "tcBorders" -> inTcBorders = false
                                 "tcPr" -> inTcPr = false
                                 "tc" -> if (inCell) {
@@ -948,12 +1062,19 @@ object WordDesktopEngine {
                                 "tr" -> if (inRow) {
                                     gridRows.add(curRow)
                                     headerRowFlags.add(curRowIsHeader)
+                                    rowHeightsPt.add(curRowHeightPt)
                                     inRow = false
                                 }
                             }
                             depth--
                         }
                     }
+
+                    // Merge table-style borders beneath inline tblBorders
+                    val styleBorders = tblStyleId?.let { tblStyleBorders[it] }
+                    val effTblBorders = HashMap<String, String>()
+                    styleBorders?.let { effTblBorders.putAll(it) }
+                    effTblBorders.putAll(tblBorders)
 
                     // Resolve vertical cell merges (rowspan)
                     val skipSet = HashSet<Pair<Int, Int>>()
@@ -983,23 +1104,31 @@ object WordDesktopEngine {
                         }
                     }
 
-                    val defaultFallbackBorder = if (tblBorders.isEmpty()) "0.5pt solid ${if (darkPaper) "#334155" else "#CBD5E1"}" else "none"
+                    val defaultFallbackBorder = if (effTblBorders.isEmpty() && tblStyleId?.contains("grid", true) == true) {
+                        "0.5pt solid ${if (darkPaper) "#334155" else "#000000"}"
+                    } else "none"
+                    val isFirstRowBold = tblStyleId?.let { it in tblStyleFirstRowBold } == true
+                    val firstRowFill = tblStyleId?.let { tblStyleFirstRowFill[it] }
                     val headHtml = StringBuilder()
                     val bodyHtml = StringBuilder()
 
                     gridRows.forEachIndexed { rIdx, row ->
                         val target = if (headerRowFlags.getOrNull(rIdx) == true && headHtml.isEmpty() || (rIdx > 0 && headerRowFlags.getOrNull(rIdx) == true && headerRowFlags.getOrNull(rIdx - 1) == true)) headHtml else bodyHtml
-                        target.append("<tr>")
+                        val rh = rowHeightsPt.getOrNull(rIdx)
+                        val rowAttr = if (rh != null && rh > 8f) " style=\"height:${fmt1(rh)}pt;\"" else ""
+                        target.append("<tr$rowAttr>")
                         row.forEachIndexed { cIdx, cell ->
                             if ((rIdx to cIdx) in skipSet) return@forEachIndexed
                             val rs = if (cell.rowSpan > 1) " rowspan=\"${cell.rowSpan}\"" else ""
                             val cs = if (cell.colSpan > 1) " colspan=\"${cell.colSpan}\"" else ""
-                            val bTop = cell.borders["top"] ?: (if (rIdx == 0) tblBorders["top"] else tblBorders["insideH"]) ?: defaultFallbackBorder
-                            val bBot = cell.borders["bottom"] ?: (if (rIdx + cell.rowSpan >= gridRows.size) tblBorders["bottom"] else tblBorders["insideH"]) ?: defaultFallbackBorder
-                            val bLeft = cell.borders["left"] ?: (if (cIdx == 0) tblBorders["left"] else tblBorders["insideV"]) ?: defaultFallbackBorder
-                            val bRight = cell.borders["right"] ?: (if (cIdx == row.lastIndex) tblBorders["right"] else tblBorders["insideV"]) ?: defaultFallbackBorder
+                            val bTop = cell.borders["top"] ?: (if (rIdx == 0) effTblBorders["top"] else effTblBorders["insideH"]) ?: defaultFallbackBorder
+                            val bBot = cell.borders["bottom"] ?: (if (rIdx + cell.rowSpan >= gridRows.size) effTblBorders["bottom"] else effTblBorders["insideH"]) ?: defaultFallbackBorder
+                            val bLeft = cell.borders["left"] ?: (if (cIdx == 0) effTblBorders["left"] else effTblBorders["insideV"]) ?: defaultFallbackBorder
+                            val bRight = cell.borders["right"] ?: (if (cIdx == row.lastIndex) effTblBorders["right"] else effTblBorders["insideV"]) ?: defaultFallbackBorder
+                            val effFill = cell.fill ?: (if (rIdx == 0) firstRowFill else null)
                             val st = buildString {
-                                cell.fill?.let { append("background-color:$it;") }
+                                effFill?.let { append("background-color:$it;") }
+                                if (rIdx == 0 && isFirstRowBold) append("font-weight:700;")
                                 append("vertical-align:${cell.vAlign};")
                                 append("padding:${fmt1(tblMarTop)}pt ${fmt1(tblMarRight)}pt ${fmt1(tblMarBot)}pt ${fmt1(tblMarLeft)}pt;")
                                 cell.widthPt?.let { if (it > 8f) append("width:${fmt1(it)}pt;") }
@@ -1017,12 +1146,29 @@ object WordDesktopEngine {
                         } + "</colgroup>"
                     } else ""
                     val thead = if (headHtml.isNotEmpty()) "<thead>$headHtml</thead>" else ""
-                    return "<table class=\"doc-tbl\">$colGroup$thead<tbody>$bodyHtml</tbody></table>"
+                    val tblStyleCss = buildString {
+                        when {
+                            tblWidthPct != null -> append("width:${fmt1(tblWidthPct)}%;")
+                            tblWidthPt != null -> append("width:${fmt1(tblWidthPt)}pt;max-width:100%;")
+                        }
+                        when (tblJc) {
+                            "center" -> append("margin-left:auto;margin-right:auto;")
+                            "right" -> append("margin-left:auto;margin-right:0;")
+                        }
+                    }
+                    val stAttr = if (tblStyleCss.isNotEmpty()) " style=\"$tblStyleCss\"" else ""
+                    return "<table class=\"doc-tbl\"$stAttr>$colGroup$thead<tbody>$bodyHtml</tbody></table>"
                 }
 
+                var skipBodyDepth = 0
                 while (p.eventType != XmlPullParser.END_DOCUMENT) {
-                    if (p.eventType == XmlPullParser.START_TAG) {
-                        when (local(p.name)) {
+                    val evType = p.eventType
+                    val tName = local(p.name)
+                    if (evType == XmlPullParser.START_TAG) {
+                        if (skipBodyDepth > 0) {
+                            skipBodyDepth++
+                        } else when (tName) {
+                            "Fallback" -> skipBodyDepth = 1
                             "pgSz" -> if (isMainBody) {
                                 var w = attr(p, "w")?.toFloatOrNull()?.div(20f) ?: 595.3f
                                 var h = attr(p, "h")?.toFloatOrNull()?.div(20f) ?: 841.9f
@@ -1038,11 +1184,19 @@ object WordDesktopEngine {
                                 attr(p, "left")?.toFloatOrNull()?.let { metrics[4] = (it / 20f).coerceIn(12f, 144f) }
                                 attr(p, "right")?.toFloatOrNull()?.let { metrics[5] = (it / 20f).coerceIn(12f, 144f) }
                             }
-                            "headerReference" -> if (isMainBody && headerRid == null) headerRid = attr(p, "id")
-                            "footerReference" -> if (isMainBody && footerRid == null) footerRid = attr(p, "id")
+                            "headerReference" -> if (isMainBody) {
+                                val rType = attr(p, "type")?.lowercase()
+                                if (headerRid == null || rType == "default") headerRid = attr(p, "id")
+                            }
+                            "footerReference" -> if (isMainBody) {
+                                val rType = attr(p, "type")?.lowercase()
+                                if (footerRid == null || rType == "default") footerRid = attr(p, "id")
+                            }
                             "p" -> out.append(readParagraphHtml(inTable = false))
                             "tbl" -> out.append(readTableHtml())
                         }
+                    } else if (evType == XmlPullParser.END_TAG && skipBodyDepth > 0) {
+                        skipBodyDepth--
                     }
                     p.next()
                 }
@@ -1504,6 +1658,13 @@ object WordDesktopEngine {
                   var children = Array.prototype.slice.call(srcContent.children);
                   if (children.length === 0) return;
 
+                  var chromeH = 0;
+                  var hdrEl = srcContent.querySelector('.hdr');
+                  var ftrEl = srcContent.querySelector('.ftr');
+                  if (hdrEl) chromeH += hdrEl.offsetHeight + 12;
+                  if (ftrEl) chromeH += ftrEl.offsetHeight + 12;
+                  var effUsableHpx = Math.max(160, usableHpx - chromeH);
+
                   var pages = [[]];
                   var curHRef = { v: 0 };
 
@@ -1523,7 +1684,7 @@ object WordDesktopEngine {
                     }
                     var st = getComputedStyle(el);
                     var elH = el.offsetHeight + (parseFloat(st.marginTop) || 0) + (parseFloat(st.marginBottom) || 0);
-                    if (pages[pages.length - 1].length > 0 && curHRef.v + elH > usableHpx){
+                    if (pages[pages.length - 1].length > 0 && curHRef.v + elH > effUsableHpx){
                       pages.push([]);
                       curHRef.v = 0;
                     }

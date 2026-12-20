@@ -289,15 +289,23 @@ data class CellStyle(
     val underline: Boolean = false,
     val strikethrough: Boolean = false,
     val fontSizeSp: Float = 13f,
+    val fontFamily: String = "",
     val textColorHex: String = "",
     val bgColorHex: String = "",
     val align: HorizontalAlign = HorizontalAlign.LEFT,
     val vAlign: VerticalAlign = VerticalAlign.MIDDLE,
     val textRotationDeg: Float = 0f,
     val wrapText: Boolean = false,
+    val shrinkToFit: Boolean = false,
+    val indent: Int = 0,
     val borderEnabled: Boolean = true,
     val borderStyle: CellBorderStyle = CellBorderStyle.DEFAULT,
+    val borderTop: String = "",
+    val borderRight: String = "",
+    val borderBottom: String = "",
+    val borderLeft: String = "",
     val numberFormat: NumberFormatType = NumberFormatType.GENERAL,
+    val customFormatCode: String = "",
     val decimals: Int = 2
 )
 
