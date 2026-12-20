@@ -215,7 +215,7 @@ fun SheetsEditorScreen(
     var activeColExtendAnchor by remember { mutableStateOf<Int?>(null) }
     var activeRowExtendAnchor by remember { mutableStateOf<Int?>(null) }
     var manualCalcRev by remember { mutableIntStateOf(0) }
-    var desktopViewMode by remember(tab.tabId) { mutableStateOf(false) }
+    var desktopViewMode by remember(tab.tabId) { mutableStateOf(true) }
     val initDeskDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     var desktopDarkPaper by remember(tab.tabId) { mutableStateOf(initDeskDark) }
     val haptic = LocalHapticFeedback.current
@@ -1188,8 +1188,7 @@ fun SheetsEditorScreen(
                 }
             },
             hideBottomDockWhenImeVisible = true,
-            bottomAccessoryBar = if (desktopViewMode) null else {
-                {
+            bottomAccessoryBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (showQuickFormatStrip && !sheet.isProtected) {
                         SheetsQuickFormatStrip(
@@ -1251,7 +1250,6 @@ fun SheetsEditorScreen(
                         )
                     }
                 }
-                }
             },
             mainCanvas = {
                 if (desktopViewMode) {
@@ -1263,9 +1261,42 @@ fun SheetsEditorScreen(
                         darkPaper = desktopDarkPaper,
                         singlePageMode = isPageBreakView,
                         gridlinesMode = if (sheet.showGridlines) DesktopGridlinesMode.SOFT else DesktopGridlinesMode.NONE,
+                        showHeadings = showHeadings,
                         zoomPercent = (zoomScale * 100).roundToInt(),
                         activeSheetIndex = activeSheetIdx,
+                        activeRow = selectedRow,
+                        activeCol = selectedCol,
                         sheetWorkbook = workbook,
+                        onSheetCellSelected = { r, c ->
+                            rangeSelecting = false
+                            rangeLockArmed = false
+                            selectedRow = r
+                            selectedCol = c
+                            rangeEndRow = r
+                            rangeEndCol = c
+                            activeColExtendAnchor = null
+                            activeRowExtendAnchor = null
+                        },
+                        onSheetColSelected = { c ->
+                            selectedRow = 0
+                            selectedCol = c
+                            rangeEndRow = (sheet.rowCount - 1).coerceAtLeast(0)
+                            rangeEndCol = c
+                            rangeSelecting = true
+                            rangeLockArmed = false
+                            activeColExtendAnchor = c
+                            activeRowExtendAnchor = null
+                        },
+                        onSheetRowSelected = { r ->
+                            selectedRow = r
+                            selectedCol = 0
+                            rangeEndRow = r
+                            rangeEndCol = (sheet.colCount - 1).coerceAtLeast(0)
+                            rangeSelecting = true
+                            rangeLockArmed = false
+                            activeRowExtendAnchor = r
+                            activeColExtendAnchor = null
+                        },
                         modifier = Modifier
                             .fillMaxSize()
                             .twoFingerPinchZoom { factor ->

@@ -119,11 +119,14 @@ fun estimateDocBlockHeightDp(block: DocBlock, columnWidthDp: Float): Float {
             val indentW = block.style.indentLevel * 16f + block.style.leftIndentDp + block.style.rightIndentDp + block.style.firstLineIndentDp
             val boxPadH = if (isBoxed) 18f else 2f
             val boxPadV = if (isBoxed) 12f else 0f
+            if (block.text.isBlank()) {
+                return (effectiveFontSp * 0.85f).coerceIn(6f, 16f)
+            }
             val innerTextW = (columnWidthDp - prefixW - indentW - boxPadH).coerceAtLeast(80f)
             val avgCharW = effectiveFontSp * 0.49f + block.style.letterSpacingSp.coerceAtLeast(0f)
             val charsPerLine = (innerTextW / avgCharW).coerceAtLeast(8f)
             val visualText = block.text.replace("\t", "      ")
-            val lines = if (visualText.isEmpty()) 1 else estimateWrappedLines(visualText, charsPerLine)
+            val lines = estimateWrappedLines(visualText, charsPerLine)
             val linkExtra = if (!block.hyperlinkUrl.isNullOrBlank()) 28f else 0f
             val headingTopPad = when (block.type) {
                 DocBlockType.HEADING_1 -> 6f

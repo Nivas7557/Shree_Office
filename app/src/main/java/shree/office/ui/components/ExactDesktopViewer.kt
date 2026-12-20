@@ -1,6 +1,9 @@
 package shree.office.ui.components
 
 import android.annotation.SuppressLint
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -44,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,11 +71,37 @@ import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.rememberAdaptiveAccent
 import java.io.File
 
-// Embedded zero-bloat Desktop View canvas that sits INSIDE OverlayThumbRibbonHost.mainCanvas
+private class ShreeDeskJsBridge(
+    private val mainHandler: Handler,
+    private val onDocMetricsCb: () -> ((Int) -> Unit)?,
+    private val onSelectCellCb: () -> ((Int, Int) -> Unit)?,
+    private val onSelectColCb: () -> ((Int) -> Unit)?,
+    private val onSelectRowCb: () -> ((Int) -> Unit)?
+) {
+    @JavascriptInterface
+    fun onDocMetrics(totalPages: Int) {
+        mainHandler.post { onDocMetricsCb()?.invoke(totalPages.coerceAtLeast(1)) }
+    }
+
+    @JavascriptInterface
+    fun onSelectCell(r: Int, c: Int) {
+        mainHandler.post { onSelectCellCb()?.invoke(r, c) }
+    }
+
+    @JavascriptInterface
+    fun onSelectCol(col: Int) {
+        mainHandler.post { onSelectColCb()?.invoke(col) }
+    }
+
+    @JavascriptInterface
+    fun onSelectRow(row: Int) {
+        mainHandler.post { onSelectRowCb()?.invoke(row) }
+    }
+}
+
+// Embedded Dual-Engine Smart Canvas that sits INSIDE OverlayThumbRibbonHost.mainCanvas
 // so all Shree Office Ribbons, Top Bar, Toolbars, Undo/Redo & Floating Controls remain live.
-// Locks WebView textZoom = 100 and invokes device-invariant CSS viewport scaling (__setDeskZoom)
-// so documents wrap identically across all Android phone/tablet screen sizes & DPIs.
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
 @Composable
 fun EmbeddedDesktopWebCanvas(
     sourceFilePath: String?,
@@ -81,10 +111,17 @@ fun EmbeddedDesktopWebCanvas(
     darkPaper: Boolean,
     singlePageMode: Boolean,
     gridlinesMode: DesktopGridlinesMode = DesktopGridlinesMode.SOFT,
+    showHeadings: Boolean = true,
     zoomPercent: Int = 100,
     activeSheetIndex: Int = 0,
+    activeRow: Int = 0,
+    activeCol: Int = 0,
     docDocument: DocDocument? = null,
     sheetWorkbook: SheetWorkbook? = null,
+    onDocPageCountChanged: ((Int) -> Unit)? = null,
+    onSheetCellSelected: ((Int, Int) -> Unit)? = null,
+    onSheetColSelected: ((Int) -> Unit)? = null,
+    onSheetRowSelected: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
@@ -95,8 +132,24 @@ fun EmbeddedDesktopWebCanvas(
     var pages by remember { mutableStateOf<List<DesktopHtmlPage>>(emptyList()) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
+    val latestDocPagesCb by rememberUpdatedState(onDocPageCountChanged)
+    val latestCellCb by rememberUpdatedState(onSheetCellSelected)
+    val latestColCb by rememberUpdatedState(onSheetColSelected)
+    val latestRowCb by rememberUpdatedState(onSheetRowSelected)
+
+    val jsBridge = remember {
+        ShreeDeskJsBridge(
+            mainHandler = Handler(Looper.getMainLooper()),
+            onDocMetricsCb = { latestDocPagesCb },
+            onSelectCellCb = { latestCellCb },
+            onSelectColCb = { latestColCb },
+            onSelectRowCb = { latestRowCb }
+        )
+    }
+
     DisposableEffect(Unit) {
         onDispose {
+            webViewRef?.removeJavascriptInterface("ShreeDeskBridge")
             webViewRef?.stopLoading()
             webViewRef?.destroy()
             webViewRef = null
@@ -110,6 +163,7 @@ fun EmbeddedDesktopWebCanvas(
         darkPaper,
         singlePageMode,
         gridlinesMode,
+        showHeadings,
         docDocument,
         sheetWorkbook
     ) {
@@ -119,7 +173,15 @@ fun EmbeddedDesktopWebCanvas(
             runCatching {
                 if (isSpreadsheet) {
                     val wb = sheetWorkbook ?: error("Workbook unavailable")
-                    DesktopHtmlRenderer.renderWorkbookPages(wb, darkPaper, gridlinesMode)
+                    DesktopHtmlRenderer.renderWorkbookPages(
+                        workbook = wb,
+                        darkPaper = darkPaper,
+                        gridlines = gridlinesMode,
+                        showHeadings = showHeadings,
+                        pageBreakView = singlePageMode,
+                        activeRow = activeRow,
+                        activeCol = activeCol
+                    )
                 } else {
                     val original = sourceFilePath?.let { File(it) }
                     val canUseOriginalDocx = !isDirty &&
@@ -151,6 +213,15 @@ fun EmbeddedDesktopWebCanvas(
             "try{if(window.__setDeskZoom){window.__setDeskZoom($pct);}else{document.body.style.zoom='${pct}%';}}catch(e){}",
             null
         )
+    }
+
+    LaunchedEffect(activeRow, activeCol, isSpreadsheet, webViewRef) {
+        if (isSpreadsheet) {
+            webViewRef?.evaluateJavascript(
+                "try{if(window.__setActiveCell){window.__setActiveCell($activeRow,$activeCol);}}catch(e){}",
+                null
+            )
+        }
     }
 
     Box(
@@ -191,11 +262,14 @@ fun EmbeddedDesktopWebCanvas(
                                 allowFileAccess = false
                                 allowContentAccess = false
                             }
+                            addJavascriptInterface(jsBridge, "ShreeDeskBridge")
                             webViewClient = object : WebViewClient() {
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     val pct = zoomPercent.coerceIn(50, 260)
                                     view?.evaluateJavascript(
-                                        "try{if(window.__setDeskZoom){window.__setDeskZoom($pct);}}catch(e){}",
+                                        "try{if(window.__setDeskZoom){window.__setDeskZoom($pct);}" +
+                                            (if (isSpreadsheet) "if(window.__setActiveCell){window.__setActiveCell($activeRow,$activeCol);}" else "") +
+                                            "}catch(e){}",
                                         null
                                     )
                                 }
@@ -205,7 +279,7 @@ fun EmbeddedDesktopWebCanvas(
                     },
                     update = { wv ->
                         wv.setBackgroundColor(if (darkPaper) 0xFF0B0E14.toInt() else 0xFFDFE4EC.toInt())
-                        val tagKey = "$safeIdx|$darkPaper|$singlePageMode|$gridlinesMode|${activePage.html.hashCode()}"
+                        val tagKey = "$safeIdx|$darkPaper|$singlePageMode|$gridlinesMode|$showHeadings|${activePage.html.hashCode()}"
                         if (wv.tag != tagKey) {
                             wv.tag = tagKey
                             wv.loadDataWithBaseURL("about:blank", activePage.html, "text/html", "UTF-8", null)

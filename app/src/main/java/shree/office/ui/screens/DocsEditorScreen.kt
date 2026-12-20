@@ -224,6 +224,7 @@ fun DocsEditorScreen(
     var readingMode by remember { mutableStateOf(false) }
     var focusMode by remember { mutableStateOf(false) }
     var desktopViewMode by remember(tab.tabId) { mutableStateOf(true) }
+    var desktopTotalPages by remember(tab.tabId) { mutableIntStateOf(1) }
     var desktopDarkPaper by remember(tab.tabId) {
         mutableStateOf(doc.pageSetup.paperTheme == PaperTheme.DARK || doc.pageSetup.paperTheme == PaperTheme.SLATE)
     }
@@ -543,6 +544,7 @@ fun DocsEditorScreen(
             EditorTopActionBar(
                 title = tab.fileEntry.title,
                 subtitle = "${docStats.first} words • ${doc.pageSetup.paperSize}" +
+                    (if (desktopViewMode && !drawModeActive) " • ${desktopTotalPages}p" else "") +
                     (if (doc.pageSetup.columnCount > 1) " • ${doc.pageSetup.columnCount} Col" else "") +
                     (if (doc.trackChangesEnabled) " • Track" else "") +
                     (if (readingMode) " • Read" else " • ${(zoomScale * 100).toInt()}%"),
@@ -1100,6 +1102,7 @@ fun DocsEditorScreen(
                                 singlePageMode = isPageBreakView,
                                 zoomPercent = (zoomScale * 100).roundToInt(),
                                 docDocument = doc,
+                                onDocPageCountChanged = { desktopTotalPages = it },
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             )
                         }
