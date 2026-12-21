@@ -196,7 +196,7 @@ fun SheetSparklineDialog(
         title = { Text("Insert Sparkline ($cellKey)") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Renders a live Excel mini-chart directly inside cell $cellKey.", fontSize = 12.sp)
+                Text("Renders a live mini-chart directly inside cell $cellKey.", fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     styles.forEach { (code, lbl) ->
                         FilterChip(

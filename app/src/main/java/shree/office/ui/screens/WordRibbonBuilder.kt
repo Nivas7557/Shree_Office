@@ -225,7 +225,7 @@ fun buildWordRibbonGroups(
             group("Tables") {
                 if (has("w_ins_table")) add(RibbonAction("Table", Icons.Default.TableChart) { cb.onCloseMenu(); cb.onOpenTableDialog() })
                 if (has("w_ins_draw_table")) add(RibbonAction("Draw Tbl", Icons.Default.GridOn) { cb.onInsertBlock(DocBlock(type = DocBlockType.TABLE, tableRows = listOf(listOf("Col 1", "Col 2"), listOf("", ""))), "Drew 2x2 table"); cb.onCloseMenu() })
-                if (has("w_ins_excel_embed")) add(RibbonAction("Excel", Icons.Default.TableView, accent = OfficeTokens.SheetGreen) { cb.onInsertBlock(DocBlock(type = DocBlockType.TABLE, tableRows = listOf(listOf("Item", "Qty", "Amount"), listOf("Sample", "1", "₹100"))), "Embedded sheet table"); cb.onCloseMenu() })
+                if (has("w_ins_excel_embed")) add(RibbonAction("Sheet Table", Icons.Default.TableView, accent = OfficeTokens.SheetGreen) { cb.onInsertBlock(DocBlock(type = DocBlockType.TABLE, tableRows = listOf(listOf("Item", "Qty", "Amount"), listOf("Sample", "1", "₹100"))), "Embedded sheet table"); cb.onCloseMenu() })
             },
             group("Illustrations") {
                 if (has("w_ins_pictures")) add(RibbonAction("Picture", Icons.Default.Image) { cb.onCloseMenu(); cb.onPickImage() })

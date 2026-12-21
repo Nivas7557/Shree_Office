@@ -111,7 +111,7 @@ object AiCopilotEngine {
                 val colsSummary = schema.columns.take(8).joinToString(", ") {
                     "${it.colLetter} (${it.header}${if (it.numericValues.isNotEmpty()) ", numeric" else ""})"
                 }
-                val sysPrompt = "You are Shree Office Excel Copilot. Return one crisp working MS Excel 2021/365 formula starting with '=' if appropriate, followed by a brief 1-2 line explanation. Sheet: ${sheet.name}, Selected: $activeRange, Rows: 1..${schema.lastRowOneBased}, Columns: $colsSummary."
+                val sysPrompt = "You are Shree Office Sheets Copilot. Return one crisp working spreadsheet formula starting with '=' if appropriate, followed by a brief 1-2 line explanation. Sheet: ${sheet.name}, Selected: $activeRange, Rows: 1..${schema.lastRowOneBased}, Columns: $colsSummary."
                 val remote = callOpenAiCompatibleApi(cfg, sysPrompt, prompt)
                 if (remote.isSuccess) {
                     val replyText = remote.getOrThrow()
@@ -153,7 +153,7 @@ object AiCopilotEngine {
                 fallbackNotice = "No API key saved for ${cfg.preset.displayName}. Tap Engine to add your key (using offline AI for now)."
                 fallbackTierLabel = "${AiTier.ZERO_RAM.label} (Offline Fallback)"
             } else {
-                val sysPrompt = "You are Shree Office Word Copilot. Respond concisely and cleanly with ready-to-insert document text. Match the user's language (English, Telugu, or Tanglish)."
+                val sysPrompt = "You are Shree Office Writer Copilot. Respond concisely and cleanly with ready-to-insert document text. Match the user's language (English, Telugu, or Tanglish)."
                 val fullPrompt = if (documentText.isBlank()) prompt else "$prompt\n\nDocument:\n${documentText.take(6500)}"
                 val remote = callOpenAiCompatibleApi(cfg, sysPrompt, fullPrompt)
                 if (remote.isSuccess) {
@@ -201,7 +201,7 @@ object AiCopilotEngine {
                     val heading = s.elements.firstOrNull { it.text.isNotBlank() }?.text?.lines()?.firstOrNull()?.take(60) ?: "Untitled Slide"
                     "Slide ${idx + 1}: $heading"
                 }.joinToString("\n")
-                val sysPrompt = "You are Shree Office PowerPoint Copilot. Keep responses crisp, presentation-ready (max 5 bullets per slide, under 12 words per bullet). If asked to create a slide, format line 1 as 'Title: <title>' followed by bullet points starting with '• '."
+                val sysPrompt = "You are Shree Office Slides Copilot. Keep responses crisp, presentation-ready (max 5 bullets per slide, under 12 words per bullet). If asked to create a slide, format line 1 as 'Title: <title>' followed by bullet points starting with '• '."
                 val fullPrompt = "Request: $prompt\n\nActive Slide (${safeIdx + 1}/${deck.slides.size}):\n$slideText\n\nSpeaker Notes:\n${activeSlide.speakerNotes}\n\nDeck Outline:\n$deckOutline"
                 val remote = callOpenAiCompatibleApi(cfg, sysPrompt, fullPrompt)
                 if (remote.isSuccess) {
@@ -361,7 +361,7 @@ object AiCopilotEngine {
         val (formula, explanation) = when {
             anyKeyword(q, "unique", "distinct", "duplicates remove", "యూనిక్", "విడిగా") -> {
                 val uRange = if (activeRange.contains(":")) activeRange else textRange
-                "=UNIQUE($uRange)" to "Spills all unique values from $uRange across separate rows (MS Excel 365 dynamic array)."
+                "=UNIQUE($uRange)" to "Spills all unique values from $uRange across separate rows (dynamic array)."
             }
             anyKeyword(q, "sort", "order", "rank", "desc", "ఆర్డర్", "సార్ట్") -> {
                 val desc = anyKeyword(q, "desc", "high", "top", "పెద్ద", "తగ్గు")
@@ -871,7 +871,7 @@ object AiCopilotEngine {
                         SlideElement(
                             kind = SlideElementKind.TEXT,
                             x = 0.07f, y = 0.30f, width = 0.86f, height = 0.56f,
-                            text = "• Add headings in Word to split slides automatically\n• Export directly to crisp PDF or PPTX",
+                            text = "• Add headings in Writer to split slides automatically\n• Export directly to crisp PDF or PPTX",
                             fontSizeSp = 13.5f, textColorHex = "#F8FAFC"
                         )
                     )

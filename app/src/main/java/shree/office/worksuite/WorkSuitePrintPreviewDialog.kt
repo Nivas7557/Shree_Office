@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,14 +34,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.LastPage
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ColorLens
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FirstPage
 import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.IosShare
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Margin
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -54,17 +57,20 @@ import androidx.compose.material.icons.outlined.ViewHeadline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,6 +106,7 @@ import shree.office.model.PrintRangeMode
 import shree.office.model.PrintScalingMode
 import shree.office.model.PrintSettings
 import shree.office.ui.components.suiteAccentColor
+import shree.office.ui.components.twoFingerPinchZoom
 import java.io.File
 
 private enum class PrintStudioTab(val label: String, val icon: ImageVector) {
@@ -109,10 +116,14 @@ private enum class PrintStudioTab(val label: String, val icon: ImageVector) {
     HEADERS("Header", Icons.Outlined.ViewHeadline)
 }
 
-// Desktop-style Interactive Print Preview & Page Setup Studio
+// Desktop 2-Pane Interactive Print Preview & Page Setup Studio:
+// Left Pane: 4 tabbed controls (Print, Setup, Margins, Header)
+// Right Pane: Top Preview toolbar, scrollable/zoomable live PDF bitmap + margin guides, and bottom Share / Printer / Print bar
 @Composable
 fun WsPrintPreviewDialog(
     tab: OpenTab,
+    onShareFile: () -> Unit = {},
+    onSharePdf: () -> Unit = {},
     onSavePdf: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -123,29 +134,52 @@ fun WsPrintPreviewDialog(
     val sheetNames = remember(tab.sheetWorkbook) {
         tab.sheetWorkbook?.sheets?.map { it.name }.orEmpty()
     }
+    val printerTargets = remember { PrintEngine.discoverPrintTargets(context) }
 
     val initialSettings = remember(tab.tabId) {
+        val activeSheet = tab.sheetWorkbook?.let { wb ->
+            wb.sheets.getOrNull(wb.activeSheetIndex) ?: wb.sheets.firstOrNull()
+        }
+        val sheetSetup = activeSheet?.pageSetup
         val docSetup = tab.docDocument?.pageSetup
-        val paper = docSetup?.paperSize?.let { key ->
+        val paperKey = if (isSheet) sheetSetup?.paperSize else docSetup?.paperSize
+        val paper = paperKey?.let { key ->
             PrintPaperSize.entries.firstOrNull { it.name.equals(key, ignoreCase = true) }
         } ?: PrintPaperSize.A4
+        val marginPreset = if (isSheet && sheetSetup != null) {
+            PrintMarginPreset.entries.firstOrNull { it.name.equals(sheetSetup.marginPreset, ignoreCase = true) }
+                ?: PrintMarginPreset.NORMAL
+        } else {
+            PrintMarginPreset.NORMAL
+        }
         PrintSettings(
             paperSize = paper,
-            isLandscape = tab.type == OfficeFileType.SLIDE || (docSetup?.isLandscape == true),
-            marginPreset = PrintMarginPreset.NORMAL,
-            showGridlines = true,
+            isLandscape = tab.type == OfficeFileType.SLIDE ||
+                (if (isSheet) sheetSetup?.isLandscape == true else docSetup?.isLandscape == true),
+            marginPreset = marginPreset,
+            marginTopPt = if (isSheet && sheetSetup != null && marginPreset == PrintMarginPreset.CUSTOM) sheetSetup.marginTopPt else marginPreset.topPt,
+            marginBottomPt = if (isSheet && sheetSetup != null && marginPreset == PrintMarginPreset.CUSTOM) sheetSetup.marginBottomPt else marginPreset.bottomPt,
+            marginLeftPt = if (isSheet && sheetSetup != null && marginPreset == PrintMarginPreset.CUSTOM) sheetSetup.marginLeftPt else marginPreset.leftPt,
+            marginRightPt = if (isSheet && sheetSetup != null && marginPreset == PrintMarginPreset.CUSTOM) sheetSetup.marginRightPt else marginPreset.rightPt,
+            scalingMode = if (isSheet && sheetSetup?.fitToOnePage == true) PrintScalingMode.FIT_SHEET else PrintScalingMode.NO_SCALING,
+            showGridlines = activeSheet?.showGridlines ?: true,
+            showRowColHeadings = false,
+            repeatHeaders = sheetSetup?.repeatHeaderRow ?: true,
             showHeaderFooter = true,
             rangeMode = if (isSheet) PrintRangeMode.SELECTED_SHEET else PrintRangeMode.ALL_PAGES,
             selectedSheetIndices = setOf(tab.sheetWorkbook?.activeSheetIndex ?: 0),
-            headerText = docSetup?.headerText.orEmpty(),
-            footerText = docSetup?.footerText.orEmpty()
+            headerText = if (isSheet) sheetSetup?.headerText.orEmpty() else docSetup?.headerText.orEmpty(),
+            footerText = if (isSheet) sheetSetup?.footerText.orEmpty() else docSetup?.footerText.orEmpty()
         )
     }
 
     var settings by remember(tab.tabId) { mutableStateOf(initialSettings) }
     var activeTab by remember { mutableStateOf(PrintStudioTab.PRINT) }
-    var previewZoom by remember { mutableIntStateOf(0) }
+    var previewScale by remember { mutableFloatStateOf(1f) }
     var showMarginGuides by remember { mutableStateOf(false) }
+    var selectedPrinter by remember { mutableStateOf(printerTargets.first()) }
+    var showPrinterMenu by remember { mutableStateOf(false) }
+    var showShareMenu by remember { mutableStateOf(false) }
 
     val previewFile = remember(tab.tabId) { File(context.cacheDir, "ws_print_prev_${tab.tabId.hashCode()}.pdf") }
     var totalPages by remember { mutableIntStateOf(0) }
@@ -165,7 +199,7 @@ fun WsPrintPreviewDialog(
 
     LaunchedEffect(tab.tabId, settings) {
         isRendering = true
-        delay(80)
+        delay(70)
         val count = withContext(Dispatchers.IO) {
             try {
                 PrintEngine.renderConfiguredPdf(context, tab, settings, previewFile)
@@ -193,8 +227,8 @@ fun WsPrintPreviewDialog(
                         val safe = currentPageIdx.coerceIn(0, (r.pageCount - 1).coerceAtLeast(0))
                         val pg = r.openPage(safe)
                         try {
-                            val w = 860
-                            val h = (w * (pg.height.toFloat() / pg.width.coerceAtLeast(1))).toInt().coerceIn(320, 1400)
+                            val w = 960
+                            val h = (w * (pg.height.toFloat() / pg.width.coerceAtLeast(1))).toInt().coerceIn(320, 1520)
                             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                             out.eraseColor(AndroidColor.WHITE)
                             pg.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -211,8 +245,16 @@ fun WsPrintPreviewDialog(
         previewBitmap = bmp
     }
 
-    fun launchPrint() {
-        if (previewFile.exists() && previewFile.length() > 0L) {
+    fun executePrintOrSavePdf() {
+        if (selectedPrinter.isSavePdf) {
+            if (onSavePdf != null) {
+                onDismiss()
+                onSavePdf()
+            } else {
+                onDismiss()
+                onSharePdf()
+            }
+        } else if (previewFile.exists() && previewFile.length() > 0L) {
             PrintEngine.printWithSystemManager(context, tab.fileEntry.title, previewFile, settings)
         } else {
             Toast.makeText(context, "Preview still rendering...", Toast.LENGTH_SHORT).show()
@@ -229,22 +271,22 @@ fun WsPrintPreviewDialog(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Desktop Quick Print Toolbar (icon-first interactive strip)
+            // Compact Studio Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .padding(horizontal = 6.dp),
+                    .height(48.dp)
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 IconButton(onClick = onDismiss, modifier = Modifier.testTag("print_close_btn")) {
                     Icon(Icons.Outlined.Close, "Close", tint = p.iconTint)
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Print Studio", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = p.textPrimary, maxLines = 1)
+                    Text("Print Studio", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.textPrimary, maxLines = 1)
                     Text(
-                        "${settings.paperSize.label} (${paperDimensionsLabel(settings.paperSize, settings.isLandscape)}) • $scaleSummary",
+                        "${settings.paperSize.label} (${paperDimensionsLabel(settings.paperSize, settings.isLandscape)} mm) • $scaleSummary",
                         fontSize = 10.sp,
                         color = p.textSecondary,
                         maxLines = 1,
@@ -273,7 +315,7 @@ fun WsPrintPreviewDialog(
                         settings = initialSettings
                         fromPageTxt = "1"
                         toPageTxt = ""
-                        previewZoom = 0
+                        previewScale = 1f
                     },
                     modifier = Modifier.testTag("print_reset_btn")
                 ) {
@@ -282,75 +324,192 @@ fun WsPrintPreviewDialog(
             }
             HorizontalDivider(color = p.divider)
 
-            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                val wide = maxWidth >= 700.dp
-
-                val previewPane: @Composable (Modifier) -> Unit = { mod ->
-                    Column(
-                        modifier = mod
-                            .background(if (p.isDark) Color(0xFF0E121B) else Color(0xFFDCE2EC))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween
+            // Always 2-Pane Desktop Split: Left Controls | Right Live Preview + Bottom Share/Printer/Print
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                // LEFT PANE: 4-tab controls
+                Column(
+                    modifier = Modifier
+                        .weight(0.45f)
+                        .fillMaxHeight()
+                        .background(p.chromeBg)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(p.elevatedBg)
+                            .padding(horizontal = 5.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PrintIconChip(
-                                label = "Guides",
-                                icon = Icons.Outlined.Margin,
-                                selected = showMarginGuides,
-                                accent = accent
-                            ) { showMarginGuides = !showMarginGuides }
+                        PrintStudioTab.entries.forEach { st ->
+                            val sel = activeTab == st
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (sel) accent.copy(alpha = 0.17f) else p.inputBg)
+                                    .border(if (sel) 1.dp else 0.6.dp, if (sel) accent else p.divider, RoundedCornerShape(7.dp))
+                                    .clickable { activeTab = st }
+                                    .padding(vertical = 5.dp, horizontal = 2.dp)
+                                    .testTag("print_tab_${st.name.lowercase()}"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(st.icon, null, tint = if (sel) accent else p.textSecondary, modifier = Modifier.size(14.dp))
+                                Text(
+                                    st.label,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (sel) accent else p.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = p.divider)
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                listOf(0 to "Fit", 100 to "100%", 140 to "140%").forEach { (z, lbl) ->
-                                    PrintIconChip(lbl, null, previewZoom == z, accent) { previewZoom = z }
+                    AnimatedContent(
+                        targetState = activeTab,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        label = "print_studio_tab"
+                    ) { tabState ->
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item {
+                                when (tabState) {
+                                    PrintStudioTab.PRINT -> PrintTabContent(
+                                        settings = settings,
+                                        isSheet = isSheet,
+                                        sheetNames = sheetNames,
+                                        fromPageTxt = fromPageTxt,
+                                        toPageTxt = toPageTxt,
+                                        accent = accent,
+                                        onUpdateSettings = { settings = it },
+                                        onFromPageChange = { clean ->
+                                            fromPageTxt = clean
+                                            settings = settings.copy(pageRangeFrom = clean.toIntOrNull() ?: 1)
+                                        },
+                                        onToPageChange = { clean ->
+                                            toPageTxt = clean
+                                            settings = settings.copy(pageRangeTo = clean.toIntOrNull() ?: 0)
+                                        }
+                                    )
+                                    PrintStudioTab.PAGE_SETUP -> PageSetupTabContent(
+                                        settings = settings,
+                                        isSheet = isSheet,
+                                        accent = accent,
+                                        onUpdateSettings = { settings = it }
+                                    )
+                                    PrintStudioTab.MARGINS_SCALE -> MarginsScaleTabContent(
+                                        settings = settings,
+                                        accent = accent,
+                                        onUpdateSettings = { settings = it }
+                                    )
+                                    PrintStudioTab.HEADERS -> HeadersLayoutTabContent(
+                                        settings = settings,
+                                        accent = accent,
+                                        onUpdateSettings = { settings = it }
+                                    )
                                 }
                             }
                         }
+                    }
+                }
+
+                VerticalDivider(color = p.divider)
+
+                // RIGHT PANE: Preview Canvas + Top Controls + Bottom Share/Printer/Print Bar
+                Column(
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .fillMaxHeight()
+                        .background(if (p.isDark) Color(0xFF0E121B) else Color(0xFFDCE2EC))
+                ) {
+                    // Preview Top Controls
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(p.elevatedBg.copy(alpha = 0.72f))
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PrintIconChip(
+                            label = "Guides",
+                            icon = Icons.Outlined.Margin,
+                            selected = showMarginGuides,
+                            accent = accent
+                        ) { showMarginGuides = !showMarginGuides }
+
+                        listOf(1f to "Fit", 1.35f to "135%", 1.8f to "180%").forEach { (z, lbl) ->
+                            val selected = kotlin.math.abs(previewScale - z) < 0.08f
+                            PrintIconChip(lbl, null, selected, accent) { previewScale = z }
+                        }
+                    }
+                    HorizontalDivider(color = p.divider)
+
+                    // Center Scrollable & Pinch-Zoomable PDF Sheet Canvas
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .twoFingerPinchZoom { factor ->
+                                previewScale = (previewScale * factor).coerceIn(0.8f, 2.5f)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val fitWidth = (maxWidth - 8.dp).coerceAtLeast(120.dp)
+                        val fitHeight = (maxHeight - 8.dp).coerceAtLeast(160.dp)
+                        val zoomActive = previewScale > 1.05f
 
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp)
-                                .then(if (previewZoom > 0) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                                .fillMaxSize()
+                                .then(if (zoomActive) Modifier.horizontalScroll(rememberScrollState()).verticalScroll(rememberScrollState()) else Modifier),
                             contentAlignment = Alignment.Center
                         ) {
                             when {
                                 previewBitmap != null -> {
+                                    val bmp = previewBitmap!!
+                                    val aspect = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
+                                    val baseW = if (fitWidth / aspect <= fitHeight) fitWidth else fitHeight * aspect
+                                    val baseH = baseW / aspect
+                                    val dispW = baseW * previewScale
+                                    val dispH = baseH * previewScale
+
                                     Surface(
                                         shadowElevation = 6.dp,
                                         shape = RoundedCornerShape(3.dp),
                                         color = Color.White,
-                                        modifier = Modifier.border(0.5.dp, Color.Black.copy(alpha = 0.14f), RoundedCornerShape(3.dp))
+                                        modifier = Modifier
+                                            .size(dispW, dispH)
+                                            .border(0.6.dp, Color.Black.copy(alpha = 0.16f), RoundedCornerShape(3.dp))
                                     ) {
-                                        Box {
-                                            val imgMod = when (previewZoom) {
-                                                100 -> Modifier.width(340.dp).heightIn(max = if (wide) 560.dp else 300.dp)
-                                                140 -> Modifier.width(480.dp).heightIn(max = if (wide) 620.dp else 320.dp)
-                                                else -> Modifier.heightIn(max = if (wide) 520.dp else 245.dp)
-                                            }
+                                        Box(Modifier.fillMaxSize()) {
                                             Image(
-                                                bitmap = previewBitmap!!.asImageBitmap(),
+                                                bitmap = bmp.asImageBitmap(),
                                                 contentDescription = "Print preview page ${currentPageIdx + 1}",
-                                                contentScale = ContentScale.Fit,
-                                                modifier = imgMod.padding(1.dp)
+                                                contentScale = ContentScale.FillBounds,
+                                                modifier = Modifier.fillMaxSize()
                                             )
                                             if (showMarginGuides) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .matchParentSize()
+                                                        .fillMaxSize()
                                                         .padding(
-                                                            start = (settings.marginLeftPt / 4f).coerceIn(6f, 28f).dp,
-                                                            end = (settings.marginRightPt / 4f).coerceIn(6f, 28f).dp,
-                                                            top = (settings.marginTopPt / 4f).coerceIn(6f, 28f).dp,
-                                                            bottom = (settings.marginBottomPt / 4f).coerceIn(6f, 28f).dp
+                                                            start = (settings.marginLeftPt / 4.2f * previewScale).coerceIn(4f, 44f).dp,
+                                                            end = (settings.marginRightPt / 4.2f * previewScale).coerceIn(4f, 44f).dp,
+                                                            top = (settings.marginTopPt / 4.2f * previewScale).coerceIn(4f, 44f).dp,
+                                                            bottom = (settings.marginBottomPt / 4.2f * previewScale).coerceIn(4f, 44f).dp
                                                         )
-                                                        .border(1.dp, accent.copy(alpha = 0.65f))
+                                                        .border(1.dp, accent.copy(alpha = 0.72f))
                                                 )
                                             }
                                         }
@@ -359,171 +518,198 @@ fun WsPrintPreviewDialog(
                                 isRendering -> {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
-                                        Text("Rendering preview...", fontSize = 11.sp, color = p.textSecondary)
+                                        Text("Rendering PDF...", fontSize = 11.sp, color = p.textSecondary)
                                     }
                                 }
                                 else -> Text("No preview pages", fontSize = 12.sp, color = p.textMuted)
                             }
                         }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(p.elevatedBg)
-                                .border(0.7.dp, p.divider, CircleShape)
-                                .padding(horizontal = 4.dp)
-                        ) {
-                            IconButton(onClick = { currentPageIdx = 0 }, enabled = currentPageIdx > 0) {
-                                Icon(Icons.Outlined.FirstPage, "First page", tint = if (currentPageIdx > 0) p.textPrimary else p.textMuted, modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = { currentPageIdx-- }, enabled = currentPageIdx > 0) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous page", tint = if (currentPageIdx > 0) p.textPrimary else p.textMuted, modifier = Modifier.size(18.dp))
-                            }
-                            Text(
-                                text = if (totalPages > 0) "${currentPageIdx + 1} / $totalPages" else "—",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = p.textPrimary,
-                                modifier = Modifier.padding(horizontal = 6.dp)
-                            )
-                            IconButton(onClick = { currentPageIdx++ }, enabled = currentPageIdx < totalPages - 1) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next page", tint = if (currentPageIdx < totalPages - 1) p.textPrimary else p.textMuted, modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = { currentPageIdx = (totalPages - 1).coerceAtLeast(0) }, enabled = currentPageIdx < totalPages - 1) {
-                                Icon(Icons.AutoMirrored.Outlined.LastPage, "Last page", tint = if (currentPageIdx < totalPages - 1) p.textPrimary else p.textMuted, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-
-                val settingsPane: @Composable (Modifier) -> Unit = { mod ->
-                    Column(modifier = mod) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(p.elevatedBg)
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            PrintStudioTab.entries.forEach { st ->
-                                val sel = activeTab == st
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (sel) accent.copy(alpha = 0.16f) else p.inputBg)
-                                        .border(if (sel) 1.dp else 0.6.dp, if (sel) accent else p.divider, RoundedCornerShape(8.dp))
-                                        .clickable { activeTab = st }
-                                        .padding(horizontal = 4.dp, vertical = 6.dp)
-                                        .testTag("print_tab_${st.name.lowercase()}"),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(st.icon, null, tint = if (sel) accent else p.textSecondary, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text(st.label, fontSize = 10.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) accent else p.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                        HorizontalDivider(color = p.divider)
-
-                        AnimatedContent(
-                            targetState = activeTab,
-                            transitionSpec = { fadeIn() togetherWith fadeOut() },
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                            label = "print_studio_tab"
-                        ) { tabState ->
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(11.dp),
-                                verticalArrangement = Arrangement.spacedBy(9.dp)
+                        // Floating compact page pager
+                        if (totalPages > 0) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(1.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .clip(CircleShape)
+                                    .background(p.elevatedBg.copy(alpha = 0.94f))
+                                    .border(0.7.dp, p.divider, CircleShape)
+                                    .padding(horizontal = 4.dp)
                             ) {
-                                item {
-                                    when (tabState) {
-                                        PrintStudioTab.PRINT -> PrintTabContent(
-                                            settings = settings,
-                                            isSheet = isSheet,
-                                            sheetNames = sheetNames,
-                                            fromPageTxt = fromPageTxt,
-                                            toPageTxt = toPageTxt,
-                                            accent = accent,
-                                            onUpdateSettings = { settings = it },
-                                            onFromPageChange = { clean ->
-                                                fromPageTxt = clean
-                                                settings = settings.copy(pageRangeFrom = clean.toIntOrNull() ?: 1)
-                                            },
-                                            onToPageChange = { clean ->
-                                                toPageTxt = clean
-                                                settings = settings.copy(pageRangeTo = clean.toIntOrNull() ?: 0)
-                                            }
-                                        )
-                                        PrintStudioTab.PAGE_SETUP -> PageSetupTabContent(
-                                            settings = settings,
-                                            isSheet = isSheet,
-                                            accent = accent,
-                                            onUpdateSettings = { settings = it }
-                                        )
-                                        PrintStudioTab.MARGINS_SCALE -> MarginsScaleTabContent(
-                                            settings = settings,
-                                            accent = accent,
-                                            onUpdateSettings = { settings = it }
-                                        )
-                                        PrintStudioTab.HEADERS -> HeadersLayoutTabContent(
-                                            settings = settings,
-                                            accent = accent,
-                                            onUpdateSettings = { settings = it }
-                                        )
-                                    }
+                                IconButton(
+                                    onClick = { currentPageIdx = 0 },
+                                    enabled = currentPageIdx > 0,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Outlined.FirstPage, "First", tint = if (currentPageIdx > 0) p.textPrimary else p.textMuted, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(
+                                    onClick = { currentPageIdx-- },
+                                    enabled = currentPageIdx > 0,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Prev", tint = if (currentPageIdx > 0) p.textPrimary else p.textMuted, modifier = Modifier.size(16.dp))
+                                }
+                                Text(
+                                    text = "${currentPageIdx + 1}/$totalPages",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = p.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 3.dp)
+                                )
+                                IconButton(
+                                    onClick = { currentPageIdx++ },
+                                    enabled = currentPageIdx < totalPages - 1,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next", tint = if (currentPageIdx < totalPages - 1) p.textPrimary else p.textMuted, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(
+                                    onClick = { currentPageIdx = (totalPages - 1).coerceAtLeast(0) },
+                                    enabled = currentPageIdx < totalPages - 1,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.AutoMirrored.Outlined.LastPage, "Last", tint = if (currentPageIdx < totalPages - 1) p.textPrimary else p.textMuted, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
                     }
-                }
 
-                if (wide) {
-                    Row(Modifier.fillMaxSize()) {
-                        previewPane(Modifier.weight(1.12f).fillMaxHeight())
-                        settingsPane(Modifier.weight(0.95f).fillMaxHeight())
-                    }
-                } else {
-                    Column(Modifier.fillMaxSize()) {
-                        previewPane(Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 320.dp))
-                        settingsPane(Modifier.weight(1f).fillMaxWidth())
-                    }
-                }
-            }
+                    HorizontalDivider(color = p.divider)
 
-            HorizontalDivider(color = p.divider)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(p.elevatedBg)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (onSavePdf != null) {
-                    OutlinedButton(
-                        onClick = { onDismiss(); onSavePdf() },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(48.dp).testTag("print_save_pdf_btn")
+                    // Preview Bottom Bar: Share Dropdown | Printers Dropdown | Print Action Button
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(p.elevatedBg)
+                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Outlined.PictureAsPdf, null, tint = Color(0xFFDC2626), modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("PDF", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
+                        // Printers Dropdown Selector (System print services + Print to PDF)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.inputBg)
+                                    .border(0.8.dp, p.divider, RoundedCornerShape(8.dp))
+                                    .clickable { showPrinterMenu = true }
+                                    .padding(horizontal = 9.dp, vertical = 7.dp)
+                                    .testTag("print_printer_dropdown"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    if (selectedPrinter.isSavePdf) Icons.Outlined.PictureAsPdf else Icons.Outlined.Print,
+                                    null,
+                                    tint = if (selectedPrinter.isSavePdf) Color(0xFFDC2626) else accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(selectedPrinter.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(selectedPrinter.subtitle, fontSize = 9.sp, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(Icons.Outlined.KeyboardArrowDown, "Choose printer", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                            }
+
+                            DropdownMenu(
+                                expanded = showPrinterMenu,
+                                onDismissRequest = { showPrinterMenu = false },
+                                containerColor = p.elevatedBg
+                            ) {
+                                printerTargets.forEach { target ->
+                                    WsMenuItem(
+                                        text = target.label,
+                                        onClick = {
+                                            selectedPrinter = target
+                                            showPrinterMenu = false
+                                        },
+                                        leading = {
+                                            Icon(
+                                                if (target.isSavePdf) Icons.Outlined.PictureAsPdf else Icons.Outlined.Print,
+                                                null,
+                                                tint = if (target.isSavePdf) Color(0xFFDC2626) else accent,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        },
+                                        selected = selectedPrinter.id == target.id,
+                                        subtitle = target.subtitle
+                                    )
+                                }
+                            }
+                        }
+
+                        // Share Dropdown + Primary Print Button Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box {
+                                OutlinedButton(
+                                    onClick = { showShareMenu = true },
+                                    shape = RoundedCornerShape(9.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    modifier = Modifier.height(48.dp).testTag("print_share_menu_btn")
+                                ) {
+                                    Icon(Icons.Outlined.IosShare, null, tint = p.iconTint, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Share", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
+                                    Icon(Icons.Outlined.KeyboardArrowDown, null, tint = p.textMuted, modifier = Modifier.size(14.dp))
+                                }
+                                DropdownMenu(
+                                    expanded = showShareMenu,
+                                    onDismissRequest = { showShareMenu = false },
+                                    containerColor = p.elevatedBg
+                                ) {
+                                    WsMenuItem(
+                                        text = "Share as File",
+                                        onClick = {
+                                            showShareMenu = false
+                                            onDismiss()
+                                            onShareFile()
+                                        },
+                                        leading = { Icon(Icons.Outlined.Description, null, tint = accent, modifier = Modifier.size(17.dp)) },
+                                        subtitle = tab.type.displayName
+                                    )
+                                    WsMenuItem(
+                                        text = "Share as PDF",
+                                        onClick = {
+                                            showShareMenu = false
+                                            onDismiss()
+                                            onSharePdf()
+                                        },
+                                        leading = { Icon(Icons.Outlined.PictureAsPdf, null, tint = Color(0xFFDC2626), modifier = Modifier.size(17.dp)) },
+                                        subtitle = "Export & send rendered PDF"
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = { executePrintOrSavePdf() },
+                                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("print_confirm_btn")
+                            ) {
+                                Icon(
+                                    if (selectedPrinter.isSavePdf) Icons.Outlined.PictureAsPdf else Icons.Outlined.Print,
+                                    null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    if (selectedPrinter.isSavePdf) "Save PDF" else "Print (${settings.copies}×)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
-                }
-                Button(
-                    onClick = { launchPrint() },
-                    colors = ButtonDefaults.buttonColors(containerColor = accent),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("print_confirm_btn")
-                ) {
-                    Icon(Icons.Outlined.Print, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Print (${settings.copies}×)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

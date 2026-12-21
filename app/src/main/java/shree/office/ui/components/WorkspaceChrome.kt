@@ -47,6 +47,8 @@ import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
 import shree.office.ui.theme.crystalAuraSurface
 import shree.office.ui.theme.rememberAdaptiveAccent
+import shree.office.worksuite.WsSuiteApp
+import shree.office.worksuite.WsTemplateThumbnail
 
 // Returns the raw signature brand color for solid button fills (with white foreground ink)
 fun suiteBrandColor(type: OfficeFileType): Color = when (type) {
@@ -276,23 +278,23 @@ fun BoxScope.HomeCreateRollupOverlay(
                 modifier = Modifier.padding(start = 4.dp)
             )
             RollupCreateItem(
-                title = "Word Document",
-                subtitle = ".docx • Rich Writer",
+                title = "Writer Document",
+                subtitle = ".docx • Rich Layout",
                 icon = Icons.Default.Description,
                 accent = OfficeTokens.DocBlue,
                 tag = "rollup_create_word",
                 onClick = { onDismiss(); onCreateDoc() }
             )
             RollupCreateItem(
-                title = "Excel Workbook",
-                subtitle = ".xlsx • 190+ Excel 2021 Formulas",
+                title = "Sheet Workbook",
+                subtitle = ".xlsx • 190+ Formulas",
                 icon = Icons.Default.TableChart,
                 accent = OfficeTokens.SheetGreen,
                 tag = "rollup_create_excel",
                 onClick = { onDismiss(); onCreateSheet() }
             )
             RollupCreateItem(
-                title = "Slides (.pptx)",
+                title = "Slide Deck",
                 subtitle = ".pptx • 16:9 Slides",
                 icon = Icons.Default.Slideshow,
                 accent = OfficeTokens.SlideOrange,
@@ -1868,35 +1870,53 @@ fun TemplatesGalleryDialog(
                 ) {
                     items(filteredTemplates, key = { it.id }) { tpl ->
                         val accent = suiteAccentColor(tpl.type)
+                        val wsSuite = when (tpl.type) {
+                            OfficeFileType.SHEET -> WsSuiteApp.SHEETS
+                            OfficeFileType.SLIDE -> WsSuiteApp.SLIDES
+                            else -> WsSuiteApp.WRITER
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
-                                .crystalAuraSurface(shape = RoundedCornerShape(14.dp), accent = accent)
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     onDismiss()
                                     onSelectTemplate(tpl)
                                 }
-                                .padding(10.dp)
+                                .padding(horizontal = 6.dp, vertical = 8.dp)
                                 .testTag("template_item_${tpl.id}"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
+                            WsTemplateThumbnail(
+                                suite = wsSuite,
+                                index = 1,
+                                templateId = tpl.id,
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(accent.copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(suiteIcon(tpl.type), contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(tpl.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colors.onSurface)
-                                Text(tpl.subtitle, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    .width(62.dp)
+                                    .height(46.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(tpl.title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = colors.onSurface)
+                                    Text(
+                                        text = tpl.badge,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accent,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(accent.copy(alpha = 0.14f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                                Text(tpl.subtitle, fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         }
+                        HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder.copy(alpha = 0.45f))
                     }
                 }
             }

@@ -17,10 +17,14 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.print.PageRange
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import shree.office.model.CellBorderStyle
+import shree.office.model.CellMerge
 import shree.office.model.CellStyle
 import shree.office.model.HorizontalAlign
 import shree.office.model.OfficeFileType
@@ -31,12 +35,20 @@ import shree.office.model.PrintRangeMode
 import shree.office.model.PrintScalingMode
 import shree.office.model.PrintSettings
 import shree.office.model.SheetWorkbook
+import shree.office.model.VerticalAlign
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+data class PrinterTargetOption(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val isSavePdf: Boolean = false
+)
 
 // Computed dynamic page-break layout shared between live Page Break View and PDF/Print output.
 // Always uses unzoomed logical dp dimensions converted to PDF points so breaks stay invariant across pinch zoom.
@@ -360,212 +372,504 @@ object PrintEngine {
         val pdf = PdfDocument()
         try {
             val (pageW, pageH) = pageDimensions(settings)
-        val mTop = settings.marginTopPt.coerceIn(10f, 96f)
-        val mBottom = settings.marginBottomPt.coerceIn(10f, 96f)
-        val mLeft = settings.marginLeftPt.coerceIn(10f, 96f)
-        val mRight = settings.marginRightPt.coerceIn(10f, 96f)
-        val usableW = (pageW - mLeft - mRight).coerceAtLeast(120f)
-        val usableH = (pageH - mTop - mBottom).coerceAtLeast(120f)
+            val mTop = settings.marginTopPt.coerceIn(10f, 96f)
+            val mBottom = settings.marginBottomPt.coerceIn(10f, 96f)
+            val mLeft = settings.marginLeftPt.coerceIn(10f, 96f)
+            val mRight = settings.marginRightPt.coerceIn(10f, 96f)
+            val usableW = (pageW - mLeft - mRight).coerceAtLeast(120f)
+            val usableH = (pageH - mTop - mBottom).coerceAtLeast(120f)
 
-        val targetSheetIndices: List<Int> = when (settings.rangeMode) {
-            PrintRangeMode.ENTIRE_WORKBOOK -> workbook.sheets.indices.toList()
-            PrintRangeMode.MULTIPLE_SHEETS -> settings.selectedSheetIndices.filter { it in workbook.sheets.indices }.sorted().ifEmpty { listOf(workbook.activeSheetIndex.coerceIn(0, workbook.sheets.lastIndex.coerceAtLeast(0))) }
-            else -> listOf(workbook.activeSheetIndex.coerceIn(0, workbook.sheets.lastIndex.coerceAtLeast(0)))
-        }
-
-        val scaleFactor = when (settings.scalingMode) {
-            PrintScalingMode.CUSTOM -> (settings.customScalePct / 100f).coerceIn(0.45f, 2.0f)
-            PrintScalingMode.NO_SCALING -> 1f
-            else -> 1f
-        }
-
-        var pageNum = 1
-        targetSheetIndices.forEach { sIdx ->
-            val sheet = workbook.sheets.getOrNull(sIdx) ?: return@forEach
-            val evaluated = FormulaEngine.evaluateWorksheet(workbook, sIdx)
-            val areaBounds = parsePrintAreaBounds(sheet.pageSetup.printArea)
-
-            val minRow = (areaBounds?.get(0) ?: 0).coerceIn(0, 199)
-            val minCol = (areaBounds?.get(2) ?: 0).coerceIn(0, 19)
-            var maxRow = areaBounds?.get(1) ?: 5
-            var maxCol = areaBounds?.get(3) ?: 5
-            if (areaBounds == null) {
-                sheet.cells.keys.forEach { k ->
-                    SpreadsheetUtils.parseCellKey(k)?.let { (r, c) ->
-                        if (r > maxRow) maxRow = r
-                        if (c > maxCol) maxCol = c
-                    }
+            val targetSheetIndices: List<Int> = when (settings.rangeMode) {
+                PrintRangeMode.ENTIRE_WORKBOOK -> workbook.sheets.indices.toList()
+                PrintRangeMode.MULTIPLE_SHEETS -> settings.selectedSheetIndices.filter { it in workbook.sheets.indices }.sorted().ifEmpty {
+                    listOf(workbook.activeSheetIndex.coerceIn(0, workbook.sheets.lastIndex.coerceAtLeast(0)))
                 }
-            }
-            val safeMaxCol = maxCol.coerceIn(minCol, 19)
-            val safeMaxRow = maxRow.coerceIn(minRow, 199)
-            val totalCols = (safeMaxCol - minCol + 1).coerceAtLeast(1)
-            val totalRows = (safeMaxRow - minRow + 1).coerceAtLeast(1)
-
-            val headerReserve = if (settings.showHeaderFooter) 22f else 4f
-            val footerReserve = if (settings.showHeaderFooter) 18f else 4f
-            val bodyH = (usableH - headerReserve - footerReserve).coerceAtLeast(80f)
-
-            val pdfPlan = computeSheetPageBreakPlan(
-                sheet = sheet,
-                baseColWidthDp = 94f,
-                baseRowHeightDp = 34f,
-                effectiveRowCount = safeMaxRow + 1,
-                scaleFactor = scaleFactor
-            )
-
-            val colChunks: List<IntRange> = when (settings.scalingMode) {
-                PrintScalingMode.FIT_SHEET, PrintScalingMode.FIT_COLUMNS -> listOf(minCol..safeMaxCol)
-                PrintScalingMode.NO_SCALING -> pdfPlan.colChunks
-                else -> {
-                    val colsPerPage = ((usableW / (70.5f * scaleFactor)).toInt()).coerceIn(2, totalCols)
-                    (minCol..safeMaxCol step colsPerPage).map { start -> start..(start + colsPerPage - 1).coerceAtMost(safeMaxCol) }
-                }
+                else -> listOf(workbook.activeSheetIndex.coerceIn(0, workbook.sheets.lastIndex.coerceAtLeast(0)))
             }
 
-            val baseRowH = (25.5f * scaleFactor).coerceIn(11f, 34f)
-            val bodyRowChunks: List<IntRange> = when (settings.scalingMode) {
-                PrintScalingMode.FIT_SHEET, PrintScalingMode.FIT_ROWS -> listOf(minRow..safeMaxRow)
-                PrintScalingMode.NO_SCALING -> pdfPlan.rowChunks
-                else -> {
-                    val maxRowsFit = ((bodyH - baseRowH) / baseRowH).toInt().coerceAtLeast(3)
-                    (minRow..safeMaxRow step maxRowsFit).map { start -> start..(start + maxRowsFit - 1).coerceAtMost(safeMaxRow) }
-                }
+            val scaleFactor = when (settings.scalingMode) {
+                PrintScalingMode.CUSTOM -> (settings.customScalePct / 100f).coerceIn(0.45f, 2.0f)
+                else -> 1f
             }
 
-            bodyRowChunks.forEachIndexed { rChunkIdx, rRange ->
-                colChunks.forEach { cRange ->
-                    val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
-                    val canvas = page.canvas
+            var pageNum = 1
+            targetSheetIndices.forEach { sIdx ->
+                val rawSheet = workbook.sheets.getOrNull(sIdx) ?: return@forEach
+                // Sync active PrintSettings page geometry into computeSheetPageBreakPlan so breaks & PDF stay 1:1
+                val sheetForPrint = rawSheet.copy(
+                    pageSetup = rawSheet.pageSetup.copy(
+                        paperSize = settings.paperSize.name,
+                        isLandscape = settings.isLandscape,
+                        marginPreset = settings.marginPreset.name,
+                        marginTopPt = mTop,
+                        marginBottomPt = mBottom,
+                        marginLeftPt = mLeft,
+                        marginRightPt = mRight,
+                        repeatHeaderRow = settings.repeatHeaders,
+                        fitToOnePage = settings.scalingMode == PrintScalingMode.FIT_SHEET
+                    )
+                )
+                val evaluated = FormulaEngine.evaluateWorksheet(workbook, sIdx)
+                val areaBounds = parsePrintAreaBounds(sheetForPrint.pageSetup.printArea)
 
-                    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = if (settings.isColor) Color.rgb(15, 23, 42) else Color.BLACK
-                        textSize = 11.5f
-                        typeface = Typeface.DEFAULT_BOLD
-                    }
-                    val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = if (settings.isColor) Color.rgb(71, 85, 105) else Color.DKGRAY
-                        textSize = 8.5f
-                    }
-                    val gridPaint = Paint().apply {
-                        color = if (settings.isColor) Color.rgb(203, 213, 225) else Color.GRAY
-                        style = Paint.Style.STROKE
-                        strokeWidth = 0.65f
-                    }
-                    val hdrFill = Paint().apply {
-                        color = if (settings.isColor) Color.rgb(220, 252, 231) else Color.rgb(232, 232, 232)
-                        style = Paint.Style.FILL
-                    }
-
-                    if (settings.showHeaderFooter) {
-                        val hdr = settings.headerText.ifBlank { sheet.pageSetup.headerText }.ifBlank { sheet.name }
-                        canvas.drawText(hdr, mLeft, mTop + 11f, titlePaint)
-                        val rightLbl = "Sheet ${sIdx + 1}/${workbook.sheets.size}"
-                        canvas.drawText(rightLbl, pageW - mRight - subPaint.measureText(rightLbl), mTop + 11f, subPaint)
-                    }
-
-                    val colsToDraw = buildList {
-                        if (sheet.pageSetup.repeatHeaderCol && cRange.first > 0 && 0 !in cRange) add(0)
-                        for (c in cRange) add(c)
-                    }
-                    val colCount = colsToDraw.size.coerceAtLeast(1)
-                    val colW = usableW / colCount
-                    val rowsToDraw = buildList {
-                        if (settings.repeatHeaders && rChunkIdx > 0 && 0 !in rRange) add(0)
-                        for (r in rRange) add(r)
-                    }
-                    val effectiveRowH = if (settings.scalingMode == PrintScalingMode.FIT_SHEET || settings.scalingMode == PrintScalingMode.FIT_ROWS) {
-                        (bodyH / (rowsToDraw.size + 1).coerceAtLeast(1)).coerceIn(8f, 28f)
-                    } else {
-                        baseRowH
-                    }
-
-                    val fontSize = when {
-                        settings.shrinkToFit -> (effectiveRowH * 0.44f).coerceIn(5.5f, 10.5f)
-                        else -> (effectiveRowH * 0.48f).coerceIn(6.5f, 11.5f)
-                    }
-                    val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.rgb(15, 23, 42)
-                        textSize = fontSize
-                    }
-
-                    var y = mTop + headerReserve
-                    // Column letter header strip
-                    colsToDraw.forEachIndexed { ci, c ->
-                        val left = mLeft + ci * colW
-                        canvas.drawRect(left, y, left + colW, y + effectiveRowH, hdrFill)
-                        if (settings.showGridlines) canvas.drawRect(left, y, left + colW, y + effectiveRowH, gridPaint)
-                        cellPaint.typeface = Typeface.DEFAULT_BOLD
-                        cellPaint.color = if (settings.isColor) Color.rgb(6, 95, 70) else Color.BLACK
-                        val lbl = SpreadsheetUtils.colIndexToName(c)
-                        val tx = left + (colW - cellPaint.measureText(lbl)) / 2f
-                        canvas.drawText(lbl, tx, y + effectiveRowH * 0.68f, cellPaint)
-                    }
-                    y += effectiveRowH
-
-                    rowsToDraw.forEach { r ->
-                        colsToDraw.forEachIndexed { ci, c ->
-                            val left = mLeft + ci * colW
-                            val key = SpreadsheetUtils.toCellKey(r, c)
-                            val cell = sheet.cells[key]
-                            if (cell?.style?.bgColorHex?.isNotBlank() == true) {
-                                val bgColor = parsePrintColor(cell.style.bgColorHex, Color.WHITE)
-                                val finalBg = if (settings.isColor) bgColor else toGrayscaleColor(bgColor)
-                                val bgPaint = Paint().apply { color = finalBg }
-                                canvas.drawRect(left, y, left + colW, y + effectiveRowH, bgPaint)
-                            }
-                            if (settings.showGridlines) {
-                                canvas.drawRect(left, y, left + colW, y + effectiveRowH, gridPaint)
-                            }
-                            val evalVal = evaluated[key]
-                            val display = evalVal?.let { SpreadsheetUtils.formatValue(it, cell?.style ?: CellStyle()) }.orEmpty()
-                            cellPaint.typeface = if (cell?.style?.bold == true || r == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                            val rawTextColor = parsePrintColor(cell?.style?.textColorHex, Color.rgb(15, 23, 42))
-                            cellPaint.color = if (settings.isColor) rawTextColor else toGrayscaleColor(rawTextColor)
-
-                            val maxChars = ((colW - 6f) / (fontSize * 0.56f)).toInt().coerceAtLeast(2)
-                            val clipped = if (display.length > maxChars) display.take(maxChars - 1) + "…" else display
-                            val textW = cellPaint.measureText(clipped)
-                            val isNum = evalVal is EvalValue.Num
-                            val drawX = when {
-                                cell?.style?.align == HorizontalAlign.CENTER -> left + (colW - textW) / 2f
-                                cell?.style?.align == HorizontalAlign.RIGHT || (isNum && cell?.style?.align != HorizontalAlign.LEFT) ->
-                                    (left + colW - 3f - textW).coerceAtLeast(left + 2f)
-                                else -> left + 3f
-                            }
-                            canvas.drawText(clipped, drawX, y + effectiveRowH * 0.68f, cellPaint)
+                val minRow = (areaBounds?.get(0) ?: 0).coerceIn(0, 199)
+                val minCol = (areaBounds?.get(2) ?: 0).coerceIn(0, 25)
+                var maxRow = areaBounds?.get(1) ?: 4
+                var maxCol = areaBounds?.get(3) ?: 4
+                if (areaBounds == null) {
+                    sheetForPrint.cells.keys.forEach { k ->
+                        SpreadsheetUtils.parseCellKey(k)?.let { (r, c) ->
+                            if (r > maxRow) maxRow = r
+                            if (c > maxCol) maxCol = c
                         }
-                        y += effectiveRowH
                     }
+                    sheetForPrint.merges.forEach { m ->
+                        if (m.startRow + m.rowSpan - 1 > maxRow) maxRow = m.startRow + m.rowSpan - 1
+                        if (m.startCol + m.colSpan - 1 > maxCol) maxCol = m.startCol + m.colSpan - 1
+                    }
+                }
+                val safeMaxCol = maxCol.coerceIn(minCol, 25)
+                val safeMaxRow = maxRow.coerceIn(minRow, 199)
 
-                    // Dashed blue frame around printable region in Page Break Preview
-                    if (settings.pageBreakPreview) {
-                        val breakPaint = Paint().apply {
-                            color = Color.rgb(37, 99, 235)
+                val headerReserve = if (settings.showHeaderFooter) 20f else 4f
+                val footerReserve = if (settings.showHeaderFooter) 18f else 4f
+                val bodyH = (usableH - headerReserve - footerReserve).coerceAtLeast(80f)
+
+                // Compute proportional natural widths in PDF points per column (respecting colWidthsDp + content)
+                val measurePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textSize = (9.5f * scaleFactor).coerceIn(6f, 13f)
+                    typeface = Typeface.DEFAULT_BOLD
+                }
+                val naturalColPt = mutableMapOf<Int, Float>()
+                for (c in 0..safeMaxCol) {
+                    val dpW = sheetForPrint.colWidthsDp[c] ?: 82f
+                    var bestPt = dpW * 0.78f * scaleFactor
+                    if (sheetForPrint.colWidthsDp[c] == null) {
+                        var widestText = 32f
+                        for (r in minRow..safeMaxRow) {
+                            val k = SpreadsheetUtils.toCellKey(r, c)
+                            val cCell = sheetForPrint.cells[k]
+                            if (cCell?.style?.wrapText == true) continue
+                            val txt = evaluated[k]?.let { SpreadsheetUtils.formatValue(it, cCell?.style ?: CellStyle()) }.orEmpty()
+                            if (txt.isNotEmpty()) {
+                                val w = measurePaint.measureText(txt.take(36)) + 12f
+                                if (w > widestText) widestText = w
+                            }
+                        }
+                        bestPt = maxOf(bestPt * 0.78f, widestText.coerceIn(36f, 165f))
+                    }
+                    naturalColPt[c] = bestPt.coerceAtLeast(28f)
+                }
+
+                val colChunks: List<IntRange> = when (settings.scalingMode) {
+                    PrintScalingMode.FIT_SHEET, PrintScalingMode.FIT_COLUMNS -> listOf(minCol..safeMaxCol)
+                    else -> {
+                        val rowNumGutter = if (settings.showRowColHeadings) 24f else 0f
+                        val colBudget = (usableW - rowNumGutter).coerceAtLeast(80f)
+                        val chunks = mutableListOf<IntRange>()
+                        var startC = minCol
+                        var accW = 0f
+                        var lastC = minCol
+                        for (c in minCol..safeMaxCol) {
+                            if (c in sheetForPrint.hiddenCols) continue
+                            val cw = naturalColPt[c] ?: 62f
+                            val hitsManual = c > startC && lastC in sheetForPrint.pageSetup.manualColBreaks
+                            val hitsWidth = c > startC && accW + cw > colBudget
+                            if (hitsManual || hitsWidth) {
+                                chunks.add(startC..lastC)
+                                startC = c
+                                accW = cw
+                            } else {
+                                accW += cw
+                            }
+                            lastC = c
+                        }
+                        if (startC <= safeMaxCol) chunks.add(startC..safeMaxCol)
+                        chunks.ifEmpty { listOf(minCol..safeMaxCol) }
+                    }
+                }
+
+                val baseRowPt = (21f * scaleFactor).coerceIn(12f, 34f)
+                val bodyRowChunks: List<IntRange> = when (settings.scalingMode) {
+                    PrintScalingMode.FIT_SHEET, PrintScalingMode.FIT_ROWS -> listOf(minRow..safeMaxRow)
+                    else -> {
+                        val chunks = mutableListOf<IntRange>()
+                        var startR = minRow
+                        var accH = 0f
+                        var lastR = minRow
+                        val colHeadingStrip = if (settings.showRowColHeadings) 16f else 0f
+                        for (r in minRow..safeMaxRow) {
+                            if (r in sheetForPrint.hiddenRows) continue
+                            val rh = ((sheetForPrint.rowHeightsDp[r]?.times(0.78f * scaleFactor)) ?: baseRowPt).coerceIn(12f, 84f)
+                            val budget = (bodyH - colHeadingStrip).coerceAtLeast(60f)
+                            val hitsManual = r > startR && lastR in sheetForPrint.pageSetup.manualRowBreaks
+                            val hitsHeight = r > startR && accH + rh > budget
+                            if (hitsManual || hitsHeight) {
+                                chunks.add(startR..lastR)
+                                startR = r
+                                accH = rh
+                            } else {
+                                accH += rh
+                            }
+                            lastR = r
+                        }
+                        if (startR <= safeMaxRow) chunks.add(startR..safeMaxRow)
+                        chunks.ifEmpty { listOf(minRow..safeMaxRow) }
+                    }
+                }
+
+                bodyRowChunks.forEachIndexed { rChunkIdx, rRange ->
+                    colChunks.forEach { cRange ->
+                        val colsToDraw = buildList {
+                            if (sheetForPrint.pageSetup.repeatHeaderCol && cRange.first > 0 && 0 !in cRange && 0 !in sheetForPrint.hiddenCols) add(0)
+                            for (c in cRange) if (c !in sheetForPrint.hiddenCols) add(c)
+                        }
+                        val rowsToDraw = buildList {
+                            if (settings.repeatHeaders && rChunkIdx > 0 && 0 !in rRange && 0 !in sheetForPrint.hiddenRows) add(0)
+                            for (r in rRange) if (r !in sheetForPrint.hiddenRows) add(r)
+                        }
+                        if (colsToDraw.isEmpty() || rowsToDraw.isEmpty()) return@forEach
+
+                        val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                        val canvas = page.canvas
+
+                        val rowNumGutter = if (settings.showRowColHeadings) 24f else 0f
+                        val gridBudgetW = (usableW - rowNumGutter).coerceAtLeast(80f)
+                        val rawWidths = colsToDraw.map { naturalColPt[it] ?: 62f }
+                        val sumRawW = rawWidths.sum().coerceAtLeast(1f)
+                        val widthScale = when {
+                            settings.scalingMode == PrintScalingMode.FIT_SHEET ||
+                                settings.scalingMode == PrintScalingMode.FIT_COLUMNS ||
+                                sumRawW > gridBudgetW -> gridBudgetW / sumRawW
+                            else -> 1f
+                        }
+                        val finalColWidths = rawWidths.map { it * widthScale }
+                        val colLefts = FloatArray(colsToDraw.size)
+                        var cx = mLeft + rowNumGutter
+                        finalColWidths.forEachIndexed { i, w ->
+                            colLefts[i] = cx
+                            cx += w
+                        }
+                        val totalTableW = (cx - mLeft).coerceAtLeast(20f)
+
+                        val headingRowH = if (settings.showRowColHeadings) 16f else 0f
+                        val baseFontSize = when {
+                            settings.scalingMode == PrintScalingMode.FIT_SHEET || settings.scalingMode == PrintScalingMode.FIT_COLUMNS ->
+                                (9.2f * widthScale.coerceIn(0.65f, 1.08f)).coerceIn(6.2f, 10.5f)
+                            settings.shrinkToFit -> (8.4f * scaleFactor).coerceIn(6f, 10.5f)
+                            else -> (9.3f * scaleFactor).coerceIn(6.8f, 12f)
+                        }
+                        val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.rgb(15, 23, 42)
+                            textSize = baseFontSize
+                        }
+
+                        // Compute wrapped lines and exact dynamic row heights for each row
+                        val rowHeights = FloatArray(rowsToDraw.size)
+                        val wrappedCache = HashMap<Long, List<String>>()
+                        rowsToDraw.forEachIndexed { ri, r ->
+                            var rh = ((sheetForPrint.rowHeightsDp[r]?.times(0.78f * scaleFactor)) ?: baseRowPt).coerceIn(14f, 92f)
+                            colsToDraw.forEachIndexed { ci, c ->
+                                val key = SpreadsheetUtils.toCellKey(r, c)
+                                val cell = sheetForPrint.cells[key]
+                                val st = cell?.style ?: CellStyle()
+                                val evalVal = evaluated[key]
+                                val display = evalVal?.let { SpreadsheetUtils.formatValue(it, st) }.orEmpty()
+                                if (display.isNotEmpty() && (st.wrapText || display.contains('\n'))) {
+                                    cellPaint.typeface = if (st.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                                    val cellW = finalColWidths[ci]
+                                    val lines = wrapPdfCellText(display, (cellW - 6f).coerceAtLeast(16f), cellPaint)
+                                    wrappedCache[r.toLong() shl 16 or c.toLong()] = lines
+                                    val needed = lines.size * (baseFontSize * 1.24f) + 6f
+                                    if (needed > rh) rh = needed.coerceAtMost(120f)
+                                }
+                            }
+                            rowHeights[ri] = rh
+                        }
+
+                        val sumRowH = rowHeights.sum().coerceAtLeast(1f)
+                        val availRowsH = (bodyH - headingRowH).coerceAtLeast(40f)
+                        if ((settings.scalingMode == PrintScalingMode.FIT_SHEET || settings.scalingMode == PrintScalingMode.FIT_ROWS) && sumRowH > availRowsH) {
+                            val hScale = availRowsH / sumRowH
+                            for (i in rowHeights.indices) rowHeights[i] = (rowHeights[i] * hScale).coerceAtLeast(10f)
+                        }
+
+                        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = if (settings.isColor) Color.rgb(15, 23, 42) else Color.BLACK
+                            textSize = 11f
+                            typeface = Typeface.DEFAULT_BOLD
+                        }
+                        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = if (settings.isColor) Color.rgb(71, 85, 105) else Color.DKGRAY
+                            textSize = 8.2f
+                        }
+                        val gridPaint = Paint().apply {
+                            color = if (settings.isColor) Color.rgb(203, 213, 225) else Color.LTGRAY
                             style = Paint.Style.STROKE
-                            strokeWidth = 1.4f
-                            pathEffect = DashPathEffect(floatArrayOf(8f, 5f), 0f)
+                            strokeWidth = 0.55f
                         }
-                        canvas.drawRect(mLeft, mTop + headerReserve, mLeft + usableW, y, breakPaint)
-                    }
+                        val hdrFill = Paint().apply {
+                            color = if (settings.isColor) Color.rgb(220, 252, 231) else Color.rgb(235, 235, 235)
+                            style = Paint.Style.FILL
+                        }
 
-                    if (settings.showHeaderFooter) {
-                        val ft = settings.footerText.ifBlank { sheet.pageSetup.footerText }.ifBlank { "Shree Office" }
-                        canvas.drawText(ft, mLeft, pageH - mBottom + 10f, subPaint)
-                        val pLbl = "Page $pageNum"
-                        canvas.drawText(pLbl, pageW - mRight - subPaint.measureText(pLbl), pageH - mBottom + 10f, subPaint)
-                    }
+                        if (settings.showHeaderFooter) {
+                            val hdr = settings.headerText.ifBlank { sheetForPrint.pageSetup.headerText }.ifBlank { sheetForPrint.name }
+                            canvas.drawText(hdr, mLeft, mTop + 10f, titlePaint)
+                            val rightLbl = "Sheet ${sIdx + 1}/${workbook.sheets.size}"
+                            canvas.drawText(rightLbl, pageW - mRight - subPaint.measureText(rightLbl), mTop + 10f, subPaint)
+                        }
 
-                    pdf.finishPage(page)
-                    pageNum++
+                        var y = mTop + headerReserve
+                        if (settings.showRowColHeadings) {
+                            if (rowNumGutter > 0f) {
+                                canvas.drawRect(mLeft, y, mLeft + rowNumGutter, y + headingRowH, hdrFill)
+                                canvas.drawRect(mLeft, y, mLeft + rowNumGutter, y + headingRowH, gridPaint)
+                            }
+                            colsToDraw.forEachIndexed { ci, c ->
+                                val left = colLefts[ci]
+                                val cw = finalColWidths[ci]
+                                canvas.drawRect(left, y, left + cw, y + headingRowH, hdrFill)
+                                canvas.drawRect(left, y, left + cw, y + headingRowH, gridPaint)
+                                cellPaint.typeface = Typeface.DEFAULT_BOLD
+                                cellPaint.color = if (settings.isColor) Color.rgb(6, 95, 70) else Color.BLACK
+                                val lbl = SpreadsheetUtils.colIndexToName(c)
+                                val tx = left + (cw - cellPaint.measureText(lbl)) / 2f
+                                canvas.drawText(lbl, tx, y + headingRowH * 0.72f, cellPaint)
+                            }
+                            y += headingRowH
+                        }
+
+                        val tableTopY = y
+                        // Build row Y offsets for merge span calculation
+                        val rowTops = FloatArray(rowsToDraw.size)
+                        var ry = y
+                        rowHeights.forEachIndexed { ri, rh ->
+                            rowTops[ri] = ry
+                            ry += rh
+                        }
+
+                        val colIdxMap = colsToDraw.withIndex().associate { (i, c) -> c to i }
+                        val rowIdxMap = rowsToDraw.withIndex().associate { (i, r) -> r to i }
+
+                        rowsToDraw.forEachIndexed { ri, r ->
+                            val rowTop = rowTops[ri]
+                            val rh = rowHeights[ri]
+                            if (settings.showRowColHeadings && rowNumGutter > 0f) {
+                                canvas.drawRect(mLeft, rowTop, mLeft + rowNumGutter, rowTop + rh, hdrFill)
+                                canvas.drawRect(mLeft, rowTop, mLeft + rowNumGutter, rowTop + rh, gridPaint)
+                                cellPaint.typeface = Typeface.DEFAULT_BOLD
+                                cellPaint.color = if (settings.isColor) Color.rgb(6, 95, 70) else Color.BLACK
+                                val rLbl = "${r + 1}"
+                                val rx = mLeft + (rowNumGutter - cellPaint.measureText(rLbl)) / 2f
+                                canvas.drawText(rLbl, rx, rowTop + rh * 0.65f, cellPaint)
+                            }
+
+                            colsToDraw.forEachIndexed { ci, c ->
+                                val merge: CellMerge? = sheetForPrint.merges.firstOrNull {
+                                    r in it.startRow until (it.startRow + it.rowSpan) &&
+                                        c in it.startCol until (it.startCol + it.colSpan)
+                                }
+                                val isMergeOrigin = merge != null && merge.startRow == r && merge.startCol == c
+                                if (merge != null && !isMergeOrigin) return@forEachIndexed
+
+                                val left = colLefts[ci]
+                                var cellW = finalColWidths[ci]
+                                var cellH = rh
+                                if (isMergeOrigin && merge != null) {
+                                    cellW = (merge.startCol until (merge.startCol + merge.colSpan))
+                                        .mapNotNull { mc -> colIdxMap[mc]?.let { finalColWidths[it] } }
+                                        .sum().coerceAtLeast(cellW)
+                                    cellH = (merge.startRow until (merge.startRow + merge.rowSpan))
+                                        .mapNotNull { mr -> rowIdxMap[mr]?.let { rowHeights[it] } }
+                                        .sum().coerceAtLeast(cellH)
+                                }
+
+                                val key = SpreadsheetUtils.toCellKey(r, c)
+                                val cell = sheetForPrint.cells[key]
+                                val st = cell?.style ?: CellStyle()
+                                val evalVal = evaluated[key]
+
+                                // Conditional formatting highlight fallback
+                                var condBg: Int? = null
+                                val numVal = (evalVal as? EvalValue.Num)?.value ?: evalVal?.toString()?.toDoubleOrNull()
+                                val strVal = evalVal?.let { SpreadsheetUtils.formatValue(it, st) }.orEmpty()
+                                if (st.bgColorHex.isBlank()) {
+                                    sheetForPrint.conditionalRules.forEach { rule ->
+                                        if (rule.colIndex != -1 && rule.colIndex != c) return@forEach
+                                        val thrNum = rule.threshold.toDoubleOrNull()
+                                        val matches = when (rule.operator) {
+                                            ">" -> numVal != null && thrNum != null && numVal > thrNum
+                                            "<" -> numVal != null && thrNum != null && numVal < thrNum
+                                            ">=" -> numVal != null && thrNum != null && numVal >= thrNum
+                                            "<=" -> numVal != null && thrNum != null && numVal <= thrNum
+                                            "=" -> strVal.equals(rule.threshold, ignoreCase = true) || (numVal != null && thrNum != null && numVal == thrNum)
+                                            "CONTAINS" -> rule.threshold.isNotBlank() && strVal.contains(rule.threshold, ignoreCase = true)
+                                            else -> false
+                                        }
+                                        if (matches) condBg = parsePrintColor(rule.fillHex, Color.rgb(198, 239, 206))
+                                    }
+                                }
+
+                                val explicitBg = if (st.bgColorHex.isNotBlank()) parsePrintColor(st.bgColorHex, Color.WHITE) else condBg
+                                if (explicitBg != null) {
+                                    val finalBg = if (settings.isColor) explicitBg else toGrayscaleColor(explicitBg)
+                                    canvas.drawRect(left, rowTop, left + cellW, rowTop + cellH, Paint().apply { color = finalBg })
+                                }
+
+                                if (settings.showGridlines) {
+                                    canvas.drawRect(left, rowTop, left + cellW, rowTop + cellH, gridPaint)
+                                }
+
+                                when (st.borderStyle) {
+                                    CellBorderStyle.ALL -> {
+                                        val bp = Paint().apply { color = Color.rgb(51, 65, 85); style = Paint.Style.STROKE; strokeWidth = 0.85f }
+                                        canvas.drawRect(left, rowTop, left + cellW, rowTop + cellH, bp)
+                                    }
+                                    CellBorderStyle.THICK_BOX -> {
+                                        val bp = Paint().apply { color = Color.rgb(15, 23, 42); style = Paint.Style.STROKE; strokeWidth = 1.65f }
+                                        canvas.drawRect(left, rowTop, left + cellW, rowTop + cellH, bp)
+                                    }
+                                    CellBorderStyle.BOTTOM_DOUBLE -> {
+                                        val bp = Paint().apply { color = Color.rgb(15, 23, 42); style = Paint.Style.STROKE; strokeWidth = 0.95f }
+                                        canvas.drawLine(left, rowTop + cellH - 2.2f, left + cellW, rowTop + cellH - 2.2f, bp)
+                                        canvas.drawLine(left, rowTop + cellH - 0.5f, left + cellW, rowTop + cellH - 0.5f, bp)
+                                    }
+                                    else -> Unit
+                                }
+
+                                val display = evalVal?.let { SpreadsheetUtils.formatValue(it, st) }.orEmpty()
+                                if (display.isNotEmpty()) {
+                                    cellPaint.typeface = when {
+                                        st.bold && st.italic -> Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
+                                        st.bold || r == 0 -> Typeface.DEFAULT_BOLD
+                                        st.italic -> Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
+                                        else -> Typeface.DEFAULT
+                                    }
+                                    cellPaint.isUnderlineText = st.underline
+                                    val rawTextColor = parsePrintColor(st.textColorHex, Color.rgb(15, 23, 42))
+                                    cellPaint.color = if (settings.isColor) rawTextColor else toGrayscaleColor(rawTextColor)
+
+                                    val lines = wrappedCache[r.toLong() shl 16 or c.toLong()] ?: listOf(clipPdfText(display, (cellW - 6f).coerceAtLeast(10f), cellPaint))
+                                    val lineStep = baseFontSize * 1.2f
+                                    val textBlockH = lines.size * lineStep
+                                    val startY = when (st.vAlign) {
+                                        VerticalAlign.TOP -> rowTop + baseFontSize + 2.5f
+                                        VerticalAlign.BOTTOM -> (rowTop + cellH - 3f - (lines.size - 1) * lineStep)
+                                        VerticalAlign.MIDDLE -> rowTop + (cellH - textBlockH) / 2f + baseFontSize * 0.9f
+                                    }
+                                    val isNum = evalVal is EvalValue.Num
+                                    canvas.save()
+                                    canvas.clipRect(left + 1.5f, rowTop + 1f, left + cellW - 1.5f, rowTop + cellH - 1f)
+                                    lines.forEachIndexed { li, line ->
+                                        val tw = cellPaint.measureText(line)
+                                        val drawX = when {
+                                            st.align == HorizontalAlign.CENTER -> left + (cellW - tw) / 2f
+                                            st.align == HorizontalAlign.RIGHT || (isNum && st.align != HorizontalAlign.LEFT) ->
+                                                (left + cellW - 3.5f - tw).coerceAtLeast(left + 2f)
+                                            else -> left + 3.5f + (st.indent * 5f)
+                                        }
+                                        canvas.drawText(line, drawX, startY + li * lineStep, cellPaint)
+                                    }
+                                    canvas.restore()
+                                    cellPaint.isUnderlineText = false
+                                }
+                            }
+                        }
+
+                        if (settings.pageBreakPreview) {
+                            val breakPaint = Paint().apply {
+                                color = Color.rgb(37, 99, 235)
+                                style = Paint.Style.STROKE
+                                strokeWidth = 1.4f
+                                pathEffect = DashPathEffect(floatArrayOf(8f, 5f), 0f)
+                            }
+                            canvas.drawRect(mLeft, tableTopY, mLeft + totalTableW, ry, breakPaint)
+                        }
+
+                        if (settings.showHeaderFooter) {
+                            val ft = settings.footerText.ifBlank { sheetForPrint.pageSetup.footerText }.ifBlank { "Shree Office" }
+                            canvas.drawText(ft, mLeft, pageH - mBottom + 10f, subPaint)
+                            val pLbl = "Page $pageNum"
+                            canvas.drawText(pLbl, pageW - mRight - subPaint.measureText(pLbl), pageH - mBottom + 10f, subPaint)
+                        }
+
+                        pdf.finishPage(page)
+                        pageNum++
+                    }
                 }
             }
-        }
 
             FileOutputStream(outFile).use { pdf.writeTo(it) }
         } finally {
             pdf.close()
         }
+    }
+
+    private fun clipPdfText(text: String, maxWidthPx: Float, paint: Paint): String {
+        if (paint.measureText(text) <= maxWidthPx) return text
+        var end = paint.breakText(text, true, (maxWidthPx - paint.measureText("…")).coerceAtLeast(4f), null)
+        end = end.coerceIn(0, text.length)
+        return if (end <= 1) text.take(1) else text.substring(0, end) + "…"
+    }
+
+    private fun wrapPdfCellText(text: String, maxWidthPx: Float, paint: Paint): List<String> {
+        val result = mutableListOf<String>()
+        text.split('\n').forEach { para ->
+            if (para.isEmpty()) {
+                result.add("")
+                return@forEach
+            }
+            var idx = 0
+            while (idx < para.length) {
+                val count = paint.breakText(para, idx, para.length, true, maxWidthPx, null).coerceAtLeast(1)
+                var sliceEnd = idx + count
+                if (sliceEnd < para.length) {
+                    val lastSpace = para.lastIndexOf(' ', sliceEnd - 1)
+                    if (lastSpace > idx) sliceEnd = lastSpace + 1
+                }
+                result.add(para.substring(idx, sliceEnd).trimEnd())
+                idx = sliceEnd
+            }
+        }
+        return result.ifEmpty { listOf("") }
+    }
+
+    // Discovers Android built-in / installed system print services plus "Print to PDF"
+    fun discoverPrintTargets(context: Context): List<PrinterTargetOption> {
+        val out = mutableListOf<PrinterTargetOption>()
+        out += PrinterTargetOption(
+            id = "pdf_save",
+            label = "Print to PDF",
+            subtitle = "Save PDF file to device storage",
+            isSavePdf = true
+        )
+        out += PrinterTargetOption(
+            id = "system_spooler",
+            label = "Default Print Service",
+            subtitle = "Android system spooler & Wi-Fi/USB printers",
+            isSavePdf = false
+        )
+        runCatching {
+            val pm = context.packageManager
+            val intent = Intent("android.printservice.PrintService")
+            @Suppress("DEPRECATION")
+            val services = pm.queryIntentServices(intent, PackageManager.GET_META_DATA)
+            val seen = mutableSetOf<String>()
+            services.forEach { ri ->
+                val svcLabel = ri.loadLabel(pm)?.toString()?.trim().orEmpty()
+                val pkg = ri.serviceInfo?.packageName ?: return@forEach
+                if (svcLabel.isNotBlank() && !svcLabel.equals("Default Print Service", ignoreCase = true) && seen.add(pkg)) {
+                    out += PrinterTargetOption(
+                        id = "svc_$pkg",
+                        label = svcLabel,
+                        subtitle = pkg,
+                        isSavePdf = false
+                    )
+                }
+            }
+        }
+        return out
     }
 
     // Re-renders any source PDF applying chosen paper size, orientation, margins, page range, grayscale, and N-up layout

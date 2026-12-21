@@ -67,5 +67,6 @@ data class PrintSettings(
     val headerText: String = "",
     val footerText: String = "",
     val repeatHeaders: Boolean = true,
-    val shrinkToFit: Boolean = false
+    val shrinkToFit: Boolean = false,
+    val showRowColHeadings: Boolean = false
 )

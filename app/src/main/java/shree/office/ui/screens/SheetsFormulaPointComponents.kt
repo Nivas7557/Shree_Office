@@ -339,9 +339,9 @@ internal fun FormulaPointModeBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(Icons.Default.FileOpen, contentDescription = "Pick from another Excel file", tint = sheetAccent, modifier = Modifier.size(13.dp))
+            Icon(Icons.Default.FileOpen, contentDescription = "Pick from another workbook", tint = sheetAccent, modifier = Modifier.size(13.dp))
             Text(
-                text = if (otherExcelCount > 0) "Other XL ($otherExcelCount)" else "Other XL",
+                text = if (otherExcelCount > 0) "Other Sheet ($otherExcelCount)" else "Other Sheet",
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = sheetAccent
@@ -564,10 +564,10 @@ internal fun ExternalWorkbookRefPickerDialog(
     if (otherExcelTabs.isEmpty()) {
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("Reference Another Excel File") },
+            title = { Text("Reference Another Workbook") },
             text = {
                 Text(
-                    "Open another Excel workbook in a second tab first (using the bottom-left Windows button or Home), then tap Other XL to dynamically pick cells or ranges from it.",
+                    "Open another spreadsheet workbook in a second tab first (using the bottom-left Windows button or Home), then tap Other Sheet to dynamically pick cells or ranges from it.",
                     fontSize = 13.sp
                 )
             },
@@ -616,7 +616,7 @@ internal fun ExternalWorkbookRefPickerDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text("Pick Ref From Other Excel", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Pick Ref From Another Workbook", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text(
                     text = selectedRefString,
                     fontSize = 11.5.sp,

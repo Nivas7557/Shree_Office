@@ -3,6 +3,7 @@ package shree.office.worksuite
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,11 +26,14 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.DropdownMenu
@@ -46,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -218,9 +223,12 @@ fun WsQuickAccessBar(
     onComments: () -> Unit,
     onToggleDark: () -> Unit,
     onShare: () -> Unit,
+    onShareFile: () -> Unit = onShare,
     onSearch: () -> Unit
 ) {
     val p = LocalWsPalette.current
+    var showShareMenu by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -270,17 +278,38 @@ fun WsQuickAccessBar(
             onClick = onToggleDark
         )
         Spacer(Modifier.width(2.dp))
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable(onClick = onShare)
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Icon(Icons.Outlined.IosShare, contentDescription = "Share", tint = p.iconTint, modifier = Modifier.size(15.dp))
-            Text("Share", fontSize = 11.5.sp, color = p.textPrimary, fontWeight = FontWeight.Medium)
-            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(13.dp))
+        Box {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { showShareMenu = true }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .testTag("ws_qat_share_btn"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(Icons.Outlined.IosShare, contentDescription = "Share", tint = p.iconTint, modifier = Modifier.size(15.dp))
+                Text("Share", fontSize = 11.5.sp, color = p.textPrimary, fontWeight = FontWeight.Medium)
+                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(13.dp))
+            }
+            DropdownMenu(
+                expanded = showShareMenu,
+                onDismissRequest = { showShareMenu = false },
+                containerColor = p.elevatedBg
+            ) {
+                WsMenuItem(
+                    text = "Share as File",
+                    onClick = { showShareMenu = false; onShareFile() },
+                    leading = { Icon(Icons.Outlined.Description, null, tint = p.iconTint, modifier = Modifier.size(17.dp)) },
+                    subtitle = "Send native editable document"
+                )
+                WsMenuItem(
+                    text = "Share as PDF",
+                    onClick = { showShareMenu = false; onShare() },
+                    leading = { Icon(Icons.Outlined.PictureAsPdf, null, tint = Color(0xFFDC2626), modifier = Modifier.size(17.dp)) },
+                    subtitle = "Export & share PDF copy"
+                )
+            }
         }
         Spacer(Modifier.width(2.dp))
         WsQatIconBtn(Icons.Outlined.Search, "Search commands", onClick = onSearch)
@@ -311,46 +340,85 @@ private fun WsQatIconBtn(
     }
 }
 
-// Row 3: File + Ribbon Tabs Strip (glossy theme-tinted active pill)
+// Row 3: File + Ribbon Tabs Strip (glossy theme-tinted active pill, double-tap to pin/collapse)
 @Composable
 fun WsRibbonTabStrip(
     tabs: List<String>,
     selectedIndex: Int,
     onFileClick: () -> Unit,
-    onSelectTab: (Int) -> Unit
+    onSelectTab: (Int) -> Unit,
+    isPinned: Boolean = true,
+    isOverlayOpen: Boolean = false,
+    onTogglePin: (() -> Unit)? = null
 ) {
     val p = LocalWsPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(p.chromeBrush)
-            .height(32.dp)
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp),
+            .height(34.dp)
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        tabs.forEachIndexed { idx, label ->
-            val isFile = idx == 0
-            val active = idx == selectedIndex && !isFile
-            Box(
-                modifier = Modifier
-                    .height(26.dp)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            tabs.forEachIndexed { idx, label ->
+                val isFile = idx == 0
+                val active = idx == selectedIndex && !isFile && (isPinned || isOverlayOpen)
+                val baseModifier = Modifier
+                    .height(27.dp)
                     .clip(RoundedCornerShape(7.dp))
                     .background(if (active) p.activeTabBg else Color.Transparent)
-                    .clickable {
+                val interactionMod = if (onTogglePin != null && !isFile) {
+                    Modifier.pointerInput(idx, onTogglePin, onSelectTab) {
+                        detectTapGestures(
+                            onTap = { onSelectTab(idx) },
+                            onDoubleTap = { onTogglePin() }
+                        )
+                    }
+                } else {
+                    Modifier.clickable {
                         if (isFile) onFileClick() else onSelectTab(idx)
                     }
-                    .padding(horizontal = 11.dp)
-                    .testTag("ws_tab_${label.lowercase().replace(" ", "_")}"),
+                }
+                Box(
+                    modifier = baseModifier
+                        .then(interactionMod)
+                        .padding(horizontal = 11.dp)
+                        .testTag("ws_tab_${label.lowercase().replace(" ", "_")}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (active) p.textPrimary else p.textSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        if (onTogglePin != null) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (isPinned) p.activeTabBg else Color.Transparent)
+                    .clickable(onClick = onTogglePin)
+                    .testTag("ws_ribbon_pin_btn"),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = label,
-                    fontSize = 12.5.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (active) p.textPrimary else p.textSecondary,
-                    maxLines = 1
+                Icon(
+                    imageVector = Icons.Outlined.PushPin,
+                    contentDescription = if (isPinned) "Unpin ribbon (auto-hide)" else "Pin ribbon open",
+                    tint = if (isPinned) p.textPrimary else p.textMuted,
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }

@@ -94,6 +94,8 @@ fun WorkSuiteEditorHost(
     onRedo: () -> Unit,
     onSaveNow: () -> Unit,
     onShare: () -> Unit,
+    onShareFile: () -> Unit = onShare,
+    onSavePdf: (() -> Unit)? = null,
     onUpdateWorkbook: (SheetWorkbook) -> Unit,
     onUpdateDoc: (DocDocument) -> Unit,
     onUpdateSlides: (SlideDeck) -> Unit
@@ -114,6 +116,8 @@ fun WorkSuiteEditorHost(
     var sheetsTab by remember { mutableStateOf(WsSheetsRibbonTab.HOME) }
     var writerTab by remember { mutableStateOf(WsWriterRibbonTab.HOME) }
     var slidesTab by remember { mutableStateOf(WsSlidesRibbonTab.HOME) }
+    var ribbonPinned by remember { mutableStateOf(true) }
+    var transientRibbonOpen by remember { mutableStateOf(false) }
 
     // Sheets live state synced with activeTab.sheetWorkbook
     val wb = activeTab.sheetWorkbook ?: SheetWorkbook()
@@ -186,7 +190,7 @@ fun WorkSuiteEditorHost(
     var viewMode by remember { mutableStateOf(WsSheetViewMode.NORMAL) }
     var zoomPercent by remember { mutableIntStateOf(100) }
     var showFormulas by remember { mutableStateOf(false) }
-    var pageSetup by remember { mutableStateOf(WsPageSetup()) }
+    val pageSetup = currentSheet.pageSetup
     var tracePrecedents by remember { mutableStateOf<Set<String>>(emptySet()) }
     var traceDependents by remember { mutableStateOf<Set<String>>(emptySet()) }
     var customStatusMsg by remember { mutableStateOf<String?>(null) }
@@ -300,6 +304,10 @@ fun WorkSuiteEditorHost(
         val next = transform(sheets[activeSheetIndex])
         sheets[activeSheetIndex] = next
         pushWorkbook()
+    }
+
+    fun mutatePageSetup(transform: (WsPageSetup) -> WsPageSetup) {
+        mutateSheet { s -> s.copy(pageSetup = transform(s.pageSetup)) }
     }
 
     // Zero-Permission Android Photo Picker for Pictures button across Sheets / Writer / Slides
@@ -739,6 +747,7 @@ fun WorkSuiteEditorHost(
                 },
                 onToggleDark = onToggleDark,
                 onShare = onShare,
+                onShareFile = onShareFile,
                 onSearch = {
                     when (activeSuite) {
                         WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
@@ -780,33 +789,23 @@ fun WorkSuiteEditorHost(
                     Column(modifier = Modifier.fillMaxSize()) {
                         when (activeSuite) {
                             WsSuiteApp.SHEETS -> {
-                                WsRibbonTabStrip(
-                                    tabs = WsSheetsRibbonTab.entries.map { it.label },
-                                    selectedIndex = sheetsTab.ordinal,
-                                    onFileClick = { commitPendingCell(); backstageSection = WsBackstageSection.HOME; showBackstage = true },
-                                    onSelectTab = { idx ->
-                                        val chosen = WsSheetsRibbonTab.entries[idx]
-                                        sheetsTab = chosen
-                                        if (chosen != WsSheetsRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
-                                    }
-                                )
-
-                                AnimatedContent(
-                                    targetState = sheetsTab,
-                                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                    label = "ws_sheets_ribbon_switch"
-                                ) { currentRibbon ->
-                                    WsSheetsRibbon(
-                                        tab = currentRibbon,
-                                        activeStyle = selectedStyle,
-                                        activeDrawTool = activeDrawTool,
-                                        pageSetup = pageSetup,
-                                        showGridlines = currentSheet.showGridlines,
-                                        showHeadings = currentSheet.showHeadings,
-                                        showFormulas = showFormulas,
-                                        hasFilter = currentSheet.hasFilter,
-                                        namedRanges = currentSheet.namedRanges,
-                                        onPasteMode = { mode ->
+                                val sheetsRibbonContent: @Composable () -> Unit = {
+                                    AnimatedContent(
+                                        targetState = sheetsTab,
+                                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                        label = "ws_sheets_ribbon_switch"
+                                    ) { currentRibbon ->
+                                        WsSheetsRibbon(
+                                            tab = currentRibbon,
+                                            activeStyle = selectedStyle,
+                                            activeDrawTool = activeDrawTool,
+                                            pageSetup = pageSetup,
+                                            showGridlines = currentSheet.showGridlines,
+                                            showHeadings = currentSheet.showHeadings,
+                                            showFormulas = showFormulas,
+                                            hasFilter = currentSheet.hasFilter,
+                                            namedRanges = currentSheet.namedRanges,
+                                            onPasteMode = { mode ->
                                             mutateSheet { s ->
                                                 val nextCells = s.cells.toMutableMap()
                                                 val nextStyles = s.styles.toMutableMap()
@@ -951,17 +950,17 @@ fun WorkSuiteEditorHost(
                                             toast("Inserted $sym")
                                         },
                                         onSelectDrawTool = { activeDrawTool = it },
-                                        onUpdatePageSetup = { transform -> pageSetup = pageSetup.transform() },
+                                        onUpdatePageSetup = { transform -> mutatePageSetup(transform) },
                                         onOpenPageSetupDialog = { showPageSetupDialog = true },
                                         onPageBreakOp = { op ->
                                             when (op) {
-                                                "INSERT" -> { pageSetup = pageSetup.copy(pageBreaks = pageSetup.pageBreaks + selectedRow); viewMode = WsSheetViewMode.PAGE_BREAK; toast("Page break at row ${selectedRow + 1}") }
-                                                "REMOVE" -> { pageSetup = pageSetup.copy(pageBreaks = pageSetup.pageBreaks - selectedRow); toast("Break removed") }
-                                                "RESET" -> { pageSetup = pageSetup.copy(pageBreaks = emptySet()); toast("All breaks reset") }
+                                                "INSERT" -> { mutatePageSetup { it.copy(pageBreaks = it.pageBreaks + selectedRow) }; viewMode = WsSheetViewMode.PAGE_BREAK; toast("Page break at row ${selectedRow + 1}") }
+                                                "REMOVE" -> { mutatePageSetup { it.copy(pageBreaks = it.pageBreaks - selectedRow, colPageBreaks = it.colPageBreaks - selectedCol) }; toast("Break removed") }
+                                                "RESET" -> { mutatePageSetup { it.copy(pageBreaks = emptySet(), colPageBreaks = emptySet()) }; toast("All breaks reset") }
                                             }
                                         },
                                         onPrintAreaOp = { set ->
-                                            pageSetup = pageSetup.copy(printArea = if (set) "A1:${selectedKey}" else null)
+                                            mutatePageSetup { it.copy(printArea = if (set) "A1:${selectedKey}" else null) }
                                             toast(if (set) "Print Area: A1:$selectedKey" else "Print Area cleared")
                                         },
                                         onToggleGridlines = { mutateSheet { it.copy(showGridlines = !it.showGridlines) } },
@@ -1121,10 +1120,49 @@ fun WorkSuiteEditorHost(
                                                 "SHARE" -> onShare()
                                             }
                                         },
-                                        onOpenMasterCommands = { showMasterCommands = true }
+                                        onOpenMasterCommands = { showMasterCommands = true },
+                                        onCommandExecuted = { if (!ribbonPinned) transientRibbonOpen = false }
                                     )
                                 }
+                                }
 
+                                WsRibbonTabStrip(
+                                    tabs = WsSheetsRibbonTab.entries.map { it.label },
+                                    selectedIndex = sheetsTab.ordinal,
+                                    isPinned = ribbonPinned,
+                                    isOverlayOpen = transientRibbonOpen,
+                                    onTogglePin = {
+                                        ribbonPinned = !ribbonPinned
+                                        transientRibbonOpen = false
+                                    },
+                                    onFileClick = {
+                                        transientRibbonOpen = false
+                                        commitPendingCell()
+                                        backstageSection = WsBackstageSection.HOME
+                                        showBackstage = true
+                                    },
+                                    onSelectTab = { idx ->
+                                        val chosen = WsSheetsRibbonTab.entries[idx]
+                                        if (!ribbonPinned) {
+                                            if (transientRibbonOpen && sheetsTab == chosen) {
+                                                transientRibbonOpen = false
+                                            } else {
+                                                sheetsTab = chosen
+                                                transientRibbonOpen = true
+                                            }
+                                        } else {
+                                            sheetsTab = chosen
+                                        }
+                                        if (chosen != WsSheetsRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
+                                    }
+                                )
+
+                                if (ribbonPinned) {
+                                    sheetsRibbonContent()
+                                }
+
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    Column(modifier = Modifier.fillMaxSize()) {
                                 WsFormulaBar(
                                     cellAddress = selectedKey,
                                     formulaText = formulaText,
@@ -1355,6 +1393,9 @@ fun WorkSuiteEditorHost(
                                     onEraseNear = { pos: Offset ->
                                         mutateSheet { s -> s.copy(strokes = s.strokes.filterNot { st -> st.points.any { (it - pos).getDistance() < 28f } }) }
                                     },
+                                    onZoomFactor = { factor ->
+                                        zoomPercent = (zoomPercent * factor).roundToInt().coerceIn(50, 200)
+                                    },
                                     modifier = Modifier.weight(1f).fillMaxWidth()
                                 )
 
@@ -1398,96 +1439,155 @@ fun WorkSuiteEditorHost(
                                     onSetViewMode = { viewMode = it },
                                     onZoomChange = { zoomPercent = it }
                                 )
+                                    }
+                                    if (!ribbonPinned && transientRibbonOpen) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.08f))
+                                                .clickable(
+                                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                                    indication = null
+                                                ) { transientRibbonOpen = false }
+                                        )
+                                        Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                                            sheetsRibbonContent()
+                                        }
+                                    }
+                                }
                             }
 
                             WsSuiteApp.WRITER -> DocsEditorScreen(uiState = docsUiState)
 
                             WsSuiteApp.SLIDES -> {
+                                val slidesRibbonContent: @Composable () -> Unit = {
+                                    WsSlidesRibbon(
+                                        tab = slidesTab,
+                                        drawTool = activeDrawTool,
+                                        transition = slideTransition,
+                                        canDeleteSlide = slideItems.size > 1,
+                                        onAddSlide = {
+                                            slideItems.add(WsSlideItem("Slide ${slideItems.size + 1}", "Add content"))
+                                            activeSlideIndex = slideItems.lastIndex
+                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                        },
+                                        onDuplicateSlide = {
+                                            val cur = slideItems[activeSlideIndex]
+                                            slideItems.add(activeSlideIndex + 1, cur.copy(title = "${cur.title} (Copy)"))
+                                            activeSlideIndex += 1
+                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                        },
+                                        onDeleteSlide = {
+                                            if (slideItems.size > 1) {
+                                                slideItems.removeAt(activeSlideIndex)
+                                                activeSlideIndex = activeSlideIndex.coerceAtMost(slideItems.lastIndex)
+                                                onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                            }
+                                        },
+                                        onAddTextBox = {
+                                            val cur = slideItems[activeSlideIndex]
+                                            slideItems[activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + "Key point ${cur.extraNotes.size + 1}")
+                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                        },
+                                        onAddShape = { sh ->
+                                            val cur = slideItems[activeSlideIndex]
+                                            slideItems[activeSlideIndex] = cur.copy(shapes = cur.shapes + sh)
+                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                        },
+                                        onAddTable = {
+                                            val cur = slideItems[activeSlideIndex]
+                                            slideItems[activeSlideIndex] = cur.copy(tableSummary = "Item | Q1 | Q2\nSales | 40 | 65")
+                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                        },
+                                        onPickPicture = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                        onSelectDrawTool = { activeDrawTool = it },
+                                        onApplyTheme = { bg, fg, ac ->
+                                            for (i in slideItems.indices) {
+                                                slideItems[i] = slideItems[i].copy(bgHex = bg, textHex = fg, accentHex = ac)
+                                            }
+                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                        },
+                                        onSetTransition = { slideTransition = it; toast("Transition: ${it.label}") },
+                                        onStartSlideshow = { showSlideshow = true },
+                                        onCommandExecuted = { if (!ribbonPinned) transientRibbonOpen = false }
+                                    )
+                                }
                                 WsRibbonTabStrip(
                                     tabs = WsSlidesRibbonTab.entries.map { it.label },
                                     selectedIndex = slidesTab.ordinal,
-                                    onFileClick = { backstageSection = WsBackstageSection.HOME; showBackstage = true },
+                                    isPinned = ribbonPinned,
+                                    isOverlayOpen = transientRibbonOpen,
+                                    onTogglePin = {
+                                        ribbonPinned = !ribbonPinned
+                                        transientRibbonOpen = false
+                                    },
+                                    onFileClick = {
+                                        transientRibbonOpen = false
+                                        backstageSection = WsBackstageSection.HOME
+                                        showBackstage = true
+                                    },
                                     onSelectTab = { idx ->
                                         val chosen = WsSlidesRibbonTab.entries[idx]
-                                        slidesTab = chosen
+                                        if (!ribbonPinned) {
+                                            if (transientRibbonOpen && slidesTab == chosen) {
+                                                transientRibbonOpen = false
+                                            } else {
+                                                slidesTab = chosen
+                                                transientRibbonOpen = true
+                                            }
+                                        } else {
+                                            slidesTab = chosen
+                                        }
                                         if (chosen != WsSlidesRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
                                     }
                                 )
-                                WsSlidesRibbon(
-                                    tab = slidesTab,
-                                    drawTool = activeDrawTool,
-                                    transition = slideTransition,
-                                    canDeleteSlide = slideItems.size > 1,
-                                    onAddSlide = {
-                                        slideItems.add(WsSlideItem("Slide ${slideItems.size + 1}", "Add content"))
-                                        activeSlideIndex = slideItems.lastIndex
-                                        onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                    },
-                                    onDuplicateSlide = {
-                                        val cur = slideItems[activeSlideIndex]
-                                        slideItems.add(activeSlideIndex + 1, cur.copy(title = "${cur.title} (Copy)"))
-                                        activeSlideIndex += 1
-                                        onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                    },
-                                    onDeleteSlide = {
-                                        if (slideItems.size > 1) {
-                                            slideItems.removeAt(activeSlideIndex)
-                                            activeSlideIndex = activeSlideIndex.coerceAtMost(slideItems.lastIndex)
-                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                if (ribbonPinned) {
+                                    slidesRibbonContent()
+                                }
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        WsSlidesCanvas(
+                                            slides = slideItems,
+                                            activeIndex = activeSlideIndex,
+                                            transition = slideTransition,
+                                            drawTool = activeDrawTool,
+                                            strokes = slideStrokes,
+                                            onAddStroke = { slideStrokes.add(it) },
+                                            onEraseNear = { pos -> slideStrokes.removeAll { st -> st.points.any { (it - pos).getDistance() < 28f } } },
+                                            onSelectSlide = { activeSlideIndex = it },
+                                            onUpdateTitle = {
+                                                slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(title = it)
+                                                onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                            },
+                                            onUpdateSubtitle = {
+                                                slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(subtitle = it)
+                                                onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        WsStatusBar(
+                                            statusText = "Slide ${activeSlideIndex + 1} of ${slideItems.size} • ${slideTransition.label}",
+                                            viewMode = viewMode,
+                                            zoomPercent = zoomPercent,
+                                            onSetViewMode = { viewMode = it },
+                                            onZoomChange = { zoomPercent = it }
+                                        )
+                                    }
+                                    if (!ribbonPinned && transientRibbonOpen) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.08f))
+                                                .clickable(
+                                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                                    indication = null
+                                                ) { transientRibbonOpen = false }
+                                        )
+                                        Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                                            slidesRibbonContent()
                                         }
-                                    },
-                                    onAddTextBox = {
-                                        val cur = slideItems[activeSlideIndex]
-                                        slideItems[activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + "Key point ${cur.extraNotes.size + 1}")
-                                        onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                    },
-                                    onAddShape = { sh ->
-                                        val cur = slideItems[activeSlideIndex]
-                                        slideItems[activeSlideIndex] = cur.copy(shapes = cur.shapes + sh)
-                                        onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                    },
-                                    onAddTable = {
-                                        val cur = slideItems[activeSlideIndex]
-                                        slideItems[activeSlideIndex] = cur.copy(tableSummary = "Item | Q1 | Q2\nSales | 40 | 65")
-                                        onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                    },
-                                    onPickPicture = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                                    onSelectDrawTool = { activeDrawTool = it },
-                                    onApplyTheme = { bg, fg, ac ->
-                                        for (i in slideItems.indices) {
-                                            slideItems[i] = slideItems[i].copy(bgHex = bg, textHex = fg, accentHex = ac)
-                                        }
-                                        onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                    },
-                                    onSetTransition = { slideTransition = it; toast("Transition: ${it.label}") },
-                                    onStartSlideshow = { showSlideshow = true }
-                                )
-                                WsSlidesCanvas(
-                                    slides = slideItems,
-                                    activeIndex = activeSlideIndex,
-                                    transition = slideTransition,
-                                    drawTool = activeDrawTool,
-                                    strokes = slideStrokes,
-                                    onAddStroke = { slideStrokes.add(it) },
-                                    onEraseNear = { pos -> slideStrokes.removeAll { st -> st.points.any { (it - pos).getDistance() < 28f } } },
-                                    onSelectSlide = { activeSlideIndex = it },
-                                    onUpdateTitle = {
-                                        slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(title = it)
-                                        onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                    },
-                                    onUpdateSubtitle = {
-                                        slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(subtitle = it)
-                                        onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                WsStatusBar(
-                                    statusText = "Slide ${activeSlideIndex + 1} of ${slideItems.size} • ${slideTransition.label}",
-                                    viewMode = viewMode,
-                                    zoomPercent = zoomPercent,
-                                    onSetViewMode = { viewMode = it },
-                                    onZoomChange = { zoomPercent = it }
-                                )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1498,7 +1598,7 @@ fun WorkSuiteEditorHost(
         // ---------- All Interactive Desktop Office Dialogs ----------
         if (showPageSetupDialog) {
             WsPageSetupDialog(pageSetup, { showPageSetupDialog = false }) {
-                pageSetup = it; showPageSetupDialog = false; toast("Page Setup applied (${it.marginPreset})")
+                mutatePageSetup { _ -> it }; showPageSetupDialog = false; toast("Page Setup applied (${it.marginPreset})")
             }
         }
         if (showFindDialog) {
@@ -1781,7 +1881,9 @@ fun WorkSuiteEditorHost(
         if (showPrintPreview) {
             WsPrintPreviewDialog(
                 tab = activeTab,
-                onSavePdf = onShare,
+                onShareFile = onShareFile,
+                onSharePdf = onShare,
+                onSavePdf = onSavePdf,
                 onDismiss = { showPrintPreview = false }
             )
         }
@@ -1870,7 +1972,7 @@ fun WorkSuiteEditorHost(
                             }
                         },
                         onInsertFormula = ::insertFormulaHelper,
-                        onUpdatePageSetup = { transform -> pageSetup = pageSetup.transform() },
+                        onUpdatePageSetup = { transform -> mutatePageSetup(transform) },
                         onSetViewMode = { viewMode = it },
                         onToggleShowFormulas = { showFormulas = !showFormulas },
                         onSetZoom = { zoomPercent = it },

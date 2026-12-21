@@ -215,7 +215,8 @@ data class WsSheetData(
     val footerText: String = "",
     val strokes: List<WsInkStroke> = emptyList(),
     val frozenRows: Int = 0,
-    val frozenCols: Int = 0
+    val frozenCols: Int = 0,
+    val pageSetup: WsPageSetup = WsPageSetup()
 )
 
 data class WsPageSetup(
@@ -228,10 +229,14 @@ data class WsPageSetup(
     val footerIn: Float = 0.3f,
     val pageOrder: WsPageOrder = WsPageOrder.DOWN_THEN_OVER,
     val orientation: String = "Portrait",
-    val paperSize: String = "Letter",
+    val paperSize: String = "A4",
     val themeName: String = "Craft",
     val printArea: String? = null,
-    val pageBreaks: Set<Int> = emptySet()
+    val pageBreaks: Set<Int> = emptySet(),
+    val colPageBreaks: Set<Int> = emptySet(),
+    val repeatHeaderRow: Boolean = false,
+    val repeatHeaderCol: Boolean = false,
+    val fitToOnePage: Boolean = false
 )
 
 data class WsRecentDoc(

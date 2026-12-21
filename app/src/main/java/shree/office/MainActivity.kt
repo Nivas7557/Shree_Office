@@ -470,6 +470,11 @@ class MainActivity : ComponentActivity() {
                                             onRedo = { vm.redoActiveTab() },
                                             onSaveNow = { vm.saveActiveTab() },
                                             onShare = { vm.exportFileEntryToPdf(tab.fileEntry) },
+                                            onShareFile = { vm.shareFileEntryOriginal(tab.fileEntry) },
+                                            onSavePdf = {
+                                                pendingPdfEntry = tab.fileEntry
+                                                savePdfLauncher.launch("${tab.fileEntry.title}.pdf")
+                                            },
                                             onUpdateWorkbook = { wb -> vm.updateActiveSheet { wb } },
                                             onUpdateDoc = { doc -> vm.updateActiveDoc { doc } },
                                             onUpdateSlides = { deck -> vm.updateActiveSlides { deck } }

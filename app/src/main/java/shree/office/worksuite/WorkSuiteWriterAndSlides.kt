@@ -382,56 +382,63 @@ fun WsSlidesRibbon(
     onSelectDrawTool: (WsDrawTool) -> Unit,
     onApplyTheme: (bgHex: Long, textHex: Long?, accentHex: Long) -> Unit,
     onSetTransition: (WsSlideTransition) -> Unit,
-    onStartSlideshow: () -> Unit
+    onStartSlideshow: () -> Unit,
+    onCommandExecuted: () -> Unit = {}
 ) {
     var openMenu by remember { mutableStateOf<String?>(null) }
+    val p = LocalWsPalette.current
     WsRibbonCard {
         when (tab) {
             WsSlidesRibbonTab.HOME -> {
-                WsRibbonLargeBtn("New Slide", icon = Icons.Outlined.AddBox, onClick = onAddSlide)
-                WsRibbonLargeBtn("Duplicate", icon = Icons.Outlined.AddBox, onClick = onDuplicateSlide)
+                WsRibbonLargeBtn("New Slide", icon = Icons.Outlined.AddBox, onClick = { onAddSlide(); onCommandExecuted() })
+                WsRibbonLargeBtn("Duplicate", icon = Icons.Outlined.AddBox, onClick = { onDuplicateSlide(); onCommandExecuted() })
                 if (canDeleteSlide) {
-                    WsRibbonLargeBtn("Delete", icon = Icons.Outlined.DeleteOutline, onClick = onDeleteSlide)
+                    WsRibbonLargeBtn("Delete", icon = Icons.Outlined.DeleteOutline, onClick = { onDeleteSlide(); onCommandExecuted() })
                 }
                 WsRibbonDivider()
-                WsRibbonLargeBtn("Text Box", icon = Icons.Outlined.TextFields, onClick = onAddTextBox)
-                WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = onPickPicture)
+                WsRibbonLargeBtn("Text Box", icon = Icons.Outlined.TextFields, onClick = { onAddTextBox(); onCommandExecuted() })
+                WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = { onPickPicture(); onCommandExecuted() })
                 WsRibbonLargeBtn(
                     "Shapes", icon = Icons.Outlined.GridOn, hasDropdown = true,
                     expanded = openMenu == "shape", onDismiss = { openMenu = null }, onClick = { openMenu = "shape" },
                     menuContent = { d ->
-                        listOf("Badge", "Banner", "Arrow", "Callout").forEach { sh ->
-                            WsMenuItem(sh, { onAddShape(sh); d() })
+                        WsShapesGridPopover(
+                            shapes = listOf("Badge", "Banner", "Arrow", "Callout"),
+                            accent = p.slidesOrange
+                        ) { sh ->
+                            onAddShape(sh)
+                            onCommandExecuted()
+                            d()
                         }
                     }
                 )
             }
             WsSlidesRibbonTab.INSERT -> {
-                WsRibbonLargeBtn("New Slide", icon = Icons.Outlined.AddBox, onClick = onAddSlide)
-                WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = onAddTable)
-                WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = onPickPicture)
-                WsRibbonLargeBtn("Text Box", icon = Icons.Outlined.TextFields, onClick = onAddTextBox)
+                WsRibbonLargeBtn("New Slide", icon = Icons.Outlined.AddBox, onClick = { onAddSlide(); onCommandExecuted() })
+                WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = { onAddTable(); onCommandExecuted() })
+                WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = { onPickPicture(); onCommandExecuted() })
+                WsRibbonLargeBtn("Text Box", icon = Icons.Outlined.TextFields, onClick = { onAddTextBox(); onCommandExecuted() })
             }
             WsSlidesRibbonTab.DRAW -> {
-                WsRibbonLargeBtn("Select", icon = Icons.Outlined.TextFields, active = drawTool == WsDrawTool.SELECT, onClick = { onSelectDrawTool(WsDrawTool.SELECT) })
-                WsRibbonLargeBtn("Pen Red", customIcon = { WsPenNibIcon(Color(0xFFD24726)) }, active = drawTool == WsDrawTool.PEN_RED, onClick = { onSelectDrawTool(WsDrawTool.PEN_RED) })
-                WsRibbonLargeBtn("Highlighter", customIcon = { WsPenNibIcon(Color(0xFFFACC15), isHighlighter = true) }, active = drawTool == WsDrawTool.HIGHLIGHTER, onClick = { onSelectDrawTool(WsDrawTool.HIGHLIGHTER) })
-                WsRibbonLargeBtn("Eraser", customIcon = { WsEraserIcon() }, active = drawTool == WsDrawTool.ERASER, onClick = { onSelectDrawTool(WsDrawTool.ERASER) })
+                WsRibbonLargeBtn("Select", icon = Icons.Outlined.TextFields, active = drawTool == WsDrawTool.SELECT, onClick = { onSelectDrawTool(WsDrawTool.SELECT); onCommandExecuted() })
+                WsRibbonLargeBtn("Pen Red", customIcon = { WsPenNibIcon(Color(0xFFD24726)) }, active = drawTool == WsDrawTool.PEN_RED, onClick = { onSelectDrawTool(WsDrawTool.PEN_RED); onCommandExecuted() })
+                WsRibbonLargeBtn("Highlighter", customIcon = { WsPenNibIcon(Color(0xFFFACC15), isHighlighter = true) }, active = drawTool == WsDrawTool.HIGHLIGHTER, onClick = { onSelectDrawTool(WsDrawTool.HIGHLIGHTER); onCommandExecuted() })
+                WsRibbonLargeBtn("Eraser", customIcon = { WsEraserIcon() }, active = drawTool == WsDrawTool.ERASER, onClick = { onSelectDrawTool(WsDrawTool.ERASER); onCommandExecuted() })
             }
             WsSlidesRibbonTab.DESIGN -> {
-                WsRibbonLargeBtn("Clean\nLight", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFFFFF, 0xFF1F2937, 0xFFD24726) })
-                WsRibbonLargeBtn("Midnight\nDark", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF0F172A, 0xFFF8FAFC, 0xFF38BDF8) })
-                WsRibbonLargeBtn("Royal\nIndigo", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF1E1B4B, 0xFFF8FAFC, 0xFFA78BFA) })
-                WsRibbonLargeBtn("Forest\nGreen", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF064E3B, 0xFFF0FDF4, 0xFF34D399) })
-                WsRibbonLargeBtn("Warm\nSunset", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFF7ED, 0xFF7C2D12, 0xFFEA580C) })
+                WsRibbonLargeBtn("Clean\nLight", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFFFFF, 0xFF1F2937, 0xFFD24726); onCommandExecuted() })
+                WsRibbonLargeBtn("Midnight\nDark", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF0F172A, 0xFFF8FAFC, 0xFF38BDF8); onCommandExecuted() })
+                WsRibbonLargeBtn("Royal\nIndigo", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF1E1B4B, 0xFFF8FAFC, 0xFFA78BFA); onCommandExecuted() })
+                WsRibbonLargeBtn("Forest\nGreen", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF064E3B, 0xFFF0FDF4, 0xFF34D399); onCommandExecuted() })
+                WsRibbonLargeBtn("Warm\nSunset", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFF7ED, 0xFF7C2D12, 0xFFEA580C); onCommandExecuted() })
             }
             WsSlidesRibbonTab.TRANSITIONS -> {
                 WsSlideTransition.entries.forEach { tr ->
-                    WsRibbonLargeBtn(tr.label, icon = Icons.Outlined.Slideshow, active = transition == tr, onClick = { onSetTransition(tr) })
+                    WsRibbonLargeBtn(tr.label, icon = Icons.Outlined.Slideshow, active = transition == tr, onClick = { onSetTransition(tr); onCommandExecuted() })
                 }
             }
             WsSlidesRibbonTab.SLIDE_SHOW -> {
-                WsRibbonLargeBtn("From\nBeginning", icon = Icons.Outlined.PlayArrow, onClick = onStartSlideshow)
+                WsRibbonLargeBtn("From\nBeginning", icon = Icons.Outlined.PlayArrow, onClick = { onStartSlideshow(); onCommandExecuted() })
             }
             WsSlidesRibbonTab.FILE -> Unit
         }

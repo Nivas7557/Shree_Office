@@ -104,6 +104,7 @@ fun WsSheetsPageLayoutContent(
 
     WsRibbonDivider()
 
+    val p = LocalWsPalette.current
     WsRibbonLargeBtn(
         label = "Margins",
         icon = Icons.Outlined.Margin,
@@ -112,10 +113,20 @@ fun WsSheetsPageLayoutContent(
         onDismiss = { showMarginsMenu = false },
         onClick = { showMarginsMenu = true },
         menuContent = { dismiss ->
-            WsMenuItem("Normal", { onUpdatePageSetup { copy(marginPreset = "Normal", leftIn = 0.7f, rightIn = 0.7f, topIn = 0.75f, bottomIn = 0.75f) }; dismiss() }, selected = pageSetup.marginPreset == "Normal")
-            WsMenuItem("Wide", { onUpdatePageSetup { copy(marginPreset = "Wide", leftIn = 1.0f, rightIn = 1.0f, topIn = 1.0f, bottomIn = 1.0f) }; dismiss() }, selected = pageSetup.marginPreset == "Wide")
-            WsMenuItem("Narrow", { onUpdatePageSetup { copy(marginPreset = "Narrow", leftIn = 0.25f, rightIn = 0.25f, topIn = 0.75f, bottomIn = 0.75f) }; dismiss() }, selected = pageSetup.marginPreset == "Narrow")
-            WsMenuItem("Custom Margins...", { dismiss(); onOpenPageSetupDialog() })
+            WsMarginsPopover(
+                currentPreset = pageSetup.marginPreset,
+                accent = p.sheetsGreen,
+                onPickPreset = { preset ->
+                    when (preset) {
+                        "Normal" -> onUpdatePageSetup { copy(marginPreset = "Normal", leftIn = 0.7f, rightIn = 0.7f, topIn = 0.75f, bottomIn = 0.75f) }
+                        "Wide" -> onUpdatePageSetup { copy(marginPreset = "Wide", leftIn = 1.0f, rightIn = 1.0f, topIn = 1.0f, bottomIn = 1.0f) }
+                        "Narrow" -> onUpdatePageSetup { copy(marginPreset = "Narrow", leftIn = 0.25f, rightIn = 0.25f, topIn = 0.75f, bottomIn = 0.75f) }
+                        else -> onUpdatePageSetup { copy(marginPreset = "Moderate", leftIn = 0.5f, rightIn = 0.5f, topIn = 0.75f, bottomIn = 0.75f) }
+                    }
+                    dismiss()
+                },
+                onCustomClick = { dismiss(); onOpenPageSetupDialog() }
+            )
         }
     )
 
@@ -127,8 +138,13 @@ fun WsSheetsPageLayoutContent(
         onDismiss = { showOrientMenu = false },
         onClick = { showOrientMenu = true },
         menuContent = { dismiss ->
-            WsMenuItem("Portrait", { onUpdatePageSetup { copy(orientation = "Portrait") }; dismiss() }, selected = pageSetup.orientation == "Portrait")
-            WsMenuItem("Landscape", { onUpdatePageSetup { copy(orientation = "Landscape") }; dismiss() }, selected = pageSetup.orientation == "Landscape")
+            WsOrientationPopover(
+                isLandscape = pageSetup.orientation == "Landscape",
+                accent = p.sheetsGreen
+            ) { land ->
+                onUpdatePageSetup { copy(orientation = if (land) "Landscape" else "Portrait") }
+                dismiss()
+            }
         }
     )
 
@@ -140,8 +156,12 @@ fun WsSheetsPageLayoutContent(
         onDismiss = { showSizeMenu = false },
         onClick = { showSizeMenu = true },
         menuContent = { dismiss ->
-            WsPaperSizes.forEach { sz ->
-                WsMenuItem(sz, { onUpdatePageSetup { copy(paperSize = sz) }; dismiss() }, selected = pageSetup.paperSize == sz)
+            WsPaperSizePopover(
+                currentSize = pageSetup.paperSize,
+                accent = p.sheetsGreen
+            ) { sz ->
+                onUpdatePageSetup { copy(paperSize = sz) }
+                dismiss()
             }
         }
     )
@@ -205,9 +225,11 @@ fun WsSheetsFormulasContent(
         onDismiss = { showAutoSumMenu = false },
         onClick = { showAutoSumMenu = true },
         menuContent = { dismiss ->
-            listOf("SUM", "AVERAGE", "COUNT", "MAX", "MIN").forEach { fn ->
-                WsMenuItem(fn, { onInsertFunction("AUTO_$fn"); dismiss() })
-            }
+            WsAutoSumPopover(
+                accent = LocalWsPalette.current.sheetsGreen,
+                onPickFn = { fn -> onInsertFunction("AUTO_$fn"); dismiss() },
+                onMoreFunctions = { dismiss(); onFormulaAction("PICK_FUNCTION") }
+            )
         }
     )
     val libraryCols = listOf(
@@ -433,8 +455,12 @@ fun WsSheetsViewContent(
         onDismiss = { showZoomMenu = false },
         onClick = { showZoomMenu = true },
         menuContent = { d ->
-            listOf(75 to "75%", 100 to "100%", 125 to "125%", 150 to "150%").forEach { (z, lbl) ->
-                WsMenuItem(lbl, { onZoomPreset(z); d() })
+            WsZoomPresetsPopover(
+                presets = listOf(75 to "75%", 100 to "100%", 125 to "125%", 150 to "150%"),
+                accent = LocalWsPalette.current.sheetsGreen
+            ) { z ->
+                onZoomPreset(z)
+                d()
             }
         }
     )

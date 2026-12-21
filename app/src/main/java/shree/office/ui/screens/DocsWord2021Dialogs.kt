@@ -86,7 +86,7 @@ fun DocStyleSetDialog(
     val colors = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Word 2021 Style Sets") },
+        title = { Text("Document Style Sets") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

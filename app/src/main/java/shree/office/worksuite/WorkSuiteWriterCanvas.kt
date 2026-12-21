@@ -1,7 +1,14 @@
 package shree.office.worksuite
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,7 +25,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,32 +43,87 @@ fun DocsEditorScreen(
     uiState: DocsEditorUiState,
     modifier: Modifier = Modifier
 ) {
+    var ribbonPinned by remember { mutableStateOf(true) }
+    var transientRibbonOpen by remember { mutableStateOf(false) }
+
+    val scopedUiState = remember(uiState, ribbonPinned) {
+        uiState.copy(
+            onCommandExecuted = {
+                uiState.onCommandExecuted()
+                if (!ribbonPinned) transientRibbonOpen = false
+            }
+        )
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         WsRibbonTabStrip(
             tabs = WsWriterRibbonTab.entries.map { it.label },
             selectedIndex = uiState.ribbonTab.ordinal,
-            onFileClick = uiState.onOpenBackstage,
+            isPinned = ribbonPinned,
+            isOverlayOpen = transientRibbonOpen,
+            onTogglePin = {
+                ribbonPinned = !ribbonPinned
+                transientRibbonOpen = false
+            },
+            onFileClick = {
+                transientRibbonOpen = false
+                uiState.onOpenBackstage()
+            },
             onSelectTab = { idx ->
                 val chosen = WsWriterRibbonTab.entries[idx]
-                uiState.onSelectRibbonTab(chosen)
+                if (!ribbonPinned) {
+                    if (transientRibbonOpen && uiState.ribbonTab == chosen) {
+                        transientRibbonOpen = false
+                    } else {
+                        uiState.onSelectRibbonTab(chosen)
+                        transientRibbonOpen = true
+                    }
+                } else {
+                    uiState.onSelectRibbonTab(chosen)
+                }
                 if (chosen != WsWriterRibbonTab.DRAW) uiState.onSelectDrawKind(WsWriterDrawKind.SELECT)
             }
         )
-        WsWriterWordRibbon(uiState = uiState)
-        WsWriterDesktopCanvas(
-            uiState = uiState,
-            modifier = Modifier.weight(1f).fillMaxWidth()
-        )
-        WsWriterStatusBar(
-            currentPage = uiState.currentPage,
-            totalPages = uiState.totalPages,
-            wordCount = uiState.doc.countWords(),
-            viewMode = uiState.viewMode,
-            zoomPercent = uiState.zoomPercent,
-            onOpenEditor = { uiState.onOpenDialog("EDITOR") },
-            onSetViewMode = uiState.onSetViewMode,
-            onZoomChange = uiState.onSetZoom
-        )
+        if (ribbonPinned) {
+            WsWriterWordRibbon(uiState = scopedUiState)
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                WsWriterDesktopCanvas(
+                    uiState = scopedUiState,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
+                WsWriterStatusBar(
+                    currentPage = uiState.currentPage,
+                    totalPages = uiState.totalPages,
+                    wordCount = uiState.doc.countWords(),
+                    viewMode = uiState.viewMode,
+                    zoomPercent = uiState.zoomPercent,
+                    onOpenEditor = { uiState.onOpenDialog("EDITOR") },
+                    onSetViewMode = uiState.onSetViewMode,
+                    onZoomChange = uiState.onSetZoom
+                )
+            }
+            if (!ribbonPinned && transientRibbonOpen) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.08f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { transientRibbonOpen = false }
+                )
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = transientRibbonOpen,
+                    enter = fadeIn() + slideInVertically { -it / 4 },
+                    exit = fadeOut() + slideOutVertically { -it / 4 },
+                    modifier = Modifier.align(Alignment.TopCenter)
+                ) {
+                    WsWriterWordRibbon(uiState = scopedUiState)
+                }
+            }
+        }
     }
 }
 

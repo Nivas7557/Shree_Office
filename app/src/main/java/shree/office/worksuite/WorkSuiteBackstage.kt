@@ -230,6 +230,7 @@ fun WsBackstageView(
                         WsTemplateThumbnail(
                             suite = suite,
                             index = idx % 4,
+                            templateId = tplId,
                             modifier = Modifier.fillMaxWidth().height(thumbHeight).clip(RoundedCornerShape(4.dp))
                         )
                         Spacer(Modifier.height(6.dp))

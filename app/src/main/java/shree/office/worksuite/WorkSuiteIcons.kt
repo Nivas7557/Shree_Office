@@ -3,6 +3,7 @@ package shree.office.worksuite
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -291,27 +292,38 @@ fun WsMiniChartIcon(kind: Int, size: Dp = 18.dp) {
     }
 }
 
-// Mini Backstage template card preview thumbnails matching frames 00:02 & 00:06
+// Mini Backstage & Gallery template card preview wireframes
 @Composable
-fun WsTemplateThumbnail(suite: WsSuiteApp, index: Int, modifier: Modifier = Modifier) {
+fun WsTemplateThumbnail(
+    suite: WsSuiteApp,
+    index: Int,
+    modifier: Modifier = Modifier,
+    templateId: String = ""
+) {
     val accent = when (suite) {
         WsSuiteApp.SHEETS -> Color(0xFF107C41)
         WsSuiteApp.WRITER -> Color(0xFF2563EB)
         WsSuiteApp.SLIDES -> Color(0xFFD24726)
     }
+    val canvasBg = when {
+        templateId == "ppt_pitch" -> Color(0xFF0F172A)
+        templateId == "ppt_review" -> Color(0xFF172554)
+        templateId == "ppt_product" -> Color(0xFF064E3B)
+        suite == WsSuiteApp.SLIDES && index > 0 -> Color(0xFF0F172A)
+        else -> Color.White
+    }
     Box(
         modifier = modifier
-            .background(Color.White)
-            .border(0.7.dp, Color(0xFFD1D5DB))
-            .padding(10.dp)
+            .background(canvasBg)
+            .border(0.7.dp, Color(0xFFD1D5DB).copy(alpha = if (canvasBg == Color.White) 1f else 0.35f))
+            .padding(8.dp)
     ) {
         when (suite) {
             WsSuiteApp.SHEETS -> {
-                if (index == 0) {
-                    // Blank grid lines
+                if (templateId == "xl_blank" || (templateId.isEmpty() && index == 0)) {
                     Canvas(Modifier.fillMaxSize()) {
-                        val rows = 10
-                        val cols = 5
+                        val rows = 8
+                        val cols = 4
                         val lineColor = Color(0xFFE5E7EB)
                         for (r in 0..rows) {
                             val y = size.height * r / rows
@@ -321,52 +333,133 @@ fun WsTemplateThumbnail(suite: WsSuiteApp, index: Int, modifier: Modifier = Modi
                             val x = size.width * c / cols
                             drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), 1f)
                         }
+                        drawRect(
+                            color = accent,
+                            topLeft = Offset(0f, 0f),
+                            size = Size(size.width / cols, size.height / rows),
+                            style = Stroke(width = 1.6.dp.toPx())
+                        )
                     }
                 } else {
-                    // Green horizontal bar dashboard preview matching frame 00:06!
-                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.Start) {
-                        val bars = when (index) {
-                            1 -> listOf(0.55f, 0.85f, 0.42f, 0.72f, 0.62f, 0.36f)
-                            2 -> listOf(0.38f, 0.56f, 0.74f, 0.90f, 0.66f, 0.82f)
-                            else -> listOf(0.82f, 0.68f, 0.76f, 0.52f, 0.92f, 0.64f)
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val hdrColor = when (templateId) {
+                            "xl_emi" -> Color(0xFF312E81)
+                            "xl_sales" -> Color(0xFF065F46)
+                            else -> Color(0xFF1E3A8A)
                         }
-                        Spacer(Modifier.height(6.dp))
+                        Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(1.5.dp)).background(hdrColor))
+                        val bars = when (templateId) {
+                            "xl_gst" -> listOf(0.84f, 0.56f, 0.94f, 0.42f, 0.78f)
+                            "xl_sales" -> listOf(0.62f, 0.78f, 0.54f, 0.88f, 0.95f)
+                            "xl_emi" -> listOf(0.92f, 0.82f, 0.72f, 0.62f, 0.52f)
+                            else -> listOf(0.55f, 0.85f, 0.42f, 0.72f, 0.62f)
+                        }
                         bars.forEach { frac ->
-                            Box(
-                                Modifier
-                                    .padding(vertical = 3.dp)
-                                    .height(7.dp)
-                                    .fillMaxWidthFraction(frac)
-                                    .clip(RoundedCornerShape(1.dp))
-                                    .background(accent.copy(alpha = 0.82f))
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Box(Modifier.width(12.dp).height(3.dp).background(Color(0xFFCBD5E1)))
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(1.dp))
+                                        .background(Color(0xFFF1F5F9))
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidthFraction(frac)
+                                            .fillMaxSize()
+                                            .background(accent.copy(alpha = 0.86f))
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
             WsSuiteApp.WRITER -> {
-                if (index == 0) {
-                    // Blank crisp paper
-                } else {
-                    Column(Modifier.fillMaxSize()) {
-                        Box(Modifier.height(8.dp).fillMaxWidthFraction(if (index == 1) 0.78f else 0.45f).background(if (index == 1) accent else Color(0xFF374151)))
-                        Spacer(Modifier.height(6.dp))
-                        repeat(if (index == 1) 8 else 6) { i ->
-                            val wFrac = if (i % 3 == 2) 0.65f else 0.95f
-                            Box(Modifier.padding(vertical = 2.dp).height(3.dp).fillMaxWidthFraction(wFrac).background(Color(0xFF9CA3AF)))
+                when (templateId) {
+                    "doc_blank" -> Unit
+                    "doc_resume" -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.height(6.dp).fillMaxWidthFraction(0.55f).background(Color(0xFF1E3A8A)))
+                        Spacer(Modifier.height(3.dp))
+                        Box(Modifier.height(2.5.dp).fillMaxWidthFraction(0.72f).background(Color(0xFF94A3B8)))
+                        Spacer(Modifier.height(5.dp))
+                        Box(Modifier.height(1.dp).fillMaxWidth().background(accent))
+                        Spacer(Modifier.height(5.dp))
+                        repeat(5) { i ->
+                            Box(
+                                Modifier
+                                    .align(Alignment.Start)
+                                    .padding(vertical = 2.dp)
+                                    .height(3.dp)
+                                    .fillMaxWidthFraction(if (i % 2 == 0) 0.92f else 0.68f)
+                                    .background(if (i == 0 || i == 3) accent else Color(0xFF9CA3AF))
+                            )
+                        }
+                    }
+                    "doc_invoice" -> Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.height(6.dp).fillMaxWidthFraction(0.52f).background(Color(0xFF065F46)))
+                        Spacer(Modifier.height(5.dp))
+                        Box(Modifier.height(3.dp).fillMaxWidthFraction(0.82f).background(Color(0xFF94A3B8)))
+                        Spacer(Modifier.height(5.dp))
+                        repeat(4) { r ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 1.5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Box(Modifier.weight(2f).height(4.dp).background(if (r == 0) Color(0xFF065F46) else Color(0xFFE2E8F0)))
+                                Box(Modifier.weight(1f).height(4.dp).background(if (r == 3) Color(0xFF10B981) else Color(0xFFCBD5E1)))
+                            }
+                        }
+                    }
+                    "doc_meeting" -> Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.height(6.dp).fillMaxWidthFraction(0.7f).background(Color(0xFF1E293B)))
+                        Spacer(Modifier.height(5.dp))
+                        repeat(5) { i ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.size(4.dp).background(if (i < 2) accent else Color(0xFF10B981)))
+                                Box(Modifier.weight(1f).height(3.dp).background(Color(0xFF9CA3AF)))
+                            }
+                        }
+                    }
+                    else -> {
+                        if (index > 0 || templateId == "doc_proposal") {
+                            Column(Modifier.fillMaxSize()) {
+                                Box(Modifier.height(5.dp).fillMaxWidthFraction(0.38f).background(Color(0xFF374151)))
+                                Spacer(Modifier.height(4.dp))
+                                Box(Modifier.height(6.dp).fillMaxWidthFraction(0.86f).background(accent))
+                                Spacer(Modifier.height(6.dp))
+                                repeat(5) { i ->
+                                    Box(Modifier.padding(vertical = 2.dp).height(3.dp).fillMaxWidthFraction(if (i == 4) 0.58f else 0.94f).background(Color(0xFF9CA3AF)))
+                                }
+                                Spacer(Modifier.weight(1f))
+                                Box(Modifier.align(Alignment.End).height(4.dp).fillMaxWidthFraction(0.36f).background(Color(0xFF475569)))
+                            }
                         }
                     }
                 }
             }
             WsSuiteApp.SLIDES -> {
-                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.weight(1f))
-                    if (index > 0) {
-                        Box(Modifier.height(10.dp).fillMaxWidthFraction(0.7f).background(accent))
-                        Spacer(Modifier.height(6.dp))
-                        Box(Modifier.height(4.dp).fillMaxWidthFraction(0.45f).background(Color(0xFF9CA3AF)))
+                if (templateId == "ppt_blank" || (templateId.isEmpty() && index == 0)) {
+                    Box(Modifier.fillMaxSize().border(0.6.dp, Color(0xFFE5E7EB)))
+                } else if (templateId == "ppt_review") {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(Modifier.height(6.dp).fillMaxWidthFraction(0.65f).background(Color(0xFFF59E0B)))
+                        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(3.dp)).background(Color(0xFF1E3A8A)))
+                            Box(Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(3.dp)).background(Color(0xFF1E3A8A)))
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
+                } else {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                        Box(Modifier.height(6.dp).fillMaxWidthFraction(0.72f).background(if (templateId == "ppt_product") Color(0xFF10B981) else Color(0xFF38BDF8)))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.weight(1f).height(20.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF10B981)))
+                            Box(Modifier.weight(1f).height(20.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF3B82F6)))
+                            Box(Modifier.weight(1f).height(20.dp).clip(RoundedCornerShape(3.dp)).background(accent))
+                        }
+                    }
                 }
             }
         }

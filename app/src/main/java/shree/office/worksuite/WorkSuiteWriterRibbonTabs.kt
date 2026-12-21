@@ -75,8 +75,13 @@ internal fun WsWriterInsertRibbonRow(
         "Shapes", icon = Icons.Outlined.Category, hasDropdown = true,
         expanded = openMenu == "shapes", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("shapes") },
         menuContent = { d ->
-            listOf("Notice Box", "Warning Callout", "Key Takeaway", "Approval Stamp", "Action Item").forEach { sh ->
-                WsMenuItem(sh, { uiState.onInsertShapeBadge(sh); d() })
+            WsShapesGridPopover(
+                shapes = listOf("Notice Box", "Warning Callout", "Key Takeaway", "Approval Stamp", "Action Item"),
+                accent = p.writerBlue
+            ) { sh ->
+                uiState.onInsertShapeBadge(sh)
+                uiState.onCommandExecuted()
+                d()
             }
         }
     )
@@ -84,8 +89,14 @@ internal fun WsWriterInsertRibbonRow(
         "Icons", icon = Icons.Outlined.GridOn, hasDropdown = true,
         expanded = openMenu == "icons", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("icons") },
         menuContent = { d ->
-            listOf("✓ Verified", "★ Priority", "⚑ Milestone", "⚠ Caution", "✉ Contact", "☎ Phone", "📍 Location", "📅 Date").forEach { ic ->
-                WsMenuItem(ic, { uiState.onInsertField(ic); d() })
+            WsSymbolGridPopover(
+                title = "Document Icons",
+                items = listOf("✓" to "Verified", "★" to "Priority", "⚑" to "Milestone", "⚠" to "Caution", "✉" to "Contact", "☎" to "Phone", "📍" to "Place", "📅" to "Date"),
+                accent = p.writerBlue
+            ) { sym ->
+                uiState.onInsertField(sym)
+                uiState.onCommandExecuted()
+                d()
             }
         }
     )
@@ -132,13 +143,16 @@ internal fun WsWriterDrawRibbonRow(
         "Ink Color", icon = Icons.Outlined.Palette, hasDropdown = true,
         expanded = openMenu == "inkcolor", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("inkcolor") },
         menuContent = { d ->
-            WsWriterInkColors.filter { it.hex.isNotEmpty() }.forEach { ic ->
-                WsMenuItem(
-                    ic.name,
-                    { uiState.onSelectDrawColor(ic.hex); d() },
-                    leading = { Box(Modifier.size(14.dp).clip(CircleShape).background(ic.color)) },
-                    selected = uiState.drawColorHex == ic.hex
-                )
+            WsColorPalettePopover(
+                title = "Ink Pen Color",
+                swatches = WsWriterInkColors.filter { it.hex.isNotEmpty() }.map { it.hex to it.color },
+                selectedHex = uiState.drawColorHex,
+                accent = LocalWsPalette.current.writerBlue,
+                allowAutoClear = false
+            ) { hex ->
+                uiState.onSelectDrawColor(hex)
+                uiState.onCommandExecuted()
+                d()
             }
         }
     )
@@ -185,25 +199,14 @@ internal fun WsWriterDesignRibbonRow(
         "Page\nColor", icon = Icons.Outlined.FormatColorFill, hasDropdown = true,
         expanded = openMenu == "pgcolor", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("pgcolor") },
         menuContent = { d ->
-            PaperTheme.entries.forEach { pt ->
-                WsMenuItem(
-                    pt.label,
-                    { uiState.onSetPaperTheme(pt); d() },
-                    leading = {
-                        Box(
-                            Modifier
-                                .size(16.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(pt.paperBgColor())
-                                .border(0.7.dp, p.strongDivider, RoundedCornerShape(3.dp))
-                        )
-                    },
-                    selected = uiState.doc.pageSetup.paperTheme == pt
-                )
+            WsPaperThemePopover(currentTheme = uiState.doc.pageSetup.paperTheme, accent = p.writerBlue) { pt ->
+                uiState.onSetPaperTheme(pt)
+                uiState.onCommandExecuted()
+                d()
             }
         }
     )
-    WsRibbonLargeBtn("Page\nBorders", icon = Icons.Outlined.BorderAll, active = uiState.doc.pageSetup.showPageBorder, onClick = uiState.onTogglePageBorder)
+    WsRibbonLargeBtn("Page\nBorders", icon = Icons.Outlined.BorderAll, active = uiState.doc.pageSetup.showPageBorder, onClick = { uiState.onTogglePageBorder(); uiState.onCommandExecuted() })
 }
 
 @Composable
@@ -218,27 +221,33 @@ internal fun WsWriterLayoutRibbonRow(
         "Margins", icon = Icons.Outlined.Margin, hasDropdown = true,
         expanded = openMenu == "margins", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("margins") },
         menuContent = { d ->
-            listOf("Normal", "Narrow", "Moderate", "Wide", "Mirrored").forEach { m ->
-                WsMenuItem(m, { uiState.onApplyMarginPreset(m); d() })
-            }
-            HorizontalDivider(color = p.divider)
-            WsMenuItem("Custom Margins...", { uiState.onOpenDialog("PAGE_SETUP"); d() })
+            WsMarginsPopover(
+                currentPreset = "Normal",
+                accent = p.writerBlue,
+                onPickPreset = { m -> uiState.onApplyMarginPreset(m); uiState.onCommandExecuted(); d() },
+                onCustomClick = { uiState.onOpenDialog("PAGE_SETUP"); uiState.onCommandExecuted(); d() }
+            )
         }
     )
     WsRibbonLargeBtn(
         "Orientation", icon = Icons.Outlined.Description, hasDropdown = true,
         expanded = openMenu == "orient", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("orient") },
         menuContent = { d ->
-            WsMenuItem("Portrait", { uiState.onSetOrientation(false); d() }, selected = !setup.isLandscape)
-            WsMenuItem("Landscape", { uiState.onSetOrientation(true); d() }, selected = setup.isLandscape)
+            WsOrientationPopover(isLandscape = setup.isLandscape, accent = p.writerBlue) { land ->
+                uiState.onSetOrientation(land)
+                uiState.onCommandExecuted()
+                d()
+            }
         }
     )
     WsRibbonLargeBtn(
         "Size", icon = Icons.Outlined.InsertPageBreak, hasDropdown = true,
         expanded = openMenu == "size", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("size") },
         menuContent = { d ->
-            WsWriterPaperSpecs.forEach { (sz, dim, _) ->
-                WsMenuItem("$sz  ($dim)", { uiState.onSetPaperSize(sz); d() }, selected = setup.paperSize.equals(sz, true))
+            WsPaperSizePopover(currentSize = setup.paperSize, accent = p.writerBlue) { sz ->
+                uiState.onSetPaperSize(sz)
+                uiState.onCommandExecuted()
+                d()
             }
         }
     )
@@ -246,13 +255,15 @@ internal fun WsWriterLayoutRibbonRow(
         "Columns", icon = Icons.Outlined.ViewColumn, hasDropdown = true,
         expanded = openMenu == "cols", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("cols") },
         menuContent = { d ->
-            WsMenuItem("One Column", { uiState.onSetColumns(1); d() }, selected = setup.columnCount == 1)
-            WsMenuItem("Two Columns", { uiState.onSetColumns(2); d() }, selected = setup.columnCount == 2)
-            WsMenuItem("Three Columns", { uiState.onSetColumns(3); d() }, selected = setup.columnCount == 3)
+            WsColumnsDiagramPopover(currentCols = setup.columnCount, accent = p.writerBlue) { cols ->
+                uiState.onSetColumns(cols)
+                uiState.onCommandExecuted()
+                d()
+            }
         }
     )
-    WsRibbonLargeBtn("Breaks", icon = Icons.Outlined.InsertPageBreak, onClick = { uiState.onInsertBlock(DocBlockType.PAGE_BREAK, "") })
-    WsRibbonLargeBtn("Line\nNumbers", icon = Icons.AutoMirrored.Outlined.Rule, active = setup.showLineNumbers, onClick = uiState.onToggleLineNumbers)
+    WsRibbonLargeBtn("Breaks", icon = Icons.Outlined.InsertPageBreak, onClick = { uiState.onInsertBlock(DocBlockType.PAGE_BREAK, ""); uiState.onCommandExecuted() })
+    WsRibbonLargeBtn("Line\nNumbers", icon = Icons.AutoMirrored.Outlined.Rule, active = setup.showLineNumbers, onClick = { uiState.onToggleLineNumbers(); uiState.onCommandExecuted() })
     WsRibbonDivider()
     WsRibbonLargeBtn("Indent &\nSpacing", icon = Icons.Outlined.Tune, onClick = { uiState.onOpenDialog("PARAGRAPH_OPTIONS") })
     WsRibbonLargeBtn(
@@ -311,10 +322,15 @@ internal fun WsWriterViewRibbonRow(
         "Zoom", icon = Icons.Outlined.ZoomIn, hasDropdown = true,
         expanded = openMenu == "zoom", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("zoom") },
         menuContent = { d ->
-            listOf(0 to "Fit Page Width", 75 to "75%", 100 to "100%", 125 to "125%", 150 to "150%").forEach { (z, lbl) ->
-                WsMenuItem(lbl, { uiState.onSetZoom(z); d() })
+            WsZoomPresetsPopover(
+                presets = listOf(0 to "Fit Width", 75 to "75%", 100 to "100%", 125 to "125%", 150 to "150%"),
+                accent = LocalWsPalette.current.writerBlue
+            ) { z ->
+                uiState.onSetZoom(z)
+                uiState.onCommandExecuted()
+                d()
             }
         }
     )
-    WsRibbonLargeBtn("All\nCommands", icon = Icons.AutoMirrored.Outlined.MenuBook, onClick = uiState.onOpenMasterCommands)
+    WsRibbonLargeBtn("All\nCommands", icon = Icons.AutoMirrored.Outlined.MenuBook, onClick = { uiState.onOpenMasterCommands(); uiState.onCommandExecuted() })
 }

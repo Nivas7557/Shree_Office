@@ -613,6 +613,46 @@ class OfficeRepository(private val context: Context) {
         context.startActivity(chooser)
     }
 
+    // Shares the saved native OOXML/PDF workspace file directly via Android Share Sheet
+    fun shareFileEntryOriginal(entry: FileEntry, openTab: OpenTab? = null) {
+        val fileType = entry.type ?: return
+        val title = sanitizeName(entry.title).ifBlank { "ShreeDocument" }
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        pruneExportCache(exportDir)
+        val ext = when (fileType) {
+            OfficeFileType.DOC -> "docx"
+            OfficeFileType.SHEET -> "xlsx"
+            OfficeFileType.SLIDE -> "pptx"
+            OfficeFileType.PDF -> "pdf"
+        }
+        val outFile = File(exportDir, "$title.$ext")
+        try {
+            when (fileType) {
+                OfficeFileType.DOC -> OoxmlEngine.exportDocx(openTab?.docDocument ?: loadDoc(File(entry.path)), outFile)
+                OfficeFileType.SHEET -> OoxmlEngine.exportXlsx(openTab?.sheetWorkbook ?: loadSheet(File(entry.path)), outFile)
+                OfficeFileType.SLIDE -> OoxmlEngine.exportPptx(openTab?.slideDeck ?: loadSlideDeck(File(entry.path)), outFile)
+                OfficeFileType.PDF -> {
+                    val src = File(entry.path)
+                    if (src.exists()) src.copyTo(outFile, overwrite = true)
+                }
+            }
+        } catch (t: Throwable) {
+            outFile.delete()
+            throw t
+        }
+        val uri = FileProvider.getUriForFile(context, "shree.office.fileprovider", outFile)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            this.type = fileType.ooxmlMime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Share ${outFile.name}").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
     // Writes a crisp PDF for any FileEntry or OpenTab directly to a user-chosen SAF destination URI (zero broad permissions)
     fun exportPdfToUri(entry: FileEntry, destinationUri: Uri, openTab: OpenTab? = null): Boolean {
         val type = entry.type ?: return false

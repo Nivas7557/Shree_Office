@@ -408,9 +408,9 @@ object FormulaCatalog {
         FormulaFunctionInfo("VALUE", "Text", "VALUE(\"123.45\")", "Parses numeric string into number"),
 
         // Date & Time
-        FormulaFunctionInfo("TODAY", "Date", "TODAY()", "Returns today's Excel date serial"),
+        FormulaFunctionInfo("TODAY", "Date", "TODAY()", "Returns today's date serial number"),
         FormulaFunctionInfo("NOW", "Date", "NOW()", "Returns current date & time serial"),
-        FormulaFunctionInfo("DATE", "Date", "DATE(2026,12,18)", "Constructs Excel date serial"),
+        FormulaFunctionInfo("DATE", "Date", "DATE(2026,12,18)", "Constructs date serial number"),
         FormulaFunctionInfo("YEAR", "Date", "YEAR(TODAY())", "Extracts 4-digit year from date"),
         FormulaFunctionInfo("MONTH", "Date", "MONTH(TODAY())", "Extracts month (1-12) from date"),
         FormulaFunctionInfo("DAY", "Date", "DAY(TODAY())", "Extracts day of month (1-31)"),
@@ -456,7 +456,7 @@ object FormulaCatalog {
 
         // MS Office 2021 Dynamic Arrays, LET, Lookup & Multi-Criteria
         FormulaFunctionInfo("LET", "Logical", "LET(x,10,y,x*2,x+y)", "Assigns local names to intermediate calculations"),
-        FormulaFunctionInfo("XMATCH", "Lookup", "XMATCH(\"East\",A2:A10,0)", "Modern Excel 2021 relative position match"),
+        FormulaFunctionInfo("XMATCH", "Lookup", "XMATCH(\"East\",A2:A10,0)", "Dynamic relative position match"),
         FormulaFunctionInfo("FILTER", "Lookup", "FILTER(A2:A10,B2:B10>50)", "Filters range values by include criteria"),
         FormulaFunctionInfo("SORT", "Lookup", "SORT(A2:A10,1,1)", "Sorts range values ascending or descending"),
         FormulaFunctionInfo("SORTBY", "Lookup", "SORTBY(A2:A10,B2:B10,-1)", "Sorts range based on another range"),
@@ -525,11 +525,11 @@ object FormulaCatalog {
         FormulaFunctionInfo("ISOWEEKNUM", "Date", "ISOWEEKNUM(TODAY())", "ISO week number of the year"),
         FormulaFunctionInfo("YEARFRAC", "Date", "YEARFRAC(A2,B2)", "Fraction of year between two dates"),
         FormulaFunctionInfo("DAYS360", "Date", "DAYS360(A2,B2)", "Days between dates on 360-day year basis"),
-        FormulaFunctionInfo("TIME", "Date", "TIME(14,30,0)", "Constructs Excel time serial fraction"),
+        FormulaFunctionInfo("TIME", "Date", "TIME(14,30,0)", "Constructs time serial fraction"),
         FormulaFunctionInfo("HOUR", "Date", "HOUR(NOW())", "Extracts hour (0-23) from time serial"),
         FormulaFunctionInfo("MINUTE", "Date", "MINUTE(NOW())", "Extracts minute (0-59) from time serial"),
         FormulaFunctionInfo("SECOND", "Date", "SECOND(NOW())", "Extracts second (0-59) from time serial"),
-        FormulaFunctionInfo("DATEVALUE", "Date", "DATEVALUE(\"2026-12-19\")", "Parses date text into Excel serial date"),
+        FormulaFunctionInfo("DATEVALUE", "Date", "DATEVALUE(\"2026-12-19\")", "Parses date text into serial date"),
         FormulaFunctionInfo("RATE", "Financial", "RATE(60,-2000,100000)", "Interest rate per period of an annuity"),
         FormulaFunctionInfo("IPMT", "Financial", "IPMT(0.08/12,1,60,100000)", "Interest portion of a loan payment"),
         FormulaFunctionInfo("PPMT", "Financial", "PPMT(0.08/12,1,60,100000)", "Principal portion of a loan payment"),

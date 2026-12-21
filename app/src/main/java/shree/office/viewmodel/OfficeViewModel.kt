@@ -782,7 +782,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Converts any Word, Excel, or PowerPoint file from Home/File Manager directly into a PDF and opens Share Sheet
+    // Converts any workspace file from Home/Editor directly into a PDF and opens Share Sheet
     fun exportFileEntryToPdf(entry: FileEntry) {
         if (entry.isFolder || entry.type == null) return
         val liveTab = _uiState.value.openTabs.find { it.fileEntry.path == entry.path }
@@ -795,6 +795,25 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 throw ce
             } catch (e: Exception) {
                 _uiState.update { it.copy(statusBanner = "PDF conversion failed: ${e.message}") }
+            } finally {
+                _uiState.update { it.copy(exportingLabel = null) }
+            }
+        }
+    }
+
+    // Shares the native document/sheet/slide/pdf file directly
+    fun shareFileEntryOriginal(entry: FileEntry) {
+        if (entry.isFolder || entry.type == null) return
+        val liveTab = _uiState.value.openTabs.find { it.fileEntry.path == entry.path }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(exportingLabel = "Preparing ${entry.title}...") }
+            try {
+                if (liveTab != null) persistTabSync(liveTab)
+                repository.shareFileEntryOriginal(entry, liveTab)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update { it.copy(statusBanner = "Share failed: ${e.message}") }
             } finally {
                 _uiState.update { it.copy(exportingLabel = null) }
             }

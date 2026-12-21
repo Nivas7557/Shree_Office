@@ -107,78 +107,79 @@ fun WsSheetsRibbon(
     onFreezeAction: (String) -> Unit = {},
     onZoomPreset: (Int) -> Unit = {},
     onReviewAction: (String) -> Unit = {},
-    onOpenMasterCommands: () -> Unit = {}
+    onOpenMasterCommands: () -> Unit = {},
+    onCommandExecuted: () -> Unit = {}
 ) {
     WsRibbonCard {
         when (tab) {
             WsSheetsRibbonTab.HOME -> WsSheetsHomeContent(
                 activeStyle = activeStyle,
-                onPasteMode = onPasteMode,
-                onCut = onCut,
-                onCopy = onCopy,
-                onUpdateStyle = onUpdateStyle,
-                onMergeAction = onMergeAction,
-                onInsertFunction = onInsertFunction,
-                onCondRule = onCondRule,
-                onFormatTable = onFormatTable,
-                onSortColumn = onSortColumn,
-                onToggleFilter = onToggleFilter,
-                onInsertRowOrCol = onInsertRowOrCol,
-                onCellFormatAction = onCellFormatAction,
-                onFindAction = onFindAction
+                onPasteMode = { onPasteMode(it); onCommandExecuted() },
+                onCut = { onCut(); onCommandExecuted() },
+                onCopy = { onCopy(); onCommandExecuted() },
+                onUpdateStyle = { onUpdateStyle(it); onCommandExecuted() },
+                onMergeAction = { onMergeAction(it); onCommandExecuted() },
+                onInsertFunction = { onInsertFunction(it); onCommandExecuted() },
+                onCondRule = { onCondRule(it); onCommandExecuted() },
+                onFormatTable = { hb, hf, sb -> onFormatTable(hb, hf, sb); onCommandExecuted() },
+                onSortColumn = { onSortColumn(it); onCommandExecuted() },
+                onToggleFilter = { onToggleFilter(); onCommandExecuted() },
+                onInsertRowOrCol = { onInsertRowOrCol(it); onCommandExecuted() },
+                onCellFormatAction = { onCellFormatAction(it); onCommandExecuted() },
+                onFindAction = { onFindAction(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.INSERT -> WsSheetsInsertContent(
-                onInsertAction = onInsertAction,
-                onInsertChart = onInsertChart,
-                onInsertSymbol = onInsertSymbol
+                onInsertAction = { onInsertAction(it); onCommandExecuted() },
+                onInsertChart = { onInsertChart(it); onCommandExecuted() },
+                onInsertSymbol = { onInsertSymbol(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.DRAW -> WsSheetsDrawContent(
                 activeTool = activeDrawTool,
-                onSelectTool = onSelectDrawTool
+                onSelectTool = { onSelectDrawTool(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.PAGE_LAYOUT -> WsSheetsPageLayoutContent(
                 pageSetup = pageSetup,
                 showGridlines = showGridlines,
                 showHeadings = showHeadings,
-                onUpdatePageSetup = onUpdatePageSetup,
-                onOpenPageSetupDialog = onOpenPageSetupDialog,
-                onPageBreakOp = onPageBreakOp,
-                onPrintAreaOp = onPrintAreaOp,
-                onToggleGridlines = onToggleGridlines,
-                onToggleHeadings = onToggleHeadings
+                onUpdatePageSetup = { onUpdatePageSetup(it); onCommandExecuted() },
+                onOpenPageSetupDialog = { onOpenPageSetupDialog(); onCommandExecuted() },
+                onPageBreakOp = { onPageBreakOp(it); onCommandExecuted() },
+                onPrintAreaOp = { onPrintAreaOp(it); onCommandExecuted() },
+                onToggleGridlines = { onToggleGridlines(); onCommandExecuted() },
+                onToggleHeadings = { onToggleHeadings(); onCommandExecuted() }
             )
             WsSheetsRibbonTab.FORMULAS -> WsSheetsFormulasContent(
                 showFormulas = showFormulas,
                 namedRanges = namedRanges,
-                onInsertFunction = onInsertFunction,
-                onToggleShowFormulas = onToggleShowFormulas,
-                onFormulaAction = onFormulaAction
+                onInsertFunction = { onInsertFunction(it); onCommandExecuted() },
+                onToggleShowFormulas = { onToggleShowFormulas(); onCommandExecuted() },
+                onFormulaAction = { onFormulaAction(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.DATA -> WsSheetsDataContent(
                 hasFilter = hasFilter,
-                onSortColumn = onSortColumn,
-                onToggleFilter = onToggleFilter,
-                onDataAction = onDataAction
+                onSortColumn = { onSortColumn(it); onCommandExecuted() },
+                onToggleFilter = { onToggleFilter(); onCommandExecuted() },
+                onDataAction = { onDataAction(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.REVIEW -> WsSheetsReviewContent(
                 hasFilter = hasFilter,
-                onFormulaAction = onFormulaAction,
-                onInsertAction = onInsertAction,
-                onReviewAction = onReviewAction,
-                onOpenMasterCommands = onOpenMasterCommands
+                onFormulaAction = { onFormulaAction(it); onCommandExecuted() },
+                onInsertAction = { onInsertAction(it); onCommandExecuted() },
+                onReviewAction = { onReviewAction(it); onCommandExecuted() },
+                onOpenMasterCommands = { onOpenMasterCommands(); onCommandExecuted() }
             )
             WsSheetsRibbonTab.VIEW -> WsSheetsViewContent(
                 sheetViewMode = sheetViewMode,
                 showGridlines = showGridlines,
                 showHeadings = showHeadings,
                 showFormulas = showFormulas,
-                onSetSheetViewMode = onSetSheetViewMode,
-                onToggleGridlines = onToggleGridlines,
-                onToggleHeadings = onToggleHeadings,
-                onToggleShowFormulas = onToggleShowFormulas,
-                onFreezeAction = onFreezeAction,
-                onZoomPreset = onZoomPreset,
-                onOpenMasterCommands = onOpenMasterCommands
+                onSetSheetViewMode = { onSetSheetViewMode(it); onCommandExecuted() },
+                onToggleGridlines = { onToggleGridlines(); onCommandExecuted() },
+                onToggleHeadings = { onToggleHeadings(); onCommandExecuted() },
+                onToggleShowFormulas = { onToggleShowFormulas(); onCommandExecuted() },
+                onFreezeAction = { onFreezeAction(it); onCommandExecuted() },
+                onZoomPreset = { onZoomPreset(it); onCommandExecuted() },
+                onOpenMasterCommands = { onOpenMasterCommands(); onCommandExecuted() }
             )
             WsSheetsRibbonTab.FILE -> Unit
         }
@@ -231,10 +232,10 @@ private fun WsSheetsHomeContent(
         onDismiss = { showPasteMenu = false },
         onClick = { showPasteMenu = true },
         menuContent = { dismiss ->
-            WsMenuItem("Paste All", { onPasteMode("ALL"); dismiss() })
-            WsMenuItem("Paste Values Only", { onPasteMode("VALUES"); dismiss() })
-            WsMenuItem("Paste Formulas Only", { onPasteMode("FORMULAS"); dismiss() })
-            WsMenuItem("Paste Formatting Only", { onPasteMode("FORMAT"); dismiss() })
+            WsPastePopover(accent = p.sheetsGreen) { mode ->
+                onPasteMode(mode)
+                dismiss()
+            }
         }
     )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -273,11 +274,10 @@ private fun WsSheetsHomeContent(
             Box {
                 WsRibbonTinyIconBtn(icon = Icons.Outlined.BorderAll, hasDropdown = true, active = activeStyle.borderMode != WsBorderMode.NONE || activeStyle.borderAll, onClick = { showBorderMenu = true })
                 DropdownMenu(expanded = showBorderMenu, onDismissRequest = { showBorderMenu = false }, containerColor = p.elevatedBg) {
-                    WsMenuItem("All Borders", { onUpdateStyle { copy(borderAll = true, borderMode = WsBorderMode.ALL) }; showBorderMenu = false })
-                    WsMenuItem("Outside Borders", { onUpdateStyle { copy(borderAll = true, borderMode = WsBorderMode.OUTSIDE) }; showBorderMenu = false })
-                    WsMenuItem("Thick Box Border", { onUpdateStyle { copy(borderAll = true, borderMode = WsBorderMode.THICK_BOX) }; showBorderMenu = false })
-                    WsMenuItem("Bottom Border", { onUpdateStyle { copy(borderAll = false, borderMode = WsBorderMode.BOTTOM) }; showBorderMenu = false })
-                    WsMenuItem("No Border", { onUpdateStyle { copy(borderAll = false, borderMode = WsBorderMode.NONE) }; showBorderMenu = false })
+                    WsBorderPopover(currentMode = activeStyle.borderMode, accent = p.sheetsGreen) { mode ->
+                        onUpdateStyle { copy(borderAll = mode != WsBorderMode.NONE && mode != WsBorderMode.BOTTOM, borderMode = mode) }
+                        showBorderMenu = false
+                    }
                 }
             }
             Box {
@@ -331,10 +331,10 @@ private fun WsSheetsHomeContent(
             Box {
                 WsRibbonMiniRowBtn(label = "Merge & Center", icon = Icons.AutoMirrored.Outlined.MergeType, hasDropdown = true, onClick = { showMergeMenu = true })
                 DropdownMenu(expanded = showMergeMenu, onDismissRequest = { showMergeMenu = false }, containerColor = p.elevatedBg) {
-                    WsMenuItem("Merge & Center (2 cols)", { onMergeAction("MERGE_CENTER"); showMergeMenu = false })
-                    WsMenuItem("Merge Across (Row)", { onMergeAction("MERGE_ACROSS"); showMergeMenu = false })
-                    WsMenuItem("Merge 2×2 Block", { onMergeAction("MERGE_BLOCK"); showMergeMenu = false })
-                    WsMenuItem("Unmerge Cells", { onMergeAction("UNMERGE"); showMergeMenu = false })
+                    WsMergePopover(accent = p.sheetsGreen) { act ->
+                        onMergeAction(act)
+                        showMergeMenu = false
+                    }
                 }
             }
         }
@@ -380,13 +380,10 @@ private fun WsSheetsHomeContent(
         onDismiss = { showCondMenu = false },
         onClick = { showCondMenu = true },
         menuContent = { dismiss ->
-            WsMenuItem("Highlight > 100", { onCondRule(WsCondRuleType.HIGHLIGHT_GT); dismiss() })
-            WsMenuItem("Highlight Negative (< 0)", { onCondRule(WsCondRuleType.HIGHLIGHT_LT); dismiss() })
-            WsMenuItem("Top 3 Values", { onCondRule(WsCondRuleType.TOP_3); dismiss() })
-            WsMenuItem("Data Bars", { onCondRule(WsCondRuleType.DATA_BARS); dismiss() })
-            WsMenuItem("Color Scale (Heatmap)", { onCondRule(WsCondRuleType.COLOR_SCALE); dismiss() })
-            HorizontalDivider(color = p.divider)
-            WsMenuItem("Clear All Rules", { onCondRule(null); dismiss() })
+            WsCondFormatPopover(accent = p.sheetsGreen) { rule ->
+                onCondRule(rule)
+                dismiss()
+            }
         }
     )
     WsRibbonLargeBtn(
@@ -397,9 +394,10 @@ private fun WsSheetsHomeContent(
         onDismiss = { showTableMenu = false },
         onClick = { showTableMenu = true },
         menuContent = { dismiss ->
-            WsMenuItem("Emerald Table", { onFormatTable(Color(0xFF107C41), Color.White, Color(0xFFE6F4EA)); dismiss() })
-            WsMenuItem("Royal Blue Table", { onFormatTable(Color(0xFF1D4ED8), Color.White, Color(0xFFE8F0FE)); dismiss() })
-            WsMenuItem("Warm Coral Table", { onFormatTable(Color(0xFFD24726), Color.White, Color(0xFFFCE8E6)); dismiss() })
+            WsTableStylePopover(accent = p.sheetsGreen) { hBg, hFg, sBg ->
+                onFormatTable(hBg, hFg, sBg)
+                dismiss()
+            }
         }
     )
     WsRibbonLargeBtn(
@@ -410,12 +408,10 @@ private fun WsSheetsHomeContent(
         onDismiss = { showStylesMenu = false },
         onClick = { showStylesMenu = true },
         menuContent = { dismiss ->
-            WsMenuItem("Normal", { onUpdateStyle { WsCellStyle() }; dismiss() })
-            WsMenuItem("Good (Green)", { onUpdateStyle { copy(fillColor = Color(0xFFC6EFCE), textColor = Color(0xFF006100)) }; dismiss() })
-            WsMenuItem("Bad (Red)", { onUpdateStyle { copy(fillColor = Color(0xFFFFC7CE), textColor = Color(0xFF9C0006)) }; dismiss() })
-            WsMenuItem("Neutral (Amber)", { onUpdateStyle { copy(fillColor = Color(0xFFFFEB9C), textColor = Color(0xFF9C5700)) }; dismiss() })
-            WsMenuItem("Heading 1", { onUpdateStyle { copy(bold = true, fontSize = 15, textColor = Color(0xFF1F4E79)) }; dismiss() })
-            WsMenuItem("Total", { onUpdateStyle { copy(bold = true, borderAll = true, borderMode = WsBorderMode.THICK_BOX, fillColor = Color(0xFFF3F4F6)) }; dismiss() })
+            WsCellStylePopover(accent = p.sheetsGreen) { transform ->
+                onUpdateStyle(transform)
+                dismiss()
+            }
         }
     )
 
@@ -457,9 +453,10 @@ private fun WsSheetsHomeContent(
         Box {
             WsRibbonMiniRowBtn("AutoSum", leadingText = "Σ", hasDropdown = true, onClick = { showAutoSumMenu = true })
             DropdownMenu(expanded = showAutoSumMenu, onDismissRequest = { showAutoSumMenu = false }, containerColor = p.elevatedBg) {
-                listOf("SUM", "AVERAGE", "COUNT", "MAX", "MIN").forEach { fn ->
-                    WsMenuItem(fn, { onInsertFunction("AUTO_$fn"); showAutoSumMenu = false })
-                }
+                WsAutoSumPopover(accent = p.sheetsGreen, onPickFn = { fn ->
+                    onInsertFunction("AUTO_$fn")
+                    showAutoSumMenu = false
+                })
             }
         }
         WsRibbonMiniRowBtn("Clear", icon = Icons.Outlined.DeleteOutline, onClick = { onInsertRowOrCol("CLEAR_CELL") })
@@ -518,8 +515,12 @@ private fun WsSheetsInsertContent(
         "Shapes", icon = Icons.Outlined.Category, hasDropdown = true,
         expanded = showShapeMenu, onDismiss = { showShapeMenu = false }, onClick = { showShapeMenu = true },
         menuContent = { d ->
-            listOf("Rectangle", "Rounded Box", "Circle", "Arrow", "Callout").forEach { s ->
-                WsMenuItem(s, { onInsertAction("SHAPE:$s"); d() })
+            WsShapesGridPopover(
+                shapes = listOf("Rectangle", "Rounded Box", "Circle", "Arrow", "Callout"),
+                accent = LocalWsPalette.current.sheetsGreen
+            ) { s ->
+                onInsertAction("SHAPE:$s")
+                d()
             }
         }
     )
@@ -527,8 +528,13 @@ private fun WsSheetsInsertContent(
         "Icons", icon = Icons.Outlined.GridOn, hasDropdown = true,
         expanded = showIconMenu, onDismiss = { showIconMenu = false }, onClick = { showIconMenu = true },
         menuContent = { d ->
-            listOf("✓ Check" to "✓", "★ Star" to "★", "⚑ Flag" to "⚑", "↗ Trend Up" to "↗", "⚠ Warning" to "⚠").forEach { (lbl, sym) ->
-                WsMenuItem(lbl, { onInsertSymbol(sym); d() })
+            WsSymbolGridPopover(
+                title = "Status Icons",
+                items = listOf("✓" to "Check", "★" to "Star", "⚑" to "Flag", "↗" to "Trend", "⚠" to "Alert", "●" to "Dot", "▲" to "Up", "▼" to "Down"),
+                accent = LocalWsPalette.current.sheetsGreen
+            ) { sym ->
+                onInsertSymbol(sym)
+                d()
             }
         }
     )
@@ -571,8 +577,13 @@ private fun WsSheetsInsertContent(
         "Symbol", icon = Icons.AutoMirrored.Outlined.TextSnippet, hasDropdown = true,
         expanded = showSymbolMenu, onDismiss = { showSymbolMenu = false }, onClick = { showSymbolMenu = true },
         menuContent = { d ->
-            listOf("₹", "€", "£", "±", "×", "÷", "π", "Ω", "∑", "√").forEach { sym ->
-                WsMenuItem(sym, { onInsertSymbol(sym); d() })
+            WsSymbolGridPopover(
+                title = "Math & Currency Symbols",
+                items = listOf("₹" to "INR", "€" to "EUR", "£" to "GBP", "±" to "PlusMin", "×" to "Mul", "÷" to "Div", "π" to "Pi", "Ω" to "Ohm", "∑" to "Sum", "√" to "Root", "°" to "Deg", "≈" to "Approx"),
+                accent = LocalWsPalette.current.sheetsGreen
+            ) { sym ->
+                onInsertSymbol(sym)
+                d()
             }
         }
     )

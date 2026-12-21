@@ -43,10 +43,10 @@ enum class CustomApiPreset(
     val setupHint: String
 ) {
     GEMINI(
-        "Google Gemini",
+        "Gemini Cloud AI",
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         "gemini-2.5-flash",
-        "Get a free API key from aistudio.google.com and paste it below."
+        "Paste your Gemini API key below to enable cloud AI."
     ),
     GROQ(
         "Groq (Fast Free Tier)",

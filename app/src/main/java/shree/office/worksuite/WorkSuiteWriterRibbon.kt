@@ -85,24 +85,30 @@ private fun WsWriterHomeRibbonRow(
     val st = activeBlock.style
     var paraSubPage by remember(openMenu) { mutableStateOf("ROOT") }
 
-    // 1. Clipboard Group (PC Ribbon inline icons + Paste menu)
+    // 1. Clipboard Group (PC Ribbon inline icons + Visual Paste popover)
     WsRibbonLargeBtn(
         label = "Paste", customIcon = { WsPasteIcon(size = 24.dp) }, hasDropdown = true,
         expanded = openMenu == "clip", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("clip") },
         menuContent = { d ->
-            WsMenuItem("Paste", { uiState.onClipboard("PASTE"); d() })
-            WsMenuItem("Paste Plain Text", { uiState.onClipboard("PASTE_PLAIN"); d() })
-            WsMenuItem("Duplicate Paragraph", { uiState.onDuplicateActiveBlock(); d() })
+            WsPastePopover(includePlainAndDuplicate = true, accent = p.writerBlue) { mode ->
+                when (mode) {
+                    "DUPLICATE" -> uiState.onDuplicateActiveBlock()
+                    "PASTE_PLAIN" -> uiState.onClipboard("PASTE_PLAIN")
+                    else -> uiState.onClipboard("PASTE")
+                }
+                uiState.onCommandExecuted()
+                d()
+            }
         }
     )
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        WsRibbonTinyIconBtn(icon = Icons.Outlined.ContentCut, onClick = { uiState.onClipboard("CUT") })
-        WsRibbonTinyIconBtn(icon = Icons.Outlined.ContentCopy, onClick = { uiState.onClipboard("COPY") })
+        WsRibbonTinyIconBtn(icon = Icons.Outlined.ContentCut, onClick = { uiState.onClipboard("CUT"); uiState.onCommandExecuted() })
+        WsRibbonTinyIconBtn(icon = Icons.Outlined.ContentCopy, onClick = { uiState.onClipboard("COPY"); uiState.onCommandExecuted() })
     }
     WsRibbonTinyIconBtn(
         icon = Icons.Outlined.Brush,
         active = uiState.hasFormatPainter,
-        onClick = { uiState.onClipboard("FORMAT_PAINTER") }
+        onClick = { uiState.onClipboard("FORMAT_PAINTER"); uiState.onCommandExecuted() }
     )
     WsRibbonDivider()
 
@@ -175,13 +181,16 @@ private fun WsWriterHomeRibbonRow(
                     onDismissRequest = { onSetOpenMenu(null) },
                     containerColor = p.elevatedBg
                 ) {
-                    WsWriterHighlightColors.forEach { hc ->
-                        WsMenuItem(
-                            hc.name,
-                            { uiState.onUpdateBlockStyle { copy(highlightColorHex = hc.hex) }; onSetOpenMenu(null) },
-                            leading = { Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(if (hc.hex.isEmpty()) p.surfaceBg else hc.color).border(0.7.dp, p.strongDivider, RoundedCornerShape(3.dp))) },
-                            selected = st.highlightColorHex == hc.hex
-                        )
+                    WsColorPalettePopover(
+                        title = "Text Highlight",
+                        swatches = WsWriterHighlightColors.filter { it.hex.isNotEmpty() }.map { it.hex to it.color },
+                        selectedHex = st.highlightColorHex,
+                        accent = p.writerBlue,
+                        allowAutoClear = true
+                    ) { hex ->
+                        uiState.onUpdateBlockStyle { copy(highlightColorHex = hex) }
+                        uiState.onCommandExecuted()
+                        onSetOpenMenu(null)
                     }
                 }
             }
@@ -193,13 +202,16 @@ private fun WsWriterHomeRibbonRow(
                     onDismissRequest = { onSetOpenMenu(null) },
                     containerColor = p.elevatedBg
                 ) {
-                    WsWriterInkColors.forEach { ic ->
-                        WsMenuItem(
-                            ic.name,
-                            { uiState.onUpdateBlockStyle { copy(textColorHex = ic.hex) }; onSetOpenMenu(null) },
-                            leading = { Box(Modifier.size(14.dp).clip(CircleShape).background(ic.color)) },
-                            selected = st.textColorHex == ic.hex
-                        )
+                    WsColorPalettePopover(
+                        title = "Font Ink Color",
+                        swatches = WsWriterInkColors.filter { it.hex.isNotEmpty() }.map { it.hex to it.color },
+                        selectedHex = st.textColorHex,
+                        accent = p.writerBlue,
+                        allowAutoClear = true
+                    ) { hex ->
+                        uiState.onUpdateBlockStyle { copy(textColorHex = hex) }
+                        uiState.onCommandExecuted()
+                        onSetOpenMenu(null)
                     }
                 }
             }
@@ -207,60 +219,58 @@ private fun WsWriterHomeRibbonRow(
     }
     WsRibbonDivider()
 
-    // 3. Inline Desktop Paragraph Group + Nested Spacing/Border Popovers
+    // 3. Inline Desktop Paragraph Group + Nested Spacing/Border Visual Popover
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatListBulleted, active = activeBlock.type == DocBlockType.BULLET) {
                 uiState.onApplyBlockType(if (activeBlock.type == DocBlockType.BULLET) DocBlockType.PARAGRAPH else DocBlockType.BULLET)
+                uiState.onCommandExecuted()
             }
             WsRibbonTinyIconBtn(icon = Icons.Outlined.FormatListNumbered, active = activeBlock.type == DocBlockType.NUMBERED) {
                 uiState.onApplyBlockType(if (activeBlock.type == DocBlockType.NUMBERED) DocBlockType.PARAGRAPH else DocBlockType.NUMBERED)
+                uiState.onCommandExecuted()
             }
             WsRibbonTinyIconBtn(icon = Icons.Outlined.CheckBox, active = activeBlock.type == DocBlockType.CHECKLIST) {
                 uiState.onApplyBlockType(if (activeBlock.type == DocBlockType.CHECKLIST) DocBlockType.PARAGRAPH else DocBlockType.CHECKLIST)
+                uiState.onCommandExecuted()
             }
-            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatIndentDecrease) { uiState.onUpdateBlockStyle { copy(indentLevel = (indentLevel - 1).coerceAtLeast(0)) } }
-            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatIndentIncrease) { uiState.onUpdateBlockStyle { copy(indentLevel = (indentLevel + 1).coerceAtMost(6)) } }
-            WsRibbonTinyIconBtn(glyph = "¶", active = uiState.showFormattingMarks) { uiState.onToggleFormattingMarks() }
+            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatIndentDecrease) { uiState.onUpdateBlockStyle { copy(indentLevel = (indentLevel - 1).coerceAtLeast(0)) }; uiState.onCommandExecuted() }
+            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatIndentIncrease) { uiState.onUpdateBlockStyle { copy(indentLevel = (indentLevel + 1).coerceAtMost(6)) }; uiState.onCommandExecuted() }
+            WsRibbonTinyIconBtn(glyph = "¶", active = uiState.showFormattingMarks) { uiState.onToggleFormattingMarks(); uiState.onCommandExecuted() }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatAlignLeft, active = st.align == HorizontalAlign.LEFT) { uiState.onUpdateBlockStyle { copy(align = HorizontalAlign.LEFT) } }
-            WsRibbonTinyIconBtn(icon = Icons.Outlined.FormatAlignCenter, active = st.align == HorizontalAlign.CENTER) { uiState.onUpdateBlockStyle { copy(align = HorizontalAlign.CENTER) } }
-            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatAlignRight, active = st.align == HorizontalAlign.RIGHT) { uiState.onUpdateBlockStyle { copy(align = HorizontalAlign.RIGHT) } }
-            WsRibbonTinyIconBtn(icon = Icons.Outlined.FormatAlignJustify, active = st.align == HorizontalAlign.JUSTIFY) { uiState.onUpdateBlockStyle { copy(align = HorizontalAlign.JUSTIFY) } }
+            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatAlignLeft, active = st.align == HorizontalAlign.LEFT) { uiState.onUpdateBlockStyle { copy(align = HorizontalAlign.LEFT) }; uiState.onCommandExecuted() }
+            WsRibbonTinyIconBtn(icon = Icons.Outlined.FormatAlignCenter, active = st.align == HorizontalAlign.CENTER) { uiState.onUpdateBlockStyle { copy(align = HorizontalAlign.CENTER) }; uiState.onCommandExecuted() }
+            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatAlignRight, active = st.align == HorizontalAlign.RIGHT) { uiState.onUpdateBlockStyle { copy(align = HorizontalAlign.RIGHT) }; uiState.onCommandExecuted() }
+            WsRibbonTinyIconBtn(icon = Icons.Outlined.FormatAlignJustify, active = st.align == HorizontalAlign.JUSTIFY) { uiState.onUpdateBlockStyle { copy(align = HorizontalAlign.JUSTIFY) }; uiState.onCommandExecuted() }
             Box {
-                WsRibbonTinyIconBtn(icon = Icons.Outlined.FormatLineSpacing, hasDropdown = true) { paraSubPage = "SPACING"; onSetOpenMenu("para_pop") }
+                WsRibbonTinyIconBtn(icon = Icons.Outlined.FormatLineSpacing, hasDropdown = true) { onSetOpenMenu("para_pop") }
                 DropdownMenu(
                     expanded = openMenu == "para_pop",
                     onDismissRequest = { onSetOpenMenu(null) },
                     containerColor = p.elevatedBg
                 ) {
                     val d = { onSetOpenMenu(null) }
-                    when (paraSubPage) {
-                        "BORDERS" -> Column(Modifier.width(235.dp)) {
-                            WsNestedMenuHeader("Borders, Shading & Sort") { paraSubPage = "SPACING" }
-                            WsMenuItem("Paragraph Border", { uiState.onUpdateBlockStyle { copy(paragraphBorder = !paragraphBorder) }; d() }, selected = st.paragraphBorder)
-                            WsMenuItem("Shading Tint", { uiState.onUpdateBlockStyle { copy(paragraphShadingHex = if (paragraphShadingHex.isNotBlank()) "" else "#EEF2FF") }; d() }, selected = st.paragraphShadingHex.isNotBlank())
-                            WsMenuItem("Page Border", { uiState.onTogglePageBorder(); d() }, selected = uiState.doc.pageSetup.showPageBorder)
-                            HorizontalDivider(color = p.divider)
-                            WsMenuItem("Sort Paragraphs A → Z", { uiState.onSortParagraphs(true); d() })
-                            WsMenuItem("Sort Paragraphs Z → A", { uiState.onSortParagraphs(false); d() })
-                        }
-                        else -> Column(Modifier.width(235.dp)) {
-                            listOf(1.0f to "1.0 Single", 1.15f to "1.15 Default", 1.5f to "1.5 Medium", 2.0f to "2.0 Double").forEach { (v, lbl) ->
-                                WsMenuItem(lbl, { uiState.onUpdateBlockStyle { copy(lineSpacing = v) }; d() }, selected = abs(st.lineSpacing - v) < 0.05f)
-                            }
-                            HorizontalDivider(color = p.divider)
-                            WsMenuItem("Add Space After (+6 dp)", { uiState.onUpdateBlockStyle { copy(spaceAfterDp = (spaceAfterDp + 6).coerceAtMost(36)) }; d() })
-                            WsMenuItem("Remove Space After", { uiState.onUpdateBlockStyle { copy(spaceAfterDp = 0) }; d() })
-                            WsMenuItem("Borders, Shading & Sort  ▸", { paraSubPage = "BORDERS" })
-                            WsMenuItem("Indents & Spacing...", { uiState.onOpenDialog("PARAGRAPH_OPTIONS"); d() })
-                        }
-                    }
+                    WsWriterParaSpacingPopover(
+                        currentSpacing = st.lineSpacing,
+                        hasBorder = st.paragraphBorder,
+                        hasShading = st.paragraphShadingHex.isNotBlank(),
+                        hasPageBorder = uiState.doc.pageSetup.showPageBorder,
+                        accent = p.writerBlue,
+                        onSetSpacing = { v -> uiState.onUpdateBlockStyle { copy(lineSpacing = v) }; uiState.onCommandExecuted(); d() },
+                        onAddSpaceAfter = { uiState.onUpdateBlockStyle { copy(spaceAfterDp = (spaceAfterDp + 6).coerceAtMost(36)) }; uiState.onCommandExecuted(); d() },
+                        onRemoveSpaceAfter = { uiState.onUpdateBlockStyle { copy(spaceAfterDp = 0) }; uiState.onCommandExecuted(); d() },
+                        onToggleBorder = { uiState.onUpdateBlockStyle { copy(paragraphBorder = !paragraphBorder) }; uiState.onCommandExecuted(); d() },
+                        onToggleShading = { uiState.onUpdateBlockStyle { copy(paragraphShadingHex = if (paragraphShadingHex.isNotBlank()) "" else "#EEF2FF") }; uiState.onCommandExecuted(); d() },
+                        onTogglePageBorder = { uiState.onTogglePageBorder(); uiState.onCommandExecuted(); d() },
+                        onSort = { asc -> uiState.onSortParagraphs(asc); uiState.onCommandExecuted(); d() },
+                        onOpenParaDialog = { uiState.onOpenDialog("PARAGRAPH_OPTIONS"); uiState.onCommandExecuted(); d() }
+                    )
                 }
             }
             WsRibbonTinyIconBtn(icon = Icons.Outlined.BorderAll, active = st.paragraphBorder) {
                 uiState.onUpdateBlockStyle { copy(paragraphBorder = !paragraphBorder) }
+                uiState.onCommandExecuted()
             }
         }
     }
@@ -304,20 +314,10 @@ private fun WsWriterHomeRibbonRow(
         label = "Styles", icon = Icons.Outlined.TextFields, hasDropdown = true,
         expanded = openMenu == "styles", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("styles") },
         menuContent = { d ->
-            listOf(
-                DocBlockType.PARAGRAPH to "Normal — Body text",
-                DocBlockType.TITLE to "Title — Document heading",
-                DocBlockType.SUBTITLE to "Subtitle — Secondary header",
-                DocBlockType.HEADING_1 to "Heading 1 — Section",
-                DocBlockType.HEADING_2 to "Heading 2 — Subsection",
-                DocBlockType.HEADING_3 to "Heading 3 — Minor",
-                DocBlockType.QUOTE to "Quote — Editorial block",
-                DocBlockType.CALLOUT to "Callout — Highlight box",
-                DocBlockType.CODE_BLOCK to "Code — Monospace block",
-                DocBlockType.FOOTNOTE to "Footnote — Small note",
-                DocBlockType.SIGNATURE to "Signature — Sign-off block"
-            ).forEach { (bt, lbl) ->
-                WsMenuItem(lbl, { uiState.onApplyBlockType(bt); d() }, selected = activeBlock.type == bt)
+            WsWriterStylesGalleryPopover(activeType = activeBlock.type, accent = p.writerBlue) { bt ->
+                uiState.onApplyBlockType(bt)
+                uiState.onCommandExecuted()
+                d()
             }
         }
     )
@@ -328,16 +328,16 @@ private fun WsWriterHomeRibbonRow(
         label = "Find", icon = Icons.Outlined.Search, hasDropdown = true,
         expanded = openMenu == "editing", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("editing") },
         menuContent = { d ->
-            WsMenuItem("Find...", { uiState.onOpenDialog("FIND"); d() })
-            WsMenuItem("Replace...", { uiState.onOpenDialog("REPLACE"); d() })
-            WsMenuItem("Go To Page...", { uiState.onOpenDialog("GOTO"); d() })
+            WsMenuItem("Find...", { uiState.onOpenDialog("FIND"); uiState.onCommandExecuted(); d() })
+            WsMenuItem("Replace...", { uiState.onOpenDialog("REPLACE"); uiState.onCommandExecuted(); d() })
+            WsMenuItem("Go To Page...", { uiState.onOpenDialog("GOTO"); uiState.onCommandExecuted(); d() })
             HorizontalDivider(color = p.divider)
-            WsMenuItem("Navigation Outline", { uiState.onOpenDialog("NAV_PANE"); d() })
-            WsMenuItem("Statistics & Editor...", { uiState.onOpenDialog("EDITOR"); d() })
-            WsMenuItem("Browse All Commands...", { uiState.onOpenMasterCommands(); d() })
+            WsMenuItem("Navigation Outline", { uiState.onOpenDialog("NAV_PANE"); uiState.onCommandExecuted(); d() })
+            WsMenuItem("Statistics & Editor...", { uiState.onOpenDialog("EDITOR"); uiState.onCommandExecuted(); d() })
+            WsMenuItem("Browse All Commands...", { uiState.onOpenMasterCommands(); uiState.onCommandExecuted(); d() })
         }
     )
-    WsRibbonLargeBtn("Dictate", icon = Icons.Outlined.Mic, onClick = uiState.onStartVoiceDictation)
-    WsRibbonLargeBtn("Editor", icon = Icons.Outlined.Spellcheck, onClick = { uiState.onOpenDialog("EDITOR") })
-    WsRibbonLargeBtn("All\nCmds", icon = Icons.AutoMirrored.Outlined.MenuBook, onClick = uiState.onOpenMasterCommands)
+    WsRibbonLargeBtn("Dictate", icon = Icons.Outlined.Mic, onClick = { uiState.onStartVoiceDictation(); uiState.onCommandExecuted() })
+    WsRibbonLargeBtn("Editor", icon = Icons.Outlined.Spellcheck, onClick = { uiState.onOpenDialog("EDITOR"); uiState.onCommandExecuted() })
+    WsRibbonLargeBtn("All\nCmds", icon = Icons.AutoMirrored.Outlined.MenuBook, onClick = { uiState.onOpenMasterCommands(); uiState.onCommandExecuted() })
 }

@@ -11,6 +11,7 @@ import shree.office.model.DocDocument
 import shree.office.model.HorizontalAlign
 import shree.office.model.NumberFormatType
 import shree.office.model.SheetCell
+import shree.office.model.SheetPageSetup
 import shree.office.model.SheetWorkbook
 import shree.office.model.SlideDeck
 import shree.office.model.SlideElement
@@ -98,9 +99,51 @@ fun Worksheet.toWsSheetData(): WsSheetData {
         filterColumn = filterCol,
         comments = notes,
         checkboxes = checks,
-        namedRanges = emptyMap()
+        namedRanges = emptyMap(),
+        headerText = pageSetup.headerText,
+        footerText = pageSetup.footerText,
+        frozenRows = frozenRows,
+        frozenCols = frozenCols,
+        pageSetup = pageSetup.toWsPageSetup()
     )
 }
+
+fun SheetPageSetup.toWsPageSetup(): WsPageSetup = WsPageSetup(
+    marginPreset = when (marginPreset.uppercase()) {
+        "NARROW" -> "Narrow"
+        "WIDE" -> "Wide"
+        "CUSTOM" -> "Custom"
+        else -> "Normal"
+    },
+    leftIn = (marginLeftPt / 72f).coerceIn(0.2f, 2.0f),
+    rightIn = (marginRightPt / 72f).coerceIn(0.2f, 2.0f),
+    topIn = (marginTopPt / 72f).coerceIn(0.2f, 2.0f),
+    bottomIn = (marginBottomPt / 72f).coerceIn(0.2f, 2.0f),
+    orientation = if (isLandscape) "Landscape" else "Portrait",
+    paperSize = paperSize.ifBlank { "A4" },
+    printArea = printArea,
+    pageBreaks = manualRowBreaks,
+    colPageBreaks = manualColBreaks,
+    repeatHeaderRow = repeatHeaderRow,
+    repeatHeaderCol = repeatHeaderCol,
+    fitToOnePage = fitToOnePage
+)
+
+fun WsPageSetup.toSheetPageSetup(existing: SheetPageSetup = SheetPageSetup()): SheetPageSetup = existing.copy(
+    isLandscape = orientation.equals("Landscape", ignoreCase = true),
+    paperSize = paperSize.uppercase(),
+    marginPreset = marginPreset.uppercase(),
+    marginTopPt = (topIn * 72f).coerceIn(10f, 144f),
+    marginBottomPt = (bottomIn * 72f).coerceIn(10f, 144f),
+    marginLeftPt = (leftIn * 72f).coerceIn(10f, 144f),
+    marginRightPt = (rightIn * 72f).coerceIn(10f, 144f),
+    printArea = printArea,
+    repeatHeaderRow = repeatHeaderRow,
+    repeatHeaderCol = repeatHeaderCol,
+    fitToOnePage = fitToOnePage,
+    manualRowBreaks = pageBreaks,
+    manualColBreaks = colPageBreaks
+)
 
 fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
     val allKeys = (cells.keys + styles.keys + comments.keys).toSet()
@@ -170,7 +213,13 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
                 (it.endCol - it.startCol + 1).coerceAtLeast(1)
             )
         },
-        filterCol = if (hasFilter) (filterColumn ?: 0) else null
+        filterCol = if (hasFilter) (filterColumn ?: 0) else null,
+        frozenRows = frozenRows,
+        frozenCols = frozenCols,
+        pageSetup = pageSetup.toSheetPageSetup(existing.pageSetup).copy(
+            headerText = headerText.ifBlank { existing.pageSetup.headerText },
+            footerText = footerText.ifBlank { existing.pageSetup.footerText }
+        )
     )
 }
 

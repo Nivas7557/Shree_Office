@@ -86,6 +86,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import shree.office.engine.PrintEngine
+import shree.office.model.SheetCell
+import shree.office.model.Worksheet
+import shree.office.ui.components.twoFingerPinchZoom
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -222,10 +226,11 @@ fun WsSheetsGrid(
     onSetFilter: (col: Int?, value: String?) -> Unit,
     onAddInkStroke: (WsInkStroke) -> Unit,
     onEraseNear: (Offset) -> Unit,
+    onZoomFactor: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val p = LocalWsPalette.current
-    val scale = (zoomPercent / 100f).coerceIn(0.6f, 1.8f)
+    val scale = (zoomPercent / 100f).coerceIn(0.5f, 2.0f)
     val defaultRowH = 24f
     val defaultColW = 74f
     val rowHeaderWidthDp = (36f * scale).dp
@@ -282,6 +287,34 @@ fun WsSheetsGrid(
         }
     }
 
+    // Compute authentic dynamic Page Break Plan from real paper size, orientation, margins, and col/row dimensions
+    val breakPlan = remember(
+        sheet.cells,
+        sheet.colWidthsDp,
+        sheet.rowHeightsDp,
+        sheet.hiddenRows,
+        pageSetup,
+        viewMode
+    ) {
+        val modelSheet = Worksheet(
+            id = sheet.id,
+            name = sheet.name,
+            rowCount = numRows,
+            colCount = numCols,
+            cells = sheet.cells.mapValues { SheetCell(rawValue = it.value) },
+            colWidthsDp = sheet.colWidthsDp,
+            rowHeightsDp = sheet.rowHeightsDp,
+            hiddenRows = sheet.hiddenRows,
+            pageSetup = pageSetup.toSheetPageSetup()
+        )
+        PrintEngine.computeSheetPageBreakPlan(
+            sheet = modelSheet,
+            baseColWidthDp = defaultColW,
+            baseRowHeightDp = defaultRowH,
+            effectiveRowCount = numRows
+        )
+    }
+
     Column(modifier = modifier.background(p.gridBg)) {
         // Real Page Layout Header banner
         if (viewMode == WsSheetViewMode.PAGE_LAYOUT) {
@@ -299,9 +332,42 @@ fun WsSheetsGrid(
                 )
             }
             HorizontalDivider(thickness = 0.6.dp, color = p.divider)
+        } else if (viewMode == WsSheetViewMode.PAGE_BREAK) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF1E3A8A).copy(alpha = if (p.isDark) 0.35f else 0.10f))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Outlined.InsertPageBreak, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(14.dp))
+                    Text(
+                        text = "Page Break Preview • ${breakPlan.pageLabel}",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+                    )
+                }
+                if (!pageSetup.printArea.isNullOrBlank()) {
+                    Text(
+                        text = "Print Area ${pageSetup.printArea}",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF2563EB)
+                    )
+                }
+            }
+            HorizontalDivider(thickness = 0.6.dp, color = Color(0xFF2563EB).copy(alpha = 0.3f))
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .twoFingerPinchZoom(onZoomFactor = onZoomFactor)
+        ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Sticky Column Header Row
                 if (sheet.showHeadings) {
@@ -504,10 +570,29 @@ fun WsSheetsGrid(
                                         }
                                     }
 
-                                    val isPageBreakEdge = (viewMode == WsSheetViewMode.PAGE_BREAK && ((r + 1) % 24 == 0 || (c + 1) % 6 == 0)) || isManualBreak
+                                    val inPrintArea = r in breakPlan.printMinRow..breakPlan.printMaxRow &&
+                                        c in breakPlan.printMinCol..breakPlan.printMaxCol
+                                    val isPageBreakMode = viewMode == WsSheetViewMode.PAGE_BREAK
+                                    val isAutoColBreak = isPageBreakMode && (c in breakPlan.autoColBreakAfter || c in breakPlan.paperEdgeCols)
+                                    val isManualColBreak = isPageBreakMode && (c in breakPlan.manualColBreakAfter)
+                                    val isAutoRowBreak = isPageBreakMode && (r in breakPlan.autoRowBreakAfter || r in breakPlan.paperEdgeRows)
+                                    val isManualRowBreak = isPageBreakMode && (r in breakPlan.manualRowBreakAfter || isManualBreak)
+                                    val isPrintLeft = isPageBreakMode && breakPlan.isPrintAreaEdgeLeft(r, c)
+                                    val isPrintRight = isPageBreakMode && breakPlan.isPrintAreaEdgeRight(r, c)
+                                    val isPrintTop = isPageBreakMode && breakPlan.isPrintAreaEdgeTop(r, c)
+                                    val isPrintBottom = isPageBreakMode && breakPlan.isPrintAreaEdgeBottom(r, c)
+                                    val pageCornerNumber: Int? = if (isPageBreakMode && inPrintArea) {
+                                        val rChunk = breakPlan.rowChunks.firstOrNull { r == it.first }
+                                        val cChunk = breakPlan.colChunks.firstOrNull { c == it.first }
+                                        if (rChunk != null && cChunk != null) breakPlan.pageNumberFor(r, c) else null
+                                    } else null
+
+                                    val outerDimBg = if (p.isDark) Color(0xFF0A0D14) else Color(0xFFE2E8F0).copy(alpha = 0.72f)
                                     val cellBg = style?.fillColor
                                         ?: condBg
-                                        ?: if (inHighlightRange && !isSelected) p.selectionTint else p.gridBg
+                                        ?: if (inHighlightRange && !isSelected) p.selectionTint
+                                        else if (isPageBreakMode && !inPrintArea) outerDimBg
+                                        else p.gridBg
 
                                     val hAlign = when (style?.hAlign) {
                                         WsHAlign.CENTER -> TextAlign.Center
@@ -527,16 +612,40 @@ fun WsSheetsGrid(
                                         else -> Alignment.CenterStart
                                     }
 
+                                    val blueBreakColor = Color(0xFF2563EB)
+                                    val breakOverlayMod = if (isAutoColBreak || isManualColBreak || isAutoRowBreak || isManualRowBreak ||
+                                        isPrintLeft || isPrintRight || isPrintTop || isPrintBottom
+                                    ) {
+                                        Modifier.drawBehind {
+                                            val dashFx = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f)
+                                            if (isManualRowBreak || isPrintBottom) {
+                                                drawLine(blueBreakColor, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 3f)
+                                            } else if (isAutoRowBreak) {
+                                                drawLine(blueBreakColor, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2.2f, pathEffect = dashFx)
+                                            }
+                                            if (isManualColBreak || isPrintRight) {
+                                                drawLine(blueBreakColor, Offset(size.width - 1f, 0f), Offset(size.width - 1f, size.height), strokeWidth = 3f)
+                                            } else if (isAutoColBreak) {
+                                                drawLine(blueBreakColor, Offset(size.width - 1f, 0f), Offset(size.width - 1f, size.height), strokeWidth = 2.2f, pathEffect = dashFx)
+                                            }
+                                            if (isPrintTop) {
+                                                drawLine(blueBreakColor, Offset(0f, 1f), Offset(size.width, 1f), strokeWidth = 2.8f)
+                                            }
+                                            if (isPrintLeft) {
+                                                drawLine(blueBreakColor, Offset(1f, 0f), Offset(1f, size.height), strokeWidth = 2.8f)
+                                            }
+                                        }
+                                    } else Modifier
+
                                     val borderMod = when {
                                         isSelected -> Modifier.border(2.dp, p.sheetsGreen)
-                                        isPrecedent -> Modifier.border(1.8.dp, Color(0xFF2563EB))
+                                        isPrecedent -> Modifier.border(1.8.dp, blueBreakColor)
                                         isDependent -> Modifier.border(1.8.dp, Color(0xFFD97706))
                                         style?.borderMode == WsBorderMode.THICK_BOX -> Modifier.border(1.6.dp, p.textPrimary)
                                         style?.borderMode == WsBorderMode.ALL || style?.borderAll == true -> Modifier.border(0.9.dp, p.textPrimary.copy(alpha = 0.72f))
                                         style?.borderMode == WsBorderMode.BOTTOM -> Modifier.drawBehind {
                                             drawLine(p.textPrimary, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2f)
                                         }
-                                        isPageBreakEdge -> Modifier.border(1.dp, Color(0xFF2563EB).copy(alpha = 0.65f))
                                         sheet.showGridlines -> Modifier.border(0.5.dp, p.gridLine)
                                         else -> Modifier
                                     }
@@ -553,6 +662,7 @@ fun WsSheetsGrid(
                                                     } else Modifier
                                                 )
                                                 .then(borderMod)
+                                                .then(breakOverlayMod)
                                                 .then(
                                                     if (activeDrawTool == WsDrawTool.SELECT) {
                                                         Modifier.combinedClickable(
@@ -668,6 +778,19 @@ fun WsSheetsGrid(
                                                         .align(Alignment.CenterEnd)
                                                         .size(14.dp)
                                                         .clickable { openValidationKey = key }
+                                                )
+                                            }
+                                            // Page number pill in top-left cell of each printable page in Page Break Preview
+                                            if (pageCornerNumber != null) {
+                                                Text(
+                                                    text = "Pg $pageCornerNumber",
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF2563EB),
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .background(Color(0xFF2563EB).copy(alpha = 0.14f), RoundedCornerShape(3.dp))
+                                                        .padding(horizontal = 3.dp, vertical = 1.dp)
                                                 )
                                             }
                                             // Fill handle dot

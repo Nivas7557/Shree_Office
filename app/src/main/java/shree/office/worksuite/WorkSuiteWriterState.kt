@@ -78,7 +78,8 @@ data class DocsEditorUiState(
     val onStartVoiceDictation: () -> Unit = {},
     val onReadAloud: () -> Unit = {},
     val onInsertToc: () -> Unit = {},
-    val onOpenMasterCommands: () -> Unit = {}
+    val onOpenMasterCommands: () -> Unit = {},
+    val onCommandExecuted: () -> Unit = {}
 ) {
     val safeActiveBlockIndex: Int
         get() = activeBlockIndex.coerceIn(0, (doc.blocks.size - 1).coerceAtLeast(0))

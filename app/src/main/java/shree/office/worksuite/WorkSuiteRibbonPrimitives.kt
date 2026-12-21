@@ -345,17 +345,27 @@ fun WsMenuItem(
     text: String,
     onClick: () -> Unit,
     leading: (@Composable () -> Unit)? = null,
-    selected: Boolean = false
+    selected: Boolean = false,
+    subtitle: String? = null
 ) {
     val p = LocalWsPalette.current
     DropdownMenuItem(
         text = {
-            Text(
-                text = text,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) p.sheetsGreen else p.textPrimary
-            )
+            Column {
+                Text(
+                    text = text,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) p.sheetsGreen else p.textPrimary
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 10.5.sp,
+                        color = p.textSecondary
+                    )
+                }
+            }
         },
         leadingIcon = leading,
         onClick = onClick,

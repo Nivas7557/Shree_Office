@@ -197,7 +197,7 @@ fun SheetAiCopilotDialog(
     }
 
     CrystalModalShell(
-        title = "Excel AI Copilot",
+        title = "Sheets AI Copilot",
         subtitle = "${activeConfig.activeTier.label} • $activeRange",
         accent = OfficeTokens.SheetGreen,
         headerAction = {
@@ -332,7 +332,7 @@ fun DocsAiCopilotDialog(
     }
 
     CrystalModalShell(
-        title = "Word AI Copilot",
+        title = "Writer AI Copilot",
         subtitle = activeConfig.activeTier.label,
         accent = OfficeTokens.DocBlue,
         headerAction = {

@@ -236,7 +236,7 @@ object RibbonRegistry {
                     "Insert", "Tables", listOf(
                         ess("w_ins_table", "Insert Table Grid", "Insert", "Tables"),
                         pro("w_ins_draw_table", "Draw Table", "Insert", "Tables"),
-                        pro("w_ins_excel_embed", "Excel Embed", "Insert", "Tables")
+                        pro("w_ins_excel_embed", "Sheet Table Embed", "Insert", "Tables")
                     )
                 ),
                 RibbonGroupSpec(

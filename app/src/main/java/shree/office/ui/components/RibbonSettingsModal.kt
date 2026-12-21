@@ -138,7 +138,7 @@ fun RibbonSettingsModal(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${if (isWord) "Word" else "Excel"} • $activeTabsCount/${activeTree.size} tabs • $activeToolsCount/$totalToolsCount tools active",
+                            text = "${if (isWord) "Writer" else "Sheets"} • $activeTabsCount/${activeTree.size} tabs • $activeToolsCount/$totalToolsCount tools active",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = suiteInk,
@@ -238,8 +238,8 @@ fun RibbonSettingsModal(
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     listOf(
-                        Triple(OfficeFileType.DOC, "Word (${wordConfig.mode.label})", OfficeTokens.DocBlue to OfficeTokens.DocBlueSoft),
-                        Triple(OfficeFileType.SHEET, "Excel (${excelConfig.mode.label})", OfficeTokens.SheetGreen to OfficeTokens.SheetGreenSoft)
+                        Triple(OfficeFileType.DOC, "Writer (${wordConfig.mode.label})", OfficeTokens.DocBlue to OfficeTokens.DocBlueSoft),
+                        Triple(OfficeFileType.SHEET, "Sheets (${excelConfig.mode.label})", OfficeTokens.SheetGreen to OfficeTokens.SheetGreenSoft)
                     ).forEach { (type, label, pair) ->
                         val (accent, softAccent) = pair
                         val active = selectedSuite == type
