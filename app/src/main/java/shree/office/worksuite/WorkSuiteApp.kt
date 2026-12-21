@@ -22,12 +22,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
@@ -119,11 +122,11 @@ fun WorkSuiteEditorHost(
     var ribbonPinned by remember { mutableStateOf(true) }
     var transientRibbonOpen by remember { mutableStateOf(false) }
 
-    // Sheets live state synced with activeTab.sheetWorkbook
+    // Sheets live state synced with activeTab.sheetWorkbook (including workbook namedRanges)
     val wb = activeTab.sheetWorkbook ?: SheetWorkbook()
     val sheets = remember(activeTab.tabId) {
         mutableStateListOf<WsSheetData>().apply {
-            addAll(wb.sheets.map { it.toWsSheetData() }.ifEmpty { listOf(WsSheetData("s1", "Sheet1")) })
+            addAll(wb.sheets.map { it.toWsSheetData(wb.namedRanges) }.ifEmpty { listOf(WsSheetData("s1", "Sheet1")) })
         }
     }
     var activeSheetIndex by remember(activeTab.tabId) {
@@ -146,31 +149,22 @@ fun WorkSuiteEditorHost(
         wsEvaluateSheetWithEngine(tempWb, activeSheetIndex)
     }
 
-    // Re-sync when Undo/Redo changes activeTab.sheetWorkbook externally
+    // Re-sync when Undo/Redo changes activeTab.sheetWorkbook externally without clobbering persisted sheet features
     LaunchedEffect(activeTab.sheetWorkbook) {
         val nextWb = activeTab.sheetWorkbook ?: return@LaunchedEffect
-        val mapped = nextWb.sheets.map { it.toWsSheetData() }
+        val mapped = nextWb.sheets.map { it.toWsSheetData(nextWb.namedRanges) }
         if (mapped.isNotEmpty() && mapped != sheets.toList()) {
-            // Preserve transient UI-only metadata while syncing cell/style/structure undo
+            // Preserve only transient canvas-only items while letting persisted rules/charts/names/validations/headers undo cleanly
             val oldMap = sheets.associateBy { it.id }
             val merged = mapped.map { m ->
                 val old = oldMap[m.id]
                 if (old != null) m.copy(
-                    condRules = old.condRules,
-                    charts = old.charts,
                     shapes = old.shapes,
                     textBoxes = old.textBoxes,
                     formControls = old.formControls,
                     checkboxes = old.checkboxes,
-                    sparklines = old.sparklines,
                     links = old.links,
-                    namedRanges = old.namedRanges,
-                    validations = old.validations,
-                    groupedRows = old.groupedRows,
-                    groupCollapsed = old.groupCollapsed,
-                    slicerColumn = old.slicerColumn,
-                    headerText = old.headerText,
-                    footerText = old.footerText,
+                    pictureUris = old.pictureUris,
                     strokes = old.strokes
                 ) else m
             }
@@ -220,6 +214,8 @@ fun WorkSuiteEditorHost(
     var showWatermarkDialog by remember { mutableStateOf(false) }
     var showSlideshow by remember { mutableStateOf(false) }
     var showMasterCommands by remember { mutableStateOf(false) }
+    var showGoToDialog by remember { mutableStateOf(false) }
+    var showSlideSearchDialog by remember { mutableStateOf(false) }
 
     // Rich desktop document editor state (zero plain-text flattening)
     val docModel = activeTab.docDocument ?: DocDocument()
@@ -243,11 +239,12 @@ fun WorkSuiteEditorHost(
     val safeBlockIdx = activeBlockIndex.coerceIn(0, (docModel.blocks.size - 1).coerceAtLeast(0))
     val activeWriterBlock = docModel.blocks.getOrElse(safeBlockIdx) { DocBlock() }
 
-    // Real Android TextToSpeech for Review -> Read Aloud
+    // Real Android TextToSpeech for Review -> Read Aloud (using local engine ref to avoid synchronous init race)
     var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(Unit) {
-        val engine = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) ttsEngine?.language = Locale.getDefault()
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) engine?.language = Locale.getDefault()
         }
         ttsEngine = engine
         onDispose {
@@ -274,13 +271,24 @@ fun WorkSuiteEditorHost(
     }
 
     val slideDeck = activeTab.slideDeck ?: SlideDeck(slides = listOf())
-    val slideItems = remember(activeTab.tabId, activeTab.slideDeck) {
+    val slideItems = remember(activeTab.tabId) {
         mutableStateListOf<WsSlideItem>().apply { addAll(slideDeck.toWsSlides()) }
     }
     var activeSlideIndex by remember(activeTab.tabId) {
         mutableIntStateOf(slideDeck.activeSlideIndex.coerceIn(0, (slideItems.size - 1).coerceAtLeast(0)))
     }
-    var slideTransition by remember(activeTab.tabId) { mutableStateOf(WsSlideTransition.FADE) }
+    // Sync external Undo/Redo deck changes cleanly without recreating mutableStateListOf on every keystroke
+    LaunchedEffect(activeTab.slideDeck) {
+        val nextDeck = activeTab.slideDeck ?: return@LaunchedEffect
+        val mapped = nextDeck.toWsSlides()
+        if (mapped != slideItems.toList()) {
+            slideItems.clear()
+            slideItems.addAll(mapped)
+            activeSlideIndex = nextDeck.activeSlideIndex.coerceIn(0, (slideItems.size - 1).coerceAtLeast(0))
+        }
+    }
+    val slideTransition = slideItems.getOrElse(activeSlideIndex) { WsSlideItem() }.transition
+    var slideZoomPercent by remember(activeTab.tabId) { mutableIntStateOf(100) }
     val slideStrokes = remember(activeTab.tabId) { mutableStateListOf<WsInkStroke>() }
 
     fun toast(msg: String) {
@@ -308,6 +316,15 @@ fun WorkSuiteEditorHost(
 
     fun mutatePageSetup(transform: (WsPageSetup) -> WsPageSetup) {
         mutateSheet { s -> s.copy(pageSetup = transform(s.pageSetup)) }
+    }
+
+    // Enforce active sheet protection before cell/structure mutations
+    fun guardEditable(): Boolean {
+        if (currentSheet.isProtected) {
+            toast("Sheet is protected — unprotect in Review tab to edit")
+            return false
+        }
+        return true
     }
 
     // Zero-Permission Android Photo Picker for Pictures button across Sheets / Writer / Slides
@@ -343,6 +360,13 @@ fun WorkSuiteEditorHost(
     fun commitPendingCell(row: Int = selectedRow, col: Int = selectedCol) {
         val key = wsCellKey(row, col)
         val latest = sheets.getOrElse(activeSheetIndex) { sheets.first() }
+        val existing = latest.cells[key].orEmpty()
+        if (formulaText != existing && latest.isProtected) {
+            formulaText = existing
+            isInlineEditing = false
+            toast("Sheet is protected — unprotect in Review tab to edit")
+            return
+        }
         val rule = latest.validations[key]
         if (rule?.type == "NUMBER" && formulaText.isNotBlank()) {
             val v = formulaText.toDoubleOrNull()
@@ -351,7 +375,6 @@ fun WorkSuiteEditorHost(
                 return
             }
         }
-        val existing = latest.cells[key].orEmpty()
         if (formulaText != existing) {
             mutateSheet { s ->
                 val map = s.cells.toMutableMap()
@@ -366,13 +389,15 @@ fun WorkSuiteEditorHost(
         if (r != selectedRow || c != selectedCol) {
             commitPendingCell(selectedRow, selectedCol)
         }
-        selectedRow = r.coerceIn(0, 44)
-        selectedCol = c.coerceIn(0, 15)
+        val latest = sheets.getOrElse(activeSheetIndex) { sheets.first() }
+        val maxR = (latest.effectiveRowCount() - 1).coerceAtLeast(0)
+        val maxC = (latest.effectiveColCount() - 1).coerceAtLeast(0)
+        selectedRow = r.coerceIn(0, maxR)
+        selectedCol = c.coerceIn(0, maxC)
         selectedFullRow = null
         selectedFullCol = null
         selectAll = false
         customStatusMsg = null
-        val latest = sheets.getOrElse(activeSheetIndex) { sheets.first() }
         formulaText = latest.cells[wsCellKey(selectedRow, selectedCol)].orEmpty()
     }
 
@@ -431,6 +456,8 @@ fun WorkSuiteEditorHost(
             writerDialog != null -> writerDialog = null
             showSlideshow -> showSlideshow = false
             showPageSetupDialog -> showPageSetupDialog = false
+            showGoToDialog -> showGoToDialog = false
+            showSlideSearchDialog -> showSlideSearchDialog = false
             showFindDialog -> showFindDialog = false
             showFunctionPicker -> showFunctionPicker = false
             showNameManager -> showNameManager = false
@@ -499,10 +526,12 @@ fun WorkSuiteEditorHost(
             activeBlockIndex = idx + 1
         },
         onAddInkStroke = { stroke -> mutateDoc { it.copy(inkStrokes = it.inkStrokes + stroke) } },
-        onEraseInkNear = { nx, ny ->
+        // Erase only ink strokes on the matching pageNumber
+        onEraseInkNear = { nx, ny, pageNum ->
             mutateDoc { d ->
                 d.copy(inkStrokes = d.inkStrokes.filterNot { st ->
-                    st.points.any { kotlin.math.hypot((it.x - nx).toDouble(), (it.y - ny).toDouble()) < 0.045 }
+                    st.pageNumber == pageNum &&
+                        st.points.any { kotlin.math.hypot((it.x - nx).toDouble(), (it.y - ny).toDouble()) < 0.045 }
                 })
             }
         },
@@ -752,7 +781,7 @@ fun WorkSuiteEditorHost(
                     when (activeSuite) {
                         WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
                         WsSuiteApp.WRITER -> { writerDialog = "FIND" }
-                        WsSuiteApp.SLIDES -> toast("Edit slides directly")
+                        WsSuiteApp.SLIDES -> showSlideSearchDialog = true
                     }
                 }
             )
@@ -783,6 +812,7 @@ fun WorkSuiteEditorHost(
                         onSaveNow = { onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
                         onSaveAs = { showSaveAsDialog = true },
                         onExportPdf = onShare,
+                        onCloseDocument = { showBackstage = false; onCloseTab(activeTab.tabId) },
                         onActionToast = ::toast
                     )
                 } else {
@@ -804,8 +834,10 @@ fun WorkSuiteEditorHost(
                                             showHeadings = currentSheet.showHeadings,
                                             showFormulas = showFormulas,
                                             hasFilter = currentSheet.hasFilter,
+                                            isProtected = currentSheet.isProtected,
                                             namedRanges = currentSheet.namedRanges,
                                             onPasteMode = { mode ->
+                                            if (!guardEditable()) return@WsSheetsRibbon
                                             mutateSheet { s ->
                                                 val nextCells = s.cells.toMutableMap()
                                                 val nextStyles = s.styles.toMutableMap()
@@ -830,6 +862,7 @@ fun WorkSuiteEditorHost(
                                             toast("Pasted ($mode)")
                                         },
                                         onCut = {
+                                            if (!guardEditable()) return@WsSheetsRibbon
                                             clipboardVal = currentSheet.cells[selectedKey].orEmpty()
                                             clipboardComputed = evaluatedValues[selectedKey] ?: clipboardVal
                                             clipboardStyle = currentSheet.styles[selectedKey]
@@ -843,6 +876,7 @@ fun WorkSuiteEditorHost(
                                             toast("Copied $selectedKey")
                                         },
                                         onUpdateStyle = { transform ->
+                                            if (!guardEditable()) return@WsSheetsRibbon
                                             mutateSheet { s ->
                                                 val next = s.styles.toMutableMap()
                                                 val cur = next[selectedKey] ?: WsCellStyle()
@@ -851,17 +885,20 @@ fun WorkSuiteEditorHost(
                                             }
                                         },
                                         onMergeAction = { act ->
+                                            if (!guardEditable()) return@WsSheetsRibbon
+                                            val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
+                                            val maxC = (currentSheet.effectiveColCount() - 1).coerceAtLeast(0)
                                             mutateSheet { s ->
                                                 when (act) {
                                                     "MERGE_CENTER", "MERGE_ACROSS" -> {
-                                                        val region = WsMergedRegion(selectedRow, selectedCol, selectedRow, (selectedCol + 1).coerceAtMost(15))
+                                                        val region = WsMergedRegion(selectedRow, selectedCol, selectedRow, (selectedCol + 1).coerceAtMost(maxC))
                                                         val st = s.styles.toMutableMap()
                                                         val cur = st[selectedKey] ?: WsCellStyle()
                                                         st[selectedKey] = if (act == "MERGE_CENTER") cur.copy(hAlign = WsHAlign.CENTER) else cur
                                                         s.copy(merged = s.merged.filterNot { it.contains(selectedRow, selectedCol) } + region, styles = st)
                                                     }
                                                     "MERGE_BLOCK" -> {
-                                                        val region = WsMergedRegion(selectedRow, selectedCol, (selectedRow + 1).coerceAtMost(44), (selectedCol + 1).coerceAtMost(15))
+                                                        val region = WsMergedRegion(selectedRow, selectedCol, (selectedRow + 1).coerceAtMost(maxR), (selectedCol + 1).coerceAtMost(maxC))
                                                         s.copy(merged = s.merged.filterNot { it.contains(selectedRow, selectedCol) } + region)
                                                     }
                                                     else -> s.copy(merged = s.merged.filterNot { it.contains(selectedRow, selectedCol) })
@@ -869,8 +906,9 @@ fun WorkSuiteEditorHost(
                                             }
                                             toast(if (act == "UNMERGE") "Unmerged" else "Cells merged")
                                         },
-                                        onInsertFunction = ::insertFormulaHelper,
+                                        onInsertFunction = { if (guardEditable()) insertFormulaHelper(it) },
                                         onCondRule = { ruleType ->
+                                            if (!guardEditable()) return@WsSheetsRibbon
                                             mutateSheet { s ->
                                                 if (ruleType == null) s.copy(condRules = emptyList())
                                                 else s.copy(condRules = s.condRules + WsCondRule(ruleType, colIndex = -1, threshold = 100.0))
@@ -878,6 +916,7 @@ fun WorkSuiteEditorHost(
                                             toast(if (ruleType == null) "Conditional rules cleared" else "Applied ${ruleType.label}")
                                         },
                                         onFormatTable = { hBg, hFg, sBg ->
+                                            if (!guardEditable()) return@WsSheetsRibbon
                                             mutateSheet { it.applyFormattedTable(hBg, hFg, sBg) }
                                             toast("Formatted as Table")
                                         },
@@ -892,15 +931,13 @@ fun WorkSuiteEditorHost(
                                                     toast("Created Pivot sheet")
                                                 }
                                                 act == "TABLE" -> {
+                                                    if (!guardEditable()) return@WsSheetsRibbon
                                                     mutateSheet { it.applyFormattedTable(Color(0xFF107C41), Color.White, Color(0xFFE6F4EA)) }
                                                     toast("Table formatted with filter")
                                                 }
-                                                act == "PICTURE_PICK" -> photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                                act == "PICTURE_BADGE" -> {
-                                                    mutateSheet { it.copy(textBoxes = it.textBoxes + "🖼 Sample Image Card") }
-                                                    toast("Image badge added")
-                                                }
+                                                act == "PICTURE_PICK" -> if (guardEditable()) photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                                 act.startsWith("SHAPE:") -> {
+                                                    if (!guardEditable()) return@WsSheetsRibbon
                                                     val kind = act.removePrefix("SHAPE:")
                                                     mutateSheet { it.copy(shapes = it.shapes + WsFloatingShape("sh_${System.currentTimeMillis()}", kind, kind)) }
                                                     toast("Inserted $kind")
@@ -978,9 +1015,11 @@ fun WorkSuiteEditorHost(
                                                     formulaText = if (formulaText.isEmpty()) "=$n" else "$formulaText$n"
                                                     isInlineEditing = true
                                                 }
-                                                act == "CREATE_FROM_HEADERS" -> {
+                                                 act == "CREATE_FROM_HEADERS" -> {
+                                                    if (!guardEditable()) return@WsSheetsRibbon
                                                     val added = mutableMapOf<String, String>()
-                                                    for (c in 0 until 16) {
+                                                    val colLimit = currentSheet.effectiveColCount()
+                                                    for (c in 0 until colLimit) {
                                                         val h = currentSheet.cells[wsCellKey(0, c)]?.trim()?.replace(" ", "_")
                                                         if (!h.isNullOrBlank() && h.first().isLetter()) {
                                                             added[h] = "${wsColLetter(c)}2:${wsColLetter(c)}20"
@@ -1009,6 +1048,7 @@ fun WorkSuiteEditorHost(
                                             }
                                         },
                                         onSortColumn = { asc ->
+                                            if (!guardEditable()) return@WsSheetsRibbon
                                             mutateSheet { it.sortByColumn(selectedCol, asc) }
                                             toast(if (asc) "Sorted ${wsColLetter(selectedCol)} A–Z" else "Sorted ${wsColLetter(selectedCol)} Z–A")
                                         },
@@ -1021,19 +1061,21 @@ fun WorkSuiteEditorHost(
                                                 "CLEAR_FILTERS" -> { mutateSheet { it.copy(filterColumn = null, filterValue = null, filterQuery = null, slicerColumn = null) }; toast("Filters cleared") }
                                                 "REAPPLY_FILTER" -> { mutateSheet { it.copy(hasFilter = true) }; toast("Filters reapplied") }
                                                 "ADVANCED_FILTER" -> showAdvFilterDialog = true
-                                                "TEXT_TO_COLS" -> showTextToColsDialog = true
+                                                "TEXT_TO_COLS" -> if (guardEditable()) showTextToColsDialog = true
                                                 "FLASH_FILL" -> {
+                                                    if (!guardEditable()) return@WsSheetsRibbon
                                                     val (next, cnt) = currentSheet.flashFillColumn(selectedCol)
                                                     if (cnt > 0) { mutateSheet { next }; toast("Flash filled $cnt row(s)") }
                                                     else toast("Add 1 example in ${selectedKey} beside source column")
                                                 }
                                                 "REMOVE_DUPES" -> {
+                                                    if (!guardEditable()) return@WsSheetsRibbon
                                                     val (next, cnt) = currentSheet.removeDuplicateRows()
                                                     if (cnt > 0) { mutateSheet { next }; toast("Removed $cnt duplicate row(s)") }
                                                     else toast("No duplicate rows found")
                                                 }
-                                                "VALIDATION" -> showValidationDialog = true
-                                                "GOAL_SEEK" -> showGoalSeekDialog = true
+                                                "VALIDATION" -> if (guardEditable()) showValidationDialog = true
+                                                "GOAL_SEEK" -> if (guardEditable()) showGoalSeekDialog = true
                                                 "FORECAST" -> {
                                                     val fc = currentSheet.buildForecastSheet("Forecast_${sheets.size}", selectedCol, evaluatedValues)
                                                     sheets.add(fc)
@@ -1042,12 +1084,14 @@ fun WorkSuiteEditorHost(
                                                     toast("Forecast sheet created")
                                                 }
                                                 "GROUP" -> {
-                                                    val rng = (selectedRow..(selectedRow + 3).coerceAtMost(44)).toSet()
+                                                    val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
+                                                    val rng = (selectedRow..(selectedRow + 3).coerceAtMost(maxR)).toSet()
                                                     mutateSheet { it.copy(groupedRows = it.groupedRows + rng) }
-                                                    toast("Grouped rows ${selectedRow + 1}–${(selectedRow + 4).coerceAtMost(45)}")
+                                                    toast("Grouped rows ${selectedRow + 1}–${(selectedRow + 4).coerceAtMost(maxR + 1)}")
                                                 }
                                                 "UNGROUP" -> { mutateSheet { it.copy(groupedRows = emptySet(), groupCollapsed = false) }; toast("Ungrouped rows") }
                                                 "SUBTOTAL" -> {
+                                                    if (!guardEditable()) return@WsSheetsRibbon
                                                     val range = currentSheet.autoDetectRange(selectedRow, selectedCol, evaluatedValues)
                                                     val targetRow = (currentSheet.cells.keys.mapNotNull { wsParseCellKey(it)?.first }.maxOrNull() ?: 0) + 1
                                                     val key = wsCellKey(targetRow, selectedCol)
@@ -1072,6 +1116,7 @@ fun WorkSuiteEditorHost(
                                             }
                                         },
                                         onInsertRowOrCol = { op ->
+                                            if (op != "SHEET_INSERT" && !guardEditable()) return@WsSheetsRibbon
                                             when (op) {
                                                 "ROW_INSERT" -> { mutateSheet { it.insertRowAt(selectedRow) }; toast("Inserted row") }
                                                 "ROW_DELETE" -> { mutateSheet { it.deleteRowAt(selectedRow) }; toast("Deleted row") }
@@ -1098,7 +1143,7 @@ fun WorkSuiteEditorHost(
                                             when (act) {
                                                 "FIND" -> { findStartReplace = false; showFindDialog = true }
                                                 "REPLACE" -> { findStartReplace = true; showFindDialog = true }
-                                                "GOTO" -> toast("Tap the Name Box ($selectedKey) to jump")
+                                                "GOTO" -> showGoToDialog = true
                                             }
                                         },
                                         sheetViewMode = viewMode,
@@ -1114,7 +1159,11 @@ fun WorkSuiteEditorHost(
                                         onZoomPreset = { zoomPercent = it },
                                         onReviewAction = { act ->
                                             when (act) {
-                                                "PROTECT_SHEET" -> toast("Sheet protection toggled")
+                                                "PROTECT_SHEET" -> {
+                                                    val nextProtected = !currentSheet.isProtected
+                                                    mutateSheet { it.copy(isProtected = nextProtected) }
+                                                    toast(if (nextProtected) "Sheet protected (read-only)" else "Sheet unprotected")
+                                                }
                                                 "TOGGLE_FILTER_LOCK" -> { mutateSheet { it.copy(hasFilter = !it.hasFilter) }; toast("Filter toggled") }
                                                 "LOCK_FORMULAS" -> { showFormulas = !showFormulas; toast(if (showFormulas) "Formulas highlighted" else "Values shown") }
                                                 "SHARE" -> onShare()
@@ -1230,8 +1279,8 @@ fun WorkSuiteEditorHost(
                                     )
                                 }
 
-                                // Floating Shapes, Text Boxes & Interactive Form Controls
-                                if (currentSheet.shapes.isNotEmpty() || currentSheet.textBoxes.isNotEmpty() || currentSheet.formControls.isNotEmpty()) {
+                                // Floating Shapes, Pictures, Text Boxes & Interactive Form Controls
+                                if (currentSheet.shapes.isNotEmpty() || currentSheet.textBoxes.isNotEmpty() || currentSheet.formControls.isNotEmpty() || currentSheet.pictureUris.isNotEmpty()) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1241,6 +1290,35 @@ fun WorkSuiteEditorHost(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        currentSheet.pictureUris.forEachIndexed { idx, uriStr ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(56.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .border(0.8.dp, palette.divider, RoundedCornerShape(8.dp))
+                                            ) {
+                                                AsyncImage(
+                                                    model = uriStr,
+                                                    contentDescription = "Sheet picture",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                                Icon(
+                                                    Icons.Outlined.Close,
+                                                    contentDescription = "Remove picture",
+                                                    tint = Color.White,
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .size(16.dp)
+                                                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                                                        .clickable {
+                                                            if (guardEditable()) {
+                                                                mutateSheet { s -> s.copy(pictureUris = s.pictureUris.filterIndexed { i, _ -> i != idx }) }
+                                                            }
+                                                        }
+                                                )
+                                            }
+                                        }
                                         currentSheet.shapes.forEach { sh ->
                                             Row(
                                                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(sh.colorHex).copy(alpha = 0.16f)).border(0.8.dp, Color(sh.colorHex), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1318,10 +1396,17 @@ fun WorkSuiteEditorHost(
                                     viewMode = viewMode,
                                     activeDrawTool = activeDrawTool,
                                     onSelectCell = ::selectCell,
-                                    onStartInlineEdit = { r, c -> selectCell(r, c); isInlineEditing = true },
+                                    onStartInlineEdit = { r, c ->
+                                        if (guardEditable()) { selectCell(r, c); isInlineEditing = true } else selectCell(r, c)
+                                    },
                                     onInlineTextChange = { formulaText = it },
-                                    onCommitInlineEdit = { commitPendingCell(); selectCell((selectedRow + 1).coerceAtMost(44), selectedCol) },
+                                    onCommitInlineEdit = {
+                                        commitPendingCell()
+                                        val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
+                                        selectCell((selectedRow + 1).coerceAtMost(maxR), selectedCol)
+                                    },
                                     onSetCellValueDirect = { r, c, v ->
+                                        if (!guardEditable()) return@WsSheetsGrid
                                         val k = wsCellKey(r, c)
                                         mutateSheet { s -> s.copy(cells = s.cells + (k to v)) }
                                         if (k == selectedKey) formulaText = v
@@ -1336,6 +1421,7 @@ fun WorkSuiteEditorHost(
                                     onSelectCol = { c -> commitPendingCell(); selectedCol = c; selectedFullCol = c; selectedFullRow = null; selectAll = false; customStatusMsg = null },
                                     onSelectAll = { commitPendingCell(); selectAll = !selectAll; selectedFullRow = null; selectedFullCol = null; customStatusMsg = null },
                                     onCellAction = { action, r, c ->
+                                        if (action != "COPY" && !guardEditable()) return@WsSheetsGrid
                                         val k = wsCellKey(r, c)
                                         when (action) {
                                             "CUT" -> {
@@ -1364,6 +1450,7 @@ fun WorkSuiteEditorHost(
                                         }
                                     },
                                     onRowAction = { action, r ->
+                                        if (!guardEditable()) return@WsSheetsGrid
                                         when (action) {
                                             "INSERT_ABOVE" -> { mutateSheet { it.insertRowAt(r) }; toast("Row inserted") }
                                             "INSERT_BELOW" -> { mutateSheet { it.insertRowAt(r + 1) }; toast("Row inserted below") }
@@ -1374,6 +1461,7 @@ fun WorkSuiteEditorHost(
                                         }
                                     },
                                     onColAction = { action, c ->
+                                        if (!guardEditable()) return@WsSheetsGrid
                                         when (action) {
                                             "INSERT_LEFT" -> { mutateSheet { it.insertColAt(c) }; toast("Column inserted") }
                                             "INSERT_RIGHT" -> { mutateSheet { it.insertColAt(c + 1) }; toast("Column inserted right") }
@@ -1389,9 +1477,9 @@ fun WorkSuiteEditorHost(
                                     onSetFilter = { col, value ->
                                         mutateSheet { it.copy(filterColumn = col, filterValue = value, filterQuery = null) }
                                     },
-                                    onAddInkStroke = { stroke -> mutateSheet { it.copy(strokes = it.strokes + stroke) } },
+                                    onAddInkStroke = { stroke -> if (guardEditable()) mutateSheet { it.copy(strokes = it.strokes + stroke) } },
                                     onEraseNear = { pos: Offset ->
-                                        mutateSheet { s -> s.copy(strokes = s.strokes.filterNot { st -> st.points.any { (it - pos).getDistance() < 28f } }) }
+                                        if (guardEditable()) mutateSheet { s -> s.copy(strokes = s.strokes.filterNot { st -> st.points.any { (it - pos).getDistance() < 28f } }) }
                                     },
                                     onZoomFactor = { factor ->
                                         zoomPercent = (zoomPercent * factor).roundToInt().coerceIn(50, 200)
@@ -1507,7 +1595,11 @@ fun WorkSuiteEditorHost(
                                             }
                                             onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
                                         },
-                                        onSetTransition = { slideTransition = it; toast("Transition: ${it.label}") },
+                                        onSetTransition = { tr ->
+                                            slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(transition = tr)
+                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                            toast("Transition: ${tr.label}")
+                                        },
                                         onStartSlideshow = { showSlideshow = true },
                                         onCommandExecuted = { if (!ribbonPinned) transientRibbonOpen = false }
                                     )
@@ -1552,8 +1644,14 @@ fun WorkSuiteEditorHost(
                                             transition = slideTransition,
                                             drawTool = activeDrawTool,
                                             strokes = slideStrokes,
+                                            zoomPercent = slideZoomPercent,
                                             onAddStroke = { slideStrokes.add(it) },
-                                            onEraseNear = { pos -> slideStrokes.removeAll { st -> st.points.any { (it - pos).getDistance() < 28f } } },
+                                            onEraseNear = { pos ->
+                                                // Erase only strokes belonging to the active slide
+                                                slideStrokes.removeAll { st ->
+                                                    st.pageIndex == activeSlideIndex && st.points.any { (it - pos).getDistance() < 28f }
+                                                }
+                                            },
                                             onSelectSlide = { activeSlideIndex = it },
                                             onUpdateTitle = {
                                                 slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(title = it)
@@ -1567,10 +1665,10 @@ fun WorkSuiteEditorHost(
                                         )
                                         WsStatusBar(
                                             statusText = "Slide ${activeSlideIndex + 1} of ${slideItems.size} • ${slideTransition.label}",
-                                            viewMode = viewMode,
-                                            zoomPercent = zoomPercent,
-                                            onSetViewMode = { viewMode = it },
-                                            onZoomChange = { zoomPercent = it }
+                                            viewMode = WsSheetViewMode.NORMAL,
+                                            zoomPercent = slideZoomPercent,
+                                            onSetViewMode = {},
+                                            onZoomChange = { slideZoomPercent = it }
                                         )
                                     }
                                     if (!ribbonPinned && transientRibbonOpen) {
@@ -1762,6 +1860,33 @@ fun WorkSuiteEditorHost(
         if (showWatermarkDialog) {
             WsWriterWatermarkDialog(docModel.pageSetup.watermarkText, { showWatermarkDialog = false }) { wm ->
                 mutateDoc("Updated watermark") { it.copy(pageSetup = it.pageSetup.copy(watermarkText = wm)) }
+            }
+        }
+        // Go To Cell dialog for Find & Select -> Go To Cell
+        if (showGoToDialog) {
+            WsSingleTextDialog("Go To Cell", "Cell address (e.g. C12)", selectedKey, { showGoToDialog = false }) { addr ->
+                val parsed = wsParseCellKey(addr.trim())
+                if (parsed != null) selectCell(parsed.first, parsed.second)
+                else toast("Invalid cell reference: $addr")
+            }
+        }
+        // Search / Jump across slide titles, subtitles, and speaker notes
+        if (showSlideSearchDialog) {
+            WsSingleTextDialog("Find in Slides", "Search title, subtitle, or notes", "", { showSlideSearchDialog = false }) { query ->
+                val q = query.trim()
+                if (q.isNotEmpty()) {
+                    val found = slideItems.indexOfFirst { s ->
+                        s.title.contains(q, ignoreCase = true) ||
+                            s.subtitle.contains(q, ignoreCase = true) ||
+                            s.extraNotes.any { it.contains(q, ignoreCase = true) }
+                    }
+                    if (found >= 0) {
+                        activeSlideIndex = found
+                        toast("Jumped to Slide ${found + 1}")
+                    } else {
+                        toast("No slide matched \"$q\"")
+                    }
+                }
             }
         }
         // ---------- All Desktop Document Dialogs ----------

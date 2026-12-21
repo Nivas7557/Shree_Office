@@ -404,7 +404,7 @@ fun DocDocument.countWords(): Int = blocks.sumOf { b ->
     txt.split(Regex("\\s+")).count { it.isNotBlank() }
 }
 
-// Parses balanced *bold* / **bold** inline markers cleanly without exposing raw asterisks in preview/read mode
+// Parses balanced *bold* / **bold** inline markers cleanly and maps InlineSpan offsets accurately across tabs and formatting marks
 fun buildStyledBlockAnnotatedString(
     block: DocBlock,
     baseColor: Color,
@@ -414,43 +414,70 @@ fun buildStyledBlockAnnotatedString(
     searchHighlightBg: Color = Color(0xFFFEF08A)
 ): AnnotatedString {
     val raw0 = if (block.style.allCaps) block.text.uppercase(Locale.getDefault()) else block.text
-    val raw = if (showFormattingMarks) {
-        raw0.replace(" ", "·").replace("\t", "→   ") + if (block.type != DocBlockType.DIVIDER) "¶" else ""
-    } else {
-        raw0.replace("\t", "    ")
+    val rawBuilder = StringBuilder(raw0.length + 16)
+    val raw0ToRaw = IntArray(raw0.length + 1)
+    for (j in raw0.indices) {
+        raw0ToRaw[j] = rawBuilder.length
+        when (raw0[j]) {
+            ' ' -> rawBuilder.append(if (showFormattingMarks) '·' else ' ')
+            '\t' -> rawBuilder.append(if (showFormattingMarks) "→   " else "    ")
+            else -> rawBuilder.append(raw0[j])
+        }
     }
+    raw0ToRaw[raw0.length] = rawBuilder.length
+    if (showFormattingMarks && block.type != DocBlockType.DIVIDER) {
+        rawBuilder.append("¶")
+    }
+    val raw = rawBuilder.toString()
 
     return buildAnnotatedString {
-        // Detect balanced **bold** or *bold* markers ONLY when not in formatting-mark mode
-        val displayBuilder = StringBuilder()
+        // Detect balanced **bold** or *bold* markers ONLY when not in formatting-mark mode while tracking index mapping
+        val displayBuilder = StringBuilder(raw.length)
+        val rawToFinal = IntArray(raw.length + 1)
         val autoBoldRanges = mutableListOf<IntRange>()
         var i = 0
         while (i < raw.length) {
-            if (!showFormattingMarks && raw[i] == '*' && i + 1 < raw.length && raw[i + 1] != ' ' && raw[i + 1] != '*') {
-                val close = raw.indexOf('*', i + 1)
-                if (close > i + 1 && raw[close - 1] != ' ' && close - i < 120) {
-                    val startOut = displayBuilder.length
-                    displayBuilder.append(raw.substring(i + 1, close))
-                    val endOut = displayBuilder.length
-                    autoBoldRanges.add(startOut until endOut)
-                    i = close + 1
-                    continue
-                }
-            }
+            // Check double-asterisk **bold** before single *bold*
             if (!showFormattingMarks && raw.startsWith("**", i)) {
                 val close = raw.indexOf("**", i + 2)
                 if (close > i + 2 && close - i < 160) {
                     val startOut = displayBuilder.length
-                    displayBuilder.append(raw.substring(i + 2, close))
+                    rawToFinal[i] = startOut
+                    rawToFinal[i + 1] = startOut
+                    for (k in (i + 2) until close) {
+                        rawToFinal[k] = displayBuilder.length
+                        displayBuilder.append(raw[k])
+                    }
                     val endOut = displayBuilder.length
+                    rawToFinal[close] = endOut
+                    rawToFinal[close + 1] = endOut
                     autoBoldRanges.add(startOut until endOut)
                     i = close + 2
                     continue
                 }
             }
+            if (!showFormattingMarks && raw[i] == '*' && i + 1 < raw.length && raw[i + 1] != ' ' && raw[i + 1] != '*') {
+                val close = raw.indexOf('*', i + 1)
+                if (close > i + 1 && raw[close - 1] != ' ' && close - i < 120) {
+                    val startOut = displayBuilder.length
+                    rawToFinal[i] = startOut
+                    for (k in (i + 1) until close) {
+                        rawToFinal[k] = displayBuilder.length
+                        displayBuilder.append(raw[k])
+                    }
+                    val endOut = displayBuilder.length
+                    rawToFinal[close] = endOut
+                    autoBoldRanges.add(startOut until endOut)
+                    i = close + 1
+                    continue
+                }
+            }
+            rawToFinal[i] = displayBuilder.length
             displayBuilder.append(raw[i])
             i++
         }
+        rawToFinal[raw.length] = displayBuilder.length
+
         val finalText = displayBuilder.toString()
         append(finalText)
 
@@ -461,10 +488,12 @@ fun buildStyledBlockAnnotatedString(
             }
         }
 
-        // Apply real persisted InlineSpans from DOCX / editor!
+        // Apply persisted InlineSpans mapped cleanly through raw0 -> raw -> finalText offsets
         block.inlineSpans.forEach { sp: InlineSpan ->
-            val s = sp.start.coerceIn(0, finalText.length)
-            val e = sp.end.coerceIn(s, finalText.length)
+            val raw0Start = sp.start.coerceIn(0, raw0.length)
+            val raw0End = sp.end.coerceIn(raw0Start, raw0.length)
+            val s = rawToFinal[raw0ToRaw[raw0Start]].coerceIn(0, finalText.length)
+            val e = rawToFinal[raw0ToRaw[raw0End]].coerceIn(s, finalText.length)
             if (e > s) {
                 val col = sp.textColorHex?.let { hexToColor(it) }
                 val bg = sp.highlightColorHex?.let { hexToColor(it) }

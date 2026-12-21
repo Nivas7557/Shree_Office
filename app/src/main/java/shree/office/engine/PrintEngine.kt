@@ -972,7 +972,7 @@ object PrintEngine {
         }
     }
 
-    // Launches the real Android System Print dialog (printer selection, Wi-Fi/USB printers, or Save as PDF)
+    // Launches the real Android System Print dialog using an isolated spool copy so dialog dismissal never deletes active print data
     fun printWithSystemManager(
         context: Context,
         jobName: String,
@@ -980,6 +980,12 @@ object PrintEngine {
         settings: PrintSettings
     ) {
         val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
+        val spoolFile = File(context.cacheDir, "ws_print_spool_${System.currentTimeMillis()}.pdf")
+        try {
+            pdfFile.copyTo(spoolFile, overwrite = true)
+        } catch (_: Exception) {
+            return
+        }
         val baseMedia = when (settings.paperSize) {
             PrintPaperSize.LETTER -> PrintAttributes.MediaSize.NA_LETTER
             PrintPaperSize.LEGAL -> PrintAttributes.MediaSize.NA_LEGAL
@@ -1011,7 +1017,7 @@ object PrintEngine {
                     callback.onLayoutCancelled()
                     return
                 }
-                val pages = countPdfPages(pdfFile).coerceAtLeast(1)
+                val pages = countPdfPages(spoolFile).coerceAtLeast(1)
                 val info = PrintDocumentInfo.Builder("$jobName.pdf")
                     .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                     .setPageCount(pages)
@@ -1025,12 +1031,12 @@ object PrintEngine {
                 cancellationSignal: CancellationSignal?,
                 callback: WriteResultCallback
             ) {
-                if (!pdfFile.exists()) {
-                    callback.onWriteFailed("Print preview file is no longer available")
+                if (!spoolFile.exists()) {
+                    callback.onWriteFailed("Print spool file is no longer available")
                     return
                 }
                 try {
-                    FileInputStream(pdfFile).use { input ->
+                    FileInputStream(spoolFile).use { input ->
                         FileOutputStream(destination.fileDescriptor).use { output ->
                             val buf = ByteArray(16 * 1024)
                             var len: Int
@@ -1047,6 +1053,11 @@ object PrintEngine {
                 } catch (e: Exception) {
                     callback.onWriteFailed(e.message)
                 }
+            }
+
+            // Deletes the temporary print spool copy once the system print flow completes or cancels
+            override fun onFinish() {
+                runCatching { spoolFile.delete() }
             }
         }
         printManager.print(jobName, adapter, attrs)

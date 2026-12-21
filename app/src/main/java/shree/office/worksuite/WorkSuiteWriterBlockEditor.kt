@@ -40,9 +40,11 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import shree.office.model.DocBlock
 import shree.office.model.DocBlockType
 import shree.office.model.HorizontalAlign
@@ -134,7 +136,8 @@ fun WsEditableDocBlock(
             }
         }
         DocBlockType.IMAGE -> {
-            Row(
+            // Render real embedded image preview via Coil when imageUri is available
+            Column(
                 modifier = modifier
                     .fillMaxWidth()
                     .padding(top = spBefore, bottom = spAfter)
@@ -146,16 +149,32 @@ fun WsEditableDocBlock(
                         RoundedCornerShape(6.dp)
                     )
                     .clickable { uiState.onSelectBlock(blockIndex) }
-                    .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Outlined.Image, null, tint = p.writerBlue, modifier = Modifier.size(20.dp))
-                Text(
-                    block.text.ifBlank { "Embedded Image (${block.imageUri?.takeLast(20) ?: "photo"})" },
-                    fontSize = (10f * scale).coerceAtLeast(8.5f).sp,
-                    color = layout.paperInk
-                )
+                if (!block.imageUri.isNullOrBlank()) {
+                    AsyncImage(
+                        model = block.imageUri,
+                        contentDescription = block.text.ifBlank { "Embedded image" },
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height((160f * scale).coerceIn(96f, 240f).dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White)
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Outlined.Image, null, tint = p.writerBlue, modifier = Modifier.size(16.dp))
+                    Text(
+                        block.text.ifBlank { "Embedded Image (${block.imageUri?.takeLast(20) ?: "photo"})" },
+                        fontSize = (10f * scale).coerceAtLeast(8.5f).sp,
+                        color = layout.paperInk
+                    )
+                }
             }
         }
         DocBlockType.TABLE -> {
@@ -303,7 +322,17 @@ private fun WsDocParagraphBlock(
                     Text("•", fontSize = computed.scaledSp.sp, fontWeight = FontWeight.Bold, color = computed.inkColor, modifier = Modifier.padding(end = (5f * scale).dp))
                 }
                 DocBlockType.NUMBERED -> {
-                    Text("${blockIndex + 1}.", fontSize = computed.scaledSp.sp, fontWeight = FontWeight.SemiBold, color = computed.inkColor, modifier = Modifier.padding(end = (5f * scale).dp))
+                    // Compute 1-based position within the contiguous numbered list run
+                    val listNumber = remember(uiState.doc.blocks, blockIndex) {
+                        var count = 1
+                        var prev = blockIndex - 1
+                        while (prev >= 0 && uiState.doc.blocks.getOrNull(prev)?.type == DocBlockType.NUMBERED) {
+                            count++
+                            prev--
+                        }
+                        count
+                    }
+                    Text("$listNumber.", fontSize = computed.scaledSp.sp, fontWeight = FontWeight.SemiBold, color = computed.inkColor, modifier = Modifier.padding(end = (5f * scale).dp))
                 }
                 DocBlockType.CHECKLIST -> {
                     Icon(

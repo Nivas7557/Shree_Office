@@ -509,13 +509,19 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             if (renamed != null) {
                 _uiState.update { state ->
                     val oldPrefix = entry.path + File.separator
+                    // Recompute both disk path and display relativeFolder when an ancestor folder is renamed
                     state.copy(
                         openTabs = state.openTabs.map { tab ->
                             when {
                                 tab.fileEntry.path == entry.path -> tab.copy(fileEntry = renamed, isDirty = false)
                                 entry.isFolder && tab.fileEntry.path.startsWith(oldPrefix) -> {
                                     val updatedPath = renamed.path + File.separator + tab.fileEntry.path.removePrefix(oldPrefix)
-                                    tab.copy(fileEntry = tab.fileEntry.copy(path = updatedPath))
+                                    val updatedSubDir = File(updatedPath).parentFile
+                                    val oldFolderBase = entry.relativeFolder.trim('/').let { if (it == "My Files" || it.isEmpty()) entry.name else "$it/${entry.name}" }
+                                    val newFolderBase = renamed.relativeFolder.trim('/').let { if (it == "My Files" || it.isEmpty()) renamed.name else "$it/${renamed.name}" }
+                                    val relAfter = tab.fileEntry.relativeFolder.removePrefix(oldFolderBase).trimStart('/')
+                                    val updatedRel = if (relAfter.isEmpty()) newFolderBase else "$newFolderBase/$relAfter"
+                                    tab.copy(fileEntry = tab.fileEntry.copy(path = updatedPath, relativeFolder = updatedRel.ifEmpty { updatedSubDir?.name ?: "My Files" }))
                                 }
                                 else -> tab
                             }
@@ -872,7 +878,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         var updatedTab: OpenTab? = null
         _uiState.update { state ->
             val nextTabs = state.openTabs.map { tab ->
-                if (tab.tabId == tabId && tab.docDocument != null) {
+                if (tab.tabId == tabId && tab.docDocument != null && !tab.docDocument.hasLoadError) {
                     val prev = tab.docDocument
                     val nextDoc = transform(prev)
                     if (nextDoc == prev) tab
@@ -944,7 +950,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         updatedTab?.let { scheduleDebouncedSave(it) }
     }
 
-    // Steps backward one state in the active window's Undo stack (uniform across Docs, Sheets, Slides)
+    // Steps backward one state in the active window's Undo stack and marks tab dirty so restored state persists
     fun undoActiveTab() {
         val tabId = _uiState.value.activeTabId ?: return
         var restoredTab: OpenTab? = null
@@ -957,17 +963,17 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                         OfficeFileType.DOC -> {
                             val cur = tab.docDocument ?: return@map tab
                             val prevDoc = previous as? DocDocument ?: return@map tab
-                            tab.copy(docDocument = prevDoc, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
+                            tab.copy(docDocument = prevDoc, isDirty = true, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
                         }
                         OfficeFileType.SHEET -> {
                             val cur = tab.sheetWorkbook ?: return@map tab
                             val prevWb = previous as? SheetWorkbook ?: return@map tab
-                            tab.copy(sheetWorkbook = prevWb, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
+                            tab.copy(sheetWorkbook = prevWb, isDirty = true, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
                         }
                         OfficeFileType.SLIDE -> {
                             val cur = tab.slideDeck ?: return@map tab
                             val prevDeck = previous as? SlideDeck ?: return@map tab
-                            tab.copy(slideDeck = prevDeck, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
+                            tab.copy(slideDeck = prevDeck, isDirty = true, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
                         }
                         OfficeFileType.PDF -> tab
                     }
@@ -978,7 +984,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         restoredTab?.let { scheduleDebouncedSave(it) }
     }
 
-    // Steps forward one state in the active window's Redo stack
+    // Steps forward one state in the active window's Redo stack and marks tab dirty so reapplied state persists
     fun redoActiveTab() {
         val tabId = _uiState.value.activeTabId ?: return
         var restoredTab: OpenTab? = null
@@ -991,17 +997,17 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                         OfficeFileType.DOC -> {
                             val cur = tab.docDocument ?: return@map tab
                             val nextDoc = nextItem as? DocDocument ?: return@map tab
-                            tab.copy(docDocument = nextDoc, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
+                            tab.copy(docDocument = nextDoc, isDirty = true, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
                         }
                         OfficeFileType.SHEET -> {
                             val cur = tab.sheetWorkbook ?: return@map tab
                             val nextWb = nextItem as? SheetWorkbook ?: return@map tab
-                            tab.copy(sheetWorkbook = nextWb, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
+                            tab.copy(sheetWorkbook = nextWb, isDirty = true, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
                         }
                         OfficeFileType.SLIDE -> {
                             val cur = tab.slideDeck ?: return@map tab
                             val nextDeck = nextItem as? SlideDeck ?: return@map tab
-                            tab.copy(slideDeck = nextDeck, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
+                            tab.copy(slideDeck = nextDeck, isDirty = true, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
                         }
                         OfficeFileType.PDF -> tab
                     }
@@ -1048,11 +1054,14 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // Synchronously flushes an OpenTab to disk while skipping unparsed DOCX recovery tabs
     private fun persistTabSync(tab: OpenTab) {
         val file = File(tab.fileEntry.path)
         if (!tab.isDirty && file.exists()) return
         when (tab.type) {
-            OfficeFileType.DOC -> tab.docDocument?.let { repository.saveDoc(file, it) }
+            OfficeFileType.DOC -> tab.docDocument?.let { doc ->
+                if (!doc.hasLoadError) repository.saveDoc(file, doc)
+            }
             OfficeFileType.SHEET -> tab.sheetWorkbook?.let { repository.saveSheet(file, it) }
             OfficeFileType.SLIDE -> tab.slideDeck?.let { repository.saveSlideDeck(file, it) }
             OfficeFileType.PDF -> Unit

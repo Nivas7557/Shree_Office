@@ -217,12 +217,20 @@ internal fun WsWriterLayoutRibbonRow(
 ) {
     val p = LocalWsPalette.current
     val setup = uiState.doc.pageSetup
+    // Derive active margin preset label dynamically from custom or preset setup values
+    val currentMarginPreset = when {
+        setup.customMarginLeftDp == 18f -> "Narrow"
+        setup.customMarginLeftDp == 28f -> "Moderate"
+        setup.customMarginLeftDp == 56f -> "Wide"
+        setup.customMarginLeftDp != null -> "Custom"
+        else -> setup.margin.label
+    }
     WsRibbonLargeBtn(
         "Margins", icon = Icons.Outlined.Margin, hasDropdown = true,
         expanded = openMenu == "margins", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("margins") },
         menuContent = { d ->
             WsMarginsPopover(
-                currentPreset = "Normal",
+                currentPreset = currentMarginPreset,
                 accent = p.writerBlue,
                 onPickPreset = { m -> uiState.onApplyMarginPreset(m); uiState.onCommandExecuted(); d() },
                 onCustomClick = { uiState.onOpenDialog("PAGE_SETUP"); uiState.onCommandExecuted(); d() }

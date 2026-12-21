@@ -38,7 +38,8 @@ data class DocsEditorUiState(
     val onToggleChecklist: (Int) -> Unit = {},
     val onAddParagraphAfter: (Int) -> Unit = {},
     val onAddInkStroke: (InkStroke) -> Unit = {},
-    val onEraseInkNear: (Float, Float) -> Unit = { _, _ -> },
+    // Callback taking normalized (x, y) coordinates and 1-based pageNumber for per-page erasing
+    val onEraseInkNear: (Float, Float, Int) -> Unit = { _, _, _ -> },
     val onPinchZoom: (Float) -> Unit = {},
     val onPageChanged: (currentPage: Int, totalPages: Int) -> Unit = { _, _ -> },
     val onUpdateBlockStyle: (TextFormatStyle.() -> TextFormatStyle) -> Unit = {},

@@ -75,6 +75,7 @@ fun WsSheetsRibbon(
     showHeadings: Boolean,
     showFormulas: Boolean,
     hasFilter: Boolean,
+    isProtected: Boolean = false,
     namedRanges: Map<String, String>,
     onPasteMode: (String) -> Unit,
     onCut: () -> Unit,
@@ -163,6 +164,7 @@ fun WsSheetsRibbon(
             )
             WsSheetsRibbonTab.REVIEW -> WsSheetsReviewContent(
                 hasFilter = hasFilter,
+                isProtected = isProtected,
                 onFormulaAction = { onFormulaAction(it); onCommandExecuted() },
                 onInsertAction = { onInsertAction(it); onCommandExecuted() },
                 onReviewAction = { onReviewAction(it); onCommandExecuted() },
@@ -504,12 +506,9 @@ private fun WsSheetsInsertContent(
     WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = { onInsertAction("TABLE") })
     WsRibbonDivider()
     WsRibbonLargeBtn(
-        "Pictures", icon = Icons.Outlined.Image, hasDropdown = true,
-        expanded = showPicMenu, onDismiss = { showPicMenu = false }, onClick = { showPicMenu = true },
-        menuContent = { d ->
-            WsMenuItem("Pick from Gallery...", { onInsertAction("PICTURE_PICK"); d() })
-            WsMenuItem("Insert Image Badge", { onInsertAction("PICTURE_BADGE"); d() })
-        }
+        "Pictures",
+        icon = Icons.Outlined.Image,
+        onClick = { onInsertAction("PICTURE_PICK") }
     )
     WsRibbonLargeBtn(
         "Shapes", icon = Icons.Outlined.Category, hasDropdown = true,

@@ -373,7 +373,9 @@ class OfficeRepository(private val context: Context) {
     // SERIALIZATION (LOAD & SAVE NATIVE DOC / SHEET / SLIDE FILES)
     // ========================================================================
 
+    // Persists a DocDocument unless it originated from a failed parse (protects original DOCX on disk)
     fun saveDoc(file: File, doc: DocDocument) {
+        if (doc.hasLoadError) return
         if (file.extension.equals("docx", ignoreCase = true)) {
             OoxmlEngine.exportDocx(doc, file)
         } else {
@@ -381,13 +383,18 @@ class OfficeRepository(private val context: Context) {
         }
     }
 
+    // Loads a .docx or .omnidoc document; marks corrupt .docx parses read-only so auto-save never overwrites source data
     fun loadDoc(file: File): DocDocument {
         if (!file.exists()) return DocDocument()
         if (file.extension.equals("docx", ignoreCase = true)) {
             return try {
                 file.inputStream().use { OoxmlEngine.importDocx(it) }
             } catch (_: Exception) {
-                DocDocument(blocks = listOf(DocBlock(text = "Unable to parse ${file.name}")))
+                DocDocument(
+                    blocks = listOf(DocBlock(text = "Unable to parse ${file.name}. Opened in read-only recovery mode.")),
+                    isReadOnly = true,
+                    hasLoadError = true
+                )
             }
         }
         val raw = file.readText()

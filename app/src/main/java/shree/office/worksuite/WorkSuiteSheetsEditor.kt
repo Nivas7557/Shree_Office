@@ -235,8 +235,13 @@ fun WsSheetsGrid(
     val defaultColW = 74f
     val rowHeaderWidthDp = (36f * scale).dp
     val colHeaderHeightDp = (24f * scale).dp
-    val numRows = 45
-    val numCols = 16
+    // Dynamically compute grid bounds so imported/large workbooks render all populated rows and columns
+    val numRows = remember(sheet.cells, sheet.styles, sheet.merged, sheet.rowHeightsDp) {
+        sheet.effectiveRowCount()
+    }
+    val numCols = remember(sheet.cells, sheet.styles, sheet.merged, sheet.colWidthsDp) {
+        sheet.effectiveColCount()
+    }
 
     val hScroll = rememberScrollState()
     val vScroll = rememberScrollState()
@@ -263,8 +268,8 @@ fun WsSheetsGrid(
     val minAll = remember(allNums) { allNums.minOrNull() ?: 0.0 }
     val top3Cutoff = remember(allNums) { allNums.sortedDescending().getOrNull(2) ?: Double.MAX_VALUE }
 
-    // Determine visible rows based on real Filter / Slicer / Collapsed Group
-    val visibleRows = remember(sheet.cells, sheet.filterColumn, sheet.filterValue, sheet.filterQuery, sheet.slicerColumn, sheet.groupedRows, sheet.groupCollapsed, evaluatedValues) {
+    // Determine visible rows based on real Filter / Slicer / Collapsed Group and dynamic row bounds
+    val visibleRows = remember(numRows, sheet.cells, sheet.filterColumn, sheet.filterValue, sheet.filterQuery, sheet.slicerColumn, sheet.groupedRows, sheet.groupCollapsed, evaluatedValues) {
         val activeCol = sheet.filterColumn ?: sheet.slicerColumn
         (0 until numRows).filter { r ->
             if (sheet.groupCollapsed && r in sheet.groupedRows) return@filter false
@@ -289,6 +294,8 @@ fun WsSheetsGrid(
 
     // Compute authentic dynamic Page Break Plan from real paper size, orientation, margins, and col/row dimensions
     val breakPlan = remember(
+        numRows,
+        numCols,
         sheet.cells,
         sheet.colWidthsDp,
         sheet.rowHeightsDp,
@@ -316,6 +323,25 @@ fun WsSheetsGrid(
     }
 
     Column(modifier = modifier.background(p.gridBg)) {
+        // Protected sheet indicator strip
+        if (sheet.isProtected) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFFEF3C7))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = "Protected Sheet • Read-only (Review -> Protect Sheet to unlock)",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF92400E)
+                )
+            }
+            HorizontalDivider(thickness = 0.6.dp, color = Color(0xFFF59E0B).copy(alpha = 0.4f))
+        }
+
         // Real Page Layout Header banner
         if (viewMode == WsSheetViewMode.PAGE_LAYOUT) {
             Box(
@@ -670,7 +696,7 @@ fun WsSheetsGrid(
                                                                 if (isCheckbox) {
                                                                     val next = if (raw.equals("TRUE", true)) "FALSE" else "TRUE"
                                                                     onSetCellValueDirect(r, c, next)
-                                                                } else if (validation?.type == "LIST" && isSelected) {
+                                                                } else if (validation?.type == "LIST" && isSelected && !sheet.isProtected) {
                                                                     openValidationKey = key
                                                                 } else {
                                                                     onSelectCell(r, c)

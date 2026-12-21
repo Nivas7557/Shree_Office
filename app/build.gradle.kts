@@ -67,6 +67,7 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("io.coil-kt:coil-compose:2.7.0")
-    implementation("com.google.accompanist:accompanist-systemuicontroller:0.36.0")
+    // Replaced by native ComponentActivity.enableEdgeToEdge() bar styling
+    // implementation("com.google.accompanist:accompanist-systemuicontroller:0.36.0")
     testImplementation("junit:junit:4.13.2")
 }

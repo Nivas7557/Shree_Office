@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 
 // Fully live Writer Ribbon (every option updates real document content/style!)
 @Composable
@@ -452,6 +454,7 @@ fun WsSlidesCanvas(
     transition: WsSlideTransition,
     drawTool: WsDrawTool,
     strokes: List<WsInkStroke>,
+    zoomPercent: Int = 100,
     onAddStroke: (WsInkStroke) -> Unit,
     onEraseNear: (Offset) -> Unit,
     onSelectSlide: (Int) -> Unit,
@@ -461,6 +464,7 @@ fun WsSlidesCanvas(
 ) {
     val p = LocalWsPalette.current
     val livePoints = remember { mutableStateListOf<Offset>() }
+    val slideScale = (zoomPercent / 100f).coerceIn(0.6f, 1.8f)
 
     Column(
         modifier = modifier.fillMaxSize().background(p.chromeBrush).padding(16.dp),
@@ -492,64 +496,85 @@ fun WsSlidesCanvas(
                     // Subtle accent bar at top
                     Box(Modifier.fillMaxWidth().height(5.dp).background(accentCol).align(Alignment.TopCenter))
 
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(22.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding((18f * slideScale.coerceAtMost(1.2f)).dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        BasicTextField(
-                            value = current.title,
-                            onValueChange = onUpdateTitle,
-                            textStyle = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = slideText, textAlign = TextAlign.Center),
-                            cursorBrush = SolidColor(accentCol),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        BasicTextField(
-                            value = current.subtitle,
-                            onValueChange = onUpdateSubtitle,
-                            textStyle = TextStyle(fontSize = 13.5.sp, color = slideText.copy(alpha = 0.78f), textAlign = TextAlign.Center),
-                            cursorBrush = SolidColor(accentCol),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (current.extraNotes.isNotEmpty() || current.shapes.isNotEmpty() || current.tableSummary != null) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            BasicTextField(
+                                value = current.title,
+                                onValueChange = onUpdateTitle,
+                                textStyle = TextStyle(fontSize = (22f * slideScale).coerceIn(14f, 34f).sp, fontWeight = FontWeight.Bold, color = slideText, textAlign = TextAlign.Center),
+                                cursorBrush = SolidColor(accentCol),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                current.shapes.forEach { sh ->
-                                    Text(
-                                        sh,
-                                        fontSize = 10.sp,
-                                        color = Color.White,
-                                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(accentCol).padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
+                            BasicTextField(
+                                value = current.subtitle,
+                                onValueChange = onUpdateSubtitle,
+                                textStyle = TextStyle(fontSize = (13.5f * slideScale).coerceIn(10f, 22f).sp, color = slideText.copy(alpha = 0.78f), textAlign = TextAlign.Center),
+                                cursorBrush = SolidColor(accentCol),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (current.extraNotes.isNotEmpty() || current.shapes.isNotEmpty() || current.tableSummary != null) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    current.shapes.forEach { sh ->
+                                        Text(
+                                            sh,
+                                            fontSize = 10.sp,
+                                            color = Color.White,
+                                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(accentCol).padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    current.extraNotes.forEach { note ->
+                                        Text(
+                                            note,
+                                            fontSize = 10.sp,
+                                            color = slideText,
+                                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).border(0.8.dp, accentCol.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
-                                current.extraNotes.forEach { note ->
-                                    Text(
-                                        note,
-                                        fontSize = 10.sp,
-                                        color = slideText,
-                                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).border(0.8.dp, accentCol.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
+                                current.tableSummary?.let { tbl ->
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(tbl, fontSize = 10.sp, color = slideText.copy(alpha = 0.85f), fontFamily = FontFamily.Monospace)
                                 }
                             }
-                            current.tableSummary?.let { tbl ->
-                                Spacer(Modifier.height(4.dp))
-                                Text(tbl, fontSize = 10.sp, color = slideText.copy(alpha = 0.85f), fontFamily = FontFamily.Monospace)
-                            }
+                        }
+
+                        // Render embedded slide picture when present
+                        if (!current.pictureUri.isNullOrBlank()) {
+                            AsyncImage(
+                                model = current.pictureUri,
+                                contentDescription = "Slide picture",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .weight(0.65f)
+                                    .aspectRatio(4f / 3f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .border(1.dp, accentCol.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                            )
                         }
                     }
 
                     val drawEnabled = drawTool != WsDrawTool.SELECT
                     Canvas(
                         modifier = Modifier.fillMaxSize().then(
-                            if (drawEnabled) Modifier.pointerInput(drawTool) {
+                            if (drawEnabled) Modifier.pointerInput(drawTool, idx) {
                                 detectDragGestures(
                                     onDragStart = { s -> if (drawTool == WsDrawTool.ERASER) onEraseNear(s) else { livePoints.clear(); livePoints.add(s) } },
                                     onDrag = { ch, _ -> ch.consume(); if (drawTool == WsDrawTool.ERASER) onEraseNear(ch.position) else livePoints.add(ch.position) },
                                     onDragEnd = {
                                         if (drawTool != WsDrawTool.ERASER && livePoints.size > 1) {
                                             val c = if (drawTool == WsDrawTool.HIGHLIGHTER) Color(0x66FACC15) else Color(0xFFD24726)
-                                            onAddStroke(WsInkStroke(c, if (drawTool == WsDrawTool.HIGHLIGHTER) 24f else 5f, drawTool == WsDrawTool.HIGHLIGHTER, livePoints.toList()))
+                                            // Tag ink stroke with slide index so drawings stay isolated per slide
+                                            onAddStroke(WsInkStroke(c, if (drawTool == WsDrawTool.HIGHLIGHTER) 24f else 5f, drawTool == WsDrawTool.HIGHLIGHTER, livePoints.toList(), pageIndex = idx))
                                         }
                                         livePoints.clear()
                                     }
@@ -562,7 +587,7 @@ fun WsSlidesCanvas(
                             val path = Path().apply { moveTo(pts.first().x, pts.first().y); pts.drop(1).forEach { lineTo(it.x, it.y) } }
                             drawPath(path, col, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
                         }
-                        strokes.forEach { draw(it.points, it.color, it.widthPx) }
+                        strokes.filter { it.pageIndex == idx }.forEach { draw(it.points, it.color, it.widthPx) }
                         if (livePoints.size > 1) draw(livePoints, Color(0xFFD24726), 5f)
                     }
                 }
@@ -623,6 +648,18 @@ fun WsSlideshowPlayer(
                     Text(s.title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = fg, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(14.dp))
                     Text(s.subtitle, fontSize = 18.sp, color = fg.copy(alpha = 0.8f), textAlign = TextAlign.Center)
+                    if (!s.pictureUri.isNullOrBlank()) {
+                        Spacer(Modifier.height(18.dp))
+                        AsyncImage(
+                            model = s.pictureUri,
+                            contentDescription = "Slide image",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth(0.65f)
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                    }
                     if (s.extraNotes.isNotEmpty()) {
                         Spacer(Modifier.height(16.dp))
                         s.extraNotes.forEach { n ->
@@ -636,14 +673,14 @@ fun WsSlideshowPlayer(
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable { if (idx > 0) idx-- }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable { if (idx > 0) idx-- }, contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Previous", tint = Color.White)
                 }
                 Text("${idx + 1} / ${slides.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable { if (idx < slides.lastIndex) idx++ else onExit() }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable { if (idx < slides.lastIndex) idx++ else onExit() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next", tint = Color.White)
                 }
-                Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onExit), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onExit), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Close, contentDescription = "Exit", tint = Color.White)
                 }
             }

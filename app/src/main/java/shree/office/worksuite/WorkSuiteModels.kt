@@ -164,11 +164,13 @@ data class WsCellStyle(
     val indent: Int = 0
 )
 
+// Tracks freehand ink stroke coordinates and zero-based page/slide index
 data class WsInkStroke(
     val color: Color,
     val widthPx: Float,
     val isHighlighter: Boolean,
-    val points: List<Offset>
+    val points: List<Offset>,
+    val pageIndex: Int = 0
 )
 
 data class WsMergedRegion(
@@ -181,6 +183,7 @@ data class WsMergedRegion(
     val isOrigin: (Int, Int) -> Boolean get() = { r, c -> r == startRow && c == startCol }
 }
 
+// Holds interactive worksheet state including protection and metadata
 data class WsSheetData(
     val id: String,
     val name: String,
@@ -191,6 +194,7 @@ data class WsSheetData(
     val rowHeightsDp: Map<Int, Float> = emptyMap(),
     val showGridlines: Boolean = true,
     val showHeadings: Boolean = true,
+    val isProtected: Boolean = false,
     val hasFilter: Boolean = false,
     val filterColumn: Int? = null,
     val filterValue: String? = null,
@@ -218,6 +222,24 @@ data class WsSheetData(
     val frozenCols: Int = 0,
     val pageSetup: WsPageSetup = WsPageSetup()
 )
+
+// Computes dynamic visible row count so large imported sheets are never clipped at 45 rows
+fun WsSheetData.effectiveRowCount(): Int {
+    val cellMax = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.maxOrNull() ?: 0
+    val styleMax = styles.keys.mapNotNull { wsParseCellKey(it)?.first }.maxOrNull() ?: 0
+    val mergeMax = merged.maxOfOrNull { it.endRow } ?: 0
+    val heightMax = rowHeightsDp.keys.maxOrNull() ?: 0
+    return maxOf(45, cellMax + 5, styleMax + 2, mergeMax + 2, heightMax + 2)
+}
+
+// Computes dynamic visible column count so wide imported sheets are never clipped at 16 columns
+fun WsSheetData.effectiveColCount(): Int {
+    val cellMax = cells.keys.mapNotNull { wsParseCellKey(it)?.second }.maxOrNull() ?: 0
+    val styleMax = styles.keys.mapNotNull { wsParseCellKey(it)?.second }.maxOrNull() ?: 0
+    val mergeMax = merged.maxOfOrNull { it.endCol } ?: 0
+    val widthMax = colWidthsDp.keys.maxOrNull() ?: 0
+    return maxOf(16, cellMax + 3, styleMax + 2, mergeMax + 2, widthMax + 2)
+}
 
 data class WsPageSetup(
     val marginPreset: String = "Normal",
@@ -276,6 +298,7 @@ enum class WsSlideTransition(val label: String) {
     SLIDE("Slide")
 }
 
+// Holds slide UI model fields synced with persisted SlidePage and elements
 data class WsSlideItem(
     val title: String = "Click to add title",
     val subtitle: String = "Click to add subtitle",
@@ -285,7 +308,8 @@ data class WsSlideItem(
     val pictureUri: String? = null,
     val accentHex: Long = 0xFFD24726,
     val bgHex: Long = 0xFFFFFFFF,
-    val textHex: Long? = null
+    val textHex: Long? = null,
+    val transition: WsSlideTransition = WsSlideTransition.FADE
 )
 
 // Helper for column index -> spreadsheet letter (0 -> A, 25 -> Z, 26 -> AA)

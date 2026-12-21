@@ -55,7 +55,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
-import com.google.accompanist.systemuicontroller.rememberSystemUiController
 import shree.office.engine.CrashLogger
 import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
@@ -162,8 +161,7 @@ class MainActivity : ComponentActivity() {
                 if (createRollupOpen) createRollupOpen = false else vm.navigateUpFolder()
             }
 
-            @Suppress("DEPRECATION")
-            val sysUi = rememberSystemUiController()
+            // Edge-to-edge handles light/dark system bar icon contrast natively across API 26-34
             LaunchedEffect(state.isDarkTheme) {
                 enableEdgeToEdge(
                     statusBarStyle = if (state.isDarkTheme) {
@@ -177,7 +175,6 @@ class MainActivity : ComponentActivity() {
                         SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                     }
                 )
-                sysUi.setSystemBarsColor(color = Color.Transparent, darkIcons = !state.isDarkTheme)
             }
 
             ShreeOfficeTheme(
@@ -458,7 +455,8 @@ class MainActivity : ComponentActivity() {
                                             onSharePdf = { vm.exportFileEntryToPdf(tab.fileEntry) },
                                             onSavePdfCopy = {
                                                 pendingPdfEntry = tab.fileEntry
-                                                savePdfLauncher.launch("${tab.fileEntry.name}.pdf")
+                                                // Use title without extension so .pdf is not appended twice
+                                                savePdfLauncher.launch("${tab.fileEntry.title}.pdf")
                                             }
                                         )
                                     } else {

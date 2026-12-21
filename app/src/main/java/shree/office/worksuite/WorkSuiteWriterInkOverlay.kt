@@ -41,10 +41,12 @@ fun WsPageInkOverlay(
                     Modifier.pointerInput(drawKind, uiState.drawColorHex, uiState.drawWidthPt) {
                         detectDragGestures(
                             onDragStart = { start ->
+                                // Erase only ink strokes belonging to this page
                                 if (drawKind == WsWriterDrawKind.ERASER) {
                                     uiState.onEraseInkNear(
                                         start.x / canvasSize.width.coerceAtLeast(1),
-                                        start.y / canvasSize.height.coerceAtLeast(1)
+                                        start.y / canvasSize.height.coerceAtLeast(1),
+                                        pageNumber
                                     )
                                 } else {
                                     livePoints.clear()
@@ -56,7 +58,8 @@ fun WsPageInkOverlay(
                                 if (drawKind == WsWriterDrawKind.ERASER) {
                                     uiState.onEraseInkNear(
                                         change.position.x / canvasSize.width.coerceAtLeast(1),
-                                        change.position.y / canvasSize.height.coerceAtLeast(1)
+                                        change.position.y / canvasSize.height.coerceAtLeast(1),
+                                        pageNumber
                                     )
                                 } else {
                                     livePoints.add(change.position)
@@ -72,11 +75,13 @@ fun WsPageInkOverlay(
                                         WsWriterDrawKind.PENCIL -> "#475569"
                                         else -> uiState.drawColorHex
                                     }
+                                    // Stamp current pageNumber so strokes stay on their intended page
                                     uiState.onAddInkStroke(
                                         InkStroke(
                                             colorHex = hex,
                                             widthDp = if (isHl) uiState.drawWidthPt * 4.5f else uiState.drawWidthPt,
                                             isHighlighter = isHl,
+                                            pageNumber = pageNumber,
                                             points = livePoints.map { InkPoint(it.x / w, it.y / h) }
                                         )
                                     )
@@ -88,8 +93,10 @@ fun WsPageInkOverlay(
                 } else Modifier
             )
     ) {
-        if (pageNumber == 1) {
-            uiState.doc.inkStrokes.forEach { st ->
+        // Render only ink strokes belonging to the current page
+        uiState.doc.inkStrokes
+            .filter { it.pageNumber == pageNumber }
+            .forEach { st ->
                 if (st.points.size < 2) return@forEach
                 val col = (hexToColor(st.colorHex) ?: p.writerBlue).let {
                     if (st.isHighlighter) it.copy(alpha = 0.38f) else it
@@ -100,7 +107,6 @@ fun WsPageInkOverlay(
                 }
                 drawPath(path, col, style = Stroke(st.widthDp * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
-        }
         if (livePoints.size > 1) {
             val col = if (drawKind == WsWriterDrawKind.HIGHLIGHTER) Color(0x66FACC15)
             else (hexToColor(uiState.drawColorHex) ?: p.writerBlue)

@@ -5,26 +5,35 @@ import androidx.compose.ui.graphics.toArgb
 import shree.office.model.CellBorderStyle
 import shree.office.model.CellMerge
 import shree.office.model.CellStyle
+import shree.office.model.CellValidation
+import shree.office.model.ChartKind
+import shree.office.model.ConditionalRule
 import shree.office.model.DocBlock
 import shree.office.model.DocBlockType
 import shree.office.model.DocDocument
 import shree.office.model.HorizontalAlign
 import shree.office.model.NumberFormatType
+import shree.office.model.ShapeKind
 import shree.office.model.SheetCell
+import shree.office.model.SheetChart
 import shree.office.model.SheetPageSetup
 import shree.office.model.SheetWorkbook
 import shree.office.model.SlideDeck
 import shree.office.model.SlideElement
 import shree.office.model.SlideElementKind
 import shree.office.model.SlidePage
+import shree.office.model.SlideThemes
+import shree.office.model.SlideTransition
 import shree.office.model.VerticalAlign
 import shree.office.model.Worksheet
 
 // Lossless two-way bridge connecting Shree Office persisted models <-> dynamic WorkSuite UI
 
+// Converts a Compose Color to uppercase #RRGGBB hex string
 fun colorToHex(c: Color?): String =
     if (c == null) "" else String.format("#%06X", 0xFFFFFF and c.toArgb())
 
+// Safely parses a #RRGGBB / #AARRGGBB hex string into Compose Color, returning null on invalid input
 fun hexToColor(hex: String): Color? {
     if (hex.isBlank()) return null
     return try {
@@ -34,16 +43,34 @@ fun hexToColor(hex: String): Color? {
     }
 }
 
-fun Worksheet.toWsSheetData(): WsSheetData {
+// Converts a Color into 0xAARRGGBB Long for WsSlideItem fields
+private fun colorHexToLong(hex: String?): Long? {
+    val col = hexToColor(hex.orEmpty()) ?: return null
+    return col.toArgb().toLong() and 0xFFFFFFFFL
+}
+
+// Formats a 0xAARRGGBB Long into #RRGGBB hex
+private fun longToRgbHex(argb: Long): String = String.format("#%06X", 0xFFFFFFL and argb)
+
+// Converts persisted Worksheet (plus workbook-level namedRanges) into live WorkSuite UI WsSheetData
+fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap()): WsSheetData {
     val rawCells = mutableMapOf<String, String>()
     val wsStyles = mutableMapOf<String, WsCellStyle>()
     val notes = mutableMapOf<String, String>()
+    val wsValidations = mutableMapOf<String, WsDataValidation>()
     val checks = mutableSetOf<String>()
 
     cells.forEach { (key, cell) ->
         val uk = key.uppercase()
         if (cell.rawValue.isNotEmpty()) rawCells[uk] = cell.rawValue
         if (cell.note.isNotBlank()) notes[uk] = cell.note
+        // Restore per-cell Data Validation rules (LIST or NUMBER_RANGE)
+        cell.validation?.let { v ->
+            when (v.type.uppercase()) {
+                "LIST" -> wsValidations[uk] = WsDataValidation(type = "LIST", options = v.allowedValues)
+                "NUMBER_RANGE", "NUMBER" -> wsValidations[uk] = WsDataValidation(type = "NUMBER", minVal = v.minVal, maxVal = v.maxVal)
+            }
+        }
         val st = cell.style
         val borderMode = when (st.borderStyle) {
             CellBorderStyle.ALL -> WsBorderMode.ALL
@@ -85,6 +112,52 @@ fun Worksheet.toWsSheetData(): WsSheetData {
         )
     }
 
+    // Restore conditional formatting rules faithfully
+    val wsRules = conditionalRules.mapNotNull { r ->
+        val type = when (r.operator.uppercase()) {
+            ">" -> WsCondRuleType.HIGHLIGHT_GT
+            "<" -> WsCondRuleType.HIGHLIGHT_LT
+            "TOP_N", "TOP_3" -> WsCondRuleType.TOP_3
+            "DATA_BAR", "DATA_BARS" -> WsCondRuleType.DATA_BARS
+            "HEATMAP", "COLOR_SCALE" -> WsCondRuleType.COLOR_SCALE
+            else -> return@mapNotNull null
+        }
+        WsCondRule(type = type, colIndex = r.colIndex, threshold = r.threshold.toDoubleOrNull() ?: 100.0)
+    }
+
+    // Restore embedded charts using current cell data for labels and numeric values
+    val wsCharts = charts.map { ch ->
+        val rows = (ch.startRow..ch.endRow).toList()
+        val labels = mutableListOf<String>()
+        val values = mutableListOf<Double>()
+        rows.forEach { r ->
+            val v = cells[wsCellKey(r, ch.valueCol)]?.rawValue?.toDoubleOrNull()
+            if (v != null) {
+                val lbl = cells[wsCellKey(r, ch.labelCol)]?.rawValue.orEmpty().ifBlank { "Row ${r + 1}" }
+                labels.add(lbl)
+                values.add(v)
+            }
+        }
+        WsEmbeddedChart(
+            id = ch.id,
+            type = when (ch.kind) {
+                ChartKind.BAR -> WsChartType.BAR
+                ChartKind.LINE -> WsChartType.LINE
+                ChartKind.PIE -> WsChartType.PIE
+            },
+            title = ch.title,
+            labels = labels,
+            values = values,
+            sourceCol = ch.valueCol
+        )
+    }
+
+    // Restore numeric sparklines stored as encoded float points
+    val wsSparks = sparklines.mapNotNull { (k, encoded) ->
+        val pts = encoded.removePrefix("PTS:").split(",").mapNotNull { it.trim().toFloatOrNull() }
+        if (pts.size >= 2) k.uppercase() to pts else null
+    }.toMap()
+
     return WsSheetData(
         id = id,
         name = name,
@@ -95,11 +168,21 @@ fun Worksheet.toWsSheetData(): WsSheetData {
         rowHeightsDp = rowHeightsDp,
         showGridlines = showGridlines,
         showHeadings = true,
-        hasFilter = filterCol != null,
+        isProtected = isProtected,
+        hasFilter = filterCol != null || filterQuery.isNotBlank(),
         filterColumn = filterCol,
+        filterQuery = filterQuery.ifBlank { null },
+        slicerColumn = slicerCols.firstOrNull(),
         comments = notes,
         checkboxes = checks,
-        namedRanges = emptyMap(),
+        sparklines = wsSparks,
+        condRules = wsRules,
+        namedRanges = workbookNamedRanges,
+        validations = wsValidations,
+        hiddenRows = hiddenRows,
+        groupedRows = groupedRows,
+        groupCollapsed = collapsedGroups,
+        charts = wsCharts,
         headerText = pageSetup.headerText,
         footerText = pageSetup.footerText,
         frozenRows = frozenRows,
@@ -108,6 +191,7 @@ fun Worksheet.toWsSheetData(): WsSheetData {
     )
 }
 
+// Converts SheetPageSetup into WorkSuite Page Setup DTO
 fun SheetPageSetup.toWsPageSetup(): WsPageSetup = WsPageSetup(
     marginPreset = when (marginPreset.uppercase()) {
         "NARROW" -> "Narrow"
@@ -129,6 +213,7 @@ fun SheetPageSetup.toWsPageSetup(): WsPageSetup = WsPageSetup(
     fitToOnePage = fitToOnePage
 )
 
+// Converts WorkSuite Page Setup DTO back into SheetPageSetup
 fun WsPageSetup.toSheetPageSetup(existing: SheetPageSetup = SheetPageSetup()): SheetPageSetup = existing.copy(
     isLandscape = orientation.equals("Landscape", ignoreCase = true),
     paperSize = paperSize.uppercase(),
@@ -145,14 +230,21 @@ fun WsPageSetup.toSheetPageSetup(existing: SheetPageSetup = SheetPageSetup()): S
     manualColBreaks = colPageBreaks
 )
 
+// Converts live WsSheetData back into persisted Worksheet without discarding rules, charts, validation, protection, or cleared headers
 fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
-    val allKeys = (cells.keys + styles.keys + comments.keys).toSet()
+    val allKeys = (cells.keys + styles.keys + comments.keys + validations.keys).toSet()
     val mappedCells = mutableMapOf<String, SheetCell>()
     allKeys.forEach { key ->
         val raw = cells[key].orEmpty()
         val st = styles[key] ?: WsCellStyle()
-        val prev = existing.cells[key]
         val note = comments[key].orEmpty()
+        val valRule = validations[key]?.let { dv ->
+            when (dv.type.uppercase()) {
+                "LIST" -> CellValidation(type = "LIST", allowedValues = dv.options)
+                "NUMBER" -> CellValidation(type = "NUMBER_RANGE", minVal = dv.minVal, maxVal = dv.maxVal)
+                else -> null
+            }
+        }
         val borderStyle = when (st.borderMode) {
             WsBorderMode.THICK_BOX -> CellBorderStyle.THICK_BOX
             WsBorderMode.BOTTOM -> CellBorderStyle.BOTTOM_DOUBLE
@@ -189,22 +281,67 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
             numberFormat = numFmt,
             decimals = st.decimals
         )
-        if (raw.isNotEmpty() || cellStyle != CellStyle() || note.isNotEmpty()) {
+        if (raw.isNotEmpty() || cellStyle != CellStyle() || note.isNotEmpty() || valRule != null) {
             mappedCells[key] = SheetCell(
                 rawValue = raw,
                 style = cellStyle,
-                validation = prev?.validation,
+                validation = valRule,
                 note = note
             )
         }
     }
+
+    // Persist conditional rules cleanly back onto Worksheet
+    val mappedRules = condRules.map { r ->
+        val op = when (r.type) {
+            WsCondRuleType.HIGHLIGHT_GT -> ">"
+            WsCondRuleType.HIGHLIGHT_LT -> "<"
+            WsCondRuleType.TOP_3 -> "TOP_N"
+            WsCondRuleType.DATA_BARS -> "DATA_BAR"
+            WsCondRuleType.COLOR_SCALE -> "HEATMAP"
+        }
+        ConditionalRule(colIndex = r.colIndex, operator = op, threshold = r.threshold.toString())
+    }
+
+    // Persist embedded charts back onto Worksheet
+    val mappedCharts = charts.map { ch ->
+        SheetChart(
+            id = ch.id,
+            title = ch.title,
+            kind = when (ch.type) {
+                WsChartType.LINE -> ChartKind.LINE
+                WsChartType.PIE -> ChartKind.PIE
+                else -> ChartKind.BAR
+            },
+            labelCol = (ch.sourceCol - 1).coerceAtLeast(0),
+            valueCol = ch.sourceCol,
+            startRow = 1,
+            endRow = (ch.values.size).coerceAtLeast(1)
+        )
+    }
+
+    // Preserve numeric sparkline point lists
+    val mappedSparks = sparklines.mapValues { (_, pts) ->
+        "PTS:" + pts.joinToString(",") { it.toString() }
+    }
+
     return existing.copy(
         id = id,
         name = name,
+        rowCount = effectiveRowCount(),
+        colCount = effectiveColCount(),
         cells = mappedCells,
         colWidthsDp = colWidthsDp,
         rowHeightsDp = rowHeightsDp,
         showGridlines = showGridlines,
+        isProtected = isProtected,
+        hiddenRows = hiddenRows,
+        groupedRows = groupedRows,
+        collapsedGroups = groupCollapsed,
+        sparklines = mappedSparks,
+        conditionalRules = mappedRules,
+        charts = mappedCharts,
+        slicerCols = listOfNotNull(slicerColumn),
         merges = merged.map {
             CellMerge(
                 it.startRow,
@@ -214,21 +351,29 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
             )
         },
         filterCol = if (hasFilter) (filterColumn ?: 0) else null,
+        filterQuery = filterQuery.orEmpty(),
         frozenRows = frozenRows,
         frozenCols = frozenCols,
         pageSetup = pageSetup.toSheetPageSetup(existing.pageSetup).copy(
-            headerText = headerText.ifBlank { existing.pageSetup.headerText },
-            footerText = footerText.ifBlank { existing.pageSetup.footerText }
+            headerText = headerText,
+            footerText = footerText
         )
     )
 }
 
+// Updates persisted SheetWorkbook and its workbook-level namedRanges from live WorkSuite tabs
 fun SheetWorkbook.updateFromWsSheets(wsSheets: List<WsSheetData>, activeIdx: Int): SheetWorkbook {
     val updated = wsSheets.mapIndexed { idx, ws ->
         val existing = sheets.getOrNull(idx) ?: Worksheet(id = ws.id, name = ws.name)
         ws.toWorksheet(existing)
     }
-    return copy(sheets = updated, activeSheetIndex = activeIdx.coerceIn(0, (updated.size - 1).coerceAtLeast(0)))
+    val safeActive = activeIdx.coerceIn(0, (wsSheets.size - 1).coerceAtLeast(0))
+    val activeNamed = wsSheets.getOrNull(safeActive)?.namedRanges ?: namedRanges
+    return copy(
+        sheets = updated,
+        activeSheetIndex = safeActive,
+        namedRanges = activeNamed
+    )
 }
 
 fun DocDocument.toPlainEditorText(): String =
@@ -243,41 +388,124 @@ fun DocDocument.withUpdatedPlainText(text: String): DocDocument {
     return copy(blocks = if (nextBlocks.isEmpty()) listOf(DocBlock()) else nextBlocks)
 }
 
+// Converts SlideDeck pages into WorkSuite slide UI models while preserving colors, shapes, tables, images, and transitions
 fun SlideDeck.toWsSlides(): List<WsSlideItem> {
     if (slides.isEmpty()) return listOf(WsSlideItem())
+    val theme = SlideThemes.byId(themeId)
+    val defaultAccentLong = colorHexToLong(theme.accentHex) ?: 0xFFD24726L
     return slides.map { page ->
         val textEls = page.elements.filter { it.kind == SlideElementKind.TEXT }
         val titleEl = textEls.getOrNull(0)
         val subEl = textEls.getOrNull(1)
         val extras = textEls.drop(2).map { it.text }
-        val bgCol = hexToColor(page.backgroundHex.orEmpty())
-        val bgLong = bgCol?.toArgb()?.toLong()?.and(0xFFFFFFFFL) ?: 0xFFFFFFFFL
+        val shapes = page.elements.filter { it.kind == SlideElementKind.SHAPE }.map { el ->
+            el.text.ifBlank { el.shapeKind.label }
+        }
+        val picUri = page.elements.firstOrNull { it.kind == SlideElementKind.IMAGE }?.imageUri
+        val tableEl = page.elements.firstOrNull { it.kind == SlideElementKind.TABLE }
+        val tableTxt = tableEl?.tableRows?.takeIf { it.isNotEmpty() }
+            ?.joinToString("\n") { row -> row.joinToString(" | ") }
+        val accentEl = page.elements.firstOrNull { it.kind == SlideElementKind.SHAPE && it.fillColorHex.isNotBlank() }
+        val bgLong = colorHexToLong(page.backgroundHex) ?: 0xFFFFFFFFL
+        val textLong = colorHexToLong(titleEl?.textColorHex)
+        val accentLong = colorHexToLong(accentEl?.fillColorHex) ?: defaultAccentLong
+        val wsTrans = when (page.transition) {
+            SlideTransition.NONE -> WsSlideTransition.NONE
+            SlideTransition.SLIDE, SlideTransition.FLIP -> WsSlideTransition.SLIDE
+            else -> WsSlideTransition.FADE
+        }
         WsSlideItem(
             title = titleEl?.text ?: "Untitled Slide",
             subtitle = subEl?.text ?: "",
             extraNotes = extras,
-            bgHex = bgLong
+            shapes = shapes,
+            tableSummary = tableTxt,
+            pictureUri = picUri,
+            accentHex = accentLong,
+            bgHex = bgLong,
+            textHex = textLong,
+            transition = wsTrans
         )
     }
 }
 
+// Updates persisted SlideDeck pages while preserving existing element geometry, fonts, colors, images, shapes, and transitions
 fun SlideDeck.withUpdatedWsSlides(items: List<WsSlideItem>, activeIdx: Int): SlideDeck {
     val updated = items.mapIndexed { idx, item ->
         val prev = slides.getOrNull(idx) ?: SlidePage()
-        val nonText = prev.elements.filterNot { it.kind == SlideElementKind.TEXT }
+        val prevTexts = prev.elements.filter { it.kind == SlideElementKind.TEXT }
+        val prevTitle = prevTexts.getOrNull(0)
+        val prevSub = prevTexts.getOrNull(1)
+        val prevExtras = prevTexts.drop(2)
+        val textHexStr = item.textHex?.let(::longToRgbHex)
+        val accentHexStr = longToRgbHex(item.accentHex)
+
         val els = mutableListOf<SlideElement>()
-        els.add(SlideElement(kind = SlideElementKind.TEXT, text = item.title, y = 0.2f, fontSizeSp = 24f, bold = true))
-        if (item.subtitle.isNotBlank()) {
-            els.add(SlideElement(kind = SlideElementKind.TEXT, text = item.subtitle, y = 0.48f, fontSizeSp = 15f))
+        // Preserve original title element layout & typography when updating text/color
+        els.add(
+            (prevTitle ?: SlideElement(kind = SlideElementKind.TEXT, y = 0.2f, fontSizeSp = 24f, bold = true))
+                .copy(text = item.title, textColorHex = textHexStr ?: prevTitle?.textColorHex ?: "#111827")
+        )
+        if (item.subtitle.isNotBlank() || prevSub != null) {
+            els.add(
+                (prevSub ?: SlideElement(kind = SlideElementKind.TEXT, y = 0.48f, fontSizeSp = 15f))
+                    .copy(text = item.subtitle, textColorHex = textHexStr ?: prevSub?.textColorHex ?: "#475569")
+            )
         }
         item.extraNotes.forEachIndexed { eIdx, note ->
-            els.add(SlideElement(kind = SlideElementKind.TEXT, text = note, y = (0.68f + eIdx * 0.1f).coerceAtMost(0.92f), fontSizeSp = 13f))
+            val prevExtra = prevExtras.getOrNull(eIdx)
+            els.add(
+                (prevExtra ?: SlideElement(kind = SlideElementKind.TEXT, y = (0.68f + eIdx * 0.1f).coerceAtMost(0.92f), fontSizeSp = 13f))
+                    .copy(text = note, textColorHex = textHexStr ?: prevExtra?.textColorHex ?: "#334155")
+            )
         }
-        els.addAll(nonText)
+
+        // Synchronize shapes, picture, and table elements without duplicating or erasing charts
+        val existingShapes = prev.elements.filter { it.kind == SlideElementKind.SHAPE }
+        item.shapes.forEachIndexed { sIdx, label ->
+            val matched = existingShapes.getOrNull(sIdx)
+            els.add(
+                (matched ?: SlideElement(
+                    kind = SlideElementKind.SHAPE,
+                    shapeKind = ShapeKind.ROUNDED_RECT,
+                    x = (0.08f + sIdx * 0.22f).coerceAtMost(0.75f),
+                    y = 0.68f,
+                    width = 0.20f,
+                    height = 0.16f
+                )).copy(text = label, fillColorHex = accentHexStr)
+            )
+        }
+        item.pictureUri?.let { uri ->
+            val prevImg = prev.elements.firstOrNull { it.kind == SlideElementKind.IMAGE }
+            els.add(
+                (prevImg ?: SlideElement(kind = SlideElementKind.IMAGE, x = 0.62f, y = 0.22f, width = 0.30f, height = 0.45f))
+                    .copy(imageUri = uri)
+            )
+        }
+        item.tableSummary?.let { tblTxt ->
+            val rows = tblTxt.lines().filter { it.isNotBlank() }.map { line ->
+                line.split("|").map { it.trim() }
+            }
+            val prevTbl = prev.elements.firstOrNull { it.kind == SlideElementKind.TABLE }
+            els.add(
+                (prevTbl ?: SlideElement(kind = SlideElementKind.TABLE, x = 0.1f, y = 0.56f, width = 0.8f, height = 0.28f))
+                    .copy(tableRows = rows)
+            )
+        }
+        els.addAll(prev.elements.filter { it.kind == SlideElementKind.CHART })
+
+        val modelTransition = when (item.transition) {
+            WsSlideTransition.NONE -> SlideTransition.NONE
+            WsSlideTransition.SLIDE -> SlideTransition.SLIDE
+            WsSlideTransition.FADE -> SlideTransition.FADE
+        }
+
         prev.copy(
             elements = els,
-            backgroundHex = String.format("#%06X", 0xFFFFFFL and item.bgHex)
+            backgroundHex = longToRgbHex(item.bgHex),
+            transition = modelTransition
         )
     }
     return copy(slides = updated, activeSlideIndex = activeIdx.coerceIn(0, (updated.size - 1).coerceAtLeast(0)))
 }
+

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +51,8 @@ fun WsPhysicalPaperPage(
         shadowElevation = 4.dp,
         shape = RoundedCornerShape(2.dp)
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
+        // Maintain physical paper proportions with minPageHeightDp and bottom-anchored footer
+        Box(modifier = Modifier.fillMaxWidth().heightIn(min = layout.minPageHeightDp.dp)) {
             if (setup.watermarkText.isNotBlank()) {
                 WsPageWatermark(
                     text = setup.watermarkText,
@@ -63,28 +65,33 @@ fun WsPhysicalPaperPage(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = layout.minPageHeightDp.dp)
                     .padding(horizontal = layout.marginH.coerceAtLeast(10f).dp)
                     .padding(
                         top = layout.marginTop.coerceAtLeast(10f).dp,
                         bottom = layout.marginBottom.coerceAtLeast(10f).dp
-                    )
+                    ),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                if (setup.headerText.isNotBlank()) {
-                    WsPageHeaderBar(setup.headerText, layout.scale, layout.paperMuted)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (setup.headerText.isNotBlank()) {
+                        WsPageHeaderBar(setup.headerText, layout.scale, layout.paperMuted)
+                    }
+
+                    WsPageRowsContent(page = page, layout = layout, uiState = uiState)
                 }
 
-                WsPageRowsContent(page = page, layout = layout, uiState = uiState)
-
-                Spacer(Modifier.height((layout.minPageHeightDp * 0.22f).coerceIn(28f, 160f).dp))
-
-                if (setup.footerText.isNotBlank() || setup.showPageNumbers) {
-                    WsPageFooterBar(
-                        page = page,
-                        scale = layout.scale,
-                        footerText = setup.footerText,
-                        showPageNumbers = setup.showPageNumbers,
-                        paperMuted = layout.paperMuted
-                    )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(16.dp))
+                    if (setup.footerText.isNotBlank() || setup.showPageNumbers) {
+                        WsPageFooterBar(
+                            page = page,
+                            scale = layout.scale,
+                            footerText = setup.footerText,
+                            showPageNumbers = setup.showPageNumbers,
+                            paperMuted = layout.paperMuted
+                        )
+                    }
                 }
             }
 

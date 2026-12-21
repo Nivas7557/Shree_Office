@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,9 +31,15 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.SaveAs
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,7 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Fully live Backstage File View connected to real Save, Save As, Export PDF, Open Tab, and real Templates!
+// Fully live Backstage File View connected to real Save, Save As, Export PDF, Open Tab, Close Document, and real Templates!
 @Composable
 fun WsBackstageView(
     suite: WsSuiteApp,
@@ -54,9 +62,11 @@ fun WsBackstageView(
     onSaveNow: () -> Unit,
     onSaveAs: () -> Unit,
     onExportPdf: () -> Unit,
-    onActionToast: (String) -> Unit
+    onCloseDocument: () -> Unit = onBack,
+    @Suppress("UNUSED_PARAMETER") onActionToast: (String) -> Unit = {}
 ) {
     val p = LocalWsPalette.current
+    var showAboutDialog by remember { mutableStateOf(false) }
     val sidebarColor = when (suite) {
         WsSuiteApp.SHEETS -> p.sheetsSidebar
         WsSuiteApp.WRITER -> p.writerSidebar
@@ -96,12 +106,14 @@ fun WsBackstageView(
                 .width(152.dp)
                 .fillMaxHeight()
                 .background(sidebarColor)
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 14.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onBack)
                     .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -134,12 +146,14 @@ fun WsBackstageView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
                         .padding(vertical = 2.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (isSelected) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                         .clickable {
                             when (section) {
-                                WsBackstageSection.CLOSE -> onBack()
+                                // Close active document tab instead of merely dismissing backstage
+                                WsBackstageSection.CLOSE -> onCloseDocument()
                                 WsBackstageSection.SAVE -> { onSaveNow(); onBack() }
                                 WsBackstageSection.SAVE_AS -> onSaveAs()
                                 WsBackstageSection.EXPORT -> { onExportPdf(); onBack() }
@@ -160,8 +174,9 @@ fun WsBackstageView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable { onActionToast("Shree Office — Full Desktop Suite") }
+                    .clickable { showAboutDialog = true }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -177,6 +192,7 @@ fun WsBackstageView(
                 .fillMaxHeight()
                 .background(p.surfaceBg)
                 .verticalScroll(rememberScrollState())
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp, vertical = 18.dp)
         ) {
@@ -239,5 +255,23 @@ fun WsBackstageView(
                 }
             }
         }
+    }
+
+    if (showAboutDialog) {
+        AlertDialog(
+            onDismissRequest = { showAboutDialog = false },
+            title = { Text("Shree Office") },
+            text = {
+                Text(
+                    "Desktop-grade mobile productivity suite supporting DOCX, XLSX, PPTX, CSV, and PDF.\n\n" +
+                        "Includes offline 190+ spreadsheet formulas, paginated document layout, slide decks, PDF export, and system printing."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showAboutDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }

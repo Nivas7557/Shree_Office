@@ -155,12 +155,14 @@ data class InlineSpan(
 @Serializable
 data class InkPoint(val x: Float, val y: Float)
 
+// Tracks freehand ink strokes per normalized page space and 1-based page number
 @Serializable
 data class InkStroke(
     val id: String = newUid("ink"),
     val colorHex: String = "#185ABD",
     val widthDp: Float = 2.6f,
     val isHighlighter: Boolean = false,
+    val pageNumber: Int = 1,
     val points: List<InkPoint> = emptyList()
 )
 
@@ -238,7 +240,7 @@ data class PageSetup(
     val customPageHeightPt: Float? = null
 )
 
-// Root serializable container for a Shree Docs file (.omnidoc)
+// Root serializable container for a Shree Docs file (.omnidoc); hasLoadError guards unparsed imports from disk overwrite
 @Serializable
 data class DocDocument(
     val blocks: List<DocBlock> = listOf(DocBlock(type = DocBlockType.PARAGRAPH, text = "")),
@@ -247,7 +249,8 @@ data class DocDocument(
     val trackChangesEnabled: Boolean = false,
     val revisions: List<DocRevision> = emptyList(),
     val isReadOnly: Boolean = false,
-    val inkStrokes: List<InkStroke> = emptyList()
+    val inkStrokes: List<InkStroke> = emptyList(),
+    @kotlinx.serialization.Transient val hasLoadError: Boolean = false
 )
 
 // ============================================================================

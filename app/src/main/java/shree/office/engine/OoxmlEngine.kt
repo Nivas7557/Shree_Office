@@ -514,8 +514,22 @@ object OoxmlEngine {
                         val sId = styleIds[key] ?: 0
                         val sAttr = if (sId > 0) """ s="$sId"""" else ""
                         if (raw.startsWith("=")) {
-                            val vTag = if (eval is EvalValue.Num) "<v>${eval.value}</v>" else ""
-                            sheetData.append("<c r=\"$key\"$sAttr><f>${xmlEscape(raw.substring(1))}</f>$vTag</c>")
+                            // Preserve numeric, string, and boolean cached formula evaluation results for XLSX compatibility
+                            val (tAttr, vTag) = when (eval) {
+                                is EvalValue.Num -> "" to "<v>${eval.value}</v>"
+                                is EvalValue.Bool -> """ t="b"""" to "<v>${if (eval.value) 1 else 0}</v>"
+                                is EvalValue.Str -> """ t="str"""" to "<v>${xmlEscape(eval.value)}</v>"
+                                is EvalValue.Err -> """ t="e"""" to "<v>${xmlEscape(eval.code)}</v>"
+                                is EvalValue.Matrix -> {
+                                    val tl = eval.topLeft()
+                                    when (tl) {
+                                        is EvalValue.Num -> "" to "<v>${tl.value}</v>"
+                                        else -> """ t="str"""" to "<v>${xmlEscape(tl.asPlainString())}</v>"
+                                    }
+                                }
+                                EvalValue.Empty -> "" to ""
+                            }
+                            sheetData.append("<c r=\"$key\"$sAttr$tAttr><f>${xmlEscape(raw.substring(1))}</f>$vTag</c>")
                         } else if (raw.toDoubleOrNull() != null) {
                             sheetData.append("<c r=\"$key\"$sAttr><v>$raw</v></c>")
                         } else if (raw.isNotEmpty()) {
@@ -756,11 +770,13 @@ object OoxmlEngine {
             }
             val pageWidth = if (doc.pageSetup.isLandscape) baseH else baseW
             val pageHeight = if (doc.pageSetup.isLandscape) baseW else baseH
-            val marginX = (doc.pageSetup.margin.dpValue * 1.9f).coerceIn(24f, 80f)
+            // Use custom left/right/top margins when configured, otherwise fall back to preset spacing
+            val marginX = ((doc.pageSetup.customMarginLeftDp ?: doc.pageSetup.margin.dpValue.toFloat()) * 1.35f).coerceIn(20f, 88f)
+            val topStartY = ((doc.pageSetup.customMarginTopDp ?: doc.pageSetup.margin.dpValue.toFloat()) * 1.35f + 26f).coerceIn(48f, 110f)
             val maxTextW = pageWidth - marginX * 2f
             var pageNum = 1
             var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
-            var y = 62f
+            var y = topStartY
 
             fun drawChrome(c: android.graphics.Canvas, pNum: Int) {
                 // Optional page border

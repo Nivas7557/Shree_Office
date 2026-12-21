@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,7 +35,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import shree.office.ui.components.twoFingerPinchZoom
 import shree.office.ui.screens.computeDocPageMetrics
 import shree.office.ui.screens.paginateDocBlocks
@@ -198,6 +203,28 @@ fun WsWriterDesktopCanvas(
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
+            // Surface read-only or parse-recovery status clearly so users know why editing/saving is guarded
+            if (doc.hasLoadError || doc.isReadOnly) {
+                val bannerText = if (doc.hasLoadError) {
+                    "Recovery Read-Only Mode • Original file could not be fully parsed; saving is disabled to prevent data loss."
+                } else {
+                    "Read-Only Mode • Editing restricted (toggle in Review -> Restrict Editing)"
+                }
+                val bannerBg = if (doc.hasLoadError) Color(0xFFFEF2F2) else p.writerPillBg
+                val bannerFg = if (doc.hasLoadError) Color(0xFFB91C1C) else p.writerBlue
+                Text(
+                    text = bannerText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = bannerFg,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(bannerBg)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+                HorizontalDivider(thickness = 0.6.dp, color = bannerFg.copy(alpha = 0.25f))
+            }
+
             if (uiState.showRuler && uiState.viewMode == WsWriterViewMode.PRINT_LAYOUT) {
                 WsHorizontalRuler(
                     pageWidthDp = scaledPageW,

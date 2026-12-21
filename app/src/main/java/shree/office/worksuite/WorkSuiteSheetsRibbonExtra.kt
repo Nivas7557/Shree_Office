@@ -375,6 +375,7 @@ fun WsSheetsDataContent(
 @Composable
 fun WsSheetsReviewContent(
     hasFilter: Boolean,
+    isProtected: Boolean = false,
     onFormulaAction: (String) -> Unit,
     onInsertAction: (String) -> Unit,
     onReviewAction: (String) -> Unit,
@@ -390,14 +391,15 @@ fun WsSheetsReviewContent(
     WsRibbonLargeBtn("Trace\nDependents", icon = Icons.Outlined.AccountTree, onClick = { onFormulaAction("TRACE_DEP") })
     WsRibbonDivider()
     WsRibbonLargeBtn(
-        label = "Protect\nSheet",
+        label = if (isProtected) "Unprotect\nSheet" else "Protect\nSheet",
         icon = Icons.Outlined.Lock,
+        active = isProtected,
         hasDropdown = true,
         expanded = showProtectMenu,
         onDismiss = { showProtectMenu = false },
         onClick = { showProtectMenu = true },
         menuContent = { d ->
-            WsMenuItem("Protect Active Sheet", { onReviewAction("PROTECT_SHEET"); d() })
+            WsMenuItem(if (isProtected) "Unprotect Active Sheet" else "Protect Active Sheet", { onReviewAction("PROTECT_SHEET"); d() })
             WsMenuItem("Allow Filter Edit (${if (hasFilter) "On" else "Off"})", { onReviewAction("TOGGLE_FILTER_LOCK"); d() })
             WsMenuItem("Lock Formula Cells", { onReviewAction("LOCK_FORMULAS"); d() })
         }

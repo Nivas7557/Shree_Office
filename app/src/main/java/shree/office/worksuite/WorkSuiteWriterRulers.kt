@@ -32,10 +32,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -70,8 +72,17 @@ fun WsHorizontalRuler(
         if (leftSpacerDp > 0f) {
             Box(Modifier.width(leftSpacerDp.dp).fillMaxHeight().background(bg))
         }
-        Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            Canvas(modifier = Modifier.width(pageWidthDp.dp).fillMaxHeight()) {
+        // Clip ruler track and translate in sync with the horizontally scrolled page canvas
+        Box(
+            modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds(),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .width(pageWidthDp.dp)
+                    .fillMaxHeight()
+                    .graphicsLayer { translationX = -hScrollOffset.toFloat() }
+            ) {
                 val w = size.width
                 val h = size.height
                 val ml = (marginLeftDp / pageWidthDp.coerceAtLeast(1f)) * w
@@ -108,7 +119,6 @@ fun WsHorizontalRuler(
             }
         }
     }
-    @Suppress("UNUSED_EXPRESSION") hScrollOffset
 }
 
 @Composable
