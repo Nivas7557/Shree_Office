@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import shree.office.model.DocBlockType
 import shree.office.ui.components.WsAiFloatingFab
 import shree.office.ui.components.twoFingerPinchZoom
 import shree.office.ui.screens.computeDocPageMetrics
@@ -226,12 +227,13 @@ fun WsWriterDesktopCanvas(
             paperInk = paperInk,
             paperMuted = paperMuted,
             searchQuery = uiState.searchQuery,
-            modifier = modifier
+            modifier = modifier,
+            onSwitchToPrintLayout = { uiState.onSetViewMode(WsWriterViewMode.PRINT_LAYOUT) }
         )
         return
     }
 
-    val deskColor = if (p.isDark) Color(0xFF141821) else Color(0xFFE5E9F0)
+    val deskColor = if (p.isDark) Color(0xFF111622) else Color(0xFFE4E9F2)
     val listState = rememberLazyListState()
 
     LaunchedEffect(listState.firstVisibleItemIndex, pages.size) {
@@ -310,15 +312,15 @@ fun WsWriterDesktopCanvas(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Outlined.InsertPageBreak, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(14.dp))
                         Text(
-                            text = "Page Break View • Height ${curH.roundToInt()}pt (${pages.size} pg)",
+                            text = "Page Break View • ${metrics.paperLabel} • ${curH.roundToInt()}pt (${pages.size} pg)",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
                         )
                     }
-                    if (doc.pageSetup.customPageHeightPt != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "Auto Height",
+                            text = "+ Break",
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF2563EB),
@@ -326,9 +328,23 @@ fun WsWriterDesktopCanvas(
                                 .clip(CircleShape)
                                 .background(Color(0xFF2563EB).copy(alpha = 0.14f))
                                 .border(0.55.dp, Color(0xFF2563EB).copy(alpha = 0.45f), CircleShape)
-                                .clickable { uiState.onAdjustPageHeightPt(0f) }
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .clickable { uiState.onInsertBlock(DocBlockType.PAGE_BREAK, "") }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
                         )
+                        if (doc.pageSetup.customPageHeightPt != null) {
+                            Text(
+                                text = "Auto Height",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF2563EB),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF2563EB).copy(alpha = 0.14f))
+                                    .border(0.55.dp, Color(0xFF2563EB).copy(alpha = 0.45f), CircleShape)
+                                    .clickable { uiState.onAdjustPageHeightPt(0f) }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(thickness = 0.6.dp, color = Color(0xFF2563EB).copy(alpha = 0.3f))
@@ -353,45 +369,64 @@ fun WsWriterDesktopCanvas(
                     WsVerticalRuler()
                 }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .horizontalScroll(hScroll, enabled = scaledPageW > availableWidthDp + 4f),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.width((scaledPageW + 20f).dp),
-                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .horizontalScroll(hScroll, enabled = scaledPageW > availableWidthDp + 4f),
+                        contentAlignment = Alignment.TopCenter
                     ) {
-                        items(pages, key = { it.pageNumber }) { page ->
-                            // Scale page visually while reporting exact scaled bounds to scroll containers
-                            Box(
-                                modifier = Modifier
-                                    .layout { measurable, constraints ->
-                                        val placeable = measurable.measure(constraints.copy(maxWidth = androidx.compose.ui.unit.Constraints.Infinity))
-                                        val scaledW = (placeable.width * visualZoom).roundToInt().coerceAtLeast(1)
-                                        val scaledH = (placeable.height * visualZoom).roundToInt().coerceAtLeast(1)
-                                        layout(scaledW, scaledH) {
-                                            placeable.placeRelative(0, 0)
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.width((scaledPageW + 20f).dp),
+                            contentPadding = PaddingValues(vertical = 12.dp, horizontal = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            items(pages, key = { it.pageNumber }) { page ->
+                                // Scale page visually while reporting exact scaled bounds to scroll containers
+                                Box(
+                                    modifier = Modifier
+                                        .layout { measurable, constraints ->
+                                            val placeable = measurable.measure(constraints.copy(maxWidth = androidx.compose.ui.unit.Constraints.Infinity))
+                                            val scaledW = (placeable.width * visualZoom).roundToInt().coerceAtLeast(1)
+                                            val scaledH = (placeable.height * visualZoom).roundToInt().coerceAtLeast(1)
+                                            layout(scaledW, scaledH) {
+                                                placeable.placeRelative(0, 0)
+                                            }
                                         }
-                                    }
-                                    .graphicsLayer {
-                                        scaleX = visualZoom
-                                        scaleY = visualZoom
-                                        transformOrigin = TransformOrigin(0f, 0f)
-                                    }
-                            ) {
-                                WsPhysicalPaperPage(
-                                    page = page,
-                                    layout = pageLayout,
-                                    uiState = uiState
-                                )
+                                        .graphicsLayer {
+                                            scaleX = visualZoom
+                                            scaleY = visualZoom
+                                            transformOrigin = TransformOrigin(0f, 0f)
+                                        }
+                                ) {
+                                    WsPhysicalPaperPage(
+                                        page = page,
+                                        layout = pageLayout,
+                                        uiState = uiState
+                                    )
+                                }
                             }
                         }
+                    }
+
+                    // Floating translucent Page X / Y badge on Print/Page Break canvas
+                    if (pages.size > 1 || uiState.viewMode == WsWriterViewMode.PRINT_LAYOUT) {
+                        Text(
+                            text = "Page ${(listState.firstVisibleItemIndex + 1).coerceIn(1, pages.size)} / ${pages.size}",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 8.dp, end = 10.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xB80F172A))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                                .clickable { uiState.onOpenDialog("PAGE_SETUP") }
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
                     }
                 }
             }

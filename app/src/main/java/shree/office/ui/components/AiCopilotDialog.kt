@@ -113,22 +113,29 @@ private fun CrystalModalShell(
     val crystal = LocalCrystalTheme.current
     val glassEnabled = LocalGlassPopupsEnabled.current
     val modalShape = RoundedCornerShape(20.dp)
-    val modalBg = if (glassEnabled) crystal.glassPopoverBg else crystal.popoverBg
+    val modalBg = if (crystal.isDark) {
+        Color(0xFF0C1322).copy(alpha = if (glassEnabled) 0.97f else 0.99f)
+    } else {
+        if (glassEnabled) crystal.glassPopoverBg else crystal.popoverBg
+    }
+    val safeAccent = OfficeTokens.adaptiveAccent(accent, crystal.isDark)
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = if (crystal.isDark) 0.56f else 0.30f)),
             contentAlignment = Alignment.Center
         ) {
             val maxDialogHeight = maxHeight * 0.78f
             Surface(
                 shape = modalShape,
                 color = modalBg,
-                shadowElevation = 14.dp,
-                border = BorderStroke(if (glassEnabled) 1.dp else 0.7.dp, if (glassEnabled) crystal.glassRimColor else crystal.hairlineBorder),
+                shadowElevation = 18.dp,
+                border = BorderStroke(if (glassEnabled) 1.dp else 0.8.dp, if (glassEnabled) crystal.glassRimColor else crystal.hairlineBorder),
                 modifier = Modifier
                     .fillMaxWidth(0.88f)
                     .widthIn(max = 420.dp)
@@ -150,15 +157,15 @@ private fun CrystalModalShell(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(accent.copy(alpha = 0.14f))
-                                .border(0.55.dp, accent.copy(alpha = 0.30f), CircleShape),
+                                .background(safeAccent.copy(alpha = 0.16f))
+                                .border(0.6.dp, safeAccent.copy(alpha = 0.38f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = safeAccent, modifier = Modifier.size(19.dp))
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(subtitle, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(subtitle, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = safeAccent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         headerAction?.invoke()
                         IconButton(onClick = onDismiss) {
@@ -266,6 +273,8 @@ fun SheetAiCopilotDialog(
         }
     }
 
+    val sheetAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SheetGreen, crystal.isDark)
+
     CrystalModalShell(
         title = "Sheets AI Copilot",
         subtitle = "${activeConfig.activeTier.label} • $activeRange",
@@ -275,11 +284,11 @@ fun SheetAiCopilotDialog(
                 text = "Engine",
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = OfficeTokens.SheetGreen,
+                color = sheetAccent,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
-                    .background(OfficeTokens.SheetGreen.copy(alpha = 0.14f))
+                    .background(sheetAccent.copy(alpha = 0.16f))
                     .clickable { onDismiss(); onOpenSettings() }
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             )
@@ -298,7 +307,7 @@ fun SheetAiCopilotDialog(
                     color = colors.onSurface,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .crystalSurface(shape = CircleShape, accentTint = OfficeTokens.SheetGreen)
+                        .crystalSurface(shape = CircleShape, accentTint = sheetAccent)
                         .clickable { runPrompt(chip) }
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                 )
@@ -314,7 +323,7 @@ fun SheetAiCopilotDialog(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = crystal.cardBg,
                 unfocusedContainerColor = crystal.cardBg,
-                focusedBorderColor = OfficeTokens.SheetGreen,
+                focusedBorderColor = sheetAccent,
                 unfocusedBorderColor = crystal.hairlineBorder
             ),
             modifier = Modifier.fillMaxWidth()
@@ -323,7 +332,12 @@ fun SheetAiCopilotDialog(
             onClick = { runPrompt(prompt) },
             enabled = !busy && prompt.isNotBlank(),
             shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SheetGreen),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = OfficeTokens.SheetGreen,
+                contentColor = Color.White,
+                disabledContainerColor = sheetAccent.copy(alpha = if (crystal.isDark) 0.24f else 0.18f),
+                disabledContentColor = colors.onSurface.copy(alpha = 0.72f)
+            ),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) {
             if (busy) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
@@ -424,6 +438,8 @@ fun DocsAiCopilotDialog(
         }
     }
 
+    val docAccentHeader = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, crystal.isDark)
+
     CrystalModalShell(
         title = "Writer AI Copilot",
         subtitle = activeConfig.activeTier.label,
@@ -433,11 +449,11 @@ fun DocsAiCopilotDialog(
                 text = "Engine",
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = OfficeTokens.DocBlue,
+                color = docAccentHeader,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
-                    .background(OfficeTokens.DocBlue.copy(alpha = 0.14f))
+                    .background(docAccentHeader.copy(alpha = 0.16f))
                     .clickable { onDismiss(); onOpenSettings() }
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             )
@@ -498,7 +514,12 @@ fun DocsAiCopilotDialog(
             onClick = { runPrompt(prompt) },
             enabled = !busy && prompt.isNotBlank(),
             shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DocBlue, contentColor = Color.White),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = OfficeTokens.DocBlue,
+                contentColor = Color.White,
+                disabledContainerColor = docAccent.copy(alpha = if (crystal.isDark) 0.24f else 0.18f),
+                disabledContentColor = colors.onSurface.copy(alpha = 0.72f)
+            ),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) {
             if (busy) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
@@ -656,7 +677,12 @@ fun SlidesAiCopilotDialog(
             onClick = { runPrompt(prompt) },
             enabled = !busy && prompt.isNotBlank(),
             shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SlideOrange, contentColor = Color.White),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = OfficeTokens.SlideOrange,
+                contentColor = Color.White,
+                disabledContainerColor = slideAccent.copy(alpha = if (crystal.isDark) 0.24f else 0.18f),
+                disabledContentColor = colors.onSurface.copy(alpha = 0.72f)
+            ),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) {
             if (busy) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)

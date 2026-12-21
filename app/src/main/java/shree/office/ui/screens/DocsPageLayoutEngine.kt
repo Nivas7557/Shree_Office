@@ -74,36 +74,38 @@ fun computeDocPageMetrics(setup: PageSetup): DocPageMetrics {
     )
 }
 
-// Estimates a single block's rendered height in dp matching DocBlockRenderer typography, spacing, and wrapping
+// Estimates a single block's rendered height in dp matching WorkSuiteWriterBlockEditor typography, spacing, and wrapping
 fun estimateDocBlockHeightDp(block: DocBlock, columnWidthDp: Float): Float {
     val spaceBefore = block.style.spaceBeforeDp.coerceAtLeast(0f)
     val spaceAfter = block.style.spaceAfterDp.toFloat().coerceAtLeast(0f)
+    val canvasFontScale = 0.82f
     return when (block.type) {
         DocBlockType.PAGE_BREAK -> 0f
-        DocBlockType.DIVIDER -> 16f + spaceBefore + spaceAfter
-        DocBlockType.IMAGE -> 238f + spaceBefore + spaceAfter
+        DocBlockType.DIVIDER -> 13f + spaceBefore + spaceAfter
+        DocBlockType.IMAGE -> 196f + spaceBefore + spaceAfter
         DocBlockType.TABLE -> {
             val cols = (block.tableRows.firstOrNull()?.size ?: 1).coerceAtLeast(1)
-            val cellInnerW = ((columnWidthDp - 12f) / cols - 12f).coerceAtLeast(42f)
-            val charsPerCellLine = (cellInnerW / 6.2f).coerceAtLeast(5f)
+            val cellInnerW = ((columnWidthDp - 10f) / cols - 10f).coerceAtLeast(40f)
+            val charsPerCellLine = (cellInnerW / 5.4f).coerceAtLeast(5f)
             val rowsHeight = block.tableRows.sumOf { row ->
                 val maxLines = row.maxOfOrNull { cell ->
                     estimateWrappedLines(cell, charsPerCellLine)
                 } ?: 1
-                (maxLines * 15f + 9f).toDouble()
+                (maxLines * 12.5f + 7f).toDouble()
             }.toFloat()
             rowsHeight + 4f + spaceBefore + spaceAfter
         }
         else -> {
             val baseSize = when (block.type) {
                 DocBlockType.TITLE -> block.style.fontSizeSp.coerceAtLeast(20f)
-                DocBlockType.HEADING_1 -> block.style.fontSizeSp.coerceAtLeast(17f)
-                DocBlockType.HEADING_2 -> block.style.fontSizeSp.coerceAtLeast(14.5f)
-                DocBlockType.HEADING_3 -> block.style.fontSizeSp.coerceAtLeast(13f)
-                DocBlockType.FOOTNOTE -> block.style.fontSizeSp.coerceAtMost(12f)
+                DocBlockType.HEADING_1 -> block.style.fontSizeSp.coerceAtLeast(16.5f)
+                DocBlockType.HEADING_2 -> block.style.fontSizeSp.coerceAtLeast(14f)
+                DocBlockType.HEADING_3 -> block.style.fontSizeSp.coerceAtLeast(12.5f)
+                DocBlockType.FOOTNOTE -> block.style.fontSizeSp.coerceAtMost(9.5f)
                 else -> block.style.fontSizeSp
             }
-            val effectiveFontSp = if (block.style.superscript || block.style.subscript) baseSize * 0.78f else baseSize
+            val rawFont = if (block.style.superscript || block.style.subscript) baseSize * 0.78f else baseSize
+            val effectiveFontSp = (rawFont * canvasFontScale).coerceAtLeast(7.5f)
             val lineHeightDp = effectiveFontSp * block.style.lineSpacing.coerceIn(1.0f, 2.5f)
             val isBoxed = block.style.paragraphShadingHex.isNotBlank() || block.type in listOf(
                 DocBlockType.CALLOUT, DocBlockType.TEXT_BOX, DocBlockType.CITATION,
@@ -111,29 +113,30 @@ fun estimateDocBlockHeightDp(block: DocBlock, columnWidthDp: Float): Float {
                 DocBlockType.EQUATION, DocBlockType.CODE_BLOCK, DocBlockType.SIGNATURE
             )
             val prefixW = when (block.type) {
-                DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST -> 20f
-                DocBlockType.QUOTE -> 12f
-                DocBlockType.EQUATION -> 18f
+                DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST -> 16f
+                DocBlockType.QUOTE -> 10f
+                DocBlockType.EQUATION -> 16f
                 else -> 0f
             }
-            // Only full paragraph indents narrow every wrapped line; first-line indent only affects line 1
-            val indentW = block.style.indentLevel * 16f + block.style.leftIndentDp + block.style.rightIndentDp
-            val boxPadH = if (isBoxed) 18f else 2f
-            val boxPadV = if (isBoxed) 12f else 0f
+            // Account for full paragraph indents plus resting hanging indent when negative
+            val hangRestW = if (block.style.firstLineIndentDp < 0) -block.style.firstLineIndentDp.toFloat() else 0f
+            val indentW = block.style.indentLevel * 16f + block.style.leftIndentDp + block.style.rightIndentDp + hangRestW
+            val boxPadH = if (isBoxed) 14f else 0f
+            val boxPadV = if (isBoxed) 10f else 0f
             if (block.text.isBlank()) {
-                return (effectiveFontSp * 0.8f).coerceIn(5f, 14f)
+                return (effectiveFontSp * 0.58f).coerceIn(4f, 11f) + spaceBefore + spaceAfter
             }
             val innerTextW = (columnWidthDp - prefixW - indentW - boxPadH).coerceAtLeast(80f)
-            val avgCharW = effectiveFontSp * 0.455f + block.style.letterSpacingSp.coerceAtLeast(0f)
+            val avgCharW = effectiveFontSp * 0.435f + block.style.letterSpacingSp.coerceAtLeast(0f)
             val charsPerLine = (innerTextW / avgCharW).coerceAtLeast(8f)
-            val firstLinePad = if (block.style.firstLineIndentDp > 0f) " ".repeat((block.style.firstLineIndentDp / avgCharW).toInt().coerceIn(0, 12)) else ""
-            val visualText = firstLinePad + block.text.replace("\t", "      ")
+            val firstLinePad = if (block.style.firstLineIndentDp > 0) " ".repeat((block.style.firstLineIndentDp / avgCharW).toInt().coerceIn(0, 12)) else ""
+            val visualText = firstLinePad + block.text.replace("\t", "    ")
             val lines = estimateWrappedLines(visualText, charsPerLine)
-            val linkExtra = if (!block.hyperlinkUrl.isNullOrBlank()) 28f else 0f
+            val linkExtra = if (!block.hyperlinkUrl.isNullOrBlank()) 16f else 0f
             val headingTopPad = when (block.type) {
-                DocBlockType.HEADING_1 -> 6f
-                DocBlockType.HEADING_2 -> 4f
-                DocBlockType.HEADING_3 -> 3f
+                DocBlockType.HEADING_1 -> 4f
+                DocBlockType.HEADING_2 -> 3f
+                DocBlockType.HEADING_3 -> 2f
                 else -> 0f
             }
             lines * lineHeightDp + boxPadV + linkExtra + headingTopPad + spaceBefore + spaceAfter
@@ -187,6 +190,7 @@ fun paginateDocBlocks(
     val currentRows = mutableListOf<DocVisualRow>()
     var usedH = 0f
     val maxBodyH = metrics.usableBodyHeightDp
+    val interRowGapDp = 1.5f
 
     visualRows.forEach { row ->
         val isManualBreak = row.size == 1 && row[0].second.type == DocBlockType.PAGE_BREAK
@@ -201,7 +205,8 @@ fun paginateDocBlocks(
         } else {
             metrics.usableWidthDp
         }
-        val rowH = row.maxOfOrNull { estimateDocBlockHeightDp(it.second, colW) } ?: 14f
+        val rowH = (row.maxOfOrNull { estimateDocBlockHeightDp(it.second, colW) } ?: 12f) +
+            if (currentRows.isNotEmpty()) interRowGapDp else 0f
         if (currentRows.isNotEmpty() && usedH + rowH > maxBodyH) {
             pages.add(currentRows.toList() to false)
             currentRows.clear()

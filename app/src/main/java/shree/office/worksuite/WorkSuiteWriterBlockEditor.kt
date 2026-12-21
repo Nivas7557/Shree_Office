@@ -105,7 +105,8 @@ fun WsEditableDocBlock(
         DocBlockType.FOOTNOTE -> st.fontSizeSp.coerceAtMost(9.5f)
         else -> st.fontSizeSp
     }
-    val scaledSp = (baseSp * scale).coerceAtLeast(7.5f)
+    // Scale document pt typography by 0.82f so 11pt Word paragraphs wrap & fit 1:1 on the 464dp A4 canvas
+    val scaledSp = (baseSp * 0.82f * scale).coerceAtLeast(7.5f)
     val lineHeightSp = scaledSp * st.lineSpacing.coerceIn(1.0f, 2.5f)
     val inkColor = hexToColor(st.textColorHex) ?: when (block.type) {
         DocBlockType.SUBTITLE, DocBlockType.FOOTNOTE -> layout.paperMuted
@@ -317,11 +318,16 @@ private fun WsDocParagraphBlock(
     val effectiveFam = if (block.type == DocBlockType.CODE_BLOCK) FontFamily.Monospace else computed.fontFam
     var showContextMenu by remember { mutableStateOf(false) }
 
-    // Seamless word-processor paragraph block without selection border box or floating + button
+    // Seamless word-processor paragraph block with subtle left-edge indicator when selected
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = computed.indentStart, end = computed.indentEnd, top = computed.spBefore, bottom = computed.spAfter)
+            .then(
+                if (isSelected && !isReadOnly) {
+                    Modifier.background(p.writerBlue.copy(alpha = 0.03f), RoundedCornerShape(3.dp))
+                } else Modifier
+            )
             .then(if (st.paragraphBorder) Modifier.border(0.8.dp, layout.paperMuted, RoundedCornerShape(3.dp)) else Modifier)
             .background(computed.shadingColor, RoundedCornerShape(3.dp))
             .then(if (isBoxed) Modifier.padding(horizontal = (7f * scale).dp, vertical = (5f * scale).dp) else Modifier)
@@ -334,6 +340,16 @@ private fun WsDocParagraphBlock(
             )
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            if (isSelected && !isReadOnly && block.type !in listOf(DocBlockType.QUOTE)) {
+                Box(
+                    Modifier
+                        .width(2.dp)
+                        .height((14f * scale).dp)
+                        .padding(top = 2.dp)
+                        .background(p.writerBlue.copy(alpha = 0.55f), RoundedCornerShape(1.dp))
+                )
+                Spacer(Modifier.width(3.dp))
+            }
             when (block.type) {
                 DocBlockType.QUOTE -> {
                     Box(Modifier.width(3.dp).height((22f * scale).dp).background(p.writerBlue.copy(alpha = 0.65f)))
@@ -369,14 +385,14 @@ private fun WsDocParagraphBlock(
                 else -> Unit
             }
 
-            // Apply true first-line-only paragraph indent (lines 2+ wrap back to left margin like MS Word / OnlyOffice)
-            val useFirstLineIndent = block.type !in listOf(
+            // Apply true first-line indent OR hanging indent (firstLineIndentDp < 0 indents wrapped lines)
+            val useFirstOrHangingIndent = block.type !in listOf(
                 DocBlockType.QUOTE, DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST
-            ) && st.firstLineIndentDp > 0f
-            val firstLineTextIndent = if (useFirstLineIndent) {
-                TextIndent(firstLine = (st.firstLineIndentDp * scale).sp)
-            } else {
-                TextIndent.None
+            ) && st.firstLineIndentDp != 0
+            val paragraphTextIndent = when {
+                !useFirstOrHangingIndent -> TextIndent.None
+                st.firstLineIndentDp > 0 -> TextIndent(firstLine = (st.firstLineIndentDp * scale).sp)
+                else -> TextIndent(firstLine = 0.sp, restLine = (-st.firstLineIndentDp * scale).sp)
             }
 
             Column(modifier = Modifier.weight(1f)) {
@@ -392,7 +408,7 @@ private fun WsDocParagraphBlock(
                             fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
                             textDecoration = computed.deco,
                             textAlign = computed.textAlign,
-                            textIndent = firstLineTextIndent,
+                            textIndent = paragraphTextIndent,
                             color = computed.inkColor,
                             background = computed.hlColor,
                             baselineShift = when {
@@ -418,7 +434,7 @@ private fun WsDocParagraphBlock(
                             fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
                             textDecoration = computed.deco,
                             textAlign = computed.textAlign,
-                            textIndent = firstLineTextIndent
+                            textIndent = paragraphTextIndent
                         ),
                         modifier = Modifier.fillMaxWidth().background(computed.hlColor)
                     )

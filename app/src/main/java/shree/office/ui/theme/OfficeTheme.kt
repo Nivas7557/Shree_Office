@@ -229,27 +229,27 @@ private fun buildCrystalTokens(
         else -> Brush.verticalGradient(listOf(Color(0xFFF3F6FA), Color(0xFFEDF2F7)))
     }
 
-    // Clean tonal fills: matte & calm in Light/Dark, subtle luminous glass in Glossy Polymorphic
+    // Clean tonal fills: matte & calm in Light/Dark, opaque-frosted glass in Glossy Polymorphic to prevent bleed-through
     val cardBg = when {
-        isDark && glossyPolymorphic -> Color(0xFF101827).copy(alpha = 0.62f)
+        isDark && glossyPolymorphic -> Color(0xFF101827).copy(alpha = 0.80f)
         isDark -> Color(0xFF131B2A)
-        glossyPolymorphic -> Color.White.copy(alpha = 0.78f)
+        glossyPolymorphic -> Color.White.copy(alpha = 0.84f)
         else -> Color.White
     }
     val cardElevatedBg = when {
-        isDark && glossyPolymorphic -> Color(0xFF162135).copy(alpha = 0.74f)
+        isDark && glossyPolymorphic -> Color(0xFF162135).copy(alpha = 0.88f)
         isDark -> Color(0xFF192336)
-        glossyPolymorphic -> Color.White.copy(alpha = 0.90f)
+        glossyPolymorphic -> Color.White.copy(alpha = 0.94f)
         else -> Color(0xFFF8FAFC)
     }
-    // High-opacity popover and crystal frosted glass tokens preventing underlying text bleed-through
-    val popoverBg = if (isDark) Color(0xFF101725).copy(alpha = 0.97f) else Color(0xFFFFFFFF).copy(alpha = 0.98f)
-    val glassPopoverBg = if (isDark) Color(0xFF0E1626).copy(alpha = 0.96f) else Color(0xFFF8FAFC).copy(alpha = 0.97f)
+    // High-opacity popover and crystal frosted glass tokens preventing underlying grid/text bleed-through
+    val popoverBg = if (isDark) Color(0xFF0E1523).copy(alpha = 0.985f) else Color(0xFFFFFFFF).copy(alpha = 0.985f)
+    val glassPopoverBg = if (isDark) Color(0xFF0C1322).copy(alpha = 0.975f) else Color(0xFFF8FAFC).copy(alpha = 0.98f)
     val dockBg = when {
-        isDark && glossyPolymorphic -> Color(0xFF0D1422).copy(alpha = 0.88f)
-        isDark -> Color(0xFF0F1522).copy(alpha = 0.96f)
-        glossyPolymorphic -> Color(0xFFF8FAFC).copy(alpha = 0.92f)
-        else -> Color(0xFFFFFFFF).copy(alpha = 0.97f)
+        isDark && glossyPolymorphic -> Color(0xFF0D1422).copy(alpha = 0.92f)
+        isDark -> Color(0xFF0F1522).copy(alpha = 0.97f)
+        glossyPolymorphic -> Color(0xFFF8FAFC).copy(alpha = 0.94f)
+        else -> Color(0xFFFFFFFF).copy(alpha = 0.98f)
     }
 
     val cardGradient = when {

@@ -49,18 +49,26 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FormatClear
 import androidx.compose.material.icons.outlined.FormatItalic
 import androidx.compose.material.icons.outlined.FormatPaint
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.InsertPageBreak
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Margin
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Slideshow
+import androidx.compose.material.icons.outlined.StayCurrentLandscape
+import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WrapText
@@ -379,6 +387,15 @@ fun WsSheetsGrid(
     onOpenFormatCells: ((Int, Int) -> Unit)? = null,
     onOpenHyperlink: ((Int, Int) -> Unit)? = null,
     onUpdatePrintAreaBounds: ((minRow: Int, maxRow: Int, minCol: Int, maxCol: Int) -> Unit)? = null,
+    selectedCellRange: WsCellRange? = null,
+    onSelectCellRange: ((WsCellRange?) -> Unit)? = null,
+    onToggleOrientation: (() -> Unit)? = null,
+    onCyclePaperSize: (() -> Unit)? = null,
+    onCycleMarginPreset: (() -> Unit)? = null,
+    onToggleFitToOnePage: (() -> Unit)? = null,
+    onSetPrintAreaToSelection: (() -> Unit)? = null,
+    onCopySelection: (() -> Unit)? = null,
+    onMergeCellRange: ((WsCellRange) -> Unit)? = null,
     escDismissSignal: Int = 0,
     onContextMenuOpenChanged: ((Boolean) -> Unit)? = null,
     onEscKey: (() -> Unit)? = null,
@@ -390,11 +407,12 @@ fun WsSheetsGrid(
     val tapAgainEnabled = LocalTapAgainContextEnabled.current
     val effectiveRowRange = selectedRowRange ?: selectedFullRow?.let { it..it }
     val effectiveColRange = selectedColRange ?: selectedFullCol?.let { it..it }
+    val normCellRange = remember(selectedCellRange) { selectedCellRange?.normalized()?.takeUnless { it.isSingleCell } }
     val scale = (zoomPercent / 100f).coerceIn(0.5f, 2.0f)
     val defaultRowH = 24f
     val defaultColW = 74f
-    val rowHeaderWidthDp = (36f * scale).dp
-    val colHeaderHeightDp = (24f * scale).dp
+    val rowHeaderWidthDp = (38f * scale).dp
+    val colHeaderHeightDp = (26f * scale).dp
     // Dynamically compute grid bounds so imported/large workbooks render all populated rows and columns
     val numRows = remember(sheet.cells, sheet.styles, sheet.merged, sheet.rowHeightsDp) {
         sheet.effectiveRowCount()
@@ -412,6 +430,9 @@ fun WsSheetsGrid(
     var contextCol by remember { mutableStateOf<Int?>(null) }
     var openFilterCol by remember { mutableStateOf<Int?>(null) }
     var openValidationKey by remember { mutableStateOf<String?>(null) }
+    var showQuickPageLayoutMenu by remember { mutableStateOf(false) }
+    var activeResizingCol by remember { mutableStateOf<Pair<Int, Float>?>(null) }
+    var activeResizingRow by remember { mutableStateOf<Pair<Int, Float>?>(null) }
 
     LaunchedEffect(escDismissSignal) {
         if (escDismissSignal > 0) {
@@ -420,6 +441,7 @@ fun WsSheetsGrid(
             contextCol = null
             openFilterCol = null
             openValidationKey = null
+            showQuickPageLayoutMenu = false
         }
     }
 
@@ -573,75 +595,51 @@ fun WsSheetsGrid(
             }
             HorizontalDivider(thickness = 0.6.dp, color = p.divider)
         } else if (viewMode == WsSheetViewMode.PAGE_BREAK) {
-            val hasFullSelection = selectedFullRow != null || selectedFullCol != null || selectAll
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF1E3A8A).copy(alpha = if (p.isDark) 0.36f else 0.10f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Outlined.InsertPageBreak, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(13.dp))
-                    Text(
-                        text = "${breakPlan.pageLabel} • Drag blue bars",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (hasFullSelection && onClearSelection != null) {
-                        Text(
-                            text = "Clear Sel",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(Color(0xFF2563EB))
-                                .clickable { onClearSelection() }
-                                .padding(horizontal = 6.dp, vertical = 3.dp)
-                        )
-                    }
-                    if (onAddPageBreakAt != null) {
-                        Text(
-                            text = "+ Break",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(Color(0xFF2563EB).copy(alpha = 0.14f))
-                                .border(0.6.dp, Color(0xFF2563EB).copy(alpha = 0.45f), RoundedCornerShape(5.dp))
-                                .clickable { onAddPageBreakAt(true, selectedRow) }
-                                .padding(horizontal = 6.dp, vertical = 3.dp)
-                        )
-                    }
-                    if (onResetPageBreaks != null) {
-                        Text(
-                            text = "Reset",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = p.textSecondary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(p.inputBg)
-                                .border(0.55.dp, p.divider, RoundedCornerShape(5.dp))
-                                .clickable { onResetPageBreaks() }
-                                .padding(horizontal = 6.dp, vertical = 3.dp)
-                        )
-                    }
-                }
+            WsSheetsPageBreakHudStrip(
+                breakPlan = breakPlan,
+                pageSetup = pageSetup,
+                selectedRow = selectedRow,
+                selectedCol = selectedCol,
+                onToggleOrientation = onToggleOrientation,
+                onCyclePaperSize = onCyclePaperSize,
+                onCycleMarginPreset = onCycleMarginPreset,
+                onToggleFitToOnePage = onToggleFitToOnePage,
+                onSetPrintAreaToSelection = onSetPrintAreaToSelection,
+                onAddPageBreakAt = onAddPageBreakAt,
+                onResetPageBreaks = onResetPageBreaks,
+                onOpenPageSetup = { onCellAction("PAGE_SETUP", selectedRow, selectedCol) }
+            )
+        }
+
+        // Precompute exact cumulative column & row coordinates shared by headers, grid overlays, resize guides, and range handles
+        val colWidthsScaled = remember(numCols, sheet.colWidthsDp, scale) {
+            List(numCols) { cc -> (sheet.colWidthsDp[cc] ?: defaultColW) * scale }
+        }
+        val colLeftOffsetsDp = remember(colWidthsScaled) {
+            val list = FloatArray(colWidthsScaled.size + 1)
+            var acc = 0f
+            colWidthsScaled.forEachIndexed { i, w ->
+                list[i] = acc
+                acc += w
             }
-            HorizontalDivider(thickness = 0.6.dp, color = Color(0xFF2563EB).copy(alpha = 0.3f))
+            list[colWidthsScaled.size] = acc
+            list
+        }
+        val rowHeightsScaled = remember(visibleRows, sheet.rowHeightsDp, scale) {
+            visibleRows.map { rr -> (sheet.rowHeightsDp[rr] ?: defaultRowH) * scale }
+        }
+        val rowTopOffsetsDp = remember(rowHeightsScaled) {
+            val list = FloatArray(rowHeightsScaled.size + 1)
+            var acc = 0f
+            rowHeightsScaled.forEachIndexed { i, h ->
+                list[i] = acc
+                acc += h
+            }
+            list[rowHeightsScaled.size] = acc
+            list
+        }
+        val visibleRowIndexMap = remember(visibleRows) {
+            visibleRows.withIndex().associate { (visIdx, rr) -> rr to visIdx }
         }
 
         Box(
@@ -679,75 +677,73 @@ fun WsSheetsGrid(
                             }
                         }
 
-                        Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                            for (c in 0 until numCols) {
-                                val rawColW = sheet.colWidthsDp[c] ?: defaultColW
-                                val colW = (rawColW * scale).dp
-                                val isInBlueColRange = effectiveColRange != null && c in effectiveColRange
-                                val isSelectedCol = c == selectedCol || isInBlueColRange || selectAll
-                                val isFullBlueCol = isInBlueColRange || selectAll
-                                val isColLastHandle = effectiveColRange != null && c == effectiveColRange.last
-                                val isColBreakEdge = viewMode == WsSheetViewMode.PAGE_BREAK &&
-                                    (c in breakPlan.manualColBreakAfter || c in breakPlan.autoColBreakAfter || c in breakPlan.paperEdgeCols)
-                                var colDragAccumPx by remember(c) { mutableFloatStateOf(0f) }
-                                val latestRawColW by rememberUpdatedState(rawColW)
-                                val latestColRange by rememberUpdatedState(effectiveColRange)
-                                Box(
-                                    contentAlignment = Alignment.BottomCenter,
-                                    modifier = Modifier.zIndex(if (isColLastHandle || isColBreakEdge) 3f else 0f)
-                                ) {
-                                    Box(modifier = Modifier.width(colW).height(colHeaderHeightDp)) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(
-                                                    when {
-                                                        isFullBlueCol -> Color(0xFF2563EB).copy(alpha = if (p.isDark) 0.35f else 0.18f)
-                                                        isSelectedCol -> p.gridHeaderSelectedBg
-                                                        else -> p.gridHeaderBg
+                        Box(modifier = Modifier.horizontalScroll(hScroll)) {
+                            Row {
+                                for (c in 0 until numCols) {
+                                    val rawColW = sheet.colWidthsDp[c] ?: defaultColW
+                                    val colW = (rawColW * scale).dp
+                                    val isInBlueColRange = effectiveColRange != null && c in effectiveColRange
+                                    val isInCellRangeCol = normCellRange != null && c in normCellRange.startCol..normCellRange.endCol
+                                    val isSelectedCol = c == selectedCol || isInCellRangeCol || isInBlueColRange || selectAll
+                                    val isFullBlueCol = isInBlueColRange || selectAll
+                                    val showColResizeGrip = (c == selectedCol || (effectiveColRange != null && c == effectiveColRange.last))
+                                    val isColBreakEdge = viewMode == WsSheetViewMode.PAGE_BREAK &&
+                                        (c in breakPlan.manualColBreakAfter || c in breakPlan.autoColBreakAfter || c in breakPlan.paperEdgeCols)
+                                    var colDragAccumPx by remember(c) { mutableFloatStateOf(0f) }
+                                    val latestRawColW by rememberUpdatedState(rawColW)
+                                    Box(
+                                        contentAlignment = Alignment.BottomCenter,
+                                        modifier = Modifier.zIndex(if (showColResizeGrip || isColBreakEdge) 3f else 0f)
+                                    ) {
+                                        Box(modifier = Modifier.width(colW).height(colHeaderHeightDp)) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        when {
+                                                            isFullBlueCol -> Color(0xFF2563EB).copy(alpha = if (p.isDark) 0.35f else 0.18f)
+                                                            isSelectedCol -> p.gridHeaderSelectedBg
+                                                            else -> p.gridHeaderBg
+                                                        }
+                                                    )
+                                                    .border(
+                                                        width = if (isFullBlueCol) 1.dp else 0.5.dp,
+                                                        color = if (isFullBlueCol) Color(0xFF2563EB) else p.gridLine
+                                                    )
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            if (tapAgainEnabled && effectiveColRange != null && c in effectiveColRange && effectiveColRange.first == effectiveColRange.last) {
+                                                                contextCol = c
+                                                            } else {
+                                                                onSelectCol(c)
+                                                            }
+                                                        },
+                                                        onLongClick = { onSelectCol(c); contextCol = c }
+                                                    )
+                                                    .padding(horizontal = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Text(
+                                                    text = wsColLetter(c),
+                                                    fontSize = (11f * scale).sp,
+                                                    fontWeight = if (isSelectedCol) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = when {
+                                                        isFullBlueCol -> Color(0xFF93C5FD)
+                                                        isSelectedCol -> p.sheetsGreen
+                                                        else -> p.gridTextSecondary
                                                     }
                                                 )
-                                                .border(
-                                                    width = if (isFullBlueCol) 1.dp else 0.5.dp,
-                                                    color = if (isFullBlueCol) Color(0xFF2563EB) else p.gridLine
-                                                )
-                                                .combinedClickable(
-                                                    onClick = {
-                                                        if (tapAgainEnabled && effectiveColRange != null && c in effectiveColRange && effectiveColRange.first == effectiveColRange.last) {
-                                                            contextCol = c
-                                                        } else {
-                                                            onSelectCol(c)
-                                                        }
-                                                    },
-                                                    onLongClick = { onSelectCol(c); contextCol = c }
-                                                )
-                                                .padding(horizontal = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center
-                                        ) {
-                                            Text(
-                                                text = wsColLetter(c),
-                                                fontSize = (11f * scale).sp,
-                                                fontWeight = if (isSelectedCol) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = when {
-                                                    isFullBlueCol -> Color(0xFF1D4ED8)
-                                                    isSelectedCol -> p.sheetsGreen
-                                                    else -> p.gridTextSecondary
-                                                }
-                                            )
-                                        }
-                                        // Live <|> Resize Arrow Pill & WPS Multi-Select Blue Grab Dot on selected col edge
-                                        if (isColLastHandle && !isColBreakEdge) {
-                                            if (onSetColWidth != null) {
+                                            }
+                                            // Generous 48dp-touch column resize grip (active col or selected col range end)
+                                            if (showColResizeGrip && !isColBreakEdge && onSetColWidth != null) {
                                                 var resizeStartW by remember(c) { mutableFloatStateOf(rawColW) }
                                                 var resizeAccumPx by remember(c) { mutableFloatStateOf(0f) }
                                                 Box(
                                                     modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(top = 1.dp, end = 1.dp)
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .background(Color(0xFF2563EB).copy(alpha = 0.90f))
-                                                        .border(0.6.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+                                                        .align(Alignment.CenterEnd)
+                                                        .width(24.dp)
+                                                        .fillMaxHeight()
                                                         .combinedClickable(
                                                             onClick = {},
                                                             onDoubleClick = { onColAction("AUTOFIT", c) }
@@ -757,173 +753,154 @@ fun WsSheetsGrid(
                                                                 onDragStart = {
                                                                     resizeStartW = latestRawColW
                                                                     resizeAccumPx = 0f
+                                                                    activeResizingCol = c to latestRawColW
                                                                 },
                                                                 onHorizontalDrag = { change, dragAmount ->
                                                                     change.consume()
                                                                     resizeAccumPx += dragAmount
                                                                     val deltaDp = resizeAccumPx / density.density / scale
-                                                                    onSetColWidth(c, (resizeStartW + deltaDp).coerceIn(36f, 280f))
-                                                                }
-                                                            )
-                                                        }
-                                                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                                                        .testTag("ws_col_resize_arrows_$c"),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = "‹|›",
-                                                        fontSize = 8.5.sp,
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        color = Color.White,
-                                                        maxLines = 1
-                                                    )
-                                                }
-                                            }
-                                            if (onSelectColRange != null) {
-                                                var selAnchor by remember(c) { mutableIntStateOf(c) }
-                                                var selAccumPx by remember(c) { mutableFloatStateOf(0f) }
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .size(16.dp)
-                                                        .pointerInput(c, numCols, scale) {
-                                                            detectHorizontalDragGestures(
-                                                                onDragStart = {
-                                                                    selAnchor = latestColRange?.first ?: c
-                                                                    selAccumPx = 0f
+                                                                    val nextW = (resizeStartW + deltaDp).coerceIn(36f, 280f)
+                                                                    activeResizingCol = c to nextW
+                                                                    onSetColWidth(c, nextW)
                                                                 },
-                                                                onHorizontalDrag = { change, dragAmount ->
-                                                                    change.consume()
-                                                                    selAccumPx += dragAmount
-                                                                    val stepPx = with(density) { (latestRawColW * scale).dp.toPx() }.coerceAtLeast(28f)
-                                                                    val deltaCols = (selAccumPx / stepPx).roundToInt()
-                                                                    val endCol = (c + deltaCols).coerceIn(0, (numCols - 1).coerceAtLeast(0))
-                                                                    onSelectColRange(minOf(selAnchor, endCol)..maxOf(selAnchor, endCol))
-                                                                }
+                                                                onDragEnd = { activeResizingCol = null },
+                                                                onDragCancel = { activeResizingCol = null }
                                                             )
                                                         }
-                                                        .testTag("ws_col_drag_handle_$c"),
-                                                    contentAlignment = Alignment.BottomEnd
+                                                        .testTag("ws_col_resize_arrows_$c"),
+                                                    contentAlignment = Alignment.CenterEnd
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .padding(end = 1.dp, bottom = 1.dp)
-                                                            .size(10.dp)
-                                                            .clip(CircleShape)
-                                                            .background(Color(0xFF2563EB))
-                                                            .border(1.4.dp, Color.White, CircleShape)
-                                                    )
+                                                            .padding(end = 1.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(
+                                                                if (isFullBlueCol) Color(0xFF2563EB)
+                                                                else p.sheetsGreen.copy(alpha = 0.88f)
+                                                            )
+                                                            .padding(horizontal = 3.dp, vertical = 1.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "‹|›",
+                                                            fontSize = 8.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = Color.White,
+                                                            maxLines = 1
+                                                        )
+                                                    }
                                                 }
                                             }
-                                        }
-                                        // Draggable blue vertical page break grip in Page Break Preview
-                                        if (isColBreakEdge && onUpdatePageBreak != null) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.CenterEnd)
-                                                    .width(12.dp)
-                                                    .fillMaxHeight()
-                                                    .pointerInput(c, numCols, scale) {
-                                                        detectHorizontalDragGestures(
-                                                            onDragStart = { colDragAccumPx = 0f },
-                                                            onHorizontalDrag = { change, dragAmount ->
-                                                                change.consume()
-                                                                colDragAccumPx += dragAmount
-                                                            },
-                                                            onDragEnd = {
-                                                                val stepPx = with(density) { ((sheet.colWidthsDp[c] ?: defaultColW) * scale).dp.toPx() }.coerceAtLeast(24f)
-                                                                val deltaCols = (colDragAccumPx / stepPx).roundToInt()
-                                                                if (deltaCols != 0) {
-                                                                    val target = (c + deltaCols).coerceIn(0, (numCols - 1).coerceAtLeast(0))
-                                                                    onUpdatePageBreak(false, c, target)
-                                                                }
-                                                                colDragAccumPx = 0f
-                                                            }
-                                                        )
-                                                    },
-                                                contentAlignment = Alignment.CenterEnd
-                                            ) {
+                                            // Draggable blue vertical page break grip in Page Break Preview
+                                            if (isColBreakEdge && onUpdatePageBreak != null) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .width(6.dp)
+                                                        .align(Alignment.CenterEnd)
+                                                        .width(22.dp)
                                                         .fillMaxHeight()
-                                                        .clip(RoundedCornerShape(3.dp))
-                                                        .background(Color(0xFF2563EB)),
-                                                    contentAlignment = Alignment.Center
+                                                        .pointerInput(c, numCols, scale) {
+                                                            detectHorizontalDragGestures(
+                                                                onDragStart = { colDragAccumPx = 0f },
+                                                                onHorizontalDrag = { change, dragAmount ->
+                                                                    change.consume()
+                                                                    colDragAccumPx += dragAmount
+                                                                },
+                                                                onDragEnd = {
+                                                                    val stepPx = with(density) { ((sheet.colWidthsDp[c] ?: defaultColW) * scale).dp.toPx() }.coerceAtLeast(24f)
+                                                                    val deltaCols = (colDragAccumPx / stepPx).roundToInt()
+                                                                    if (deltaCols != 0) {
+                                                                        val target = (c + deltaCols).coerceIn(0, (numCols - 1).coerceAtLeast(0))
+                                                                        onUpdatePageBreak(false, c, target)
+                                                                    }
+                                                                    colDragAccumPx = 0f
+                                                                }
+                                                            )
+                                                        },
+                                                    contentAlignment = Alignment.CenterEnd
                                                 ) {
-                                                    Box(Modifier.width(1.5.dp).height(10.dp).background(Color.White.copy(alpha = 0.9f), CircleShape))
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(7.dp)
+                                                            .fillMaxHeight()
+                                                            .clip(RoundedCornerShape(3.dp))
+                                                            .background(Color(0xFF2563EB)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Box(Modifier.width(1.5.dp).height(10.dp).background(Color.White.copy(alpha = 0.9f), CircleShape))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        WsSheetsColContextMenu(
+                                            col = c,
+                                            expanded = contextCol == c,
+                                            initialColWidthDp = sheet.colWidthsDp[c] ?: defaultColW,
+                                            lastInsertColCount = lastInsertColCount,
+                                            hasClipboard = hasClipboard,
+                                            showClearSelection = effectiveColRange != null || selectAll,
+                                            onDismiss = { contextCol = null },
+                                            onColAction = onColAction,
+                                            onInsertColsCount = onInsertColsCount,
+                                            onSetColWidth = onSetColWidth,
+                                            onClearSelection = onClearSelection
+                                        )
+                                        CrystalFloatingPopup(expanded = openFilterCol == c, onDismissRequest = { openFilterCol = null }) {
+                                            val uniques = sheet.uniqueValuesInCol(c, evaluatedValues)
+                                            WsMenuItem("(Show All)", { onSetFilter(null, null); openFilterCol = null }, selected = sheet.filterColumn != c || sheet.filterValue == null)
+                                            HorizontalDivider(color = p.divider)
+                                            if (uniques.isEmpty()) {
+                                                WsMenuItem("No values in column", { openFilterCol = null })
+                                            } else {
+                                                uniques.forEach { v ->
+                                                    WsMenuItem(v, { onSetFilter(c, v); openFilterCol = null }, selected = sheet.filterColumn == c && sheet.filterValue == v)
                                                 }
                                             }
                                         }
                                     }
-                                    CrystalFloatingPopup(expanded = contextCol == c, onDismissRequest = { contextCol = null }) {
-                                        var insCols by remember(contextCol, lastInsertColCount) { mutableStateOf(lastInsertColCount.coerceIn(1, 99)) }
-                                        var colWVal by remember(contextCol, c) { mutableStateOf((sheet.colWidthsDp[c] ?: defaultColW).roundToInt()) }
-                                        // Top compact icon+label strip
-                                        Row(
-                                            modifier = Modifier.width(236.dp).padding(horizontal = 6.dp, vertical = 4.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (hasClipboard) {
-                                                WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onColAction("PASTE_COL", c); contextCol = null }
-                                            }
-                                            WsContextMiniAction(Icons.Outlined.SwapVert, "A→Z", p.textPrimary) { onColAction("SORT_ASC", c); contextCol = null }
-                                            WsContextMiniAction(Icons.Outlined.SwapVert, "Z→A", p.textPrimary) { onColAction("SORT_DESC", c); contextCol = null }
-                                            WsContextMiniAction(Icons.Outlined.DeleteOutline, "Clear", p.textPrimary) { onColAction("CLEAR", c); contextCol = null }
-                                            WsContextMiniAction(Icons.Outlined.Remove, "Del", Color(0xFFDC2626)) { onColAction("DELETE", c); contextCol = null }
+                                }
+                            }
+                            // Stable Multi-Column Range Drag Handle overlaid above header strip so dragging NEVER unmounts mid-gesture
+                            if (effectiveColRange != null && onSelectColRange != null && colLeftOffsetsDp.size > 1) {
+                                val endColIdx = effectiveColRange.last.coerceIn(0, numCols - 1)
+                                val handleX = colLeftOffsetsDp[(endColIdx + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)].dp
+                                val latestColAnchor by rememberUpdatedState(effectiveColRange.first)
+                                var colDragDeltaPx by remember { mutableFloatStateOf(0f) }
+                                var dragStartRightDp by remember { mutableFloatStateOf(0f) }
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = (handleX - 18.dp).coerceAtLeast(0.dp), y = (colHeaderHeightDp - 18.dp).coerceAtLeast(0.dp))
+                                        .size(28.dp)
+                                        .zIndex(5f)
+                                        .pointerInput(numCols, colLeftOffsetsDp) {
+                                            detectHorizontalDragGestures(
+                                                onDragStart = {
+                                                    colDragDeltaPx = 0f
+                                                    dragStartRightDp = colLeftOffsetsDp[(endColIdx + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)]
+                                                },
+                                                onHorizontalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    colDragDeltaPx += dragAmount
+                                                    val targetXDp = dragStartRightDp + with(density) { colDragDeltaPx.toDp().value }
+                                                    var bestCol = 0
+                                                    for (cc in 0 until numCols) {
+                                                        val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
+                                                        if (targetXDp >= mid) bestCol = cc
+                                                    }
+                                                    val a = latestColAnchor.coerceIn(0, numCols - 1)
+                                                    onSelectColRange(minOf(a, bestCol)..maxOf(a, bestCol))
+                                                }
+                                            )
                                         }
-                                        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                                        // Inline Insert - [N] + Col(s) row
-                                        WsInlineStepperActionRow(
-                                            label = "Insert",
-                                            unit = "Col(s)",
-                                            value = insCols,
-                                            minVal = 1,
-                                            maxVal = 99,
-                                            accent = p.sheetsGreen,
-                                            onValueChange = { insCols = it },
-                                            onApply = {
-                                                if (onInsertColsCount != null) onInsertColsCount(c, insCols)
-                                                else repeat(insCols) { onColAction("INSERT_LEFT", c) }
-                                                contextCol = null
-                                            }
-                                        )
-                                        // Inline editable Width - [dp] + stepper
-                                        WsInlineStepperActionRow(
-                                            label = "Width",
-                                            unit = "dp",
-                                            value = colWVal,
-                                            minVal = 36,
-                                            maxVal = 280,
-                                            accent = p.themeAccent,
-                                            onValueChange = { next ->
-                                                colWVal = next
-                                                if (onSetColWidth != null) onSetColWidth(c, next.toFloat())
-                                            },
-                                            onApply = {
-                                                if (onSetColWidth != null) onSetColWidth(c, colWVal.toFloat())
-                                                contextCol = null
-                                            }
-                                        )
-                                        WsHybridMenuItem(Icons.Outlined.Tune, "AutoFit Column", p.textPrimary) { onColAction("AUTOFIT", c); contextCol = null }
-                                        if (onClearSelection != null && (effectiveColRange != null || selectAll)) {
-                                            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                                            WsHybridMenuItem(Icons.Outlined.Close, "Clear Selection", Color(0xFF2563EB)) { onClearSelection(); contextCol = null }
-                                        }
-                                    }
-                                    CrystalFloatingPopup(expanded = openFilterCol == c, onDismissRequest = { openFilterCol = null }) {
-                                        val uniques = sheet.uniqueValuesInCol(c, evaluatedValues)
-                                        WsMenuItem("(Show All)", { onSetFilter(null, null); openFilterCol = null }, selected = sheet.filterColumn != c || sheet.filterValue == null)
-                                        HorizontalDivider(color = p.divider)
-                                        if (uniques.isEmpty()) {
-                                            WsMenuItem("No values in column", { openFilterCol = null })
-                                        } else {
-                                            uniques.forEach { v ->
-                                                WsMenuItem(v, { onSetFilter(c, v); openFilterCol = null }, selected = sheet.filterColumn == c && sheet.filterValue == v)
-                                            }
-                                        }
-                                    }
+                                        .testTag("ws_col_drag_handle_$endColIdx"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .shadow(3.dp, CircleShape)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF2563EB))
+                                            .border(1.5.dp, Color.White, CircleShape)
+                                    )
                                 }
                             }
                         }
@@ -933,287 +910,307 @@ fun WsSheetsGrid(
                 // Scrollable Grid Rows
                 Row(modifier = Modifier.weight(1f).verticalScroll(vScroll)) {
                     if (sheet.showHeadings) {
-                        Column(modifier = Modifier.width(rowHeaderWidthDp)) {
-                            visibleRows.forEach { r ->
-                                val rawRowH = sheet.rowHeightsDp[r] ?: defaultRowH
-                                val rowH = (rawRowH * scale).dp
-                                val isInBlueRowRange = effectiveRowRange != null && r in effectiveRowRange
-                                val isSelectedRow = r == selectedRow || isInBlueRowRange || selectAll
-                                val isFullBlueRow = isInBlueRowRange || selectAll
-                                val isRowLastHandle = effectiveRowRange != null && r == effectiveRowRange.last
-                                val isGrouped = r in sheet.groupedRows
-                                val isRowBreakEdge = viewMode == WsSheetViewMode.PAGE_BREAK &&
-                                    (r in breakPlan.manualRowBreakAfter || r in pageSetup.pageBreaks || r in breakPlan.autoRowBreakAfter || r in breakPlan.paperEdgeRows)
-                                var rowDragAccumPx by remember(r) { mutableFloatStateOf(0f) }
-                                val latestRawRowH by rememberUpdatedState(rawRowH)
-                                val latestRowRange by rememberUpdatedState(effectiveRowRange)
-                                Box(
-                                    contentAlignment = Alignment.CenterEnd,
-                                    modifier = Modifier.zIndex(if (isRowLastHandle || isRowBreakEdge) 3f else 0f)
-                                ) {
-                                    Box(modifier = Modifier.width(rowHeaderWidthDp).height(rowH)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(
-                                                    when {
-                                                        isFullBlueRow -> Color(0xFF2563EB).copy(alpha = if (p.isDark) 0.35f else 0.18f)
-                                                        isSelectedRow -> p.gridHeaderSelectedBg
-                                                        else -> p.gridHeaderBg
-                                                    }
-                                                )
-                                                .border(
-                                                    width = if (isFullBlueRow) 1.dp else 0.5.dp,
-                                                    color = if (isFullBlueRow) Color(0xFF2563EB) else p.gridLine
-                                                )
-                                                .combinedClickable(
-                                                    onClick = {
-                                                        if (tapAgainEnabled && effectiveRowRange != null && r in effectiveRowRange && effectiveRowRange.first == effectiveRowRange.last) {
-                                                            contextRow = r
-                                                        } else {
-                                                            onSelectRow(r)
+                        Box {
+                            Column(modifier = Modifier.width(rowHeaderWidthDp)) {
+                                visibleRows.forEach { r ->
+                                    val rawRowH = sheet.rowHeightsDp[r] ?: defaultRowH
+                                    val rowH = (rawRowH * scale).dp
+                                    val isInBlueRowRange = effectiveRowRange != null && r in effectiveRowRange
+                                    val isInCellRangeRow = normCellRange != null && r in normCellRange.startRow..normCellRange.endRow
+                                    val isSelectedRow = r == selectedRow || isInCellRangeRow || isInBlueRowRange || selectAll
+                                    val isFullBlueRow = isInBlueRowRange || selectAll
+                                    val showRowResizeGrip = (r == selectedRow || (effectiveRowRange != null && r == effectiveRowRange.last))
+                                    val isGrouped = r in sheet.groupedRows
+                                    val isRowBreakEdge = viewMode == WsSheetViewMode.PAGE_BREAK &&
+                                        (r in breakPlan.manualRowBreakAfter || r in pageSetup.pageBreaks || r in breakPlan.autoRowBreakAfter || r in breakPlan.paperEdgeRows)
+                                    var rowDragAccumPx by remember(r) { mutableFloatStateOf(0f) }
+                                    val latestRawRowH by rememberUpdatedState(rawRowH)
+                                    Box(
+                                        contentAlignment = Alignment.CenterEnd,
+                                        modifier = Modifier.zIndex(if (showRowResizeGrip || isRowBreakEdge) 3f else 0f)
+                                    ) {
+                                        Box(modifier = Modifier.width(rowHeaderWidthDp).height(rowH)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        when {
+                                                            isFullBlueRow -> Color(0xFF2563EB).copy(alpha = if (p.isDark) 0.35f else 0.18f)
+                                                            isSelectedRow -> p.gridHeaderSelectedBg
+                                                            else -> p.gridHeaderBg
                                                         }
-                                                    },
-                                                    onLongClick = { onSelectRow(r); contextRow = r }
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                if (isGrouped) {
-                                                    Box(Modifier.width(3.dp).height(10.dp).background(p.sheetsGreen))
-                                                    Spacer(Modifier.width(2.dp))
-                                                }
-                                                Text(
-                                                    text = "${r + 1}",
-                                                    fontSize = (10.5f * scale).sp,
-                                                    fontWeight = if (isSelectedRow) FontWeight.SemiBold else FontWeight.Normal,
-                                                    color = when {
-                                                        isFullBlueRow -> Color(0xFF1D4ED8)
-                                                        isSelectedRow -> p.sheetsGreen
-                                                        else -> p.gridTextSecondary
+                                                    )
+                                                    .border(
+                                                        width = if (isFullBlueRow) 1.dp else 0.5.dp,
+                                                        color = if (isFullBlueRow) Color(0xFF2563EB) else p.gridLine
+                                                    )
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            if (tapAgainEnabled && effectiveRowRange != null && r in effectiveRowRange && effectiveRowRange.first == effectiveRowRange.last) {
+                                                                contextRow = r
+                                                            } else {
+                                                                onSelectRow(r)
+                                                            }
+                                                        },
+                                                        onLongClick = { onSelectRow(r); contextRow = r }
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    if (isGrouped) {
+                                                        Box(Modifier.width(3.dp).height(10.dp).background(p.sheetsGreen))
+                                                        Spacer(Modifier.width(2.dp))
                                                     }
-                                                )
+                                                    Text(
+                                                        text = "${r + 1}",
+                                                        fontSize = (10.5f * scale).sp,
+                                                        fontWeight = if (isSelectedRow) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = when {
+                                                            isFullBlueRow -> Color(0xFF93C5FD)
+                                                            isSelectedRow -> p.sheetsGreen
+                                                            else -> p.gridTextSecondary
+                                                        }
+                                                    )
+                                                }
                                             }
-                                        }
-                                        // Live ^v Resize Arrow Pill & WPS Multi-Select Blue Grab Dot on selected row edge
-                                        if (isRowLastHandle && !isRowBreakEdge) {
-                                            if (onSetRowHeight != null) {
+                                            // Generous row resize grip (active row or selected row range end)
+                                            if (showRowResizeGrip && !isRowBreakEdge && onSetRowHeight != null) {
                                                 var resizeStartH by remember(r) { mutableFloatStateOf(rawRowH) }
                                                 var resizeAccumPx by remember(r) { mutableFloatStateOf(0f) }
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.BottomStart)
-                                                        .padding(start = 1.dp, bottom = 1.dp)
-                                                        .clip(RoundedCornerShape(5.dp))
-                                                        .background(Color(0xFF2563EB).copy(alpha = 0.90f))
-                                                        .border(0.6.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
+                                                        .fillMaxWidth()
+                                                        .height(14.dp)
                                                         .combinedClickable(
                                                             onClick = {},
-                                                            onDoubleClick = { onSetRowHeight(r, defaultRowH) }
+                                                            onDoubleClick = { onRowAction("AUTOFIT_ROW", r) }
                                                         )
                                                         .pointerInput(r, scale) {
                                                             detectVerticalDragGestures(
                                                                 onDragStart = {
                                                                     resizeStartH = latestRawRowH
                                                                     resizeAccumPx = 0f
+                                                                    activeResizingRow = r to latestRawRowH
                                                                 },
                                                                 onVerticalDrag = { change, dragAmount ->
                                                                     change.consume()
                                                                     resizeAccumPx += dragAmount
                                                                     val deltaDp = resizeAccumPx / density.density / scale
-                                                                    onSetRowHeight(r, (resizeStartH + deltaDp).coerceIn(16f, 140f))
-                                                                }
-                                                            )
-                                                        }
-                                                        .padding(horizontal = 4.dp, vertical = 0.5.dp)
-                                                        .testTag("ws_row_resize_arrows_$r"),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = "⇅",
-                                                        fontSize = 8.sp,
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        color = Color.White,
-                                                        maxLines = 1
-                                                    )
-                                                }
-                                            }
-                                            if (onSelectRowRange != null) {
-                                                var selAnchor by remember(r) { mutableIntStateOf(r) }
-                                                var selAccumPx by remember(r) { mutableFloatStateOf(0f) }
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .size(15.dp)
-                                                        .pointerInput(r, numRows, scale) {
-                                                            detectVerticalDragGestures(
-                                                                onDragStart = {
-                                                                    selAnchor = latestRowRange?.first ?: r
-                                                                    selAccumPx = 0f
+                                                                    val nextH = (resizeStartH + deltaDp).coerceIn(16f, 140f)
+                                                                    activeResizingRow = r to nextH
+                                                                    onSetRowHeight(r, nextH)
                                                                 },
-                                                                onVerticalDrag = { change, dragAmount ->
-                                                                    change.consume()
-                                                                    selAccumPx += dragAmount
-                                                                    val stepPx = with(density) { (latestRawRowH * scale).dp.toPx() }.coerceAtLeast(18f)
-                                                                    val deltaRows = (selAccumPx / stepPx).roundToInt()
-                                                                    val endRow = (r + deltaRows).coerceIn(0, (numRows - 1).coerceAtLeast(0))
-                                                                    onSelectRowRange(minOf(selAnchor, endRow)..maxOf(selAnchor, endRow))
-                                                                }
+                                                                onDragEnd = { activeResizingRow = null },
+                                                                onDragCancel = { activeResizingRow = null }
                                                             )
                                                         }
-                                                        .testTag("ws_row_drag_handle_$r"),
-                                                    contentAlignment = Alignment.BottomEnd
+                                                        .testTag("ws_row_resize_arrows_$r"),
+                                                    contentAlignment = Alignment.BottomStart
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .padding(end = 1.dp, bottom = 1.dp)
-                                                            .size(10.dp)
-                                                            .clip(CircleShape)
-                                                            .background(Color(0xFF2563EB))
-                                                            .border(1.4.dp, Color.White, CircleShape)
-                                                    )
+                                                            .padding(start = 1.dp, bottom = 0.5.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(
+                                                                if (isFullBlueRow) Color(0xFF2563EB)
+                                                                else p.sheetsGreen.copy(alpha = 0.88f)
+                                                            )
+                                                            .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "⇅",
+                                                            fontSize = 7.5.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = Color.White,
+                                                            maxLines = 1
+                                                        )
+                                                    }
                                                 }
                                             }
-                                        }
-                                        // Draggable blue horizontal page break grip in Page Break Preview
-                                        if (isRowBreakEdge && onUpdatePageBreak != null) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomCenter)
-                                                    .fillMaxWidth()
-                                                    .height(10.dp)
-                                                    .pointerInput(r, numRows, scale) {
-                                                        detectVerticalDragGestures(
-                                                            onDragStart = { rowDragAccumPx = 0f },
-                                                            onVerticalDrag = { change, dragAmount ->
-                                                                change.consume()
-                                                                rowDragAccumPx += dragAmount
-                                                            },
-                                                            onDragEnd = {
-                                                                val stepPx = with(density) { ((sheet.rowHeightsDp[r] ?: defaultRowH) * scale).dp.toPx() }.coerceAtLeast(18f)
-                                                                val deltaRows = (rowDragAccumPx / stepPx).roundToInt()
-                                                                if (deltaRows != 0) {
-                                                                    val target = (r + deltaRows).coerceIn(0, (numRows - 1).coerceAtLeast(0))
-                                                                    onUpdatePageBreak(true, r, target)
-                                                                }
-                                                                rowDragAccumPx = 0f
-                                                            }
-                                                        )
-                                                    },
-                                                contentAlignment = Alignment.BottomCenter
-                                            ) {
+                                            // Draggable blue horizontal page break grip in Page Break Preview
+                                            if (isRowBreakEdge && onUpdatePageBreak != null) {
                                                 Box(
                                                     modifier = Modifier
+                                                        .align(Alignment.BottomCenter)
                                                         .fillMaxWidth()
-                                                        .height(5.dp)
-                                                        .clip(RoundedCornerShape(3.dp))
-                                                        .background(Color(0xFF2563EB)),
-                                                    contentAlignment = Alignment.Center
+                                                        .height(14.dp)
+                                                        .pointerInput(r, numRows, scale) {
+                                                            detectVerticalDragGestures(
+                                                                onDragStart = { rowDragAccumPx = 0f },
+                                                                onVerticalDrag = { change, dragAmount ->
+                                                                    change.consume()
+                                                                    rowDragAccumPx += dragAmount
+                                                                },
+                                                                onDragEnd = {
+                                                                    val stepPx = with(density) { ((sheet.rowHeightsDp[r] ?: defaultRowH) * scale).dp.toPx() }.coerceAtLeast(18f)
+                                                                    val deltaRows = (rowDragAccumPx / stepPx).roundToInt()
+                                                                    if (deltaRows != 0) {
+                                                                        val target = (r + deltaRows).coerceIn(0, (numRows - 1).coerceAtLeast(0))
+                                                                        onUpdatePageBreak(true, r, target)
+                                                                    }
+                                                                    rowDragAccumPx = 0f
+                                                                }
+                                                            )
+                                                        },
+                                                    contentAlignment = Alignment.BottomCenter
                                                 ) {
-                                                    Box(Modifier.width(12.dp).height(1.5.dp).background(Color.White.copy(alpha = 0.9f), CircleShape))
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(6.dp)
+                                                            .clip(RoundedCornerShape(3.dp))
+                                                            .background(Color(0xFF2563EB)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Box(Modifier.width(12.dp).height(1.5.dp).background(Color.White.copy(alpha = 0.9f), CircleShape))
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                    CrystalFloatingPopup(expanded = contextRow == r, onDismissRequest = { contextRow = null }) {
-                                        var insRows by remember(contextRow, lastInsertRowCount) { mutableStateOf(lastInsertRowCount.coerceIn(1, 99)) }
-                                        var rowHVal by remember(contextRow, r) { mutableStateOf((sheet.rowHeightsDp[r] ?: defaultRowH).roundToInt()) }
-                                        // Top compact icon+label strip
-                                        Row(
-                                            modifier = Modifier.width(236.dp).padding(horizontal = 6.dp, vertical = 4.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (hasClipboard) {
-                                                WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onRowAction("PASTE_ROW", r); contextRow = null }
+                                        // Official Crystal Glass Row Menu (structured header, Copy/Paste/Below/Clear/Del, Clear Format Only, Steppers)
+                                        CrystalFloatingPopup(expanded = contextRow == r, onDismissRequest = { contextRow = null }) {
+                                            var insRows by remember(contextRow, lastInsertRowCount) { mutableIntStateOf(lastInsertRowCount.coerceIn(1, 99)) }
+                                            var rowHVal by remember(contextRow, r) { mutableIntStateOf((sheet.rowHeightsDp[r] ?: defaultRowH).roundToInt()) }
+                                            Row(
+                                                modifier = Modifier
+                                                    .width(244.dp)
+                                                    .background(p.sheetsGreen.copy(alpha = if (p.isDark) 0.16f else 0.08f))
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("Row ${r + 1}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
+                                                Text("${rowHVal} dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
                                             }
-                                            WsContextMiniAction(Icons.Outlined.Add, "Below", p.sheetsGreen) { onRowAction("INSERT_BELOW", r); contextRow = null }
-                                            WsContextMiniAction(Icons.Outlined.DeleteOutline, "Clear", p.textPrimary) { onRowAction("CLEAR", r); contextRow = null }
-                                            WsContextMiniAction(Icons.Outlined.Remove, "Del", Color(0xFFDC2626)) { onRowAction("DELETE", r); contextRow = null }
-                                        }
-                                        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                                        // Inline Insert - [N] + Row(s) row
-                                        WsInlineStepperActionRow(
-                                            label = "Insert",
-                                            unit = "Row(s)",
-                                            value = insRows,
-                                            minVal = 1,
-                                            maxVal = 99,
-                                            accent = p.sheetsGreen,
-                                            onValueChange = { insRows = it },
-                                            onApply = {
-                                                if (onInsertRowsCount != null) onInsertRowsCount(r, insRows)
-                                                else repeat(insRows) { onRowAction("INSERT_ABOVE", r) }
-                                                contextRow = null
-                                            }
-                                        )
-                                        // Inline editable Height - [dp] + stepper
-                                        WsInlineStepperActionRow(
-                                            label = "Height",
-                                            unit = "dp",
-                                            value = rowHVal,
-                                            minVal = 16,
-                                            maxVal = 140,
-                                            accent = p.themeAccent,
-                                            onValueChange = { next ->
-                                                rowHVal = next
-                                                if (onSetRowHeight != null) onSetRowHeight(r, next.toFloat())
-                                            },
-                                            onApply = {
-                                                if (onSetRowHeight != null) onSetRowHeight(r, rowHVal.toFloat())
-                                                contextRow = null
-                                            }
-                                        )
-                                        if (onClearSelection != null && (effectiveRowRange != null || selectAll)) {
                                             HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                                            WsHybridMenuItem(Icons.Outlined.Close, "Clear Selection", Color(0xFF2563EB)) { onClearSelection(); contextRow = null }
+                                            Row(
+                                                modifier = Modifier.width(244.dp).padding(horizontal = 6.dp, vertical = 4.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onRowAction("COPY_ROW", r); contextRow = null }
+                                                if (hasClipboard) {
+                                                    WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onRowAction("PASTE_ROW", r); contextRow = null }
+                                                }
+                                                WsContextMiniAction(Icons.Outlined.Add, "Below", p.sheetsGreen) { onRowAction("INSERT_BELOW", r); contextRow = null }
+                                                WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", p.textPrimary) { onRowAction("CLEAR", r); contextRow = null }
+                                                WsContextMiniAction(Icons.Outlined.DeleteOutline, "Del", Color(0xFFDC2626)) { onRowAction("DELETE", r); contextRow = null }
+                                            }
+                                            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                                            WsInlineStepperActionRow(
+                                                label = "Insert",
+                                                unit = "Row(s)",
+                                                value = insRows,
+                                                minVal = 1,
+                                                maxVal = 99,
+                                                accent = p.sheetsGreen,
+                                                onValueChange = { insRows = it },
+                                                onApply = {
+                                                    if (onInsertRowsCount != null) onInsertRowsCount(r, insRows)
+                                                    else repeat(insRows) { onRowAction("INSERT_ABOVE", r) }
+                                                    contextRow = null
+                                                }
+                                            )
+                                            WsInlineStepperActionRow(
+                                                label = "Height",
+                                                unit = "dp",
+                                                value = rowHVal,
+                                                minVal = 16,
+                                                maxVal = 140,
+                                                accent = p.themeAccent,
+                                                onValueChange = { next ->
+                                                    rowHVal = next
+                                                    if (onSetRowHeight != null) onSetRowHeight(r, next.toFloat())
+                                                },
+                                                onApply = {
+                                                    if (onSetRowHeight != null) onSetRowHeight(r, rowHVal.toFloat())
+                                                    contextRow = null
+                                                }
+                                            )
+                                            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                                            WsHybridMenuItem(Icons.Outlined.Tune, "AutoFit Row", p.sheetsGreen) { onRowAction("AUTOFIT_ROW", r); contextRow = null }
+                                            WsHybridMenuItem(Icons.Outlined.FormatClear, "Clear Format Only", p.textPrimary) { onRowAction("CLEAR_FORMAT", r); contextRow = null }
+                                            if (onClearSelection != null && (effectiveRowRange != null || selectAll)) {
+                                                HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                                                WsHybridMenuItem(Icons.Outlined.Close, "Clear Selection", Color(0xFF2563EB)) { onClearSelection(); contextRow = null }
+                                            }
                                         }
                                     }
                                 }
                             }
+                            // Stable Multi-Row Range Drag Handle overlaid on Row Header Column so dragging NEVER unmounts mid-gesture
+                            if (effectiveRowRange != null && onSelectRowRange != null && rowTopOffsetsDp.size > 1) {
+                                val endVisIdx = (visibleRowIndexMap[effectiveRowRange.last] ?: 0).coerceIn(0, visibleRows.lastIndex.coerceAtLeast(0))
+                                val handleY = rowTopOffsetsDp[(endVisIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
+                                val latestRowAnchor by rememberUpdatedState(effectiveRowRange.first)
+                                var rowDragDeltaPx by remember { mutableFloatStateOf(0f) }
+                                var dragStartBottomDp by remember { mutableFloatStateOf(0f) }
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = (rowHeaderWidthDp - 16.dp).coerceAtLeast(0.dp), y = (handleY - 14.dp).coerceAtLeast(0.dp))
+                                        .size(28.dp)
+                                        .zIndex(5f)
+                                        .pointerInput(visibleRows, rowTopOffsetsDp) {
+                                            detectVerticalDragGestures(
+                                                onDragStart = {
+                                                    rowDragDeltaPx = 0f
+                                                    dragStartBottomDp = rowTopOffsetsDp[(endVisIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)]
+                                                },
+                                                onVerticalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    rowDragDeltaPx += dragAmount
+                                                    val targetYDp = dragStartBottomDp + with(density) { rowDragDeltaPx.toDp().value }
+                                                    var bestVisIdx = 0
+                                                    for (vi in visibleRows.indices) {
+                                                        val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
+                                                        if (targetYDp >= mid) bestVisIdx = vi
+                                                    }
+                                                    val targetActualRow = visibleRows[bestVisIdx]
+                                                    val a = latestRowAnchor.coerceIn(0, (numRows - 1).coerceAtLeast(0))
+                                                    onSelectRowRange(minOf(a, targetActualRow)..maxOf(a, targetActualRow))
+                                                }
+                                            )
+                                        }
+                                        .testTag("ws_row_drag_handle_${effectiveRowRange.last}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .shadow(3.dp, CircleShape)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF2563EB))
+                                            .border(1.5.dp, Color.White, CircleShape)
+                                    )
+                                }
+                            }
                         }
                     }
-
-                    val colWidthsScaled = remember(numCols, sheet.colWidthsDp, scale) {
-                        List(numCols) { cc -> (sheet.colWidthsDp[cc] ?: defaultColW) * scale }
-                    }
-                    val colLeftOffsetsDp = remember(colWidthsScaled) {
-                        val list = FloatArray(colWidthsScaled.size + 1)
-                        var acc = 0f
-                        colWidthsScaled.forEachIndexed { i, w ->
-                            list[i] = acc
-                            acc += w
-                        }
-                        list[colWidthsScaled.size] = acc
-                        list
-                    }
-                    val rowHeightsScaled = remember(visibleRows, sheet.rowHeightsDp, scale) {
-                        visibleRows.map { rr -> (sheet.rowHeightsDp[rr] ?: defaultRowH) * scale }
-                    }
-                    val rowTopOffsetsDp = remember(rowHeightsScaled) {
-                        val list = FloatArray(rowHeightsScaled.size + 1)
-                        var acc = 0f
-                        rowHeightsScaled.forEachIndexed { i, h ->
-                            list[i] = acc
-                            acc += h
-                        }
-                        list[rowHeightsScaled.size] = acc
-                        list
-                    }
-                    val visibleRowIndexMap = remember(visibleRows) {
-                        visibleRows.withIndex().associate { (visIdx, rr) -> rr to visIdx }
-                    }
-
                     Box(modifier = Modifier.horizontalScroll(hScroll)) {
                         Column {
                         visibleRows.forEach { r ->
                             val rowH = ((sheet.rowHeightsDp[r] ?: defaultRowH) * scale).dp
-                            val isManualBreak = r in pageSetup.pageBreaks
                             Row {
                                 for (c in 0 until numCols) {
-                                    // Skip non-origin cells inside merged regions
+                                    // Preserve grid alignment when rectangular merges span multiple rows or columns
                                     val merge = sheet.merged.find { it.contains(r, c) }
-                                    if (merge != null && !merge.isOrigin(r, c)) continue
+                                    if (merge != null && !merge.isOrigin(r, c)) {
+                                        if (r > merge.startRow && c == merge.startCol) {
+                                            var skipWVal = 0f
+                                            for (mc in merge.startCol..merge.endCol.coerceAtMost(numCols - 1)) {
+                                                skipWVal += (sheet.colWidthsDp[mc] ?: defaultColW) * scale
+                                            }
+                                            val originStyle = sheet.styles[wsCellKey(merge.startRow, merge.startCol)]
+                                            Spacer(
+                                                Modifier
+                                                    .width(skipWVal.dp)
+                                                    .height(rowH)
+                                                    .background(originStyle?.fillColor ?: p.gridBg)
+                                            )
+                                        }
+                                        continue
+                                    }
                                     val spanCols = if (merge != null) merge.endCol - merge.startCol + 1 else 1
                                     var colWVal = 0f
                                     for (mc in c until (c + spanCols).coerceAtMost(numCols)) {
@@ -1224,7 +1221,9 @@ fun WsSheetsGrid(
                                     val raw = sheet.cells[key].orEmpty()
                                     val style = sheet.styles[key]
                                     val isSelected = r == selectedRow && c == selectedCol
+                                    val inCellRectRange = normCellRange?.contains(r, c) == true
                                     val inHighlightRange = selectAll ||
+                                        inCellRectRange ||
                                         (effectiveRowRange != null && r in effectiveRowRange) ||
                                         (effectiveColRange != null && c in effectiveColRange)
                                     val isPrecedent = key in precedents
@@ -1488,10 +1487,6 @@ fun WsSheetsGrid(
                                                         .clickable { openValidationKey = key }
                                                 )
                                             }
-                                            // Fill handle dot
-                                            if (isSelected && !isInlineEditing) {
-                                                Box(Modifier.align(Alignment.BottomEnd).size(5.dp).background(p.sheetsGreen))
-                                            }
                                         }
 
                                         // Data Validation List Picker
@@ -1507,509 +1502,76 @@ fun WsSheetsGrid(
                                             }
                                         }
 
-                                        // Hybrid Crystal Glass Cell Menu:
-                                        // Top 2 Icon Strips (Clipboard + Quick Format/Colors) + Concise 5-Item Bottom List
-                                        CrystalFloatingPopup(
+                                        WsSheetsCellContextMenu(
+                                            row = r,
+                                            col = c,
                                             expanded = contextCell == (r to c),
-                                            onDismissRequest = { contextCell = null }
-                                        ) {
-                                            var colorPanel by remember(contextCell) { mutableStateOf<String?>(null) } // "FILL" | "TEXT" | null
-                                            var subPanel by remember(contextCell) { mutableStateOf<String?>(null) }   // "INSERT" | "DELETE" | null
-                                            var insCnt by remember(contextCell, lastInsertRowCount) { mutableIntStateOf(lastInsertRowCount.coerceIn(1, 99)) }
-
-                                            // Row 1: Clipboard & Painter
-                                            Row(
-                                                modifier = Modifier
-                                                    .width(236.dp)
-                                                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                WsContextMiniAction(Icons.Outlined.ContentCut, "Cut", p.textPrimary) { onCellAction("CUT", r, c); contextCell = null }
-                                                WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onCellAction("COPY", r, c); contextCell = null }
-                                                WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onCellAction("PASTE", r, c); contextCell = null }
-                                                WsContextMiniAction(Icons.Outlined.FormatPaint, "Format", p.textPrimary) { onCellAction("PAINTER", r, c); contextCell = null }
-                                                WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", Color(0xFFDC2626)) { onCellAction("CLEAR", r, c); contextCell = null }
-                                            }
-                                            HorizontalDivider(color = p.divider, thickness = 0.55.dp)
-                                            // Row 2: Quick Formatting & Color Toggles
-                                            Row(
-                                                modifier = Modifier
-                                                    .width(236.dp)
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                WsContextIconOnlyBtn(Icons.Outlined.Edit, "Edit Cell", p.sheetsGreen) { onStartInlineEdit(r, c); contextCell = null }
-                                                WsContextIconOnlyBtn(Icons.Outlined.FormatBold, "Bold", if (style?.bold == true) p.sheetsGreen else p.textPrimary, active = style?.bold == true) { onCellAction("BOLD", r, c) }
-                                                WsContextIconOnlyBtn(Icons.Outlined.FormatItalic, "Italic", if (style?.italic == true) p.sheetsGreen else p.textPrimary, active = style?.italic == true) { onCellAction("ITALIC", r, c) }
-                                                WsContextIconOnlyBtn(Icons.Outlined.WrapText, "Wrap Text", if (style?.wrapText == true) p.sheetsGreen else p.textPrimary, active = style?.wrapText == true) { onCellAction("WRAP", r, c) }
-                                                WsContextIconOnlyBtn(
-                                                    Icons.Outlined.FormatColorFill,
-                                                    "Fill Color",
-                                                    style?.fillColor ?: p.sheetsGreen,
-                                                    active = colorPanel == "FILL"
-                                                ) { colorPanel = if (colorPanel == "FILL") null else "FILL" }
-                                                WsContextIconOnlyBtn(
-                                                    Icons.Outlined.FormatColorText,
-                                                    "Font Color",
-                                                    style?.textColor ?: p.textPrimary,
-                                                    active = colorPanel == "TEXT"
-                                                ) { colorPanel = if (colorPanel == "TEXT") null else "TEXT" }
-                                            }
-
-                                            // Inline Fill / Font Color Swatch Bar
-                                            if (colorPanel != null) {
-                                                val isFill = colorPanel == "FILL"
-                                                val swatches = if (isFill) {
-                                                    listOf<Color?>(null, Color(0xFFFEF08A), Color(0xFFDCFCE7), Color(0xFFDBEAFE), Color(0xFFFEE2E2), Color(0xFFF3E8FF), Color(0xFF1E293B))
-                                                } else {
-                                                    listOf<Color?>(null, Color(0xFF111827), Color(0xFFDC2626), Color(0xFF2563EB), Color(0xFF107C41), Color(0xFFD97706), Color(0xFF7C3AED))
-                                                }
-                                                Row(
-                                                    modifier = Modifier
-                                                        .width(236.dp)
-                                                        .background(p.surfaceBg.copy(alpha = 0.45f))
-                                                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    swatches.forEach { swatch ->
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(22.dp)
-                                                                .clip(CircleShape)
-                                                                .background(swatch ?: p.inputBg)
-                                                                .border(
-                                                                    width = 1.dp,
-                                                                    color = if (swatch == null) Color(0xFFDC2626).copy(alpha = 0.65f) else p.strongDivider,
-                                                                    shape = CircleShape
-                                                                )
-                                                                .clickable {
-                                                                    if (isFill) onSetCellFillColor?.invoke(r, c, swatch)
-                                                                    else onSetCellTextColor?.invoke(r, c, swatch)
-                                                                    colorPanel = null
-                                                                    contextCell = null
-                                                                },
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            if (swatch == null) {
-                                                                Icon(Icons.Outlined.Close, contentDescription = "Reset color", tint = Color(0xFFDC2626), modifier = Modifier.size(12.dp))
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                                            // Concise 5-Item Bottom List (Options 5 Sort/Filter & 6 Comment removed)
-                                            WsHybridMenuItem(Icons.Outlined.AddBox, "Insert...", p.sheetsGreen) {
-                                                subPanel = if (subPanel == "INSERT") null else "INSERT"
-                                            }
-                                            if (subPanel == "INSERT") {
-                                                Column(
-                                                    modifier = Modifier
-                                                        .width(236.dp)
-                                                        .background(p.surfaceBg.copy(alpha = 0.45f))
-                                                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Text("Count:", fontSize = 10.sp, color = p.textSecondary)
-                                                        Box(
-                                                            Modifier.size(22.dp).clip(RoundedCornerShape(5.dp)).background(p.inputBg).clickable { insCnt = (insCnt - 1).coerceAtLeast(1) },
-                                                            contentAlignment = Alignment.Center
-                                                        ) { Icon(Icons.Outlined.Remove, null, tint = p.textPrimary, modifier = Modifier.size(12.dp)) }
-                                                        Text("$insCnt", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.textPrimary, modifier = Modifier.padding(horizontal = 4.dp))
-                                                        Box(
-                                                            Modifier.size(22.dp).clip(RoundedCornerShape(5.dp)).background(p.inputBg).clickable { insCnt = (insCnt + 1).coerceAtMost(99) },
-                                                            contentAlignment = Alignment.Center
-                                                        ) { Icon(Icons.Outlined.Add, null, tint = p.textPrimary, modifier = Modifier.size(12.dp)) }
-                                                    }
-                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        Text(
-                                                            "+ $insCnt Row(s)",
-                                                            fontSize = 10.5.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = p.sheetsGreen,
-                                                            textAlign = TextAlign.Center,
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .clip(RoundedCornerShape(6.dp))
-                                                                .background(p.sheetsGreen.copy(alpha = 0.14f))
-                                                                .clickable {
-                                                                    if (onInsertRowsCount != null) onInsertRowsCount(r, insCnt)
-                                                                    else repeat(insCnt) { onRowAction("INSERT_ABOVE", r) }
-                                                                    contextCell = null
-                                                                }
-                                                                .padding(vertical = 5.dp)
-                                                        )
-                                                        Text(
-                                                            "+ $insCnt Col(s)",
-                                                            fontSize = 10.5.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = p.sheetsGreen,
-                                                            textAlign = TextAlign.Center,
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .clip(RoundedCornerShape(6.dp))
-                                                                .background(p.sheetsGreen.copy(alpha = 0.14f))
-                                                                .clickable {
-                                                                    if (onInsertColsCount != null) onInsertColsCount(c, insCnt)
-                                                                    else repeat(insCnt) { onColAction("INSERT_LEFT", c) }
-                                                                    contextCell = null
-                                                                }
-                                                                .padding(vertical = 5.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            WsHybridMenuItem(Icons.Outlined.DeleteOutline, "Delete...", Color(0xFFDC2626)) {
-                                                subPanel = if (subPanel == "DELETE") null else "DELETE"
-                                            }
-                                            if (subPanel == "DELETE") {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .width(236.dp)
-                                                        .background(p.surfaceBg.copy(alpha = 0.45f))
-                                                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Text(
-                                                        "Delete Row",
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = Color(0xFFDC2626),
-                                                        textAlign = TextAlign.Center,
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .clip(RoundedCornerShape(6.dp))
-                                                            .background(Color(0xFFDC2626).copy(alpha = 0.12f))
-                                                            .clickable { onRowAction("DELETE", r); contextCell = null }
-                                                            .padding(vertical = 5.dp)
-                                                    )
-                                                    Text(
-                                                        "Delete Col",
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = Color(0xFFDC2626),
-                                                        textAlign = TextAlign.Center,
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .clip(RoundedCornerShape(6.dp))
-                                                            .background(Color(0xFFDC2626).copy(alpha = 0.12f))
-                                                            .clickable { onColAction("DELETE", c); contextCell = null }
-                                                            .padding(vertical = 5.dp)
-                                                    )
-                                                }
-                                            }
-                                            WsHybridMenuItem(Icons.Outlined.CleaningServices, "Clear Contents", p.textPrimary) {
-                                                onCellAction("CLEAR", r, c)
-                                                contextCell = null
-                                            }
-                                            WsHybridMenuItem(Icons.Outlined.FormatShapes, "Format Cells...", p.themeAccent) {
-                                                onOpenFormatCells?.invoke(r, c)
-                                                contextCell = null
-                                            }
-                                            Row(
-                                                modifier = Modifier
-                                                    .width(236.dp)
-                                                    .minimumInteractiveComponentSize()
-                                                    .clickable {
-                                                        onOpenHyperlink?.invoke(r, c)
-                                                        contextCell = null
-                                                    }
-                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(9.dp)
-                                            ) {
-                                                Icon(Icons.Outlined.Link, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(15.dp))
-                                                Text("Hyperlink...", fontSize = 11.5.sp, color = p.textPrimary, modifier = Modifier.weight(1f))
-                                                if (!linkUrl.isNullOrBlank()) {
-                                                    Text(
-                                                        "Open",
-                                                        fontSize = 9.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color(0xFF2563EB),
-                                                        modifier = Modifier
-                                                            .clip(CircleShape)
-                                                            .background(Color(0xFF2563EB).copy(alpha = 0.14f))
-                                                            .clickable { onOpenLink(linkUrl); contextCell = null }
-                                                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
+                                            style = style,
+                                            linkUrl = linkUrl,
+                                            lastInsertRowCount = lastInsertRowCount,
+                                            onDismiss = { contextCell = null },
+                                            onCellAction = onCellAction,
+                                            onRowAction = onRowAction,
+                                            onColAction = onColAction,
+                                            onStartInlineEdit = onStartInlineEdit,
+                                            onSetCellFillColor = onSetCellFillColor,
+                                            onSetCellTextColor = onSetCellTextColor,
+                                            onInsertRowsCount = onInsertRowsCount,
+                                            onInsertColsCount = onInsertColsCount,
+                                            onOpenFormatCells = onOpenFormatCells,
+                                            onOpenHyperlink = onOpenHyperlink,
+                                            onOpenLink = onOpenLink
+                                        )
                                     }
                                 }
                             }
                         }
                         } // End cell Column
 
-                        // Dedicated Interactive Page Break View Overlay (Blue Frame, Centered Page N Watermark, A4P Pill, Capsule & Corner Handles)
-                        if (viewMode == WsSheetViewMode.PAGE_BREAK && colLeftOffsetsDp.size > 1 && rowTopOffsetsDp.size > 1) {
-                            val minC = breakPlan.printMinCol.coerceIn(0, numCols - 1)
-                            val baseMaxC = breakPlan.printMaxCol.coerceIn(minC, numCols - 1)
-                            val minVisR = (visibleRowIndexMap[breakPlan.printMinRow] ?: 0).coerceIn(0, visibleRows.lastIndex)
-                            val baseMaxVisR = (visibleRowIndexMap[breakPlan.printMaxRow] ?: visibleRows.lastIndex.coerceAtMost(11)).coerceIn(minVisR, visibleRows.lastIndex)
+                        WsSheetsCellRangeOverlay(
+                            normCellRange = normCellRange,
+                            selectedRow = selectedRow,
+                            selectedCol = selectedCol,
+                            numCols = numCols,
+                            visibleRows = visibleRows,
+                            visibleRowIndexMap = visibleRowIndexMap,
+                            colLeftOffsetsDp = colLeftOffsetsDp,
+                            rowTopOffsetsDp = rowTopOffsetsDp,
+                            activeResizingCol = activeResizingCol,
+                            activeResizingRow = activeResizingRow,
+                            isInlineEditing = isInlineEditing,
+                            hasHeaderRangeSelection = effectiveRowRange != null || effectiveColRange != null || selectAll,
+                            onSelectCellRange = onSelectCellRange
+                        )
 
-                            var dragAxis by remember { mutableStateOf<String?>(null) } // "RIGHT" | "BOTTOM" | "CORNER"
-                            var dragDeltaPx by remember { mutableStateOf(Offset.Zero) }
-
-                            val dragDxDp = with(density) { dragDeltaPx.x.toDp().value }
-                            val dragDyDp = with(density) { dragDeltaPx.y.toDp().value }
-
-                            val previewMaxC = remember(dragAxis, dragDxDp, baseMaxC, colLeftOffsetsDp) {
-                                if (dragAxis == "RIGHT" || dragAxis == "CORNER") {
-                                    val targetRight = (colLeftOffsetsDp[baseMaxC + 1] + dragDxDp).coerceAtLeast(colLeftOffsetsDp[minC + 1])
-                                    var best = minC
-                                    for (cc in minC until numCols) {
-                                        val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
-                                        if (targetRight >= mid) best = cc
-                                    }
-                                    best.coerceIn(minC, numCols - 1)
-                                } else baseMaxC
-                            }
-                            val previewMaxVisR = remember(dragAxis, dragDyDp, baseMaxVisR, rowTopOffsetsDp) {
-                                if (dragAxis == "BOTTOM" || dragAxis == "CORNER") {
-                                    val targetBottom = (rowTopOffsetsDp[baseMaxVisR + 1] + dragDyDp).coerceAtLeast(rowTopOffsetsDp[minVisR + 1])
-                                    var best = minVisR
-                                    for (vi in minVisR until visibleRows.size) {
-                                        val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
-                                        if (targetBottom >= mid) best = vi
-                                    }
-                                    best.coerceIn(minVisR, visibleRows.lastIndex)
-                                } else baseMaxVisR
-                            }
-                            val previewMaxRowActual = visibleRows[previewMaxVisR]
-
-                            val boxLeftDp = colLeftOffsetsDp[minC].dp
-                            val boxRightDp = colLeftOffsetsDp[previewMaxC + 1].dp
-                            val boxTopDp = rowTopOffsetsDp[minVisR].dp
-                            val boxBottomDp = rowTopOffsetsDp[previewMaxVisR + 1].dp
-                            val boxWidthDp = (boxRightDp - boxLeftDp).coerceAtLeast(48.dp)
-                            val boxHeightDp = (boxBottomDp - boxTopDp).coerceAtLeast(36.dp)
-                            val pbBlue = Color(0xFF2563EB)
-
-                            // 1) Page Chunk Watermarks ("Page 1", "Page 2", ...) + Internal Break Lines
-                            breakPlan.rowChunks.forEachIndexed { rIdx, rChunk ->
-                                val cTopIdx = visibleRowIndexMap[rChunk.first] ?: return@forEachIndexed
-                                val cBotIdx = visibleRowIndexMap[rChunk.last] ?: return@forEachIndexed
-                                val chunkTop = rowTopOffsetsDp[cTopIdx].dp
-                                val chunkBot = rowTopOffsetsDp[(cBotIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
-                                breakPlan.colChunks.forEachIndexed { cIdx, cChunk ->
-                                    val cLeft = colLeftOffsetsDp[cChunk.first.coerceIn(0, numCols - 1)].dp
-                                    val cRight = colLeftOffsetsDp[(cChunk.last + 1).coerceIn(1, numCols)].dp
-                                    val pgNum = rIdx * breakPlan.colChunks.size + cIdx + 1
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(x = cLeft, y = chunkTop)
-                                            .width((cRight - cLeft).coerceAtLeast(40.dp))
-                                            .height((chunkBot - chunkTop).coerceAtLeast(24.dp)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "Page $pgNum",
-                                            fontSize = (22f * scale).coerceIn(14f, 34f).sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF334155).copy(alpha = 0.24f),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 2) Crisp Blue Outer Page Boundary + Internal Break Lines
-                            Canvas(
-                                modifier = Modifier
-                                    .offset(x = boxLeftDp, y = boxTopDp)
-                                    .width(boxWidthDp)
-                                    .height(boxHeightDp)
-                            ) {
-                                val strokePx = 2.4.dp.toPx()
-                                drawRect(
-                                    color = pbBlue,
-                                    style = Stroke(width = strokePx)
-                                )
-                                val dashFx = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
-                                if (dragAxis == null) {
-                                    breakPlan.colChunks.dropLast(1).forEach { cChunk ->
-                                        val breakX = (colLeftOffsetsDp[(cChunk.last + 1).coerceIn(1, numCols)] - colLeftOffsetsDp[minC]).dp.toPx()
-                                        val isManual = cChunk.last in breakPlan.manualColBreakAfter
-                                        drawLine(
-                                            color = pbBlue,
-                                            start = Offset(breakX, 0f),
-                                            end = Offset(breakX, size.height),
-                                            strokeWidth = if (isManual) strokePx else 1.8.dp.toPx(),
-                                            pathEffect = if (isManual) null else dashFx
-                                        )
-                                    }
-                                    breakPlan.rowChunks.dropLast(1).forEach { rChunk ->
-                                        val visEnd = (visibleRowIndexMap[rChunk.last] ?: baseMaxVisR) + 1
-                                        val breakY = (rowTopOffsetsDp[visEnd.coerceAtMost(rowTopOffsetsDp.lastIndex)] - rowTopOffsetsDp[minVisR]).dp.toPx()
-                                        val isManual = rChunk.last in breakPlan.manualRowBreakAfter || rChunk.last in pageSetup.pageBreaks
-                                        drawLine(
-                                            color = pbBlue,
-                                            start = Offset(0f, breakY),
-                                            end = Offset(size.width, breakY),
-                                            strokeWidth = if (isManual) strokePx else 1.8.dp.toPx(),
-                                            pathEffect = if (isManual) null else dashFx
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 3) Top-Right Floating Page Info Pill (⚙ A4P • 1pg)
-                            Row(
-                                modifier = Modifier
-                                    .offset(
-                                        x = (boxRightDp - 88.dp).coerceAtLeast(boxLeftDp + 6.dp),
-                                        y = boxTopDp + 6.dp
-                                    )
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xD80F172A))
-                                    .border(0.8.dp, pbBlue.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-                                    .clickable { onCellAction("PAGE_SETUP", selectedRow, selectedCol) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Outlined.Tune, contentDescription = "Page Setup", tint = Color(0xFF93C5FD), modifier = Modifier.size(11.dp))
-                                Text(
-                                    text = "${breakPlan.paperShortLabel} • ${breakPlan.totalPages}pg",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    maxLines = 1
-                                )
-                            }
-
-                            // 4) Right Edge Center Vertical Capsule Handle ("0" shape)
-                            Box(
-                                modifier = Modifier
-                                    .offset(x = boxRightDp - 20.dp, y = boxTopDp + boxHeightDp / 2 - 24.dp)
-                                    .size(40.dp, 48.dp)
-                                    .pointerInput(minC, baseMaxC, numCols) {
-                                        detectHorizontalDragGestures(
-                                            onDragStart = { dragAxis = "RIGHT"; dragDeltaPx = Offset.Zero },
-                                            onHorizontalDrag = { change, dragAmount ->
-                                                change.consume()
-                                                dragDeltaPx += Offset(dragAmount, 0f)
-                                            },
-                                            onDragEnd = {
-                                                onUpdatePrintAreaBounds?.invoke(breakPlan.printMinRow, previewMaxRowActual, minC, previewMaxC)
-                                                dragAxis = null
-                                                dragDeltaPx = Offset.Zero
-                                            },
-                                            onDragCancel = { dragAxis = null; dragDeltaPx = Offset.Zero }
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(7.dp)
-                                        .height(24.dp)
-                                        .shadow(3.dp, CircleShape)
-                                        .clip(CircleShape)
-                                        .background(Color.White)
-                                        .border(2.dp, pbBlue, CircleShape)
-                                )
-                            }
-
-                            // 5) Bottom Edge Center Horizontal Capsule Handle ("0" shape)
-                            Box(
-                                modifier = Modifier
-                                    .offset(x = boxLeftDp + boxWidthDp / 2 - 24.dp, y = boxBottomDp - 20.dp)
-                                    .size(48.dp, 40.dp)
-                                    .pointerInput(minVisR, baseMaxVisR, visibleRows.size) {
-                                        detectVerticalDragGestures(
-                                            onDragStart = { dragAxis = "BOTTOM"; dragDeltaPx = Offset.Zero },
-                                            onVerticalDrag = { change, dragAmount ->
-                                                change.consume()
-                                                dragDeltaPx += Offset(0f, dragAmount)
-                                            },
-                                            onDragEnd = {
-                                                onUpdatePrintAreaBounds?.invoke(breakPlan.printMinRow, previewMaxRowActual, minC, previewMaxC)
-                                                dragAxis = null
-                                                dragDeltaPx = Offset.Zero
-                                            },
-                                            onDragCancel = { dragAxis = null; dragDeltaPx = Offset.Zero }
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(24.dp)
-                                        .height(7.dp)
-                                        .shadow(3.dp, CircleShape)
-                                        .clip(CircleShape)
-                                        .background(Color.White)
-                                        .border(2.dp, pbBlue, CircleShape)
-                                )
-                            }
-
-                            // 6) Bottom-Right Corner Circular Handle with ⤡ Diagonal Resize Arrow
-                            Box(
-                                modifier = Modifier
-                                    .offset(x = boxRightDp - 20.dp, y = boxBottomDp - 20.dp)
-                                    .size(40.dp)
-                                    .pointerInput(minC, baseMaxC, minVisR, baseMaxVisR) {
-                                        detectDragGestures(
-                                            onDragStart = { dragAxis = "CORNER"; dragDeltaPx = Offset.Zero },
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                dragDeltaPx += dragAmount
-                                            },
-                                            onDragEnd = {
-                                                onUpdatePrintAreaBounds?.invoke(breakPlan.printMinRow, previewMaxRowActual, minC, previewMaxC)
-                                                dragAxis = null
-                                                dragDeltaPx = Offset.Zero
-                                            },
-                                            onDragCancel = { dragAxis = null; dragDeltaPx = Offset.Zero }
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Canvas(
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .shadow(4.dp, CircleShape)
-                                        .clip(CircleShape)
-                                        .background(pbBlue)
-                                        .border(1.5.dp, Color.White, CircleShape)
-                                ) {
-                                    val pad = size.width * 0.28f
-                                    val end = size.width - pad
-                                    drawLine(Color.White, Offset(pad, pad), Offset(end, end), strokeWidth = 1.8f, cap = StrokeCap.Round)
-                                    // Top-left arrowhead
-                                    drawLine(Color.White, Offset(pad, pad), Offset(pad + 4.5f, pad), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                                    drawLine(Color.White, Offset(pad, pad), Offset(pad, pad + 4.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                                    // Bottom-right arrowhead
-                                    drawLine(Color.White, Offset(end, end), Offset(end - 4.5f, end), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                                    drawLine(Color.White, Offset(end, end), Offset(end, end - 4.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                                }
-                            }
-
-                            // Live Range Pill while dragging Page Break handles
-                            if (dragAxis != null) {
-                                Text(
-                                    text = "${wsColLetter(minC)}${breakPlan.printMinRow + 1}:${wsColLetter(previewMaxC)}${previewMaxRowActual + 1}",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    modifier = Modifier
-                                        .offset(x = (boxRightDp - 70.dp).coerceAtLeast(boxLeftDp + 4.dp), y = (boxBottomDp - 34.dp).coerceAtLeast(boxTopDp + 4.dp))
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(pbBlue)
-                                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                                )
-                            }
+                        if (viewMode == WsSheetViewMode.PAGE_BREAK) {
+                            WsSheetsPageBreakOverlay(
+                                sheet = sheet,
+                                pageSetup = pageSetup,
+                                breakPlan = breakPlan,
+                                numCols = numCols,
+                                numRows = numRows,
+                                visibleRows = visibleRows,
+                                visibleRowIndexMap = visibleRowIndexMap,
+                                colLeftOffsetsDp = colLeftOffsetsDp,
+                                rowTopOffsetsDp = rowTopOffsetsDp,
+                                defaultColW = defaultColW,
+                                defaultRowH = defaultRowH,
+                                scale = scale,
+                                selectedRow = selectedRow,
+                                selectedCol = selectedCol,
+                                showQuickPageLayoutMenu = showQuickPageLayoutMenu,
+                                onSetShowQuickPageLayoutMenu = { showQuickPageLayoutMenu = it },
+                                onUpdatePageBreak = onUpdatePageBreak,
+                                onUpdatePrintAreaBounds = onUpdatePrintAreaBounds,
+                                onToggleOrientation = onToggleOrientation,
+                                onCyclePaperSize = onCyclePaperSize,
+                                onCycleMarginPreset = onCycleMarginPreset,
+                                onToggleFitToOnePage = onToggleFitToOnePage,
+                                onSetPrintAreaToSelection = onSetPrintAreaToSelection,
+                                onResetPageBreaks = onResetPageBreaks,
+                                onOpenPageSetup = { onCellAction("PAGE_SETUP", selectedRow, selectedCol) }
+                            )
                         }
                     } // End horizontalScroll Box
                 }
@@ -2120,7 +1682,7 @@ fun WsSheetsGrid(
     }
 }
 
-// Smart Thumb-Zone Contextual Bottom Bar (appears above Sheet Tab Strip on row/col/all selection)
+// Smart Thumb-Zone Contextual Bottom Bar (appears above Sheet Tab Strip on row/col/cell-range/all selection)
 @Composable
 fun WsSelectionContextualBar(
     sheet: WsSheetData,
@@ -2141,9 +1703,15 @@ fun WsSelectionContextualBar(
     onClearSelectionCells: () -> Unit,
     onDeleteSelectionRange: () -> Unit,
     onClearSelectionMode: () -> Unit,
-    onToast: (String) -> Unit
+    onToast: (String) -> Unit,
+    selectedCellRange: WsCellRange? = null,
+    onCopySelectionRange: (() -> Unit)? = null,
+    onMergeCellRange: ((WsCellRange) -> Unit)? = null,
+    onClearSelectionFormatOnly: (() -> Unit)? = null,
+    onSetPrintAreaSelection: (() -> Unit)? = null
 ) {
-    val visible = selectedRowRange != null || selectedColRange != null || selectAll
+    val normCellRange = remember(selectedCellRange) { selectedCellRange?.normalized()?.takeUnless { it.isSingleCell } }
+    val visible = normCellRange != null || selectedRowRange != null || selectedColRange != null || selectAll
     val p = LocalWsPalette.current
     val glassEnabled = LocalGlassPopupsEnabled.current
     val clipboard = LocalClipboardManager.current
@@ -2155,11 +1723,12 @@ fun WsSelectionContextualBar(
     ) {
         val barBg = if (glassEnabled) p.glassPopoverBg else p.elevatedBg
         val rim = if (glassEnabled) p.glassRimColor else p.divider
-        val stats = remember(sheet.cells, evaluatedValues, selectedRowRange, selectedColRange, selectAll) {
-            sheet.computeRangeMathStats(selectedRowRange, selectedColRange, selectAll, evaluatedValues)
+        val stats = remember(sheet.cells, evaluatedValues, selectedRowRange, selectedColRange, selectAll, normCellRange) {
+            sheet.computeRangeMathStats(selectedRowRange, selectedColRange, selectAll, evaluatedValues, normCellRange)
         }
         val titleTag = when {
             selectAll -> "All"
+            normCellRange != null -> "${normCellRange.formatRef()} (${normCellRange.rowCount}R×${normCellRange.colCount}C)"
             selectedRowRange != null -> if (selectedRowRange.first == selectedRowRange.last) "Row ${selectedRowRange.first + 1}" else "Rows ${selectedRowRange.first + 1}–${selectedRowRange.last + 1}"
             selectedColRange != null -> if (selectedColRange.first == selectedColRange.last) "Col ${wsColLetter(selectedColRange.first)}" else "Cols ${wsColLetter(selectedColRange.first)}–${wsColLetter(selectedColRange.last)}"
             else -> ""
@@ -2173,7 +1742,7 @@ fun WsSelectionContextualBar(
                 .padding(horizontal = 8.dp, vertical = 5.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Row A: Selection pill + Live Math Stats Pills (tap to copy) + Quick action icons
+            // Row A: Selection pill + Live Math Stats Pills (tap to copy) + Quick action chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2188,7 +1757,7 @@ fun WsSelectionContextualBar(
                     color = Color.White,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color(0xFF2563EB))
+                        .background(if (normCellRange != null) p.sheetsGreen else Color(0xFF2563EB))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 )
                 if (stats != null) {
@@ -2220,6 +1789,12 @@ fun WsSelectionContextualBar(
                         )
                     }
                 }
+                if (normCellRange != null && onCopySelectionRange != null) {
+                    WsThumbBarChip("Copy", p.textPrimary, p.inputBg, onCopySelectionRange)
+                }
+                if (normCellRange != null && onMergeCellRange != null) {
+                    WsThumbBarChip("Merge", p.sheetsGreen, p.sheetsGreen.copy(alpha = 0.14f)) { onMergeCellRange(normCellRange) }
+                }
                 if (hasClipboard && !selectAll) {
                     WsThumbBarChip("Paste", p.textPrimary, p.inputBg, onPasteSelection)
                 }
@@ -2228,8 +1803,14 @@ fun WsSelectionContextualBar(
                     WsThumbBarChip("Z→A", p.textPrimary, p.inputBg) { onSortCol(selectedColRange.first, false) }
                     WsThumbBarChip("AutoFit", p.sheetsGreen, p.sheetsGreen.copy(alpha = 0.12f)) { onAutoFitColRange(selectedColRange) }
                 }
+                if (normCellRange != null && onSetPrintAreaSelection != null) {
+                    WsThumbBarChip("Print Area", Color(0xFF2563EB), Color(0xFF2563EB).copy(alpha = 0.13f), onSetPrintAreaSelection)
+                }
                 WsThumbBarChip("Clear", p.textPrimary, p.inputBg, onClearSelectionCells)
-                if (!selectAll) {
+                if (onClearSelectionFormatOnly != null) {
+                    WsThumbBarChip("Fmt Clear", p.textPrimary, p.inputBg, onClearSelectionFormatOnly)
+                }
+                if (!selectAll && normCellRange == null) {
                     WsThumbBarChip("Del", Color(0xFFDC2626), Color(0xFFDC2626).copy(alpha = 0.12f), onDeleteSelectionRange)
                 }
                 Box(
@@ -2576,7 +2157,7 @@ fun WsSheetTabStrip(
     }
 }
 
-// Glossy theme-synced Bottom Status Bar with centered Reset 100% pill & contextual Esc/Tab keys
+// Glossy theme-synced Bottom Status Bar with centered Reset 100% pill & contextual Esc / Tab / Enter keys
 @Composable
 fun WsStatusBar(
     statusText: String = "Ready",
@@ -2588,7 +2169,8 @@ fun WsStatusBar(
     onSetSlidesViewMode: ((WsSlidesViewMode) -> Unit)? = null,
     showEditKeys: Boolean = false,
     onEscKey: () -> Unit = {},
-    onTabKey: () -> Unit = {}
+    onTabKey: () -> Unit = {},
+    onEnterKey: () -> Unit = {}
 ) {
     val p = LocalWsPalette.current
     val isOutOfResetRange = zoomPercent != 100
@@ -2608,14 +2190,14 @@ fun WsStatusBar(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left section: contextual Esc/Tab edit keys when active, otherwise status text
+            // Left section: contextual Esc / Tab / Enter edit keys when active, otherwise status text
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 AnimatedVisibility(visible = showEditKeys, enter = fadeIn(), exit = fadeOut()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -2623,7 +2205,7 @@ fun WsStatusBar(
                                 .background(p.inputBg)
                                 .border(0.6.dp, p.strongDivider, RoundedCornerShape(6.dp))
                                 .clickable(onClick = onEscKey)
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
                                 .testTag("status_esc_btn"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -2636,11 +2218,23 @@ fun WsStatusBar(
                                 .background(accent.copy(alpha = 0.14f))
                                 .border(0.6.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
                                 .clickable(onClick = onTabKey)
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
                                 .testTag("status_tab_btn"),
                             contentAlignment = Alignment.Center
                         ) {
                             Text("Tab ⇥", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(p.sheetsGreen)
+                                .clickable(onClick = onEnterKey)
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                .testTag("status_enter_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Enter ↵", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
                         }
                     }
                 }
@@ -2745,7 +2339,7 @@ fun WsStatusBar(
 }
 
 @Composable
-private fun WsHybridMenuItem(
+internal fun WsHybridMenuItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     tint: Color,
@@ -2768,7 +2362,7 @@ private fun WsHybridMenuItem(
 
 // Compact vertical icon + short label button used in top context menu strips
 @Composable
-private fun WsContextMiniAction(
+internal fun WsContextMiniAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     tint: Color,
@@ -2790,7 +2384,7 @@ private fun WsContextMiniAction(
 
 // Compact icon-only toggle/action button for hybrid context menu quick strips
 @Composable
-private fun WsContextIconOnlyBtn(
+internal fun WsContextIconOnlyBtn(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDesc: String,
     tint: Color,
@@ -2822,9 +2416,42 @@ private fun WsContextIconOnlyBtn(
     }
 }
 
+// Compact quick chip inside the Page Break Layout HUD
+@Composable
+internal fun WsPageHudChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val p = LocalWsPalette.current
+    Row(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .springPressScale()
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (active) accent else p.inputBg)
+            .border(0.65.dp, if (active) accent else p.divider, RoundedCornerShape(7.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = if (active) Color.White else accent, modifier = Modifier.size(12.dp))
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (active) Color.White else p.textPrimary,
+            maxLines = 1
+        )
+    }
+}
+
 // Inline editable numeric stepper row for Insert Row(s)/Col(s), Row Height, and Column Width
 @Composable
-private fun WsInlineStepperActionRow(
+internal fun WsInlineStepperActionRow(
     label: String,
     unit: String,
     value: Int,

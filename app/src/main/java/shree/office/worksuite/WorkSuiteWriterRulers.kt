@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,20 +23,29 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.InsertPageBreak
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,16 +56,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import shree.office.model.DocBlockType
 import shree.office.model.DocDocument
+import shree.office.model.HorizontalAlign
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun WsHorizontalRuler(
@@ -186,7 +205,7 @@ fun WsVerticalRuler() {
     }
 }
 
-// Clean Mobile Read-Only Reading Mode (separated from desktop Print Layout Editing)
+// Editorial Mobile Read Mode Canvas with sticky reader controls, progress indicator, and rich block styling
 @Composable
 fun WsWriterReadModeCanvas(
     doc: DocDocument,
@@ -194,59 +213,380 @@ fun WsWriterReadModeCanvas(
     paperInk: Color,
     paperMuted: Color,
     searchQuery: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSwitchToPrintLayout: (() -> Unit)? = null
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(paperBg)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text(
-            text = "READ MODE  •  Tap Print Layout below to edit in desktop page view",
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = paperMuted
-        )
-        HorizontalDivider(color = paperMuted.copy(alpha = 0.2f))
-        doc.blocks.forEach { blk ->
-            if (blk.type == DocBlockType.DIVIDER) {
-                HorizontalDivider(color = paperMuted.copy(alpha = 0.35f))
-            } else if (blk.type == DocBlockType.PAGE_BREAK) {
-                Text("— Page Break —", fontSize = 10.sp, color = paperMuted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
-            } else if (blk.type == DocBlockType.TABLE) {
-                Column(Modifier.fillMaxWidth().border(0.7.dp, paperMuted.copy(alpha = 0.4f))) {
-                    blk.tableRows.forEachIndexed { r, row ->
-                        Row(Modifier.fillMaxWidth().background(if (r == 0) paperMuted.copy(alpha = 0.1f) else Color.Transparent)) {
-                            row.forEach { cell ->
-                                Text(cell, fontSize = 13.sp, fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal, color = paperInk, modifier = Modifier.weight(1f).border(0.4.dp, paperMuted.copy(alpha = 0.3f)).padding(6.dp))
+    val p = LocalWsPalette.current
+    val scrollState = rememberScrollState()
+    var readerFontScale by remember { mutableFloatStateOf(1.0f) }
+    // 0 = Document Default, 1 = Warm Sepia, 2 = Night Slate
+    var readerThemeIdx by remember { mutableIntStateOf(0) }
+
+    val (effBg, effInk, effMuted) = when (readerThemeIdx) {
+        1 -> Triple(Color(0xFFFBF5E8), Color(0xFF2D2218), Color(0xFF7B6753))
+        2 -> Triple(Color(0xFF111827), Color(0xFFF1F5F9), Color(0xFF94A3B8))
+        else -> Triple(paperBg, paperInk, paperMuted)
+    }
+    val chromeBg = when (readerThemeIdx) {
+        1 -> Color(0xFFF3E9D4)
+        2 -> Color(0xFF1E293B)
+        else -> if (p.isDark) Color(0xFF1A2232) else Color(0xFFF1F5F9)
+    }
+    val chromeInk = when (readerThemeIdx) {
+        1 -> Color(0xFF2D2218)
+        2 -> Color(0xFFF1F5F9)
+        else -> p.textPrimary
+    }
+
+    val totalWords = remember(doc.blocks) { doc.countWords() }
+    val estMinutes = remember(totalWords) { ((totalWords + 179) / 180).coerceAtLeast(1) }
+    val scrollFraction = if (scrollState.maxValue > 0) {
+        (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
+    } else 1f
+
+    Column(modifier = modifier.fillMaxSize().background(effBg)) {
+        // Sticky Mobile Reader Control Bar
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(chromeBg)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null, tint = p.writerBlue, modifier = Modifier.size(15.dp))
+                Text(
+                    text = "${totalWords}w • ~${estMinutes}m read",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = chromeInk,
+                    maxLines = 1
+                )
+                Spacer(Modifier.width(4.dp))
+                // Paper Theme Pills
+                listOf(
+                    Triple(0, "Crisp", Color(0xFFFFFFFF)),
+                    Triple(1, "Sepia", Color(0xFFFBF5E8)),
+                    Triple(2, "Night", Color(0xFF111827))
+                ).forEach { (idx, lbl, dotCol) ->
+                    val sel = readerThemeIdx == idx
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(if (sel) p.writerBlue.copy(alpha = 0.16f) else Color.Transparent)
+                            .border(0.7.dp, if (sel) p.writerBlue else effMuted.copy(alpha = 0.35f), CircleShape)
+                            .clickable { readerThemeIdx = idx }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(dotCol)
+                                .border(0.7.dp, effMuted.copy(alpha = 0.5f), CircleShape)
+                        )
+                        Text(
+                            lbl,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) p.writerBlue else chromeInk
+                        )
+                    }
+                }
+                // Reader Font Scale Stepper (A- / 100% / A+)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(effMuted.copy(alpha = 0.12f))
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        "A−",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = chromeInk,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable { readerFontScale = (readerFontScale - 0.1f).coerceIn(0.8f, 1.5f) }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
+                    Text(
+                        "${(readerFontScale * 100).roundToInt()}%",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.writerBlue
+                    )
+                    Text(
+                        "A+",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = chromeInk,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable { readerFontScale = (readerFontScale + 0.1f).coerceIn(0.8f, 1.5f) }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
+                }
+                if (onSwitchToPrintLayout != null) {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(p.writerBlue)
+                            .clickable(onClick = onSwitchToPrintLayout)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "Switch to Print View", tint = Color.White, modifier = Modifier.size(12.dp))
+                        Text("Edit", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+            }
+            // Live reading progress strip
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .background(effMuted.copy(alpha = 0.16f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(scrollFraction.coerceAtLeast(0.03f))
+                        .fillMaxHeight()
+                        .background(p.writerBlue)
+                )
+            }
+        }
+
+        // Centered Editorial Document Stream
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(scrollState),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                var pageSectionNum = 1
+                doc.blocks.forEachIndexed { blkIdx, blk ->
+                    val st = blk.style
+                    when (blk.type) {
+                        DocBlockType.DIVIDER -> {
+                            HorizontalDivider(color = effMuted.copy(alpha = 0.30f), modifier = Modifier.padding(vertical = 8.dp))
+                        }
+                        DocBlockType.PAGE_BREAK -> {
+                            pageSectionNum++
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = effMuted.copy(alpha = 0.25f))
+                                Text(
+                                    "Page $pageSectionNum",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = effMuted,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(effMuted.copy(alpha = 0.12f))
+                                        .padding(horizontal = 9.dp, vertical = 2.dp)
+                                )
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = effMuted.copy(alpha = 0.25f))
+                            }
+                        }
+                        DocBlockType.IMAGE -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(effMuted.copy(alpha = 0.08f))
+                                    .border(0.7.dp, effMuted.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (!blk.imageUri.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = blk.imageUri,
+                                        contentDescription = blk.text.ifBlank { "Document image" },
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(210.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                }
+                                if (blk.text.isNotBlank()) {
+                                    Text(blk.text, fontSize = 11.5.sp, color = effMuted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+                        DocBlockType.TABLE -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(0.8.dp, effMuted.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
+                            ) {
+                                blk.tableRows.forEachIndexed { r, row ->
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                when {
+                                                    r == 0 -> p.writerBlue.copy(alpha = 0.12f)
+                                                    r % 2 == 1 -> effMuted.copy(alpha = 0.05f)
+                                                    else -> Color.Transparent
+                                                }
+                                            )
+                                    ) {
+                                        row.forEach { cell ->
+                                            Text(
+                                                text = cell,
+                                                fontSize = (13.5f * readerFontScale).sp,
+                                                fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal,
+                                                color = effInk,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .border(0.4.dp, effMuted.copy(alpha = 0.22f))
+                                                    .padding(horizontal = 8.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        else -> {
+                            if (blk.text.isBlank()) {
+                                Spacer(Modifier.height((6f * readerFontScale).dp))
+                                return@forEachIndexed
+                            }
+                            val baseSize = when (blk.type) {
+                                DocBlockType.TITLE -> 23f
+                                DocBlockType.HEADING_1 -> 19.5f
+                                DocBlockType.HEADING_2 -> 17f
+                                DocBlockType.HEADING_3 -> 15f
+                                DocBlockType.FOOTNOTE -> 12.5f
+                                else -> st.fontSizeSp.coerceIn(11f, 20f).let { if (it < 13f) 14.5f else it }
+                            } * readerFontScale
+                            val textAlign = when (st.align) {
+                                HorizontalAlign.CENTER -> TextAlign.Center
+                                HorizontalAlign.RIGHT -> TextAlign.End
+                                HorizontalAlign.JUSTIFY -> TextAlign.Justify
+                                HorizontalAlign.LEFT -> TextAlign.Start
+                            }
+                            val blockTextColor = hexToColor(st.textColorHex)?.let { col ->
+                                // Ensure dark custom inks stay legible on Night Slate reader mode
+                                if (readerThemeIdx == 2 && (col.red + col.green + col.blue) < 0.9f) effInk else col
+                            } ?: effInk
+                            val annotated = remember(blk, blockTextColor, searchQuery) {
+                                buildStyledBlockAnnotatedString(blk, blockTextColor, wsComposeFontFamily(st.fontFamily), false, searchQuery)
+                            }
+                            val isCardBlock = blk.type in listOf(DocBlockType.QUOTE, DocBlockType.CALLOUT, DocBlockType.TEXT_BOX, DocBlockType.CODE_BLOCK)
+                            val cardModifier = if (isCardBlock) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(effMuted.copy(alpha = 0.09f))
+                                    .border(0.6.dp, effMuted.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = (st.leftIndentDp * 0.75f).coerceIn(0f, 110f).dp,
+                                        end = (st.rightIndentDp * 0.75f).coerceIn(0f, 90f).dp,
+                                        top = (st.spaceBeforeDp * 0.6f).dp,
+                                        bottom = (st.spaceAfterDp * 0.6f).dp
+                                    )
+                            }
+
+                            Row(modifier = cardModifier, verticalAlignment = Alignment.Top) {
+                                when (blk.type) {
+                                    DocBlockType.QUOTE -> {
+                                        Box(Modifier.width(3.dp).height(22.dp).background(p.writerBlue, RoundedCornerShape(2.dp)))
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    DocBlockType.BULLET -> {
+                                        Text("•", fontSize = baseSize.sp, fontWeight = FontWeight.Bold, color = p.writerBlue, modifier = Modifier.padding(end = 8.dp))
+                                    }
+                                    DocBlockType.NUMBERED -> {
+                                        val num = remember(doc.blocks, blkIdx) {
+                                            var c = 1; var pv = blkIdx - 1
+                                            while (pv >= 0 && doc.blocks.getOrNull(pv)?.type == DocBlockType.NUMBERED) { c++; pv-- }
+                                            c
+                                        }
+                                        Text("$num.", fontSize = baseSize.sp, fontWeight = FontWeight.SemiBold, color = p.writerBlue, modifier = Modifier.padding(end = 8.dp))
+                                    }
+                                    DocBlockType.CHECKLIST -> {
+                                        Icon(
+                                            if (blk.checked) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                                            contentDescription = null,
+                                            tint = if (blk.checked) p.writerBlue else effMuted,
+                                            modifier = Modifier.padding(top = 3.dp, end = 8.dp).size(16.dp)
+                                        )
+                                    }
+                                    else -> Unit
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = annotated,
+                                        fontFamily = if (blk.type == DocBlockType.CODE_BLOCK) FontFamily.Monospace else wsComposeFontFamily(st.fontFamily),
+                                        fontSize = baseSize.sp,
+                                        lineHeight = (baseSize * st.lineSpacing.coerceIn(1.15f, 2.2f)).sp,
+                                        fontWeight = if (st.bold || blk.type in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3)) FontWeight.Bold else FontWeight.Normal,
+                                        fontStyle = if (st.italic || blk.type == DocBlockType.QUOTE) FontStyle.Italic else FontStyle.Normal,
+                                        textDecoration = if (st.underline) TextDecoration.Underline else TextDecoration.None,
+                                        textAlign = textAlign,
+                                        style = TextStyle(
+                                            textIndent = when {
+                                                st.firstLineIndentDp > 0 -> TextIndent(firstLine = (st.firstLineIndentDp * 0.75f).sp)
+                                                st.firstLineIndentDp < 0 -> TextIndent(firstLine = 0.sp, restLine = (-st.firstLineIndentDp * 0.75f).sp)
+                                                else -> TextIndent.None
+                                            }
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (!blk.hyperlinkUrl.isNullOrBlank()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(top = 3.dp)
+                                        ) {
+                                            Icon(Icons.Outlined.Link, null, tint = p.writerBlue, modifier = Modifier.size(12.dp))
+                                            Text(blk.hyperlinkUrl, fontSize = 11.sp, color = p.writerBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            } else if (blk.text.isNotBlank()) {
-                val annotated = remember(blk, paperInk, searchQuery) {
-                    buildStyledBlockAnnotatedString(blk, paperInk, wsComposeFontFamily(blk.style.fontFamily), false, searchQuery)
-                }
-                Text(
-                    text = annotated,
-                    fontSize = when (blk.type) {
-                        DocBlockType.TITLE -> 24.sp
-                        DocBlockType.HEADING_1 -> 20.sp
-                        DocBlockType.HEADING_2 -> 17.sp
-                        DocBlockType.HEADING_3 -> 15.5.sp
-                        else -> 15.sp
-                    },
-                    lineHeight = 23.sp,
-                    fontWeight = if (blk.style.bold || blk.type in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2)) FontWeight.Bold else FontWeight.Normal,
-                    color = paperInk,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Spacer(Modifier.height(36.dp))
             }
         }
-        Spacer(Modifier.height(24.dp))
     }
 }
 

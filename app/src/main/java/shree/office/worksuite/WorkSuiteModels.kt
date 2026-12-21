@@ -1,5 +1,6 @@
 package shree.office.worksuite
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import shree.office.engine.EvalValue
@@ -193,6 +194,48 @@ data class WsMergedRegion(
 ) {
     fun contains(r: Int, c: Int): Boolean = r in startRow..endRow && c in startCol..endCol
     val isOrigin: (Int, Int) -> Boolean get() = { r, c -> r == startRow && c == startCol }
+}
+
+// Represents a rectangular multi-cell selection (e.g., B3:E7) anchored at startRow/startCol
+@Immutable
+data class WsCellRange(
+    val startRow: Int,
+    val startCol: Int,
+    val endRow: Int,
+    val endCol: Int
+) {
+    fun normalized(): WsCellRange = WsCellRange(
+        startRow = minOf(startRow, endRow).coerceAtLeast(0),
+        startCol = minOf(startCol, endCol).coerceAtLeast(0),
+        endRow = maxOf(startRow, endRow).coerceAtLeast(0),
+        endCol = maxOf(startCol, endCol).coerceAtLeast(0)
+    )
+
+    val rowCount: Int get() = abs(endRow - startRow) + 1
+    val colCount: Int get() = abs(endCol - startCol) + 1
+    val isSingleCell: Boolean get() = startRow == endRow && startCol == endCol
+
+    fun contains(row: Int, col: Int): Boolean {
+        val n = normalized()
+        return row in n.startRow..n.endRow && col in n.startCol..n.endCol
+    }
+
+    fun formatRef(): String {
+        val n = normalized()
+        return if (n.isSingleCell) wsCellKey(n.startRow, n.startCol)
+        else "${wsCellKey(n.startRow, n.startCol)}:${wsCellKey(n.endRow, n.endCol)}"
+    }
+
+    fun cellKeys(): Set<String> {
+        val n = normalized()
+        val out = LinkedHashSet<String>(n.rowCount * n.colCount)
+        for (r in n.startRow..n.endRow) {
+            for (c in n.startCol..n.endCol) {
+                out.add(wsCellKey(r, c))
+            }
+        }
+        return out
+    }
 }
 
 // Holds interactive worksheet state including protection and metadata
@@ -634,6 +677,64 @@ fun WsSheetData.clearRowRange(range: IntRange): WsSheetData = copy(
 fun WsSheetData.clearColRange(range: IntRange): WsSheetData = copy(
     cells = cells.filterKeys { wsParseCellKey(it)?.second !in range }
 )
+
+// Clears cell values inside a rectangular range without wiping formatting
+fun WsSheetData.clearCellRange(range: WsCellRange): WsSheetData {
+    val n = range.normalized()
+    return copy(
+        cells = cells.filterKeys { k ->
+            val pos = wsParseCellKey(k) ?: return@filterKeys true
+            !(pos.first in n.startRow..n.endRow && pos.second in n.startCol..n.endCol)
+        }
+    )
+}
+
+// Clears styles only inside a rectangular range while keeping cell values intact
+fun WsSheetData.clearCellRangeFormat(range: WsCellRange): WsSheetData {
+    val n = range.normalized()
+    return copy(
+        styles = styles.filterKeys { k ->
+            val pos = wsParseCellKey(k) ?: return@filterKeys true
+            !(pos.first in n.startRow..n.endRow && pos.second in n.startCol..n.endCol)
+        }
+    )
+}
+
+// Clears formatting only for a single row while preserving values
+fun WsSheetData.clearRowFormat(targetRow: Int): WsSheetData = copy(
+    styles = styles.filterKeys { wsParseCellKey(it)?.first != targetRow }
+)
+
+// Clears formatting only for a single column while preserving values
+fun WsSheetData.clearColFormat(targetCol: Int): WsSheetData = copy(
+    styles = styles.filterKeys { wsParseCellKey(it)?.second != targetCol }
+)
+
+// Clears formatting only across a row range while preserving values
+fun WsSheetData.clearRowRangeFormat(range: IntRange): WsSheetData = copy(
+    styles = styles.filterKeys { wsParseCellKey(it)?.first !in range }
+)
+
+// Clears formatting only across a column range while preserving values
+fun WsSheetData.clearColRangeFormat(range: IntRange): WsSheetData = copy(
+    styles = styles.filterKeys { wsParseCellKey(it)?.second !in range }
+)
+
+// Merges a rectangular range into a single spanned region, centering the origin cell when requested
+fun WsSheetData.mergeCellRange(range: WsCellRange, centerAlign: Boolean = true): WsSheetData {
+    val n = range.normalized()
+    if (n.isSingleCell) return this
+    val region = WsMergedRegion(n.startRow, n.startCol, n.endRow, n.endCol)
+    val originKey = wsCellKey(n.startRow, n.startCol)
+    val nextMerged = merged.filterNot { m ->
+        m.startRow <= n.endRow && m.endRow >= n.startRow && m.startCol <= n.endCol && m.endCol >= n.startCol
+    } + region
+    val nextStyles = if (centerAlign) {
+        val cur = styles[originKey] ?: WsCellStyle()
+        styles + (originKey to cur.copy(hAlign = WsHAlign.CENTER))
+    } else styles
+    return copy(merged = nextMerged, styles = nextStyles)
+}
 
 fun WsSheetData.deleteRowRange(range: IntRange): WsSheetData {
     var cur = this
@@ -1106,10 +1207,17 @@ fun WsSheetData.computeRangeMathStats(
     selectedRowRange: IntRange?,
     selectedColRange: IntRange?,
     selectAll: Boolean,
-    evaluated: Map<String, String>
+    evaluated: Map<String, String>,
+    selectedCellRange: WsCellRange? = null
 ): WsSelectionStats? {
+    val normCellRange = selectedCellRange?.normalized()?.takeUnless { it.isSingleCell }
     val keys = when {
         selectAll -> cells.keys
+        normCellRange != null -> cells.keys.filter { k ->
+            val pos = wsParseCellKey(k) ?: return@filter false
+            pos.first in normCellRange.startRow..normCellRange.endRow &&
+                pos.second in normCellRange.startCol..normCellRange.endCol
+        }
         selectedRowRange != null -> cells.keys.filter { wsParseCellKey(it)?.first in selectedRowRange }
         selectedColRange != null -> cells.keys.filter { wsParseCellKey(it)?.second in selectedColRange }
         else -> return null
@@ -1147,12 +1255,19 @@ fun WsSheetData.computeSelectionStatus(
     selectAll: Boolean,
     evaluated: Map<String, String>,
     selectedRowRange: IntRange? = null,
-    selectedColRange: IntRange? = null
+    selectedColRange: IntRange? = null,
+    selectedCellRange: WsCellRange? = null
 ): String {
+    val normCellRange = selectedCellRange?.normalized()?.takeUnless { it.isSingleCell }
     val effectiveRowRange = selectedRowRange ?: selectedFullRow?.let { it..it }
     val effectiveColRange = selectedColRange ?: selectedFullCol?.let { it..it }
     val keys = when {
         selectAll -> cells.keys
+        normCellRange != null -> cells.keys.filter { k ->
+            val pos = wsParseCellKey(k) ?: return@filter false
+            pos.first in normCellRange.startRow..normCellRange.endRow &&
+                pos.second in normCellRange.startCol..normCellRange.endCol
+        }
         effectiveRowRange != null -> cells.keys.filter { wsParseCellKey(it)?.first in effectiveRowRange }
         effectiveColRange != null -> cells.keys.filter { wsParseCellKey(it)?.second in effectiveColRange }
         else -> {
@@ -1164,10 +1279,13 @@ fun WsSheetData.computeSelectionStatus(
     }
     val nums = keys.mapNotNull { k -> (evaluated[k] ?: cells[k])?.toDoubleOrNull() }
     val nonEmpty = keys.count { (evaluated[it] ?: cells[it]).orEmpty().isNotBlank() }
+    val prefix = if (normCellRange != null) "${normCellRange.formatRef()}  " else ""
     return if (nums.size >= 2) {
-        "Avg: ${formatCleanNum(nums.average())}  Count: $nonEmpty  Sum: ${formatCleanNum(nums.sum())}"
+        "${prefix}Avg: ${formatCleanNum(nums.average())}  Count: $nonEmpty  Sum: ${formatCleanNum(nums.sum())}"
     } else if (nonEmpty > 0) {
-        "Count: $nonEmpty"
+        "${prefix}Count: $nonEmpty"
+    } else if (normCellRange != null) {
+        "Range ${normCellRange.formatRef()} (${normCellRange.rowCount}R×${normCellRange.colCount}C)"
     } else {
         "Ready"
     }

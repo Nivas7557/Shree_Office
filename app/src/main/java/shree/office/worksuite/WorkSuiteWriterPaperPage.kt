@@ -107,7 +107,7 @@ fun WsPhysicalPaperPage(
                     }
 
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(6.dp))
                         if (setup.footerText.isNotBlank() || setup.showPageNumbers) {
                             WsPageFooterBar(
                                 page = page,
@@ -246,6 +246,7 @@ private fun WsPageHeaderBar(headerText: String, scale: Float, paperMuted: Color)
     Spacer(Modifier.height((6f * scale).dp))
 }
 
+// Renders paginated rows in exact 1:1 vertical cadence with DocsPageLayoutEngine
 @Composable
 private fun WsPageRowsContent(
     page: DocPaginatedPage,
@@ -254,10 +255,8 @@ private fun WsPageRowsContent(
 ) {
     val showLineNumbers = uiState.doc.pageSetup.showLineNumbers
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = (layout.minPageHeightDp * 0.04f).coerceAtLeast(12f).dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(1.5.dp)
     ) {
         var lineCounter = (page.pageNumber - 1) * 32 + 1
         page.rows.forEach { visualRow ->

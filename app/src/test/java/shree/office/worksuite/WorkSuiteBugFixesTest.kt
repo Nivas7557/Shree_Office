@@ -328,4 +328,83 @@ class WorkSuiteBugFixesTest {
         assertFalse(WsWriterRibbonTab.REFERENCES in essentialTabs)
         assertTrue(WsWriterRibbonTab.REFERENCES in proTabs)
     }
+
+    // Verifies rectangular multi-cell WsCellRange helpers, clear format only, mergeCellRange, and math stats
+    @Test
+    fun cellRangeSelectionFormatClearingMergeAndStatsWork() {
+        val reversed = WsCellRange(startRow = 4, startCol = 3, endRow = 1, endCol = 1)
+        val norm = reversed.normalized()
+        assertEquals(1, norm.startRow)
+        assertEquals(1, norm.startCol)
+        assertEquals(4, norm.endRow)
+        assertEquals(3, norm.endCol)
+        assertEquals(4, norm.rowCount)
+        assertEquals(3, norm.colCount)
+        assertEquals("B2:D5", reversed.formatRef())
+        assertTrue(reversed.contains(2, 2))
+        assertFalse(reversed.contains(0, 1))
+
+        val sheet = WsSheetData(
+            id = "rng_1",
+            name = "RangeTest",
+            cells = mapOf(
+                "A1" to "KeepVal",
+                "B2" to "10",
+                "C2" to "20",
+                "B3" to "30",
+                "C3" to "40",
+                "D4" to "99"
+            ),
+            styles = mapOf(
+                "A1" to WsCellStyle(bold = true),
+                "B2" to WsCellStyle(bold = true, fillColor = Color.Yellow),
+                "C2" to WsCellStyle(italic = true),
+                "D4" to WsCellStyle(bold = true)
+            )
+        )
+
+        val stats = sheet.computeRangeMathStats(
+            selectedRowRange = null,
+            selectedColRange = null,
+            selectAll = false,
+            evaluated = emptyMap(),
+            selectedCellRange = WsCellRange(1, 1, 2, 2)
+        )
+        assertEquals(4, stats?.count)
+        assertEquals(4, stats?.numericCount)
+        assertEquals(100.0, stats?.sum ?: 0.0, 0.001)
+        assertEquals(25.0, stats?.avg ?: 0.0, 0.001)
+        assertEquals(10.0, stats?.min ?: 0.0, 0.001)
+        assertEquals(40.0, stats?.max ?: 0.0, 0.001)
+
+        // Clear Format Only preserves values while stripping styles inside the target scope
+        val clearedRangeFmt = sheet.clearCellRangeFormat(WsCellRange(1, 1, 2, 2))
+        assertEquals("10", clearedRangeFmt.cells["B2"])
+        assertNull(clearedRangeFmt.styles["B2"])
+        assertNull(clearedRangeFmt.styles["C2"])
+        assertTrue(clearedRangeFmt.styles["A1"]?.bold == true)
+
+        val clearedRowFmt = sheet.clearRowFormat(0)
+        assertEquals("KeepVal", clearedRowFmt.cells["A1"])
+        assertNull(clearedRowFmt.styles["A1"])
+        assertTrue(clearedRowFmt.styles["B2"]?.bold == true)
+
+        val clearedColFmt = sheet.clearColFormat(1)
+        assertEquals("10", clearedColFmt.cells["B2"])
+        assertNull(clearedColFmt.styles["B2"])
+        assertTrue(clearedColFmt.styles["C2"]?.italic == true)
+
+        // Clear Cell Range strips cell values inside B2:C3 only
+        val clearedCells = sheet.clearCellRange(WsCellRange(1, 1, 2, 2))
+        assertNull(clearedCells.cells["B2"])
+        assertNull(clearedCells.cells["C3"])
+        assertEquals("KeepVal", clearedCells.cells["A1"])
+        assertEquals("99", clearedCells.cells["D4"])
+
+        // Merge rectangular range B2:C3 centers B2 and registers merged region
+        val merged = sheet.mergeCellRange(WsCellRange(1, 1, 2, 2), centerAlign = true)
+        assertEquals(1, merged.merged.size)
+        assertEquals(WsMergedRegion(1, 1, 2, 2), merged.merged.first())
+        assertEquals(WsHAlign.CENTER, merged.styles["B2"]?.hAlign)
+    }
 }

@@ -1,0 +1,1141 @@
+package shree.office.worksuite
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FormatClear
+import androidx.compose.material.icons.outlined.FormatColorFill
+import androidx.compose.material.icons.outlined.FormatColorText
+import androidx.compose.material.icons.outlined.FormatItalic
+import androidx.compose.material.icons.outlined.FormatPaint
+import androidx.compose.material.icons.outlined.FormatShapes
+import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.InsertPageBreak
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Margin
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.StayCurrentLandscape
+import androidx.compose.material.icons.outlined.StayCurrentPortrait
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WrapText
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import shree.office.engine.SheetPageBreakPlan
+import shree.office.ui.components.CrystalFloatingPopup
+import kotlin.math.roundToInt
+
+// Modularized Page Break HUD, Overlay Handles, Range Selection Overlay, and Grid Context Menus
+// so WsSheetsGrid stays compact and well within JVM bytecode size limits.
+
+@Composable
+internal fun WsSheetsPageBreakHudStrip(
+    breakPlan: SheetPageBreakPlan,
+    pageSetup: WsPageSetup,
+    selectedRow: Int,
+    selectedCol: Int,
+    onToggleOrientation: (() -> Unit)?,
+    onCyclePaperSize: (() -> Unit)?,
+    onCycleMarginPreset: (() -> Unit)?,
+    onToggleFitToOnePage: (() -> Unit)?,
+    onSetPrintAreaToSelection: (() -> Unit)?,
+    onAddPageBreakAt: ((Boolean, Int) -> Unit)?,
+    onResetPageBreaks: (() -> Unit)?,
+    onOpenPageSetup: () -> Unit
+) {
+    val p = LocalWsPalette.current
+    val pbAccent = Color(0xFF3B82F6)
+    val pbText = if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+    val printAreaLabel = "${wsColLetter(breakPlan.printMinCol)}${breakPlan.printMinRow + 1}:${wsColLetter(breakPlan.printMaxCol)}${breakPlan.printMaxRow + 1}"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF0F172A).copy(alpha = if (p.isDark) 0.72f else 0.08f))
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(pbAccent.copy(alpha = 0.16f))
+                .border(0.7.dp, pbAccent.copy(alpha = 0.45f), RoundedCornerShape(7.dp))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(Icons.Outlined.InsertPageBreak, contentDescription = null, tint = pbAccent, modifier = Modifier.size(13.dp))
+            Text(
+                text = "${breakPlan.totalPages} Pg • $printAreaLabel",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = pbText,
+                maxLines = 1
+            )
+        }
+        if (onToggleOrientation != null) {
+            val isLand = pageSetup.orientation.equals("Landscape", true)
+            WsPageHudChip(
+                icon = if (isLand) Icons.Outlined.StayCurrentLandscape else Icons.Outlined.StayCurrentPortrait,
+                label = if (isLand) "Landscape" else "Portrait",
+                active = isLand,
+                accent = pbAccent,
+                onClick = onToggleOrientation
+            )
+        }
+        if (onCyclePaperSize != null) {
+            WsPageHudChip(
+                icon = Icons.Outlined.Description,
+                label = pageSetup.paperSize,
+                active = false,
+                accent = pbAccent,
+                onClick = onCyclePaperSize
+            )
+        }
+        if (onCycleMarginPreset != null) {
+            WsPageHudChip(
+                icon = Icons.Outlined.Margin,
+                label = pageSetup.marginPreset,
+                active = pageSetup.marginPreset != "Normal",
+                accent = pbAccent,
+                onClick = onCycleMarginPreset
+            )
+        }
+        if (onToggleFitToOnePage != null) {
+            WsPageHudChip(
+                icon = Icons.Outlined.Tune,
+                label = "Fit 1 Pg",
+                active = pageSetup.fitToOnePage,
+                accent = pbAccent,
+                onClick = onToggleFitToOnePage
+            )
+        }
+        if (onSetPrintAreaToSelection != null) {
+            WsPageHudChip(
+                icon = Icons.Outlined.GridOn,
+                label = "Set Area",
+                active = pageSetup.printArea != null,
+                accent = p.sheetsGreen,
+                onClick = onSetPrintAreaToSelection
+            )
+        }
+        if (onAddPageBreakAt != null) {
+            WsPageHudChip(
+                icon = Icons.Outlined.Add,
+                label = "R-Break",
+                active = selectedRow in pageSetup.pageBreaks,
+                accent = pbAccent,
+                onClick = { onAddPageBreakAt(true, selectedRow) }
+            )
+            WsPageHudChip(
+                icon = Icons.Outlined.Add,
+                label = "C-Break",
+                active = selectedCol in pageSetup.colPageBreaks,
+                accent = pbAccent,
+                onClick = { onAddPageBreakAt(false, selectedCol) }
+            )
+        }
+        if (onResetPageBreaks != null) {
+            WsPageHudChip(
+                icon = Icons.Outlined.RestartAlt,
+                label = "Reset",
+                active = false,
+                accent = p.textSecondary,
+                onClick = onResetPageBreaks
+            )
+        }
+        WsPageHudChip(
+            icon = Icons.Outlined.Tune,
+            label = "Setup",
+            active = false,
+            accent = pbAccent,
+            onClick = onOpenPageSetup
+        )
+    }
+    HorizontalDivider(thickness = 0.6.dp, color = pbAccent.copy(alpha = 0.35f))
+}
+
+@Composable
+internal fun WsSheetsColContextMenu(
+    col: Int,
+    expanded: Boolean,
+    initialColWidthDp: Float,
+    lastInsertColCount: Int,
+    hasClipboard: Boolean,
+    showClearSelection: Boolean,
+    onDismiss: () -> Unit,
+    onColAction: (String, Int) -> Unit,
+    onInsertColsCount: ((Int, Int) -> Unit)?,
+    onSetColWidth: ((Int, Float) -> Unit)?,
+    onClearSelection: (() -> Unit)?
+) {
+    val p = LocalWsPalette.current
+    CrystalFloatingPopup(expanded = expanded, onDismissRequest = onDismiss) {
+        var insCols by remember(expanded, lastInsertColCount) { mutableIntStateOf(lastInsertColCount.coerceIn(1, 99)) }
+        var colWVal by remember(expanded, col) { mutableIntStateOf(initialColWidthDp.roundToInt()) }
+        Row(
+            modifier = Modifier
+                .width(244.dp)
+                .background(p.sheetsGreen.copy(alpha = if (p.isDark) 0.16f else 0.08f))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Column ${wsColLetter(col)}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
+            Text("${colWVal} dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+        }
+        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+        Row(
+            modifier = Modifier.width(244.dp).padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onColAction("COPY_COL", col); onDismiss() }
+            if (hasClipboard) {
+                WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onColAction("PASTE_COL", col); onDismiss() }
+            }
+            WsContextMiniAction(Icons.Outlined.SwapVert, "A→Z", p.textPrimary) { onColAction("SORT_ASC", col); onDismiss() }
+            WsContextMiniAction(Icons.Outlined.SwapVert, "Z→A", p.textPrimary) { onColAction("SORT_DESC", col); onDismiss() }
+            WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", p.textPrimary) { onColAction("CLEAR", col); onDismiss() }
+            WsContextMiniAction(Icons.Outlined.DeleteOutline, "Del", Color(0xFFDC2626)) { onColAction("DELETE", col); onDismiss() }
+        }
+        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+        WsInlineStepperActionRow(
+            label = "Insert",
+            unit = "Col(s)",
+            value = insCols,
+            minVal = 1,
+            maxVal = 99,
+            accent = p.sheetsGreen,
+            onValueChange = { insCols = it },
+            onApply = {
+                if (onInsertColsCount != null) onInsertColsCount(col, insCols)
+                else repeat(insCols) { onColAction("INSERT_LEFT", col) }
+                onDismiss()
+            }
+        )
+        WsInlineStepperActionRow(
+            label = "Width",
+            unit = "dp",
+            value = colWVal,
+            minVal = 36,
+            maxVal = 280,
+            accent = p.themeAccent,
+            onValueChange = { next ->
+                colWVal = next
+                if (onSetColWidth != null) onSetColWidth(col, next.toFloat())
+            },
+            onApply = {
+                if (onSetColWidth != null) onSetColWidth(col, colWVal.toFloat())
+                onDismiss()
+            }
+        )
+        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+        WsHybridMenuItem(Icons.Outlined.Tune, "AutoFit Column", p.sheetsGreen) { onColAction("AUTOFIT", col); onDismiss() }
+        WsHybridMenuItem(Icons.Outlined.FormatClear, "Clear Format Only", p.textPrimary) { onColAction("CLEAR_FORMAT", col); onDismiss() }
+        if (onClearSelection != null && showClearSelection) {
+            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+            WsHybridMenuItem(Icons.Outlined.Close, "Clear Selection", Color(0xFF2563EB)) { onClearSelection(); onDismiss() }
+        }
+    }
+}
+
+@Composable
+internal fun WsSheetsCellContextMenu(
+    row: Int,
+    col: Int,
+    expanded: Boolean,
+    style: WsCellStyle?,
+    linkUrl: String?,
+    lastInsertRowCount: Int,
+    onDismiss: () -> Unit,
+    onCellAction: (String, Int, Int) -> Unit,
+    onRowAction: (String, Int) -> Unit,
+    onColAction: (String, Int) -> Unit,
+    onStartInlineEdit: (Int, Int) -> Unit,
+    onSetCellFillColor: ((Int, Int, Color?) -> Unit)?,
+    onSetCellTextColor: ((Int, Int, Color?) -> Unit)?,
+    onInsertRowsCount: ((Int, Int) -> Unit)?,
+    onInsertColsCount: ((Int, Int) -> Unit)?,
+    onOpenFormatCells: ((Int, Int) -> Unit)?,
+    onOpenHyperlink: ((Int, Int) -> Unit)?,
+    onOpenLink: (String) -> Unit
+) {
+    val p = LocalWsPalette.current
+    CrystalFloatingPopup(expanded = expanded, onDismissRequest = onDismiss) {
+        var colorPanel by remember(expanded) { mutableStateOf<String?>(null) }
+        var subPanel by remember(expanded) { mutableStateOf<String?>(null) }
+        var insCnt by remember(expanded, lastInsertRowCount) { mutableIntStateOf(lastInsertRowCount.coerceIn(1, 99)) }
+
+        // Row 1: Clipboard & Painter
+        Row(
+            modifier = Modifier
+                .width(236.dp)
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WsContextMiniAction(Icons.Outlined.ContentCut, "Cut", p.textPrimary) { onCellAction("CUT", row, col); onDismiss() }
+            WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onCellAction("COPY", row, col); onDismiss() }
+            WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onCellAction("PASTE", row, col); onDismiss() }
+            WsContextMiniAction(Icons.Outlined.FormatPaint, "Format", p.textPrimary) { onCellAction("PAINTER", row, col); onDismiss() }
+            WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", Color(0xFFDC2626)) { onCellAction("CLEAR", row, col); onDismiss() }
+        }
+        HorizontalDivider(color = p.divider, thickness = 0.55.dp)
+
+        // Row 2: Quick Formatting & Color Toggles
+        Row(
+            modifier = Modifier
+                .width(236.dp)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WsContextIconOnlyBtn(Icons.Outlined.Edit, "Edit Cell", p.sheetsGreen) { onStartInlineEdit(row, col); onDismiss() }
+            WsContextIconOnlyBtn(Icons.Outlined.FormatBold, "Bold", if (style?.bold == true) p.sheetsGreen else p.textPrimary, active = style?.bold == true) { onCellAction("BOLD", row, col) }
+            WsContextIconOnlyBtn(Icons.Outlined.FormatItalic, "Italic", if (style?.italic == true) p.sheetsGreen else p.textPrimary, active = style?.italic == true) { onCellAction("ITALIC", row, col) }
+            WsContextIconOnlyBtn(Icons.Outlined.WrapText, "Wrap Text", if (style?.wrapText == true) p.sheetsGreen else p.textPrimary, active = style?.wrapText == true) { onCellAction("WRAP", row, col) }
+            WsContextIconOnlyBtn(
+                Icons.Outlined.FormatColorFill,
+                "Fill Color",
+                style?.fillColor ?: p.sheetsGreen,
+                active = colorPanel == "FILL"
+            ) { colorPanel = if (colorPanel == "FILL") null else "FILL" }
+            WsContextIconOnlyBtn(
+                Icons.Outlined.FormatColorText,
+                "Font Color",
+                style?.textColor ?: p.textPrimary,
+                active = colorPanel == "TEXT"
+            ) { colorPanel = if (colorPanel == "TEXT") null else "TEXT" }
+        }
+
+        if (colorPanel != null) {
+            val isFill = colorPanel == "FILL"
+            val swatches = if (isFill) {
+                listOf<Color?>(null, Color(0xFFFEF08A), Color(0xFFDCFCE7), Color(0xFFDBEAFE), Color(0xFFFEE2E2), Color(0xFFF3E8FF), Color(0xFF1E293B))
+            } else {
+                listOf<Color?>(null, Color(0xFF111827), Color(0xFFDC2626), Color(0xFF2563EB), Color(0xFF107C41), Color(0xFFD97706), Color(0xFF7C3AED))
+            }
+            Row(
+                modifier = Modifier
+                    .width(236.dp)
+                    .background(p.surfaceBg.copy(alpha = 0.45f))
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                swatches.forEach { swatch ->
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(swatch ?: p.inputBg)
+                            .border(
+                                width = 1.dp,
+                                color = if (swatch == null) Color(0xFFDC2626).copy(alpha = 0.65f) else p.strongDivider,
+                                shape = CircleShape
+                            )
+                            .clickable {
+                                if (isFill) onSetCellFillColor?.invoke(row, col, swatch)
+                                else onSetCellTextColor?.invoke(row, col, swatch)
+                                colorPanel = null
+                                onDismiss()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (swatch == null) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Reset color", tint = Color(0xFFDC2626), modifier = Modifier.size(12.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+        WsHybridMenuItem(Icons.Outlined.AddBox, "Insert...", p.sheetsGreen) {
+            subPanel = if (subPanel == "INSERT") null else "INSERT"
+        }
+        if (subPanel == "INSERT") {
+            Column(
+                modifier = Modifier
+                    .width(236.dp)
+                    .background(p.surfaceBg.copy(alpha = 0.45f))
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Count:", fontSize = 10.sp, color = p.textSecondary)
+                    Box(
+                        Modifier.size(22.dp).clip(RoundedCornerShape(5.dp)).background(p.inputBg).clickable { insCnt = (insCnt - 1).coerceAtLeast(1) },
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Outlined.Remove, null, tint = p.textPrimary, modifier = Modifier.size(12.dp)) }
+                    Text("$insCnt", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.textPrimary, modifier = Modifier.padding(horizontal = 4.dp))
+                    Box(
+                        Modifier.size(22.dp).clip(RoundedCornerShape(5.dp)).background(p.inputBg).clickable { insCnt = (insCnt + 1).coerceAtMost(99) },
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Outlined.Add, null, tint = p.textPrimary, modifier = Modifier.size(12.dp)) }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "+ $insCnt Row(s)",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.sheetsGreen,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(p.sheetsGreen.copy(alpha = 0.14f))
+                            .clickable {
+                                if (onInsertRowsCount != null) onInsertRowsCount(row, insCnt)
+                                else repeat(insCnt) { onRowAction("INSERT_ABOVE", row) }
+                                onDismiss()
+                            }
+                            .padding(vertical = 5.dp)
+                    )
+                    Text(
+                        "+ $insCnt Col(s)",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.sheetsGreen,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(p.sheetsGreen.copy(alpha = 0.14f))
+                            .clickable {
+                                if (onInsertColsCount != null) onInsertColsCount(col, insCnt)
+                                else repeat(insCnt) { onColAction("INSERT_LEFT", col) }
+                                onDismiss()
+                            }
+                            .padding(vertical = 5.dp)
+                    )
+                }
+            }
+        }
+        WsHybridMenuItem(Icons.Outlined.DeleteOutline, "Delete...", Color(0xFFDC2626)) {
+            subPanel = if (subPanel == "DELETE") null else "DELETE"
+        }
+        if (subPanel == "DELETE") {
+            Row(
+                modifier = Modifier
+                    .width(236.dp)
+                    .background(p.surfaceBg.copy(alpha = 0.45f))
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "Delete Row",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFDC2626),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFFDC2626).copy(alpha = 0.12f))
+                        .clickable { onRowAction("DELETE", row); onDismiss() }
+                        .padding(vertical = 5.dp)
+                )
+                Text(
+                    "Delete Col",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFDC2626),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFFDC2626).copy(alpha = 0.12f))
+                        .clickable { onColAction("DELETE", col); onDismiss() }
+                        .padding(vertical = 5.dp)
+                )
+            }
+        }
+        WsHybridMenuItem(Icons.Outlined.FormatClear, "Clear Format Only", p.textPrimary) {
+            onCellAction("CLEAR_FORMAT", row, col)
+            onDismiss()
+        }
+        WsHybridMenuItem(Icons.Outlined.FormatShapes, "Format Cells...", p.themeAccent) {
+            onOpenFormatCells?.invoke(row, col)
+            onDismiss()
+        }
+        Row(
+            modifier = Modifier
+                .width(236.dp)
+                .minimumInteractiveComponentSize()
+                .clickable {
+                    onOpenHyperlink?.invoke(row, col)
+                    onDismiss()
+                }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Icon(Icons.Outlined.Link, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(15.dp))
+            Text("Hyperlink...", fontSize = 11.5.sp, color = p.textPrimary, modifier = Modifier.weight(1f))
+            if (!linkUrl.isNullOrBlank()) {
+                Text(
+                    "Open",
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF2563EB),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFF2563EB).copy(alpha = 0.14f))
+                        .clickable { onOpenLink(linkUrl); onDismiss() }
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WsSheetsCellRangeOverlay(
+    normCellRange: WsCellRange?,
+    selectedRow: Int,
+    selectedCol: Int,
+    numCols: Int,
+    visibleRows: List<Int>,
+    visibleRowIndexMap: Map<Int, Int>,
+    colLeftOffsetsDp: FloatArray,
+    rowTopOffsetsDp: FloatArray,
+    activeResizingCol: Pair<Int, Float>?,
+    activeResizingRow: Pair<Int, Float>?,
+    isInlineEditing: Boolean,
+    hasHeaderRangeSelection: Boolean,
+    onSelectCellRange: ((WsCellRange?) -> Unit)?
+) {
+    val p = LocalWsPalette.current
+    val density = LocalDensity.current
+
+    // Dedicated Rectangular Multi-Cell Selection Overlay & Draggable (⊕) Range Corner Handle
+    if (!isInlineEditing && !hasHeaderRangeSelection &&
+        colLeftOffsetsDp.size > 1 && rowTopOffsetsDp.size > 1 &&
+        selectedCol in 0 until numCols
+    ) {
+        val selVisIdx = visibleRowIndexMap[selectedRow]
+        if (selVisIdx != null) {
+            val rMin = normCellRange?.startRow ?: selectedRow
+            val rMax = normCellRange?.endRow ?: selectedRow
+            val cMin = (normCellRange?.startCol ?: selectedCol).coerceIn(0, numCols - 1)
+            val cMax = (normCellRange?.endCol ?: selectedCol).coerceIn(cMin, numCols - 1)
+            val visMinR = (visibleRowIndexMap[rMin] ?: selVisIdx).coerceIn(0, visibleRows.lastIndex)
+            val visMaxR = (visibleRowIndexMap[rMax] ?: selVisIdx).coerceIn(visMinR, visibleRows.lastIndex)
+            val selLeftDp = colLeftOffsetsDp[cMin].dp
+            val selRightDp = colLeftOffsetsDp[(cMax + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)].dp
+            val selTopDp = rowTopOffsetsDp[visMinR].dp
+            val selBotDp = rowTopOffsetsDp[(visMaxR + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
+
+            if (normCellRange != null) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = selLeftDp, y = selTopDp)
+                        .width((selRightDp - selLeftDp).coerceAtLeast(16.dp))
+                        .height((selBotDp - selTopDp).coerceAtLeast(12.dp))
+                        .border(2.dp, p.sheetsGreen)
+                )
+            }
+
+            if (onSelectCellRange != null) {
+                var isDraggingCellRange by remember { mutableStateOf(false) }
+                var cellRangeDeltaPx by remember { mutableStateOf(Offset.Zero) }
+                var startBottomRightDp by remember { mutableStateOf(Offset.Zero) }
+                val anchorR = rMin
+                val anchorC = cMin
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = (selRightDp - 24.dp).coerceAtLeast(0.dp),
+                            y = (selBotDp - 24.dp).coerceAtLeast(0.dp)
+                        )
+                        .size(48.dp)
+                        .zIndex(4f)
+                        .pointerInput(anchorR, anchorC, numCols, visibleRows, colLeftOffsetsDp, rowTopOffsetsDp) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    isDraggingCellRange = true
+                                    cellRangeDeltaPx = Offset.Zero
+                                    startBottomRightDp = Offset(
+                                        colLeftOffsetsDp[(cMax + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)],
+                                        rowTopOffsetsDp[(visMaxR + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)]
+                                    )
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    cellRangeDeltaPx += dragAmount
+                                    val targetXDp = startBottomRightDp.x + with(density) { cellRangeDeltaPx.x.toDp().value }
+                                    val targetYDp = startBottomRightDp.y + with(density) { cellRangeDeltaPx.y.toDp().value }
+                                    var bestCol = 0
+                                    for (cc in 0 until numCols) {
+                                        val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
+                                        if (targetXDp >= mid) bestCol = cc
+                                    }
+                                    var bestVisR = 0
+                                    for (vi in visibleRows.indices) {
+                                        val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
+                                        if (targetYDp >= mid) bestVisR = vi
+                                    }
+                                    val targetActualR = visibleRows[bestVisR]
+                                    if (targetActualR == anchorR && bestCol == anchorC) {
+                                        onSelectCellRange(null)
+                                    } else {
+                                        onSelectCellRange(WsCellRange(anchorR, anchorC, targetActualR, bestCol).normalized())
+                                    }
+                                },
+                                onDragEnd = { isDraggingCellRange = false },
+                                onDragCancel = { isDraggingCellRange = false }
+                            )
+                        }
+                        .testTag("ws_cell_range_drag_handle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .shadow(3.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(if (isDraggingCellRange) p.sheetsGreen else Color(0xFF0F172A))
+                            .border(1.5.dp, p.sheetsGreen, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.Add,
+                            contentDescription = "Drag to select cell range",
+                            tint = if (isDraggingCellRange) Color.White else p.sheetsGreen,
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
+                }
+
+                if (isDraggingCellRange && normCellRange != null) {
+                    Text(
+                        text = "${normCellRange.formatRef()} • ${normCellRange.rowCount}R×${normCellRange.colCount}C",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .offset(
+                                x = (selRightDp - 78.dp).coerceAtLeast(4.dp),
+                                y = (selTopDp - 24.dp).coerceAtLeast(4.dp)
+                            )
+                            .zIndex(6f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(p.sheetsGreen)
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    // Live Column / Row Resize Guide Line & Dimension Tooltip while dragging headers
+    activeResizingCol?.let { (rc, rwDp) ->
+        val guideX = colLeftOffsetsDp[(rc + 1).coerceIn(1, colLeftOffsetsDp.lastIndex)].dp
+        Box(
+            modifier = Modifier
+                .offset(x = guideX)
+                .width(2.dp)
+                .height(rowTopOffsetsDp.lastOrNull()?.dp ?: 400.dp)
+                .background(Color(0xFF2563EB).copy(alpha = 0.78f))
+                .zIndex(6f)
+        )
+        Text(
+            text = "Col ${wsColLetter(rc)} • ${rwDp.roundToInt()} dp",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            modifier = Modifier
+                .offset(x = (guideX - 42.dp).coerceAtLeast(6.dp), y = 8.dp)
+                .zIndex(7f)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFF2563EB))
+                .padding(horizontal = 7.dp, vertical = 3.dp)
+        )
+    }
+    activeResizingRow?.let { (rr, rhDp) ->
+        val visIdx = visibleRowIndexMap[rr] ?: 0
+        val guideY = rowTopOffsetsDp[(visIdx + 1).coerceIn(1, rowTopOffsetsDp.lastIndex)].dp
+        Box(
+            modifier = Modifier
+                .offset(y = guideY)
+                .width(colLeftOffsetsDp.lastOrNull()?.dp ?: 400.dp)
+                .height(2.dp)
+                .background(Color(0xFF2563EB).copy(alpha = 0.78f))
+                .zIndex(6f)
+        )
+        Text(
+            text = "Row ${rr + 1} • ${rhDp.roundToInt()} dp",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            modifier = Modifier
+                .offset(x = 8.dp, y = (guideY - 26.dp).coerceAtLeast(4.dp))
+                .zIndex(7f)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFF2563EB))
+                .padding(horizontal = 7.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+internal fun WsSheetsPageBreakOverlay(
+    sheet: WsSheetData,
+    pageSetup: WsPageSetup,
+    breakPlan: SheetPageBreakPlan,
+    numCols: Int,
+    numRows: Int,
+    visibleRows: List<Int>,
+    visibleRowIndexMap: Map<Int, Int>,
+    colLeftOffsetsDp: FloatArray,
+    rowTopOffsetsDp: FloatArray,
+    defaultColW: Float,
+    defaultRowH: Float,
+    scale: Float,
+    selectedRow: Int,
+    selectedCol: Int,
+    showQuickPageLayoutMenu: Boolean,
+    onSetShowQuickPageLayoutMenu: (Boolean) -> Unit,
+    onUpdatePageBreak: ((Boolean, Int, Int) -> Unit)?,
+    onUpdatePrintAreaBounds: ((Int, Int, Int, Int) -> Unit)?,
+    onToggleOrientation: (() -> Unit)?,
+    onCyclePaperSize: (() -> Unit)?,
+    onCycleMarginPreset: (() -> Unit)?,
+    onToggleFitToOnePage: (() -> Unit)?,
+    onSetPrintAreaToSelection: (() -> Unit)?,
+    onResetPageBreaks: (() -> Unit)?,
+    onOpenPageSetup: () -> Unit
+) {
+    if (colLeftOffsetsDp.size <= 1 || rowTopOffsetsDp.size <= 1 || visibleRows.isEmpty()) return
+    val p = LocalWsPalette.current
+    val density = LocalDensity.current
+
+    val minC = breakPlan.printMinCol.coerceIn(0, numCols - 1)
+    val baseMaxC = breakPlan.printMaxCol.coerceIn(minC, numCols - 1)
+    val minVisR = (visibleRowIndexMap[breakPlan.printMinRow] ?: 0).coerceIn(0, visibleRows.lastIndex)
+    val baseMaxVisR = (visibleRowIndexMap[breakPlan.printMaxRow] ?: visibleRows.lastIndex.coerceAtMost(11)).coerceIn(minVisR, visibleRows.lastIndex)
+
+    var dragAxis by remember { mutableStateOf<String?>(null) }
+    var dragDeltaPx by remember { mutableStateOf(Offset.Zero) }
+
+    val dragDxDp = with(density) { dragDeltaPx.x.toDp().value }
+    val dragDyDp = with(density) { dragDeltaPx.y.toDp().value }
+
+    val previewMaxC = remember(dragAxis, dragDxDp, baseMaxC, colLeftOffsetsDp) {
+        if (dragAxis == "RIGHT" || dragAxis == "CORNER") {
+            val targetRight = (colLeftOffsetsDp[baseMaxC + 1] + dragDxDp).coerceAtLeast(colLeftOffsetsDp[minC + 1])
+            var best = minC
+            for (cc in minC until numCols) {
+                val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
+                if (targetRight >= mid) best = cc
+            }
+            best.coerceIn(minC, numCols - 1)
+        } else baseMaxC
+    }
+    val previewMaxVisR = remember(dragAxis, dragDyDp, baseMaxVisR, rowTopOffsetsDp) {
+        if (dragAxis == "BOTTOM" || dragAxis == "CORNER") {
+            val targetBottom = (rowTopOffsetsDp[baseMaxVisR + 1] + dragDyDp).coerceAtLeast(rowTopOffsetsDp[minVisR + 1])
+            var best = minVisR
+            for (vi in minVisR until visibleRows.size) {
+                val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
+                if (targetBottom >= mid) best = vi
+            }
+            best.coerceIn(minVisR, visibleRows.lastIndex)
+        } else baseMaxVisR
+    }
+    val previewMaxRowActual = visibleRows[previewMaxVisR]
+
+    val boxLeftDp = colLeftOffsetsDp[minC].dp
+    val boxRightDp = colLeftOffsetsDp[previewMaxC + 1].dp
+    val boxTopDp = rowTopOffsetsDp[minVisR].dp
+    val boxBottomDp = rowTopOffsetsDp[previewMaxVisR + 1].dp
+    val boxWidthDp = (boxRightDp - boxLeftDp).coerceAtLeast(48.dp)
+    val boxHeightDp = (boxBottomDp - boxTopDp).coerceAtLeast(36.dp)
+    val pbBlue = Color(0xFF2563EB)
+
+    // 1) Page Chunk Watermarks ("Page 1", "Page 2", ...)
+    breakPlan.rowChunks.forEachIndexed { rIdx, rChunk ->
+        val cTopIdx = visibleRowIndexMap[rChunk.first] ?: return@forEachIndexed
+        val cBotIdx = visibleRowIndexMap[rChunk.last] ?: return@forEachIndexed
+        val chunkTop = rowTopOffsetsDp[cTopIdx].dp
+        val chunkBot = rowTopOffsetsDp[(cBotIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
+        breakPlan.colChunks.forEachIndexed { cIdx, cChunk ->
+            val cLeft = colLeftOffsetsDp[cChunk.first.coerceIn(0, numCols - 1)].dp
+            val cRight = colLeftOffsetsDp[(cChunk.last + 1).coerceIn(1, numCols)].dp
+            val pgNum = rIdx * breakPlan.colChunks.size + cIdx + 1
+            Box(
+                modifier = Modifier
+                    .offset(x = cLeft, y = chunkTop)
+                    .width((cRight - cLeft).coerceAtLeast(40.dp))
+                    .height((chunkBot - chunkTop).coerceAtLeast(24.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Page $pgNum",
+                    fontSize = (22f * scale).coerceIn(14f, 34f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF64748B).copy(alpha = if (p.isDark) 0.34f else 0.24f),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
+    // 2) Crisp Blue Outer Page Boundary + Internal Break Lines
+    Canvas(
+        modifier = Modifier
+            .offset(x = boxLeftDp, y = boxTopDp)
+            .width(boxWidthDp)
+            .height(boxHeightDp)
+    ) {
+        val strokePx = 2.4.dp.toPx()
+        drawRect(color = pbBlue, style = Stroke(width = strokePx))
+        val dashFx = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+        if (dragAxis == null) {
+            breakPlan.colChunks.dropLast(1).forEach { cChunk ->
+                val breakX = (colLeftOffsetsDp[(cChunk.last + 1).coerceIn(1, numCols)] - colLeftOffsetsDp[minC]).dp.toPx()
+                val isManual = cChunk.last in breakPlan.manualColBreakAfter
+                drawLine(
+                    color = pbBlue,
+                    start = Offset(breakX, 0f),
+                    end = Offset(breakX, size.height),
+                    strokeWidth = if (isManual) strokePx else 1.8.dp.toPx(),
+                    pathEffect = if (isManual) null else dashFx
+                )
+            }
+            breakPlan.rowChunks.dropLast(1).forEach { rChunk ->
+                val visEnd = (visibleRowIndexMap[rChunk.last] ?: baseMaxVisR) + 1
+                val breakY = (rowTopOffsetsDp[visEnd.coerceAtMost(rowTopOffsetsDp.lastIndex)] - rowTopOffsetsDp[minVisR]).dp.toPx()
+                val isManual = rChunk.last in breakPlan.manualRowBreakAfter || rChunk.last in pageSetup.pageBreaks
+                drawLine(
+                    color = pbBlue,
+                    start = Offset(0f, breakY),
+                    end = Offset(size.width, breakY),
+                    strokeWidth = if (isManual) strokePx else 1.8.dp.toPx(),
+                    pathEffect = if (isManual) null else dashFx
+                )
+            }
+        }
+    }
+
+    // 2b) Directly Draggable Internal Column & Row Break Strips on the Grid Canvas
+    if (dragAxis == null && onUpdatePageBreak != null) {
+        breakPlan.colChunks.dropLast(1).forEach { cChunk ->
+            val cEdge = cChunk.last
+            val breakXDp = colLeftOffsetsDp[(cEdge + 1).coerceIn(1, numCols)].dp
+            var colBreakDragPx by remember(cEdge) { mutableFloatStateOf(0f) }
+            Box(
+                modifier = Modifier
+                    .offset(x = (breakXDp - 12.dp).coerceAtLeast(boxLeftDp), y = boxTopDp)
+                    .width(24.dp)
+                    .height(boxHeightDp)
+                    .pointerInput(cEdge, numCols, scale) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { colBreakDragPx = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                colBreakDragPx += dragAmount
+                            },
+                            onDragEnd = {
+                                val stepPx = with(density) { ((sheet.colWidthsDp[cEdge] ?: defaultColW) * scale).dp.toPx() }.coerceAtLeast(24f)
+                                val deltaCols = (colBreakDragPx / stepPx).roundToInt()
+                                if (deltaCols != 0) {
+                                    onUpdatePageBreak(false, cEdge, (cEdge + deltaCols).coerceIn(minC, numCols - 1))
+                                }
+                                colBreakDragPx = 0f
+                            }
+                        )
+                    }
+            )
+        }
+        breakPlan.rowChunks.dropLast(1).forEach { rChunk ->
+            val rEdge = rChunk.last
+            val visEnd = (visibleRowIndexMap[rEdge] ?: baseMaxVisR) + 1
+            val breakYDp = rowTopOffsetsDp[visEnd.coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
+            var rowBreakDragPx by remember(rEdge) { mutableFloatStateOf(0f) }
+            Box(
+                modifier = Modifier
+                    .offset(x = boxLeftDp, y = (breakYDp - 12.dp).coerceAtLeast(boxTopDp))
+                    .width(boxWidthDp)
+                    .height(24.dp)
+                    .pointerInput(rEdge, numRows, scale) {
+                        detectVerticalDragGestures(
+                            onDragStart = { rowBreakDragPx = 0f },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                rowBreakDragPx += dragAmount
+                            },
+                            onDragEnd = {
+                                val stepPx = with(density) { ((sheet.rowHeightsDp[rEdge] ?: defaultRowH) * scale).dp.toPx() }.coerceAtLeast(18f)
+                                val deltaRows = (rowBreakDragPx / stepPx).roundToInt()
+                                if (deltaRows != 0) {
+                                    onUpdatePageBreak(true, rEdge, (rEdge + deltaRows).coerceIn(breakPlan.printMinRow, numRows - 1))
+                                }
+                                rowBreakDragPx = 0f
+                            }
+                        )
+                    }
+            )
+        }
+    }
+
+    // 3) Top-Right Floating Page Info Pill (⚙ A4P • 1pg) + Inline Quick Layout Menu
+    Box(
+        modifier = Modifier
+            .offset(
+                x = (boxRightDp - 96.dp).coerceAtLeast(boxLeftDp + 6.dp),
+                y = boxTopDp + 6.dp
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xE80F172A))
+                .border(0.9.dp, pbBlue.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                .clickable { onSetShowQuickPageLayoutMenu(!showQuickPageLayoutMenu) }
+                .padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(Icons.Outlined.Tune, contentDescription = "Page Layout Menu", tint = Color(0xFF93C5FD), modifier = Modifier.size(12.dp))
+            Text(
+                text = "${breakPlan.paperShortLabel} • ${breakPlan.totalPages}pg",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1
+            )
+        }
+        CrystalFloatingPopup(
+            expanded = showQuickPageLayoutMenu,
+            onDismissRequest = { onSetShowQuickPageLayoutMenu(false) }
+        ) {
+            WsHybridMenuItem(
+                if (pageSetup.orientation.equals("Landscape", true)) Icons.Outlined.StayCurrentLandscape else Icons.Outlined.StayCurrentPortrait,
+                "Orientation: ${pageSetup.orientation}",
+                pbBlue
+            ) {
+                onToggleOrientation?.invoke()
+                onSetShowQuickPageLayoutMenu(false)
+            }
+            WsHybridMenuItem(Icons.Outlined.Description, "Paper: ${pageSetup.paperSize}", p.textPrimary) {
+                onCyclePaperSize?.invoke()
+            }
+            WsHybridMenuItem(Icons.Outlined.Margin, "Margins: ${pageSetup.marginPreset}", p.textPrimary) {
+                onCycleMarginPreset?.invoke()
+            }
+            WsHybridMenuItem(
+                Icons.Outlined.Tune,
+                if (pageSetup.fitToOnePage) "Fit to 1 Page ✓" else "Fit to 1 Page",
+                if (pageSetup.fitToOnePage) p.sheetsGreen else p.textPrimary
+            ) {
+                onToggleFitToOnePage?.invoke()
+                onSetShowQuickPageLayoutMenu(false)
+            }
+            if (onSetPrintAreaToSelection != null) {
+                WsHybridMenuItem(Icons.Outlined.GridOn, "Set Print Area to Selection", p.sheetsGreen) {
+                    onSetPrintAreaToSelection()
+                    onSetShowQuickPageLayoutMenu(false)
+                }
+            }
+            if (onResetPageBreaks != null) {
+                WsHybridMenuItem(Icons.Outlined.RestartAlt, "Reset Breaks & Area", Color(0xFFDC2626)) {
+                    onResetPageBreaks()
+                    onSetShowQuickPageLayoutMenu(false)
+                }
+            }
+            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+            WsHybridMenuItem(Icons.Outlined.Settings, "Full Page Setup...", pbBlue) {
+                onSetShowQuickPageLayoutMenu(false)
+                onOpenPageSetup()
+            }
+        }
+    }
+
+    // 4) Right Edge Center Vertical Capsule Handle (48dp touch target)
+    Box(
+        modifier = Modifier
+            .offset(x = boxRightDp - 24.dp, y = boxTopDp + boxHeightDp / 2 - 24.dp)
+            .size(48.dp)
+            .pointerInput(minC, baseMaxC, numCols) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragAxis = "RIGHT"; dragDeltaPx = Offset.Zero },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragDeltaPx += Offset(dragAmount, 0f)
+                    },
+                    onDragEnd = {
+                        onUpdatePrintAreaBounds?.invoke(breakPlan.printMinRow, previewMaxRowActual, minC, previewMaxC)
+                        dragAxis = null
+                        dragDeltaPx = Offset.Zero
+                    },
+                    onDragCancel = { dragAxis = null; dragDeltaPx = Offset.Zero }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(8.dp)
+                .height(26.dp)
+                .shadow(3.dp, CircleShape)
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(2.dp, pbBlue, CircleShape)
+        )
+    }
+
+    // 5) Bottom Edge Center Horizontal Capsule Handle (48dp touch target)
+    Box(
+        modifier = Modifier
+            .offset(x = boxLeftDp + boxWidthDp / 2 - 24.dp, y = boxBottomDp - 24.dp)
+            .size(48.dp)
+            .pointerInput(minVisR, baseMaxVisR, visibleRows.size) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragAxis = "BOTTOM"; dragDeltaPx = Offset.Zero },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragDeltaPx += Offset(0f, dragAmount)
+                    },
+                    onDragEnd = {
+                        onUpdatePrintAreaBounds?.invoke(breakPlan.printMinRow, previewMaxRowActual, minC, previewMaxC)
+                        dragAxis = null
+                        dragDeltaPx = Offset.Zero
+                    },
+                    onDragCancel = { dragAxis = null; dragDeltaPx = Offset.Zero }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(26.dp)
+                .height(8.dp)
+                .shadow(3.dp, CircleShape)
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(2.dp, pbBlue, CircleShape)
+        )
+    }
+
+    // 6) Bottom-Right Corner Circular Handle with ⤡ Diagonal Resize Arrow (48dp touch target)
+    Box(
+        modifier = Modifier
+            .offset(x = boxRightDp - 24.dp, y = boxBottomDp - 24.dp)
+            .size(48.dp)
+            .pointerInput(minC, baseMaxC, minVisR, baseMaxVisR) {
+                detectDragGestures(
+                    onDragStart = { dragAxis = "CORNER"; dragDeltaPx = Offset.Zero },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragDeltaPx += dragAmount
+                    },
+                    onDragEnd = {
+                        onUpdatePrintAreaBounds?.invoke(breakPlan.printMinRow, previewMaxRowActual, minC, previewMaxC)
+                        dragAxis = null
+                        dragDeltaPx = Offset.Zero
+                    },
+                    onDragCancel = { dragAxis = null; dragDeltaPx = Offset.Zero }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(20.dp)
+                .shadow(4.dp, CircleShape)
+                .clip(CircleShape)
+                .background(pbBlue)
+                .border(1.5.dp, Color.White, CircleShape)
+        ) {
+            val pad = size.width * 0.28f
+            val end = size.width - pad
+            drawLine(Color.White, Offset(pad, pad), Offset(end, end), strokeWidth = 1.8f, cap = StrokeCap.Round)
+            drawLine(Color.White, Offset(pad, pad), Offset(pad + 4.5f, pad), strokeWidth = 1.6f, cap = StrokeCap.Round)
+            drawLine(Color.White, Offset(pad, pad), Offset(pad, pad + 4.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+            drawLine(Color.White, Offset(end, end), Offset(end - 4.5f, end), strokeWidth = 1.6f, cap = StrokeCap.Round)
+            drawLine(Color.White, Offset(end, end), Offset(end, end - 4.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+        }
+    }
+
+    // Live Range Pill while dragging Page Break handles
+    if (dragAxis != null) {
+        Text(
+            text = "Print Area → ${wsColLetter(minC)}${breakPlan.printMinRow + 1}:${wsColLetter(previewMaxC)}${previewMaxRowActual + 1}",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            modifier = Modifier
+                .offset(x = (boxRightDp - 118.dp).coerceAtLeast(boxLeftDp + 4.dp), y = (boxBottomDp - 36.dp).coerceAtLeast(boxTopDp + 4.dp))
+                .clip(RoundedCornerShape(6.dp))
+                .background(pbBlue)
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
