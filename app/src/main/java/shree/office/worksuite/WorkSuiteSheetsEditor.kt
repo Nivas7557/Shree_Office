@@ -161,81 +161,142 @@ fun WsFormulaBar(
     onJumpToCell: ((String) -> Unit)? = null,
     onFocusChanged: (Boolean) -> Unit = {},
     onEscKey: () -> Unit = {},
-    onTabKey: () -> Unit = {}
+    onTabKey: () -> Unit = {},
+    showFormulaKeyboardBtn: Boolean = true
 ) {
     val p = LocalWsPalette.current
     var showJumpDialog by remember { mutableStateOf(false) }
+    var showQuickKeys by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(p.surfaceBg)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxWidth().background(p.surfaceBg)) {
         Row(
             modifier = Modifier
-                .width(74.dp)
-                .height(30.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(p.inputBg)
-                .border(0.8.dp, p.inputBorder, RoundedCornerShape(6.dp))
-                .clickable { if (onJumpToCell != null) showJumpDialog = true }
-                .padding(horizontal = 8.dp)
-                .testTag("ws_name_box"),
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(cellAddress, fontSize = 12.sp, color = p.textPrimary, fontWeight = FontWeight.Medium)
-            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(14.dp))
+            Row(
+                modifier = Modifier
+                    .width(74.dp)
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(p.inputBg)
+                    .border(0.8.dp, p.inputBorder, RoundedCornerShape(6.dp))
+                    .clickable { if (onJumpToCell != null) showJumpDialog = true }
+                    .padding(horizontal = 8.dp)
+                    .testTag("ws_name_box"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(cellAddress, fontSize = 12.sp, color = p.textPrimary, fontWeight = FontWeight.Medium)
+                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(14.dp))
+            }
+
+            Box(
+                Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCancel),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Outlined.Close, contentDescription = "Cancel", tint = p.textMuted, modifier = Modifier.size(15.dp))
+            }
+            Box(
+                Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCommit),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Outlined.Check, contentDescription = "Enter", tint = p.sheetsGreen, modifier = Modifier.size(15.dp))
+            }
+            Box(
+                Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onInsertFx),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("fx", fontSize = 13.sp, fontStyle = FontStyle.Italic, fontFamily = FontFamily.Serif, color = p.textSecondary)
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(p.inputBg)
+                    .border(0.8.dp, p.inputBorder, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 9.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                BasicTextField(
+                    value = formulaText,
+                    onValueChange = onFormulaChange,
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 12.5.sp, color = p.textPrimary),
+                    cursorBrush = SolidColor(p.sheetsGreen),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onCommit() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onFocusChanged(it.isFocused) }
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown) {
+                                when (ev.key) {
+                                    Key.Escape -> { onEscKey(); true }
+                                    Key.Tab -> { onTabKey(); true }
+                                    else -> false
+                                }
+                            } else false
+                        }
+                        .testTag("ws_formula_input")
+                )
+            }
+
+            // Optional quick formula symbol keypad toggle configured in Ribbon Settings
+            if (showFormulaKeyboardBtn) {
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (showQuickKeys) p.sheetsPillBg else p.inputBg)
+                        .border(0.8.dp, if (showQuickKeys) p.sheetsGreen else p.inputBorder, RoundedCornerShape(6.dp))
+                        .clickable { showQuickKeys = !showQuickKeys }
+                        .testTag("ws_formula_keypad_btn"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = if (showQuickKeys) "Hide formula symbols" else "Show formula symbols",
+                        tint = if (showQuickKeys) p.sheetsGreen else p.textSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
         }
 
-        Box(Modifier.size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCancel), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Close, contentDescription = "Cancel", tint = p.textMuted, modifier = Modifier.size(15.dp))
-        }
-        Box(Modifier.size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCommit), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Check, contentDescription = "Enter", tint = p.sheetsGreen, modifier = Modifier.size(15.dp))
-        }
-        Box(Modifier.size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onInsertFx), contentAlignment = Alignment.Center) {
-            Text("fx", fontSize = 13.sp, fontStyle = FontStyle.Italic, fontFamily = FontFamily.Serif, color = p.textSecondary)
-        }
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(30.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(p.inputBg)
-                .border(0.8.dp, p.inputBorder, RoundedCornerShape(6.dp))
-                .padding(horizontal = 9.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            BasicTextField(
-                value = formulaText,
-                onValueChange = onFormulaChange,
-                singleLine = true,
-                textStyle = TextStyle(fontSize = 12.5.sp, color = p.textPrimary),
-                cursorBrush = SolidColor(p.sheetsGreen),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onCommit() }),
+        AnimatedVisibility(visible = showFormulaKeyboardBtn && showQuickKeys) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onFocusChanged { onFocusChanged(it.isFocused) }
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.type == KeyEventType.KeyDown) {
-                            when (ev.key) {
-                                Key.Escape -> { onEscKey(); true }
-                                Key.Tab -> { onTabKey(); true }
-                                else -> false
-                            }
-                        } else false
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 8.dp, end = 8.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf("=", "(", ")", ":", ",", "$", "\"", "+", "-", "*", "/").forEach { token ->
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(p.hoverBg)
+                            .border(0.6.dp, p.inputBorder, RoundedCornerShape(6.dp))
+                            .clickable { onFormulaChange(formulaText + token) }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(token, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
                     }
-                    .testTag("ws_formula_input")
-            )
+                }
+            }
         }
+        HorizontalDivider(thickness = 0.75.dp, color = p.divider)
     }
-    HorizontalDivider(thickness = 0.75.dp, color = p.divider)
 
     if (showJumpDialog && onJumpToCell != null) {
         var addr by remember { mutableStateOf(cellAddress) }
@@ -1399,18 +1460,19 @@ fun WsSheetsGrid(
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.CenterEnd)
-                                                        .size(16.dp)
-                                                        .clip(RoundedCornerShape(3.dp))
-                                                        .background(if (isColFiltered) p.sheetsGreen else p.surfaceBg.copy(alpha = 0.85f))
-                                                        .border(0.5.dp, if (isColFiltered) p.sheetsGreen else p.strongDivider, RoundedCornerShape(3.dp))
+                                                        .minimumInteractiveComponentSize()
+                                                        .size(18.dp)
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .background(if (isColFiltered) p.sheetsGreen else p.surfaceBg.copy(alpha = 0.94f))
+                                                        .border(0.7.dp, if (isColFiltered) p.sheetsGreen else p.strongDivider, RoundedCornerShape(4.dp))
                                                         .clickable { openFilterCol = c },
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
                                                         imageVector = if (isColFiltered) Icons.Outlined.FilterAlt else Icons.Outlined.KeyboardArrowDown,
                                                         contentDescription = "Filter ${wsColLetter(c)}",
-                                                        tint = if (isColFiltered) Color.White else p.textSecondary,
-                                                        modifier = Modifier.size(11.dp)
+                                                        tint = if (isColFiltered) Color.White else p.textPrimary,
+                                                        modifier = Modifier.size(12.dp)
                                                     )
                                                 }
                                             }

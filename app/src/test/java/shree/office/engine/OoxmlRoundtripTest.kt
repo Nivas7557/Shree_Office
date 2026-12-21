@@ -88,4 +88,29 @@ class OoxmlRoundtripTest {
             tmp.delete()
         }
     }
+
+    @Test
+    fun wordFidelityCleansMojibakeMapsWingdingsAndRendersTextBoxModel() {
+        val dirty = "Reading\u00C2\u00A0Material \uF0FC\u00C2\tDone"
+        val cleanImport = OoxmlImportFidelity.cleanWordText(dirty)
+        val cleanDesktop = WordDesktopEngine.sanitizeWordText(dirty)
+        org.junit.Assert.assertFalse(cleanImport.contains('\u00C2'))
+        org.junit.Assert.assertFalse(cleanDesktop.contains('\u00C2'))
+        assertTrue(cleanImport.contains('✓'))
+        assertTrue(cleanDesktop.contains('✓'))
+        assertTrue(OoxmlImportFidelity.mapWordSymbolGlyph("F0B7") == "•")
+        assertTrue(WordDesktopEngine.mapSymbolGlyph("F0FC", "Wingdings") == "✓")
+
+        val doc = DocDocument(
+            pageSetup = PageSetup(showPageBorder = true),
+            blocks = listOf(
+                DocBlock(type = DocBlockType.TEXT_BOX, text = "MS WORD\u00C2\u00A0BOX"),
+                DocBlock(type = DocBlockType.PARAGRAPH, text = "Bullet \uF0B7 Item")
+            )
+        )
+        val rendered = WordDesktopEngine.renderModel(doc, darkPaper = false, singlePage = false)
+        assertTrue(rendered.html.contains("MS WORD"))
+        assertTrue(!rendered.html.contains("\u00C2"))
+        assertTrue(rendered.html.contains("Bullet • Item"))
+    }
 }

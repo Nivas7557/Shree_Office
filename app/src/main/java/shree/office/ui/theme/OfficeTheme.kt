@@ -242,9 +242,9 @@ private fun buildCrystalTokens(
         glossyPolymorphic -> Color.White.copy(alpha = 0.90f)
         else -> Color(0xFFF8FAFC)
     }
-    // High-opacity popover fallback and genuinely translucent crystal glass popover token
-    val popoverBg = if (isDark) Color(0xFF101725).copy(alpha = 0.96f) else Color(0xFFFFFFFF).copy(alpha = 0.97f)
-    val glassPopoverBg = if (isDark) Color(0xFF0E1626).copy(alpha = 0.72f) else Color(0xFFF8FAFC).copy(alpha = 0.76f)
+    // High-opacity popover and crystal frosted glass tokens preventing underlying text bleed-through
+    val popoverBg = if (isDark) Color(0xFF101725).copy(alpha = 0.97f) else Color(0xFFFFFFFF).copy(alpha = 0.98f)
+    val glassPopoverBg = if (isDark) Color(0xFF0E1626).copy(alpha = 0.96f) else Color(0xFFF8FAFC).copy(alpha = 0.97f)
     val dockBg = when {
         isDark && glossyPolymorphic -> Color(0xFF0D1422).copy(alpha = 0.88f)
         isDark -> Color(0xFF0F1522).copy(alpha = 0.96f)

@@ -14,7 +14,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -96,6 +98,7 @@ import shree.office.model.DocRevision
 import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
+import shree.office.model.RibbonDockPosition
 import shree.office.model.SheetWorkbook
 import shree.office.model.SlideDeck
 import shree.office.model.SuiteRibbonConfig
@@ -124,6 +127,9 @@ fun WorkSuiteEditorHost(
     autoSave: Boolean,
     isDark: Boolean,
     excelRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO),
+    wordRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO),
+    ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
+    onToggleRibbonDock: () -> Unit = {},
     onHomeClick: () -> Unit,
     onSelectTab: (String) -> Unit,
     onOpenFileEntry: (FileEntry) -> Unit = {},
@@ -201,27 +207,13 @@ fun WorkSuiteEditorHost(
         wsEvaluateSheetWithEngine(tempWb, activeSheetIndex)
     }
 
-    // Re-sync when Undo/Redo changes activeTab.sheetWorkbook externally without clobbering persisted sheet features
+    // Re-sync when Undo/Redo changes activeTab.sheetWorkbook externally (all sheet items now persist end-to-end)
     LaunchedEffect(activeTab.sheetWorkbook) {
         val nextWb = activeTab.sheetWorkbook ?: return@LaunchedEffect
         val mapped = nextWb.sheets.map { it.toWsSheetData(nextWb.namedRanges) }
         if (mapped.isNotEmpty() && mapped != sheets.toList()) {
-            // Preserve only transient canvas-only items while letting persisted rules/charts/names/validations/headers undo cleanly
-            val oldMap = sheets.associateBy { it.id }
-            val merged = mapped.map { m ->
-                val old = oldMap[m.id]
-                if (old != null) m.copy(
-                    shapes = old.shapes,
-                    textBoxes = old.textBoxes,
-                    formControls = old.formControls,
-                    checkboxes = old.checkboxes,
-                    links = old.links,
-                    pictureUris = old.pictureUris,
-                    strokes = old.strokes
-                ) else m
-            }
             sheets.clear()
-            sheets.addAll(merged)
+            sheets.addAll(mapped)
             activeSheetIndex = nextWb.activeSheetIndex.coerceIn(0, sheets.lastIndex)
             formulaText = sheets[activeSheetIndex].cells[wsCellKey(selectedRow, selectedCol)].orEmpty()
             isInlineEditing = false
@@ -342,19 +334,25 @@ fun WorkSuiteEditorHost(
     var activeSlideIndex by remember(activeTab.tabId) {
         mutableIntStateOf(slideDeck.activeSlideIndex.coerceIn(0, (slideItems.size - 1).coerceAtLeast(0)))
     }
-    // Sync external Undo/Redo deck changes cleanly without recreating mutableStateListOf on every keystroke
+    val slideTransition = slideItems.getOrElse(activeSlideIndex) { WsSlideItem() }.transition
+    var slideZoomPercent by remember(activeTab.tabId) { mutableIntStateOf(100) }
+    val slideStrokes = remember(activeTab.tabId) {
+        mutableStateListOf<WsInkStroke>().apply { addAll(slideDeck.extractWsInkStrokes()) }
+    }
     LaunchedEffect(activeTab.slideDeck) {
         val nextDeck = activeTab.slideDeck ?: return@LaunchedEffect
         val mapped = nextDeck.toWsSlides()
+        val mappedStrokes = nextDeck.extractWsInkStrokes()
         if (mapped != slideItems.toList()) {
             slideItems.clear()
             slideItems.addAll(mapped)
             activeSlideIndex = nextDeck.activeSlideIndex.coerceIn(0, (slideItems.size - 1).coerceAtLeast(0))
         }
+        if (mappedStrokes != slideStrokes.toList()) {
+            slideStrokes.clear()
+            slideStrokes.addAll(mappedStrokes)
+        }
     }
-    val slideTransition = slideItems.getOrElse(activeSlideIndex) { WsSlideItem() }.transition
-    var slideZoomPercent by remember(activeTab.tabId) { mutableIntStateOf(100) }
-    val slideStrokes = remember(activeTab.tabId) { mutableStateListOf<WsInkStroke>() }
 
     fun toast(msg: String) {
         customStatusMsg = msg
@@ -415,7 +413,7 @@ fun WorkSuiteEditorHost(
                 WsSuiteApp.SLIDES -> {
                     val idx = activeSlideIndex.coerceIn(0, slideItems.lastIndex)
                     slideItems[idx] = slideItems[idx].copy(pictureUri = uri.toString(), shapes = slideItems[idx].shapes + "📷 Photo")
-                    onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                    onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex).withUpdatedWsInkStrokes(slideStrokes.toList()))
                     toast("Image added to slide")
                 }
             }
@@ -653,6 +651,9 @@ fun WorkSuiteEditorHost(
         totalPages = writerTotalPages,
         jumpToPageRequest = writerJumpPage,
         hasFormatPainter = writerFormatPainter != null,
+        wordRibbonConfig = wordRibbonConfig,
+        ribbonDockPosition = ribbonDockPosition,
+        onToggleRibbonDock = onToggleRibbonDock,
         onOpenBackstage = { backstageSection = WsBackstageSection.RECENT; showBackstage = true },
         onSelectRibbonTab = { writerTab = it },
         onJumpHandled = { writerJumpPage = null },
@@ -1000,9 +1001,15 @@ fun WorkSuiteEditorHost(
                     transitionSpec = { MotionTokens.horizontalTabEnter(true).togetherWith(MotionTokens.horizontalTabExit(true)) },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     label = "ws_workspace_transition"
-                ) { _ ->
+                ) { slotTabId ->
+                    val slotTab = openTabs.find { it.tabId == slotTabId } ?: activeTab
+                    val slotSuite = when (slotTab.type) {
+                        OfficeFileType.DOC -> WsSuiteApp.WRITER
+                        OfficeFileType.SLIDE -> WsSuiteApp.SLIDES
+                        else -> WsSuiteApp.SHEETS
+                    }
                     Column(modifier = Modifier.fillMaxSize()) {
-                        when (activeSuite) {
+                        when (slotSuite) {
                             WsSuiteApp.SHEETS -> {
                                 val sheetsRibbonContent: @Composable () -> Unit = {
                                     AnimatedContent(
@@ -1289,18 +1296,19 @@ fun WorkSuiteEditorHost(
                                             toast(if (asc) "Sorted ${wsColLetter(selectedCol)} A–Z" else "Sorted ${wsColLetter(selectedCol)} Z–A")
                                         },
                                         onToggleFilter = {
+                                            val targetHeader = currentSheet.detectBestFilterHeaderRow(selectedRow)
                                             mutateSheet { s ->
                                                 val enabling = !s.hasFilter
                                                 s.copy(
                                                     hasFilter = enabling,
-                                                    filterHeaderRow = if (enabling) selectedRow else 0,
+                                                    filterHeaderRow = if (enabling) targetHeader else 0,
                                                     filterColumn = null,
                                                     filterValue = null,
                                                     filterQuery = null
                                                 )
                                             }
                                             if (!currentSheet.hasFilter) {
-                                                toast("AutoFilter added on Row ${selectedRow + 1}")
+                                                toast("AutoFilter added on Row ${targetHeader + 1}")
                                             }
                                         },
                                         onDataAction = { act ->
@@ -1498,7 +1506,14 @@ fun WorkSuiteEditorHost(
                                                     mutateSheet { it.copy(isProtected = nextProtected) }
                                                     toast(if (nextProtected) "Sheet protected (read-only)" else "Sheet unprotected")
                                                 }
-                                                "TOGGLE_FILTER_LOCK" -> { mutateSheet { it.copy(hasFilter = !it.hasFilter) }; toast("Filter toggled") }
+                                                "TOGGLE_FILTER_LOCK" -> {
+                                                    val targetHeader = currentSheet.detectBestFilterHeaderRow(selectedRow)
+                                                    mutateSheet { s ->
+                                                        val enabling = !s.hasFilter
+                                                        s.copy(hasFilter = enabling, filterHeaderRow = if (enabling) targetHeader else 0)
+                                                    }
+                                                    toast("Filter toggled")
+                                                }
                                                 "LOCK_FORMULAS" -> { showFormulas = !showFormulas; toast(if (showFormulas) "Formulas highlighted" else "Values shown") }
                                                 "SHARE" -> onShare()
                                             }
@@ -1513,26 +1528,26 @@ fun WorkSuiteEditorHost(
                                 val scaledSheetsDensity = remember(baseDensity, sheetsRibbonScale) {
                                     Density(baseDensity.density * sheetsRibbonScale, baseDensity.fontScale)
                                 }
-
-                                // Unified pinch-zoom region scaling ribbon & grid together while keeping tabs/QAT/status bar fixed
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                        .twoFingerPinchZoom { factor ->
-                                            zoomPercent = (zoomPercent * factor).roundToInt().coerceIn(50, 200)
-                                        }
-                                ) {
+                                val isBottomDocked = ribbonDockPosition == RibbonDockPosition.BOTTOM
+                                val sheetsTabsWithFile = remember(visibleSheetsTabs) {
+                                    listOf(WsSheetsRibbonTab.FILE) + visibleSheetsTabs
+                                }
+                                val sheetsRibbonChrome: @Composable () -> Unit = {
                                     CompositionLocalProvider(LocalDensity provides scaledSheetsDensity) {
+                                        if (isBottomDocked && ribbonPinned) {
+                                            sheetsRibbonContent()
+                                        }
                                         WsRibbonTabStrip(
-                                            tabs = visibleSheetsTabs.map { it.label },
-                                            selectedIndex = visibleSheetsTabs.indexOf(sheetsTab).coerceAtLeast(0),
+                                            tabs = sheetsTabsWithFile.map { it.label },
+                                            selectedIndex = sheetsTabsWithFile.indexOf(sheetsTab).coerceAtLeast(0),
                                             isPinned = ribbonPinned,
                                             isOverlayOpen = transientRibbonOpen,
                                             onTogglePin = {
                                                 ribbonPinned = !ribbonPinned
                                                 transientRibbonOpen = false
                                             },
+                                            onToggleDock = onToggleRibbonDock,
+                                            isBottomDocked = isBottomDocked,
                                             onFileClick = {
                                                 transientRibbonOpen = false
                                                 commitPendingCell()
@@ -1540,7 +1555,7 @@ fun WorkSuiteEditorHost(
                                                 showBackstage = true
                                             },
                                             onSelectTab = { idx ->
-                                                val chosen = visibleSheetsTabs.getOrElse(idx) { WsSheetsRibbonTab.HOME }
+                                                val chosen = sheetsTabsWithFile.getOrElse(idx) { WsSheetsRibbonTab.HOME }
                                                 if (!ribbonPinned) {
                                                     if (transientRibbonOpen && sheetsTab == chosen) {
                                                         transientRibbonOpen = false
@@ -1554,10 +1569,23 @@ fun WorkSuiteEditorHost(
                                                 if (chosen != WsSheetsRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
                                             }
                                         )
-
-                                        if (ribbonPinned) {
+                                        if (!isBottomDocked && ribbonPinned) {
                                             sheetsRibbonContent()
                                         }
+                                    }
+                                }
+
+                                // Unified pinch-zoom region scaling ribbon & grid together while keeping tabs/QAT/status bar fixed
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .twoFingerPinchZoom { factor ->
+                                            zoomPercent = (zoomPercent * factor).roundToInt().coerceIn(50, 200)
+                                        }
+                                ) {
+                                    if (!isBottomDocked) {
+                                        sheetsRibbonChrome()
                                     }
 
                                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -1574,7 +1602,8 @@ fun WorkSuiteEditorHost(
                                     },
                                     onFocusChanged = { isFormulaBarFocused = it },
                                     onEscKey = { performEscKey() },
-                                    onTabKey = { performTabKey() }
+                                    onTabKey = { performTabKey() },
+                                    showFormulaKeyboardBtn = excelRibbonConfig.showFormulaKeyboardBtn
                                 )
 
                                 // Interactive Slicer Chip Bar (real live filtering!)
@@ -2002,12 +2031,21 @@ fun WorkSuiteEditorHost(
                                                         indication = null
                                                     ) { transientRibbonOpen = false }
                                             )
-                                            Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                                            androidx.compose.animation.AnimatedVisibility(
+                                                visible = transientRibbonOpen,
+                                                enter = fadeIn() + slideInVertically { if (isBottomDocked) it / 4 else -it / 4 },
+                                                exit = fadeOut() + slideOutVertically { if (isBottomDocked) it / 4 else -it / 4 },
+                                                modifier = Modifier.align(if (isBottomDocked) Alignment.BottomCenter else Alignment.TopCenter)
+                                            ) {
                                                 CompositionLocalProvider(LocalDensity provides scaledSheetsDensity) {
                                                     sheetsRibbonContent()
                                                 }
                                             }
                                         }
+                                    }
+
+                                    if (isBottomDocked) {
+                                        sheetsRibbonChrome()
                                     }
                                 }
 
@@ -2274,17 +2312,19 @@ fun WorkSuiteEditorHost(
                                 val scaledSlidesDensity = remember(baseDensity, slidesRibbonScale) {
                                     Density(baseDensity.density * slidesRibbonScale, baseDensity.fontScale)
                                 }
-
-                                // Unified pinch-zoom region scaling Slides ribbon & canvas while keeping top bars and status bar fixed
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                        .twoFingerPinchZoom { factor ->
-                                            slideZoomPercent = (slideZoomPercent * factor).roundToInt().coerceIn(50, 200)
-                                        }
-                                ) {
+                                val isSlidesBottomDocked = ribbonDockPosition == RibbonDockPosition.BOTTOM
+                                fun syncSlidesToDeck() {
+                                    onUpdateSlides(
+                                        slideDeck
+                                            .withUpdatedWsSlides(slideItems.toList(), activeSlideIndex)
+                                            .withUpdatedWsInkStrokes(slideStrokes.toList())
+                                    )
+                                }
+                                val slidesRibbonChrome: @Composable () -> Unit = {
                                     CompositionLocalProvider(LocalDensity provides scaledSlidesDensity) {
+                                        if (isSlidesBottomDocked && ribbonPinned) {
+                                            slidesRibbonContent()
+                                        }
                                         WsRibbonTabStrip(
                                             tabs = WsSlidesRibbonTab.entries.map { it.label },
                                             selectedIndex = slidesTab.ordinal,
@@ -2294,6 +2334,8 @@ fun WorkSuiteEditorHost(
                                                 ribbonPinned = !ribbonPinned
                                                 transientRibbonOpen = false
                                             },
+                                            onToggleDock = onToggleRibbonDock,
+                                            isBottomDocked = isSlidesBottomDocked,
                                             onFileClick = {
                                                 transientRibbonOpen = false
                                                 backstageSection = WsBackstageSection.RECENT
@@ -2314,9 +2356,23 @@ fun WorkSuiteEditorHost(
                                                 if (chosen != WsSlidesRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
                                             }
                                         )
-                                        if (ribbonPinned) {
+                                        if (!isSlidesBottomDocked && ribbonPinned) {
                                             slidesRibbonContent()
                                         }
+                                    }
+                                }
+
+                                // Unified pinch-zoom region scaling Slides ribbon & canvas while keeping top bars and status bar fixed
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .twoFingerPinchZoom { factor ->
+                                            slideZoomPercent = (slideZoomPercent * factor).roundToInt().coerceIn(50, 200)
+                                        }
+                                ) {
+                                    if (!isSlidesBottomDocked) {
+                                        slidesRibbonChrome()
                                     }
                                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                         WsSlidesCanvas(
@@ -2327,12 +2383,16 @@ fun WorkSuiteEditorHost(
                                             strokes = slideStrokes,
                                             zoomPercent = slideZoomPercent,
                                             viewMode = slidesViewMode,
-                                            onAddStroke = { slideStrokes.add(it) },
+                                            onAddStroke = {
+                                                slideStrokes.add(it)
+                                                syncSlidesToDeck()
+                                            },
                                             onEraseNear = { pos ->
                                                 // Erase only strokes belonging to the active slide
                                                 slideStrokes.removeAll { st ->
                                                     st.pageIndex == activeSlideIndex && st.points.any { (it - pos).getDistance() < 28f }
                                                 }
+                                                syncSlidesToDeck()
                                             },
                                             onSelectSlide = { activeSlideIndex = it },
                                             onMoveSlide = { fromIdx, toIdx ->
@@ -2340,16 +2400,16 @@ fun WorkSuiteEditorHost(
                                                     val moved = slideItems.removeAt(fromIdx)
                                                     slideItems.add(toIdx, moved)
                                                     activeSlideIndex = toIdx
-                                                    onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                                    syncSlidesToDeck()
                                                 }
                                             },
                                             onUpdateTitle = {
                                                 slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(title = it)
-                                                onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                                syncSlidesToDeck()
                                             },
                                             onUpdateSubtitle = {
                                                 slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(subtitle = it)
-                                                onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                                syncSlidesToDeck()
                                             },
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -2370,12 +2430,20 @@ fun WorkSuiteEditorHost(
                                                         indication = null
                                                     ) { transientRibbonOpen = false }
                                             )
-                                            Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                                            androidx.compose.animation.AnimatedVisibility(
+                                                visible = transientRibbonOpen,
+                                                enter = fadeIn() + slideInVertically { if (isSlidesBottomDocked) it / 4 else -it / 4 },
+                                                exit = fadeOut() + slideOutVertically { if (isSlidesBottomDocked) it / 4 else -it / 4 },
+                                                modifier = Modifier.align(if (isSlidesBottomDocked) Alignment.BottomCenter else Alignment.TopCenter)
+                                            ) {
                                                 CompositionLocalProvider(LocalDensity provides scaledSlidesDensity) {
                                                     slidesRibbonContent()
                                                 }
                                             }
                                         }
+                                    }
+                                    if (isSlidesBottomDocked) {
+                                        slidesRibbonChrome()
                                     }
                                 }
 

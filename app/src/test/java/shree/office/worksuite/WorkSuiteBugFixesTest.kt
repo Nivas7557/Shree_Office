@@ -25,7 +25,11 @@ import shree.office.model.SlideElement
 import shree.office.model.SlideElementKind
 import shree.office.model.SlidePage
 import shree.office.model.SlideTransition
+import shree.office.model.SuiteRibbonConfig
+import shree.office.model.WorkspaceRibbonMode
 import shree.office.model.Worksheet
+import shree.office.model.WorksheetFormControl
+import shree.office.model.WorksheetShape
 
 // JVM unit tests verifying WorkSuite data bridge round-trips, dynamic grid bounds, and rich-text span alignment
 class WorkSuiteBugFixesTest {
@@ -257,5 +261,71 @@ class WorkSuiteBugFixesTest {
         assertFalse(rendered.spanStyles.isEmpty())
         val boldRange = rendered.spanStyles.first { it.item.fontWeight == FontWeight.Bold }
         assertEquals("Hi", rendered.text.substring(boldRange.start, boldRange.end))
+    }
+
+    // Verifies extended Worksheet items, SlideDeck ink strokes, AutoFilter header detection, and Word ribbon filtering
+    @Test
+    fun extendedPersistenceAutoFilterHeaderAndWriterRibbonFilteringWork() {
+        val sheetWithExtended = Worksheet(
+            id = "sh_ext",
+            name = "Extended",
+            filterHeaderRow = 2,
+            filterCol = 1,
+            checkboxes = setOf("A4"),
+            links = mapOf("B4" to "https://example.org"),
+            shapes = listOf(WorksheetShape(id = "s1", kind = "RECT", label = "Box")),
+            textBoxes = listOf("Callout"),
+            formControls = listOf(WorksheetFormControl(id = "fc1", kind = "SLIDER", targetCell = "C4")),
+            pictureUris = listOf("content://img/1.png"),
+            cells = mapOf(
+                "A2" to SheetCell("Banner Title"),
+                "A3" to SheetCell("Sl No"),
+                "B3" to SheetCell("Mandal"),
+                "C3" to SheetCell("Village"),
+                "A4" to SheetCell("1")
+            )
+        )
+        val wsSheet = sheetWithExtended.toWsSheetData()
+        assertEquals(2, wsSheet.filterHeaderRow)
+        assertEquals(setOf("A4"), wsSheet.checkboxes)
+        assertEquals(mapOf("B4" to "https://example.org"), wsSheet.links)
+        assertEquals(1, wsSheet.shapes.size)
+        assertEquals(listOf("Callout"), wsSheet.textBoxes)
+        assertEquals(1, wsSheet.formControls.size)
+        assertEquals(listOf("content://img/1.png"), wsSheet.pictureUris)
+
+        // Banner row 0/1 above 3-column header at row 2 should detect header row 2
+        assertEquals(2, wsSheet.detectBestFilterHeaderRow(selectedRow = 0))
+
+        val wbRoundTrip = SheetWorkbook(sheets = listOf(sheetWithExtended)).updateFromWsSheets(listOf(wsSheet), 0)
+        val recovered = wbRoundTrip.sheets.first()
+        assertEquals(2, recovered.filterHeaderRow)
+        assertEquals(setOf("A4"), recovered.checkboxes)
+        assertEquals(1, recovered.shapes.size)
+        assertEquals(1, recovered.formControls.size)
+
+        // Slide ink round-trip
+        val baseDeck = SlideDeck(slides = listOf(SlidePage(id = "p1")))
+        val strokes = listOf(
+            WsInkStroke(
+                color = Color.Red,
+                widthPx = 3f,
+                isHighlighter = false,
+                points = listOf(androidx.compose.ui.geometry.Offset(0.1f, 0.2f), androidx.compose.ui.geometry.Offset(0.4f, 0.5f)),
+                pageIndex = 0
+            )
+        )
+        val deckWithInk = baseDeck.withUpdatedWsInkStrokes(strokes)
+        val extracted = deckWithInk.extractWsInkStrokes()
+        assertEquals(1, extracted.size)
+        assertEquals(Color.Red, extracted.first().color)
+        assertEquals(2, extracted.first().points.size)
+
+        // Word Essential profile hides Design / References vs Pro profile
+        val essentialTabs = wsWriterVisibleTabs(SuiteRibbonConfig(mode = WorkspaceRibbonMode.ESSENTIAL))
+        val proTabs = wsWriterVisibleTabs(SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO))
+        assertTrue(WsWriterRibbonTab.HOME in essentialTabs)
+        assertFalse(WsWriterRibbonTab.REFERENCES in essentialTabs)
+        assertTrue(WsWriterRibbonTab.REFERENCES in proTabs)
     }
 }

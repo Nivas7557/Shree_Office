@@ -408,6 +408,26 @@ data class AdvancedFilterRule(
     val logic: String = "AND" // "AND" or "OR" combining with the previous rule
 )
 
+// Serializable floating shape badge attached to a worksheet
+@Serializable
+data class WorksheetShape(
+    val id: String = newUid("shp"),
+    val kind: String = "Rectangle",
+    val label: String = "Shape",
+    val colorHex: Long = 0xFF2563EB
+)
+
+// Serializable interactive form control (Button, Slider, Spin) bound to a target cell
+@Serializable
+data class WorksheetFormControl(
+    val id: String = newUid("fctl"),
+    val kind: String = "BUTTON",
+    val targetCell: String = "A1",
+    val label: String = "Control",
+    val minVal: Float = 0f,
+    val maxVal: Float = 100f
+)
+
 // A single worksheet tab inside a multi-sheet workbook
 @Serializable
 data class Worksheet(
@@ -427,6 +447,7 @@ data class Worksheet(
     val sparklines: Map<String, String> = emptyMap(), // cellKey -> "[LINE:|BAR:|WINLOSS:]B2:E2"
     val merges: List<CellMerge> = emptyList(),
     val conditionalRules: List<ConditionalRule> = emptyList(),
+    val filterHeaderRow: Int = 0,
     val filterCol: Int? = null,
     val filterQuery: String = "",
     val advancedFilters: List<AdvancedFilterRule> = emptyList(),
@@ -436,7 +457,14 @@ data class Worksheet(
     val pageSetup: SheetPageSetup = SheetPageSetup(),
     val groupedRows: Set<Int> = emptySet(),
     val collapsedGroups: Boolean = false,
-    val tabColorHex: Long? = null
+    val tabColorHex: Long? = null,
+    val checkboxes: Set<String> = emptySet(),
+    val links: Map<String, String> = emptyMap(),
+    val shapes: List<WorksheetShape> = emptyList(),
+    val textBoxes: List<String> = emptyList(),
+    val formControls: List<WorksheetFormControl> = emptyList(),
+    val pictureUris: List<String> = emptyList(),
+    val inkStrokes: List<InkStroke> = emptyList()
 )
 
 // Root serializable container for a Shree Sheets workbook (.omnixl)
@@ -551,7 +579,7 @@ data class SlideThemePreset(
     val accentHex: String
 )
 
-// A single slide page with its elements, layout, gradient/solid background, transition, hide flag & speaker notes
+// A single slide page with its elements, layout, gradient/solid background, transition, hide flag, ink & speaker notes
 @Serializable
 data class SlidePage(
     val id: String = newUid("sld"),
@@ -563,7 +591,8 @@ data class SlidePage(
     val showSlideNumber: Boolean = true,
     val isHidden: Boolean = false,
     val speakerNotes: String = "",
-    val elements: List<SlideElement> = emptyList()
+    val elements: List<SlideElement> = emptyList(),
+    val inkStrokes: List<InkStroke> = emptyList()
 )
 
 // Root serializable container for a Shree Slides presentation (.omnippt)

@@ -165,4 +165,43 @@ class AiCopilotEngineAndRoutesTest {
         assertNotNull(slideReply.suggestedSlide)
         assertTrue(slideReply.suggestedSlide!!.elements.any { it.text.contains("AI Security", ignoreCase = true) })
     }
+
+    @Test
+    fun excelCopilotHandlesBannerHeaderRowsAndLiteralTextFilter() {
+        val sheet = Worksheet(
+            name = "WaterTroughs",
+            rowCount = 12,
+            colCount = 4,
+            cells = mapOf(
+                "A2" to SheetCell("Statement showing Water Troughs Details"),
+                "A3" to SheetCell("Sl No"),
+                "B3" to SheetCell("Mandal"),
+                "C3" to SheetCell("Village"),
+                "A4" to SheetCell("1"),
+                "B4" to SheetCell("BHOGAPURAM"),
+                "C4" to SheetCell("POLIPALLI"),
+                "A5" to SheetCell("2"),
+                "B5" to SheetCell("PUSAPATIREGA"),
+                "C5" to SheetCell("KAVULAVADA")
+            )
+        )
+        val eval = mapOf(
+            "A2" to EvalValue.Str("Statement showing Water Troughs Details"),
+            "A3" to EvalValue.Str("Sl No"),
+            "B3" to EvalValue.Str("Mandal"),
+            "C3" to EvalValue.Str("Village"),
+            "A4" to EvalValue.Num(1.0),
+            "B4" to EvalValue.Str("BHOGAPURAM"),
+            "C4" to EvalValue.Str("POLIPALLI"),
+            "A5" to EvalValue.Num(2.0),
+            "B5" to EvalValue.Str("PUSAPATIREGA"),
+            "C5" to EvalValue.Str("KAVULAVADA")
+        )
+
+        val filterReply = AiCopilotEngine.generateZeroRamExcelReply("filter bhogapuram", sheet, eval, "D4")
+        assertNotNull(filterReply.suggestedFormula)
+        assertTrue("Expected ISNUMBER(SEARCH(...)) FILTER formula: ${filterReply.suggestedFormula}", filterReply.suggestedFormula!!.contains("=FILTER("))
+        assertTrue("Expected SEARCH(\"bhogapuram\", ...) case-insensitive match: ${filterReply.suggestedFormula}", filterReply.suggestedFormula!!.contains("bhogapuram", ignoreCase = true))
+        assertTrue("Expected honest Zero-RAM Rule Engine label: ${filterReply.sourceTierLabel}", filterReply.sourceTierLabel.contains("Zero-RAM"))
+    }
 }

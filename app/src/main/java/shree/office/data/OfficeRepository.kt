@@ -556,6 +556,27 @@ class OfficeRepository(private val context: Context) {
     // IMPORT VIA ANDROID SAF (ZERO BROAD STORAGE PERMISSIONS) & EXPORT/SHARE
     // ========================================================================
 
+    // Computes lowercase SHA-256 hex digest for exact duplicate detection on file import
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    // Checks if dir already contains baseTitle.ext or baseTitle_N.ext with identical byte size and SHA-256 digest
+    private fun findMatchingFileByHash(dir: File, baseTitle: String, ext: String, bytes: ByteArray): File? {
+        val targetSize = bytes.size.toLong()
+        val targetHash by lazy { sha256Hex(bytes) }
+        val candidates = dir.listFiles()?.filter { f ->
+            f.isFile &&
+                f.extension.equals(ext, ignoreCase = true) &&
+                (f.nameWithoutExtension == baseTitle || f.nameWithoutExtension.startsWith("${baseTitle}_")) &&
+                f.length() == targetSize
+        }.orEmpty()
+        return candidates.firstOrNull { candidate ->
+            runCatching { sha256Hex(candidate.readBytes()) == targetHash }.getOrDefault(false)
+        }
+    }
+
     // Imports an external .pdf, .docx, .xlsx, .pptx, .csv, .tsv, .rtf, or .txt URI into the local Shree Office workspace
     fun importFromUri(uri: Uri, targetRelativeFolder: String = ""): FileEntry? {
         val rawName = queryDisplayName(uri) ?: "Imported_${System.currentTimeMillis() % 1000}"
@@ -578,32 +599,21 @@ class OfficeRepository(private val context: Context) {
 
         stream.use { input ->
             return when (ext) {
-                "pdf" -> {
+                "pdf", "docx" -> {
+                    val bytes = input.readBytes()
                     val dir = resolveFolder(targetRelativeFolder)
-                    var candidate = File(dir, "$baseTitle.pdf")
+                    val existing = findMatchingFileByHash(dir, baseTitle, ext, bytes)
+                    if (existing != null) {
+                        return toFileEntry(existing, targetRelativeFolder)
+                    }
+                    var candidate = File(dir, "$baseTitle.$ext")
                     var suffix = 1
                     while (candidate.exists()) {
-                        candidate = File(dir, "${baseTitle}_$suffix.pdf")
+                        candidate = File(dir, "${baseTitle}_$suffix.$ext")
                         suffix++
                     }
                     try {
-                        candidate.outputStream().use { out -> input.copyTo(out) }
-                    } catch (t: Throwable) {
-                        candidate.delete()
-                        throw t
-                    }
-                    toFileEntry(candidate, targetRelativeFolder)
-                }
-                "docx" -> {
-                    val dir = resolveFolder(targetRelativeFolder)
-                    var candidate = File(dir, "$baseTitle.docx")
-                    var suffix = 1
-                    while (candidate.exists()) {
-                        candidate = File(dir, "${baseTitle}_$suffix.docx")
-                        suffix++
-                    }
-                    try {
-                        candidate.outputStream().use { out -> input.copyTo(out) }
+                        candidate.writeBytes(bytes)
                     } catch (t: Throwable) {
                         candidate.delete()
                         throw t

@@ -771,11 +771,15 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     // MULTI-WINDOW DOCUMENT WORKSPACE OPERATIONS (WPS ROLL-UP WINDOW STACK)
     // ========================================================================
 
+    // Compares file paths canonically so symlink/normalized duplicates map to the same open tab
+    private fun samePath(a: String, b: String): Boolean =
+        runCatching { File(a).canonicalPath == File(b).canonicalPath }.getOrDefault(a == b)
+
     // Opens a GlobalSearchHit and jumps directly to its matched Excel sheet or PowerPoint slide!
     fun openSearchHit(hit: shree.office.engine.GlobalSearchHit) {
         val entry = hit.entry
         flushActiveTabSave()
-        val existing = _uiState.value.openTabs.find { it.fileEntry.path == entry.path }
+        val existing = _uiState.value.openTabs.find { samePath(it.fileEntry.path, entry.path) }
         if (existing != null) {
             _uiState.update { state ->
                 state.copy(
@@ -815,7 +819,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 OfficeFileType.PDF -> OpenTab(fileEntry = entry, type = type)
             }
             _uiState.update { state ->
-                val dedup = state.openTabs.find { it.fileEntry.path == entry.path }
+                val dedup = state.openTabs.find { samePath(it.fileEntry.path, entry.path) }
                 if (dedup != null) {
                     state.copy(
                         openTabs = state.openTabs.map { t ->
@@ -864,7 +868,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         flushActiveTabSave()
-        val existing = _uiState.value.openTabs.find { it.fileEntry.path == entry.path }
+        val existing = _uiState.value.openTabs.find { samePath(it.fileEntry.path, entry.path) }
         if (existing != null) {
             selectTab(existing.tabId)
             return
@@ -879,7 +883,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 OfficeFileType.PDF -> OpenTab(fileEntry = entry, type = type)
             }
             _uiState.update { state ->
-                val dedup = state.openTabs.find { it.fileEntry.path == entry.path }
+                val dedup = state.openTabs.find { samePath(it.fileEntry.path, entry.path) }
                 if (dedup != null) {
                     state.copy(
                         openTabs = state.openTabs.map {

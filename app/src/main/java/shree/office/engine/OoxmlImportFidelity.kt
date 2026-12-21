@@ -66,6 +66,51 @@ internal object OoxmlImportFidelity {
     // Converts OOXML twips (1/20 pt) into proportional logical dp used by DocsPageLayoutEngine (ptToDp = 0.78)
     private fun twipsToDp(twips: Float): Float = (twips / 20f) * 0.78f
 
+    // Normalize UTF-8/Latin-1 NBSP mojibake (Â) and Wingdings/Symbol PUA codepoints
+    internal fun cleanWordText(raw: String): String {
+        if (raw.isEmpty()) return raw
+        val fixedNbsp = raw
+            .replace("\u00C2\u00A0", "\u00A0")
+            .replace("\u00C2 ", " ")
+            .replace("\u00C2\t", "\t")
+        return buildString(fixedNbsp.length) {
+            for (i in fixedNbsp.indices) {
+                val ch = fixedNbsp[i]
+                when {
+                    ch == '\u00C2' -> {
+                        val next = fixedNbsp.getOrNull(i + 1)
+                        if (next != null && !next.isLetterOrDigit()) Unit else append(ch)
+                    }
+                    ch in '\uF000'..'\uF0FF' -> append(mapWordPuaChar(ch.code))
+                    else -> append(ch)
+                }
+            }
+        }
+    }
+
+    // Map OOXML <w:sym w:char="..."/> hex glyph to crisp Unicode character
+    internal fun mapWordSymbolGlyph(charHex: String?): String {
+        val code = charHex?.trim()?.toIntOrNull(16) ?: return "•"
+        return if (code in 0xF000..0xF0FF) mapWordPuaChar(code).toString()
+        else if (code >= 0x20) code.toChar().toString()
+        else "•"
+    }
+
+    private fun mapWordPuaChar(code: Int): Char = when (code and 0xFF) {
+        0xB7, 0x9F, 0xA8 -> '•'
+        0xA7, 0x6E -> '▪'
+        0x6F -> '□'
+        0x76 -> '❖'
+        0xD8, 0xE8 -> '➢'
+        0xFC -> '✓'
+        0xFE -> '☑'
+        0xFB -> '✗'
+        0x2D -> '-'
+        0x20 -> ' '
+        0xE0 -> '→'
+        else -> '•'
+    }
+
     // ========================================================================
     // 1. HIGH-FIDELITY .DOCX IMPORT
     // ========================================================================
@@ -196,6 +241,7 @@ internal object OoxmlImportFidelity {
         var marginBottomDp: Float? = null
         var marginLeftDp: Float? = null
         var marginRightDp: Float? = null
+        var hasPageBorder = false
 
         val p = newParser(docBytes)
         var ev = p.eventType
@@ -213,6 +259,10 @@ internal object OoxmlImportFidelity {
         var inRun = false
         var inRPr = false
         var inSectPr = false
+        var inPgBorders = false
+        var txbxDepth = 0
+        val txbxParaLines = mutableListOf<String>()
+        var curTxbxLine = StringBuilder()
 
         var curParaProps = ParaProps()
         var curRunProps = RunProps()
@@ -392,8 +442,33 @@ internal object OoxmlImportFidelity {
             when (ev) {
                 XmlPullParser.START_TAG -> {
                     val local = p.name.substringAfter(':')
+                    // Isolate nested <w:txbxContent> so text-box paragraphs/runs never mutate outer paragraph state
+                    if (local == "txbxContent") {
+                        txbxDepth++
+                        if (txbxDepth == 1) {
+                            txbxParaLines.clear()
+                            curTxbxLine = StringBuilder()
+                        }
+                        ev = p.next()
+                        continue
+                    }
+                    if (txbxDepth > 0) {
+                        when (local) {
+                            "p" -> if (curTxbxLine.isNotEmpty()) {
+                                txbxParaLines.add(curTxbxLine.toString().trim())
+                                curTxbxLine = StringBuilder()
+                            }
+                            "tab" -> curTxbxLine.append('\t')
+                            "br" -> curTxbxLine.append('\n')
+                            "sym" -> curTxbxLine.append(mapWordSymbolGlyph(attr(p, "char")))
+                            "t" -> curTxbxLine.append(cleanWordText(p.nextText()))
+                        }
+                        ev = p.next()
+                        continue
+                    }
                     when (local) {
                         "sectPr" -> inSectPr = true
+                        "pgBorders" -> if (inSectPr) inPgBorders = true
                         "pgSz" -> if (inSectPr) {
                             attr(p, "w")?.toFloatOrNull()?.let { pageWidthPt = it / 20f }
                             attr(p, "h")?.toFloatOrNull()?.let { pageHeightPt = it / 20f }
@@ -421,10 +496,17 @@ internal object OoxmlImportFidelity {
                         }
                         "pPr" -> if (inParagraph && !inCell) inPPr = true
                         "pBdr" -> if (inPPr) { inPBdr = true; borderSides.clear() }
-                        "top", "bottom", "left", "right" -> if (inPBdr) {
-                            val v = attr(p, "val").orEmpty()
-                            if (v.isNotEmpty() && !v.equals("none", ignoreCase = true) && !v.equals("nil", ignoreCase = true)) {
-                                borderSides.add(local)
+                        "top", "bottom", "left", "right" -> {
+                            if (inPgBorders) {
+                                val v = attr(p, "val").orEmpty()
+                                if (v.isNotEmpty() && !v.equals("none", ignoreCase = true) && !v.equals("nil", ignoreCase = true)) {
+                                    hasPageBorder = true
+                                }
+                            } else if (inPBdr) {
+                                val v = attr(p, "val").orEmpty()
+                                if (v.isNotEmpty() && !v.equals("none", ignoreCase = true) && !v.equals("nil", ignoreCase = true)) {
+                                    borderSides.add(local)
+                                }
                             }
                         }
                         "numPr" -> if (inPPr) inNumPr = true
@@ -519,8 +601,14 @@ internal object OoxmlImportFidelity {
                                 else if (inRun) curRunText.append("\n")
                             }
                         }
+                        "sym" -> {
+                            val glyph = mapWordSymbolGlyph(attr(p, "char"))
+                            if (inCell) curCellBuf.append(glyph)
+                            else if (inRun) curRunText.append(glyph)
+                            else if (inParagraph) curRuns.add(RawRun(glyph, RunProps()))
+                        }
                         "t" -> {
-                            val txt = p.nextText()
+                            val txt = cleanWordText(p.nextText())
                             if (inCell) curCellBuf.append(txt)
                             else if (inRun) curRunText.append(txt)
                             else if (inParagraph) curRuns.add(RawRun(txt, RunProps()))
@@ -528,7 +616,34 @@ internal object OoxmlImportFidelity {
                     }
                 }
                 XmlPullParser.END_TAG -> {
-                    when (p.name.substringAfter(':')) {
+                    val endLocal = p.name.substringAfter(':')
+                    if (endLocal == "txbxContent" && txbxDepth > 0) {
+                        txbxDepth--
+                        if (txbxDepth == 0) {
+                            if (curTxbxLine.isNotEmpty()) {
+                                txbxParaLines.add(curTxbxLine.toString().trim())
+                                curTxbxLine = StringBuilder()
+                            }
+                            val boxText = txbxParaLines.filter { it.isNotBlank() }.joinToString("\n")
+                            if (boxText.isNotEmpty()) {
+                                blocks.add(
+                                    DocBlock(
+                                        type = DocBlockType.TEXT_BOX,
+                                        text = boxText,
+                                        style = TextFormatStyle(align = HorizontalAlign.CENTER, paragraphBorder = true)
+                                    )
+                                )
+                            }
+                        }
+                        ev = p.next()
+                        continue
+                    }
+                    if (txbxDepth > 0) {
+                        ev = p.next()
+                        continue
+                    }
+                    when (endLocal) {
+                        "pgBorders" -> inPgBorders = false
                         "sectPr" -> inSectPr = false
                         "pBdr" -> if (inPBdr) {
                             if (borderSides.containsAll(listOf("top", "bottom", "left", "right"))) {
@@ -589,6 +704,7 @@ internal object OoxmlImportFidelity {
                 headerText = headerText,
                 footerText = footerText,
                 showPageNumbers = footerText.isBlank(),
+                showPageBorder = hasPageBorder,
                 customMarginTopDp = marginTopDp,
                 customMarginBottomDp = marginBottomDp,
                 customMarginLeftDp = marginLeftDp,

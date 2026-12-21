@@ -26,12 +26,16 @@ import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.automirrored.outlined.TextSnippet
 import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BorderAll
+import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.FormatAlignCenter
@@ -102,6 +106,32 @@ internal fun SuiteRibbonConfig.isSheetToolOn(toolId: String): Boolean {
     return isToolActive(tool)
 }
 
+// Resolves default group keys per Sheets tab for per-tab collapsible state
+private fun sheetTabGroupKeys(tab: WsSheetsRibbonTab): List<String> = when (tab) {
+    WsSheetsRibbonTab.HOME -> listOf("CLIP", "FONT", "ALIGN", "NUM", "STYLE", "CELL", "EDIT")
+    WsSheetsRibbonTab.INSERT -> listOf("TBL", "ILL", "CHT", "SPK", "CTL", "TXT")
+    WsSheetsRibbonTab.DRAW -> listOf("DRAW", "CONV")
+    WsSheetsRibbonTab.PAGE_LAYOUT -> listOf("SETUP", "SCALE", "OPTS")
+    WsSheetsRibbonTab.FORMULAS -> listOf("LIB", "NAME", "AUDIT")
+    WsSheetsRibbonTab.DATA -> listOf("IMP", "SORT", "TOOL", "FCST", "OUT")
+    WsSheetsRibbonTab.REVIEW -> listOf("PROOF", "CMT", "PROT")
+    WsSheetsRibbonTab.VIEW -> listOf("VIEW", "SHOW", "FRZ", "ZOOM")
+    WsSheetsRibbonTab.FILE -> emptyList()
+}
+
+// Primary mobile groups start expanded while secondary groups stay collapsed for fast thumb access
+private fun sheetTabDefaultExpanded(tab: WsSheetsRibbonTab): Set<String> = when (tab) {
+    WsSheetsRibbonTab.HOME -> setOf("CLIP", "FONT", "ALIGN")
+    WsSheetsRibbonTab.INSERT -> setOf("TBL", "ILL", "CHT")
+    WsSheetsRibbonTab.DRAW -> setOf("DRAW", "CONV")
+    WsSheetsRibbonTab.PAGE_LAYOUT -> setOf("SETUP", "SCALE")
+    WsSheetsRibbonTab.FORMULAS -> setOf("LIB", "AUDIT")
+    WsSheetsRibbonTab.DATA -> setOf("SORT", "TOOL")
+    WsSheetsRibbonTab.REVIEW -> setOf("PROOF", "CMT", "PROT")
+    WsSheetsRibbonTab.VIEW -> setOf("VIEW", "SHOW")
+    WsSheetsRibbonTab.FILE -> emptySet()
+}
+
 @Composable
 fun WsSheetsRibbon(
     tab: WsSheetsRibbonTab,
@@ -152,10 +182,20 @@ fun WsSheetsRibbon(
     onReviewAction: (String) -> Unit = {},
     onCommandExecuted: () -> Unit = {}
 ) {
-    WsRibbonCard {
+    val groupKeys = remember(tab) { sheetTabGroupKeys(tab) }
+    val expansion = rememberWsRibbonGroupExpansion(
+        tabKey = tab,
+        groupKeys = groupKeys,
+        defaultExpanded = sheetTabDefaultExpanded(tab)
+    )
+    WsRibbonCard(
+        allExpanded = expansion.allExpanded,
+        onToggleAll = if (groupKeys.size > 1) ({ expansion.toggleAll() }) else null
+    ) {
         when (tab) {
             WsSheetsRibbonTab.HOME -> WsSheetsHomeContent(
                 config = ribbonConfig,
+                expansion = expansion,
                 activeStyle = activeStyle,
                 formatPainterActive = formatPainterActive,
                 onPasteMode = { onPasteMode(it); onCommandExecuted() },
@@ -178,17 +218,20 @@ fun WsSheetsRibbon(
             )
             WsSheetsRibbonTab.INSERT -> WsSheetsInsertContent(
                 config = ribbonConfig,
+                expansion = expansion,
                 onInsertAction = { onInsertAction(it); onCommandExecuted() },
                 onInsertChart = { onInsertChart(it); onCommandExecuted() },
                 onInsertSymbol = { onInsertSymbol(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.DRAW -> WsSheetsDrawContent(
                 config = ribbonConfig,
+                expansion = expansion,
                 activeTool = activeDrawTool,
                 onSelectTool = { onSelectDrawTool(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.PAGE_LAYOUT -> WsSheetsPageLayoutContent(
                 config = ribbonConfig,
+                expansion = expansion,
                 pageSetup = pageSetup,
                 showGridlines = showGridlines,
                 showHeadings = showHeadings,
@@ -202,6 +245,7 @@ fun WsSheetsRibbon(
             )
             WsSheetsRibbonTab.FORMULAS -> WsSheetsFormulasContent(
                 config = ribbonConfig,
+                expansion = expansion,
                 showFormulas = showFormulas,
                 namedRanges = namedRanges,
                 onInsertFunction = { onInsertFunction(it); onCommandExecuted() },
@@ -210,6 +254,7 @@ fun WsSheetsRibbon(
             )
             WsSheetsRibbonTab.DATA -> WsSheetsDataContent(
                 config = ribbonConfig,
+                expansion = expansion,
                 hasFilter = hasFilter,
                 onSortColumn = { onSortColumn(it); onCommandExecuted() },
                 onToggleFilter = { onToggleFilter(); onCommandExecuted() },
@@ -217,6 +262,7 @@ fun WsSheetsRibbon(
             )
             WsSheetsRibbonTab.REVIEW -> WsSheetsReviewContent(
                 config = ribbonConfig,
+                expansion = expansion,
                 hasFilter = hasFilter,
                 isProtected = isProtected,
                 onFormulaAction = { onFormulaAction(it); onCommandExecuted() },
@@ -225,6 +271,7 @@ fun WsSheetsRibbon(
             )
             WsSheetsRibbonTab.VIEW -> WsSheetsViewContent(
                 config = ribbonConfig,
+                expansion = expansion,
                 sheetViewMode = sheetViewMode,
                 showGridlines = showGridlines,
                 showHeadings = showHeadings,
@@ -244,6 +291,7 @@ fun WsSheetsRibbon(
 @Composable
 private fun WsSheetsHomeContent(
     config: SuiteRibbonConfig,
+    expansion: WsRibbonGroupExpansionState,
     activeStyle: WsCellStyle,
     formatPainterActive: Boolean,
     isProtected: Boolean,
@@ -316,7 +364,14 @@ private fun WsSheetsHomeContent(
         val divAfter = idx < sections.lastIndex
         when (key) {
             // 1. Clipboard (Paste, Cut, Copy, Format Painter)
-            "CLIP" -> WsRibbonGroup("Clipboard", showDividerAfter = divAfter) {
+            "CLIP" -> WsCollapsibleRibbonGroup(
+                title = "Clipboard",
+                expanded = expansion.isExpanded("CLIP"),
+                onToggle = { expansion.toggle("CLIP") },
+                icon = Icons.Outlined.ContentPaste,
+                accent = p.sheetsGreen,
+                showDividerAfter = divAfter
+            ) {
                 if (on("x_home_paste")) {
                     WsRibbonLargeBtn(
                         label = "Paste",
@@ -354,7 +409,14 @@ private fun WsSheetsHomeContent(
             }
 
             // 2. Font (Family, Size, A▲/A▼, B/I/U/S, Borders, Fill Color, Font Color)
-            "FONT" -> WsRibbonGroup("Font", showDividerAfter = divAfter) {
+            "FONT" -> WsCollapsibleRibbonGroup(
+                title = "Font",
+                expanded = expansion.isExpanded("FONT"),
+                onToggle = { expansion.toggle("FONT") },
+                icon = Icons.Outlined.TextFields,
+                accent = p.sheetsGreen,
+                showDividerAfter = divAfter
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (on("x_home_font_family") || on("x_home_size")) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -448,7 +510,14 @@ private fun WsSheetsHomeContent(
             }
 
             // 3. Alignment (Vertical, Horizontal, Indent, Text Orientation, Wrap Text, Merge & Center)
-            "ALIGN" -> WsRibbonGroup("Alignment", showDividerAfter = divAfter) {
+            "ALIGN" -> WsCollapsibleRibbonGroup(
+                title = "Alignment",
+                expanded = expansion.isExpanded("ALIGN"),
+                onToggle = { expansion.toggle("ALIGN") },
+                icon = Icons.AutoMirrored.Outlined.FormatAlignLeft,
+                accent = p.sheetsGreen,
+                showDividerAfter = divAfter
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         if (on("x_home_valign")) {
@@ -507,7 +576,14 @@ private fun WsSheetsHomeContent(
             }
 
             // 4. Number (Format dropdown, Currency symbol, %, Comma, Inc/Dec decimals)
-            "NUM" -> WsRibbonGroup("Number", showDividerAfter = divAfter) {
+            "NUM" -> WsCollapsibleRibbonGroup(
+                title = "Number",
+                expanded = expansion.isExpanded("NUM"),
+                onToggle = { expansion.toggle("NUM") },
+                icon = Icons.Outlined.Calculate,
+                accent = p.sheetsGreen,
+                showDividerAfter = divAfter
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (on("x_home_num_fmt")) {
                         Box {
@@ -546,7 +622,14 @@ private fun WsSheetsHomeContent(
             }
 
             // 5. Styles (Conditional Formatting, Format as Table, Cell Styles)
-            "STYLE" -> WsRibbonGroup("Styles", showDividerAfter = divAfter) {
+            "STYLE" -> WsCollapsibleRibbonGroup(
+                title = "Styles",
+                expanded = expansion.isExpanded("STYLE"),
+                onToggle = { expansion.toggle("STYLE") },
+                icon = Icons.Outlined.Palette,
+                accent = p.sheetsGreen,
+                showDividerAfter = divAfter
+            ) {
                 if (on("x_home_cond_fmt")) {
                     WsRibbonLargeBtn(
                         label = "Conditional\nFormatting",
@@ -598,7 +681,14 @@ private fun WsSheetsHomeContent(
             }
 
             // 6. Cells (Insert, Delete, Format)
-            "CELL" -> WsRibbonGroup("Cells", showDividerAfter = divAfter) {
+            "CELL" -> WsCollapsibleRibbonGroup(
+                title = "Cells",
+                expanded = expansion.isExpanded("CELL"),
+                onToggle = { expansion.toggle("CELL") },
+                icon = Icons.Outlined.GridOn,
+                accent = p.sheetsGreen,
+                showDividerAfter = divAfter
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     if (on("x_home_insert_cell")) {
                         Box {
@@ -640,7 +730,14 @@ private fun WsSheetsHomeContent(
             }
 
             // 7. Editing (AutoSum, Fill, Clear, Sort & Filter, Find & Select)
-            "EDIT" -> WsRibbonGroup("Editing", showDividerAfter = divAfter) {
+            "EDIT" -> WsCollapsibleRibbonGroup(
+                title = "Editing",
+                expanded = expansion.isExpanded("EDIT"),
+                onToggle = { expansion.toggle("EDIT") },
+                icon = Icons.Outlined.AutoFixHigh,
+                accent = p.sheetsGreen,
+                showDividerAfter = divAfter
+            ) {
                 if (on("x_home_autosum") || on("x_home_fill") || on("x_home_clear_all")) {
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         if (on("x_home_autosum")) {
@@ -714,6 +811,7 @@ private fun WsSheetsHomeContent(
 @Composable
 private fun WsSheetsInsertContent(
     config: SuiteRibbonConfig,
+    expansion: WsRibbonGroupExpansionState,
     onInsertAction: (String) -> Unit,
     onInsertChart: (WsChartType) -> Unit,
     onInsertSymbol: (String) -> Unit
@@ -743,11 +841,11 @@ private fun WsSheetsInsertContent(
     sections.forEachIndexed { idx, key ->
         val divAfter = idx < sections.lastIndex
         when (key) {
-            "TBL" -> WsRibbonGroup("Tables", showDividerAfter = divAfter) {
+            "TBL" -> WsCollapsibleRibbonGroup("Tables", expansion.isExpanded("TBL"), { expansion.toggle("TBL") }, Icons.Outlined.TableChart, p.sheetsGreen, divAfter) {
                 if (on("x_ins_pivot")) WsRibbonLargeBtn("PivotTable", icon = Icons.Outlined.PivotTableChart, onClick = { onInsertAction("PIVOT") })
                 if (on("x_ins_table")) WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = { onInsertAction("TABLE") })
             }
-            "ILL" -> WsRibbonGroup("Illustrations", showDividerAfter = divAfter) {
+            "ILL" -> WsCollapsibleRibbonGroup("Media", expansion.isExpanded("ILL"), { expansion.toggle("ILL") }, Icons.Outlined.Image, p.sheetsGreen, divAfter) {
                 if (on("x_ins_pictures")) WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = { onInsertAction("PICTURE_PICK") })
                 if (on("x_ins_shapes")) {
                     WsRibbonLargeBtn(
@@ -775,7 +873,7 @@ private fun WsSheetsInsertContent(
                     )
                 }
             }
-            "CHT" -> WsRibbonGroup("Charts", showDividerAfter = divAfter) {
+            "CHT" -> WsCollapsibleRibbonGroup("Charts", expansion.isExpanded("CHT"), { expansion.toggle("CHT") }, Icons.AutoMirrored.Outlined.ShowChart, p.sheetsGreen, divAfter) {
                 WsRibbonLargeBtn("Column\nChart", icon = Icons.AutoMirrored.Outlined.ShowChart, onClick = { onInsertChart(WsChartType.COLUMN) })
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -794,11 +892,11 @@ private fun WsSheetsInsertContent(
                     }
                 }
             }
-            "SPK" -> WsRibbonGroup("Sparklines & Filters", showDividerAfter = divAfter) {
+            "SPK" -> WsCollapsibleRibbonGroup("Filters", expansion.isExpanded("SPK"), { expansion.toggle("SPK") }, Icons.Outlined.FilterAlt, p.sheetsGreen, divAfter) {
                 if (on("x_ins_sparkline")) WsRibbonLargeBtn("Sparklines", icon = Icons.AutoMirrored.Outlined.ShowChart, onClick = { onInsertAction("SPARKLINE") })
                 if (on("x_ins_slicer")) WsRibbonLargeBtn("Slicer", icon = Icons.Outlined.FilterAlt, onClick = { onInsertAction("SLICER") })
             }
-            "CTL" -> WsRibbonGroup("Links & Controls", showDividerAfter = divAfter) {
+            "CTL" -> WsCollapsibleRibbonGroup("Controls", expansion.isExpanded("CTL"), { expansion.toggle("CTL") }, Icons.Outlined.Link, p.sheetsGreen, divAfter) {
                 if (on("x_ins_controls")) {
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         WsRibbonMiniRowBtn("Button", icon = Icons.Outlined.AddBox, onClick = { onInsertAction("CTRL_BUTTON") })
@@ -810,7 +908,7 @@ private fun WsSheetsInsertContent(
                 if (on("x_ins_hyperlink")) WsRibbonLargeBtn("Link", icon = Icons.Outlined.Link, onClick = { onInsertAction("LINK") })
                 if (on("x_ins_comment")) WsRibbonLargeBtn("Note", icon = Icons.AutoMirrored.Outlined.Comment, onClick = { onInsertAction("COMMENT") })
             }
-            "TXT" -> WsRibbonGroup("Text & Symbols", showDividerAfter = divAfter) {
+            "TXT" -> WsCollapsibleRibbonGroup("Text", expansion.isExpanded("TXT"), { expansion.toggle("TXT") }, Icons.Outlined.TextFields, p.sheetsGreen, divAfter) {
                 if (on("x_ins_textbox")) WsRibbonLargeBtn("Text\nBox", icon = Icons.Outlined.TextFields, onClick = { onInsertAction("TEXTBOX") })
                 if (on("x_ins_hdr_ftr")) WsRibbonLargeBtn("Header &\nFooter", icon = Icons.Outlined.TableRows, onClick = { onInsertAction("HEADER_FOOTER") })
                 if (on("x_ins_equation")) WsRibbonLargeBtn("Equation", icon = Icons.Outlined.Functions, onClick = { onInsertAction("EQUATION") })
@@ -835,15 +933,17 @@ private fun WsSheetsInsertContent(
 @Composable
 private fun WsSheetsDrawContent(
     config: SuiteRibbonConfig,
+    expansion: WsRibbonGroupExpansionState,
     activeTool: WsDrawTool,
     onSelectTool: (WsDrawTool) -> Unit
 ) {
+    val p = LocalWsPalette.current
     val on = remember(config) { { id: String -> config.isSheetToolOn(id) } }
     val showPens = on("x_draw_pens")
     val showConvert = on("x_draw_ink_shape")
 
     if (showPens) {
-        WsRibbonGroup("Drawing Tools", showDividerAfter = showConvert) {
+        WsCollapsibleRibbonGroup("Drawing", expansion.isExpanded("DRAW"), { expansion.toggle("DRAW") }, Icons.Outlined.Brush, p.sheetsGreen, showConvert) {
             WsRibbonLargeBtn("Select\nObjects", icon = Icons.Outlined.NearMe, active = activeTool == WsDrawTool.SELECT, onClick = { onSelectTool(WsDrawTool.SELECT) })
             WsRibbonLargeBtn("Pen\nBlue", customIcon = { WsPenNibIcon(Color(0xFF2563EB)) }, active = activeTool == WsDrawTool.PEN_BLUE, onClick = { onSelectTool(WsDrawTool.PEN_BLUE) })
             WsRibbonLargeBtn("Pen\nBlack", customIcon = { WsPenNibIcon(Color(0xFF1F2937)) }, active = activeTool == WsDrawTool.PEN_BLACK, onClick = { onSelectTool(WsDrawTool.PEN_BLACK) })
@@ -853,7 +953,7 @@ private fun WsSheetsDrawContent(
         }
     }
     if (showConvert) {
-        WsRibbonGroup("Convert", showDividerAfter = false) {
+        WsCollapsibleRibbonGroup("Convert", expansion.isExpanded("CONV"), { expansion.toggle("CONV") }, Icons.Outlined.Gesture, p.sheetsGreen, false) {
             WsRibbonLargeBtn("Ink to\nShape", icon = Icons.Outlined.Gesture, active = activeTool == WsDrawTool.INK_TO_SHAPE, onClick = { onSelectTool(WsDrawTool.INK_TO_SHAPE) })
         }
     }

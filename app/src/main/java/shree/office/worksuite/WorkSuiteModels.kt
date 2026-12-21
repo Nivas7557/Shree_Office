@@ -699,6 +699,32 @@ fun WsSheetData.autoFitRow(targetRow: Int): WsSheetData {
     return copy(rowHeightsDp = rowHeightsDp + (targetRow to fitted))
 }
 
+// Detects the true column-header row for AutoFilter when the user's cursor sits on an empty row or single-cell title banner
+fun WsSheetData.detectBestFilterHeaderRow(selectedRow: Int): Int {
+    val populatedByRow = mutableMapOf<Int, MutableSet<Int>>()
+    cells.forEach { (key, value) ->
+        if (value.isNotBlank()) {
+            val pos = wsParseCellKey(key) ?: return@forEach
+            populatedByRow.getOrPut(pos.first) { mutableSetOf() }.add(pos.second)
+        }
+    }
+    if (populatedByRow.isEmpty()) return selectedRow
+    val maxDistinctCols = populatedByRow.values.maxOfOrNull { it.size } ?: 1
+    val requiredCols = if (maxDistinctCols >= 2) 2 else 1
+    if ((populatedByRow[selectedRow]?.size ?: 0) >= requiredCols) {
+        return selectedRow
+    }
+    // Scan top rows for the first multi-column header band (skipping single-cell title banners)
+    val maxScanRow = minOf(15, populatedByRow.keys.maxOrNull() ?: 0)
+    for (r in 0..maxScanRow) {
+        val cols = populatedByRow[r] ?: continue
+        if (cols.size >= requiredCols) {
+            return r
+        }
+    }
+    return populatedByRow.keys.minOrNull() ?: selectedRow
+}
+
 // Auto-detects contiguous numeric cells directly above or left of (row, col) for AutoSum
 fun WsSheetData.autoDetectRange(row: Int, col: Int, evaluated: Map<String, String>): String {
     // Check directly above

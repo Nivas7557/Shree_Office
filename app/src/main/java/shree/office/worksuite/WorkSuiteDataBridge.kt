@@ -1,5 +1,6 @@
 package shree.office.worksuite
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import shree.office.model.CellBorderStyle
@@ -12,6 +13,8 @@ import shree.office.model.DocBlock
 import shree.office.model.DocBlockType
 import shree.office.model.DocDocument
 import shree.office.model.HorizontalAlign
+import shree.office.model.InkPoint
+import shree.office.model.InkStroke
 import shree.office.model.NumberFormatType
 import shree.office.model.ShapeKind
 import shree.office.model.SheetCell
@@ -26,6 +29,8 @@ import shree.office.model.SlideThemes
 import shree.office.model.SlideTransition
 import shree.office.model.VerticalAlign
 import shree.office.model.Worksheet
+import shree.office.model.WorksheetFormControl
+import shree.office.model.WorksheetShape
 
 // Lossless two-way bridge connecting Shree Office persisted models <-> dynamic WorkSuite UI
 
@@ -33,14 +38,15 @@ import shree.office.model.Worksheet
 fun colorToHex(c: Color?): String =
     if (c == null) "" else String.format("#%06X", 0xFFFFFF and c.toArgb())
 
-// Safely parses a #RRGGBB / #AARRGGBB hex string into Compose Color, returning null on invalid input
+// Safely parses a #RRGGBB / #AARRGGBB hex string into Compose Color in pure Kotlin (JVM-test & Android safe)
 fun hexToColor(hex: String): Color? {
-    if (hex.isBlank()) return null
-    return try {
-        Color(android.graphics.Color.parseColor(hex))
-    } catch (_: Exception) {
-        null
-    }
+    val clean = hex.trim().removePrefix("#")
+    val argb = when (clean.length) {
+        6 -> clean.toLongOrNull(16)?.let { 0xFF000000L or it }
+        8 -> clean.toLongOrNull(16)
+        else -> null
+    } ?: return null
+    return Color(argb)
 }
 
 // Converts a Color into 0xAARRGGBB Long for WsSlideItem fields
@@ -58,7 +64,7 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
     val wsStyles = mutableMapOf<String, WsCellStyle>()
     val notes = mutableMapOf<String, String>()
     val wsValidations = mutableMapOf<String, WsDataValidation>()
-    val checks = mutableSetOf<String>()
+    val checks = checkboxes.map { it.uppercase() }.toMutableSet()
 
     cells.forEach { (key, cell) ->
         val uk = key.uppercase()
@@ -172,10 +178,12 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
         showHeadings = true,
         isProtected = isProtected,
         hasFilter = filterCol != null || filterQuery.isNotBlank(),
+        filterHeaderRow = filterHeaderRow.coerceAtLeast(0),
         filterColumn = filterCol,
         filterQuery = filterQuery.ifBlank { null },
         slicerColumn = slicerCols.firstOrNull(),
         comments = notes,
+        links = links.mapKeys { it.key.uppercase() },
         checkboxes = checks,
         sparklines = wsSparks,
         condRules = wsRules,
@@ -185,12 +193,39 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
         groupedRows = groupedRows,
         groupCollapsed = collapsedGroups,
         charts = wsCharts,
+        shapes = shapes.map { WsFloatingShape(id = it.id, kind = it.kind, label = it.label, colorHex = it.colorHex) },
+        textBoxes = textBoxes,
+        formControls = formControls.map { WsFormControl(id = it.id, kind = it.kind, targetCell = it.targetCell, label = it.label, minVal = it.minVal, maxVal = it.maxVal) },
+        pictureUris = pictureUris,
+        strokes = inkStrokes.map { it.toWsInkStroke() },
         headerText = pageSetup.headerText,
         footerText = pageSetup.footerText,
         frozenRows = frozenRows,
         frozenCols = frozenCols,
         pageSetup = pageSetup.toWsPageSetup(),
         tabColorHex = tabColorHex
+    )
+}
+
+// Converts persisted InkStroke into live UI WsInkStroke
+private fun InkStroke.toWsInkStroke(): WsInkStroke = WsInkStroke(
+    color = hexToColor(colorHex) ?: if (isHighlighter) Color(0x66FACC15) else Color(0xFF2563EB),
+    widthPx = widthDp,
+    isHighlighter = isHighlighter,
+    points = points.map { Offset(it.x, it.y) },
+    pageIndex = (pageNumber - 1).coerceAtLeast(0)
+)
+
+// Converts live UI WsInkStroke into persisted InkStroke preserving alpha for highlighters
+private fun WsInkStroke.toInkStroke(): InkStroke {
+    val argb = color.toArgb()
+    val hex = if (color.alpha < 0.99f) String.format("#%08X", argb) else String.format("#%06X", 0xFFFFFF and argb)
+    return InkStroke(
+        colorHex = hex,
+        widthDp = widthPx,
+        isHighlighter = isHighlighter,
+        pageNumber = (pageIndex + 1).coerceAtLeast(1),
+        points = points.map { InkPoint(it.x, it.y) }
     )
 }
 
@@ -326,8 +361,17 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
         ConditionalRule(colIndex = r.colIndex, operator = op, threshold = r.threshold.toString())
     }
 
-    // Persist embedded charts back onto Worksheet
+    // Persist embedded charts back onto Worksheet using detected numeric rows
+    val existingChartMap = existing.charts.associateBy { it.id }
     val mappedCharts = charts.map { ch ->
+        val prevChart = existingChartMap[ch.id]
+        val numericRows = cells.keys.mapNotNull { wsParseCellKey(it) }
+            .filter { (_, c) -> c == ch.sourceCol }
+            .mapNotNull { (r, c) -> cells[wsCellKey(r, c)]?.toDoubleOrNull()?.let { r } }
+            .sorted()
+        val inferredStart = prevChart?.startRow ?: numericRows.firstOrNull() ?: 1
+        val inferredEnd = numericRows.lastOrNull()?.coerceAtLeast(inferredStart)
+            ?: (inferredStart + ch.values.size - 1).coerceAtLeast(inferredStart)
         SheetChart(
             id = ch.id,
             title = ch.title,
@@ -336,10 +380,10 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
                 WsChartType.PIE -> ChartKind.PIE
                 else -> ChartKind.BAR
             },
-            labelCol = (ch.sourceCol - 1).coerceAtLeast(0),
+            labelCol = prevChart?.labelCol ?: (ch.sourceCol - 1).coerceAtLeast(0),
             valueCol = ch.sourceCol,
-            startRow = 1,
-            endRow = (ch.values.size).coerceAtLeast(1)
+            startRow = inferredStart,
+            endRow = inferredEnd
         )
     }
 
@@ -373,6 +417,7 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
                 (it.endCol - it.startCol + 1).coerceAtLeast(1)
             )
         },
+        filterHeaderRow = filterHeaderRow.coerceAtLeast(0),
         filterCol = if (hasFilter) (filterColumn ?: 0) else null,
         filterQuery = filterQuery.orEmpty(),
         frozenRows = frozenRows,
@@ -381,7 +426,14 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
             headerText = headerText,
             footerText = footerText
         ),
-        tabColorHex = tabColorHex
+        tabColorHex = tabColorHex,
+        checkboxes = checkboxes,
+        links = links,
+        shapes = shapes.map { WorksheetShape(id = it.id, kind = it.kind, label = it.label, colorHex = it.colorHex) },
+        textBoxes = textBoxes,
+        formControls = formControls.map { WorksheetFormControl(id = it.id, kind = it.kind, targetCell = it.targetCell, label = it.label, minVal = it.minVal, maxVal = it.maxVal) },
+        pictureUris = pictureUris,
+        inkStrokes = strokes.map { it.toInkStroke() }
     )
 }
 
@@ -532,4 +584,21 @@ fun SlideDeck.withUpdatedWsSlides(items: List<WsSlideItem>, activeIdx: Int): Sli
     }
     return copy(slides = updated, activeSlideIndex = activeIdx.coerceIn(0, (updated.size - 1).coerceAtLeast(0)))
 }
+
+// Extracts persisted per-slide ink strokes with 0-based pageIndex for the Slides canvas
+fun SlideDeck.extractWsInkStrokes(): List<WsInkStroke> =
+    slides.flatMapIndexed { slideIdx, page ->
+        page.inkStrokes.map { st -> st.toWsInkStroke().copy(pageIndex = slideIdx) }
+    }
+
+// Saves live UI ink strokes back onto each SlidePage so annotations persist across saves and reloads
+fun SlideDeck.withUpdatedWsInkStrokes(strokes: List<WsInkStroke>): SlideDeck {
+    val grouped = strokes.groupBy { it.pageIndex }
+    val updatedSlides = slides.mapIndexed { idx, page ->
+        val pageInk = grouped[idx].orEmpty().map { it.toInkStroke().copy(pageNumber = idx + 1) }
+        page.copy(inkStrokes = pageInk)
+    }
+    return copy(slides = updatedSlides)
+}
+
 

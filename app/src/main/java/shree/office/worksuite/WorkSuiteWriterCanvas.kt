@@ -82,6 +82,56 @@ fun DocsEditorScreen(
     val scaledRibbonDensity = remember(baseDensity, ribbonScale) {
         Density(baseDensity.density * ribbonScale, baseDensity.fontScale)
     }
+    val visibleTabs = remember(uiState.wordRibbonConfig) {
+        listOf(WsWriterRibbonTab.FILE) + wsWriterVisibleTabs(uiState.wordRibbonConfig)
+    }
+    val isBottomDocked = uiState.ribbonDockPosition == shree.office.model.RibbonDockPosition.BOTTOM
+    androidx.compose.runtime.LaunchedEffect(visibleTabs) {
+        if (uiState.ribbonTab !in visibleTabs) {
+            uiState.onSelectRibbonTab(visibleTabs.getOrElse(1) { WsWriterRibbonTab.HOME })
+        }
+    }
+
+    val ribbonChrome: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalDensity provides scaledRibbonDensity) {
+            if (isBottomDocked && ribbonPinned) {
+                WsWriterWordRibbon(uiState = scopedUiState)
+            }
+            WsRibbonTabStrip(
+                tabs = visibleTabs.map { it.label },
+                selectedIndex = visibleTabs.indexOf(uiState.ribbonTab).coerceAtLeast(0),
+                isPinned = ribbonPinned,
+                isOverlayOpen = transientRibbonOpen,
+                onTogglePin = {
+                    ribbonPinned = !ribbonPinned
+                    transientRibbonOpen = false
+                },
+                onToggleDock = uiState.onToggleRibbonDock,
+                isBottomDocked = isBottomDocked,
+                onFileClick = {
+                    transientRibbonOpen = false
+                    uiState.onOpenBackstage()
+                },
+                onSelectTab = { idx ->
+                    val chosen = visibleTabs.getOrElse(idx) { WsWriterRibbonTab.HOME }
+                    if (!ribbonPinned) {
+                        if (transientRibbonOpen && uiState.ribbonTab == chosen) {
+                            transientRibbonOpen = false
+                        } else {
+                            uiState.onSelectRibbonTab(chosen)
+                            transientRibbonOpen = true
+                        }
+                    } else {
+                        uiState.onSelectRibbonTab(chosen)
+                    }
+                    if (chosen != WsWriterRibbonTab.DRAW) uiState.onSelectDrawKind(WsWriterDrawKind.SELECT)
+                }
+            )
+            if (!isBottomDocked && ribbonPinned) {
+                WsWriterWordRibbon(uiState = scopedUiState)
+            }
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Unified pinch-zoom region: scales ribbon & workspace together while excluding tabs, QAT, and status bar
@@ -91,38 +141,8 @@ fun DocsEditorScreen(
                 .fillMaxWidth()
                 .twoFingerPinchZoom(onZoomFactor = uiState.onPinchZoom)
         ) {
-            CompositionLocalProvider(LocalDensity provides scaledRibbonDensity) {
-                WsRibbonTabStrip(
-                    tabs = WsWriterRibbonTab.entries.map { it.label },
-                    selectedIndex = uiState.ribbonTab.ordinal,
-                    isPinned = ribbonPinned,
-                    isOverlayOpen = transientRibbonOpen,
-                    onTogglePin = {
-                        ribbonPinned = !ribbonPinned
-                        transientRibbonOpen = false
-                    },
-                    onFileClick = {
-                        transientRibbonOpen = false
-                        uiState.onOpenBackstage()
-                    },
-                    onSelectTab = { idx ->
-                        val chosen = WsWriterRibbonTab.entries[idx]
-                        if (!ribbonPinned) {
-                            if (transientRibbonOpen && uiState.ribbonTab == chosen) {
-                                transientRibbonOpen = false
-                            } else {
-                                uiState.onSelectRibbonTab(chosen)
-                                transientRibbonOpen = true
-                            }
-                        } else {
-                            uiState.onSelectRibbonTab(chosen)
-                        }
-                        if (chosen != WsWriterRibbonTab.DRAW) uiState.onSelectDrawKind(WsWriterDrawKind.SELECT)
-                    }
-                )
-                if (ribbonPinned) {
-                    WsWriterWordRibbon(uiState = scopedUiState)
-                }
+            if (!isBottomDocked) {
+                ribbonChrome()
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -149,15 +169,19 @@ fun DocsEditorScreen(
                     )
                     androidx.compose.animation.AnimatedVisibility(
                         visible = transientRibbonOpen,
-                        enter = fadeIn() + slideInVertically { -it / 4 },
-                        exit = fadeOut() + slideOutVertically { -it / 4 },
-                        modifier = Modifier.align(Alignment.TopCenter)
+                        enter = fadeIn() + slideInVertically { if (isBottomDocked) it / 4 else -it / 4 },
+                        exit = fadeOut() + slideOutVertically { if (isBottomDocked) it / 4 else -it / 4 },
+                        modifier = Modifier.align(if (isBottomDocked) Alignment.BottomCenter else Alignment.TopCenter)
                     ) {
                         CompositionLocalProvider(LocalDensity provides scaledRibbonDensity) {
                             WsWriterWordRibbon(uiState = scopedUiState)
                         }
                     }
                 }
+            }
+
+            if (isBottomDocked) {
+                ribbonChrome()
             }
         }
 

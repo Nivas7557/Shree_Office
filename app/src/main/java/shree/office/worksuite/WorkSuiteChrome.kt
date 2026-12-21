@@ -36,10 +36,13 @@ import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.VerticalAlignBottom
+import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -349,7 +352,9 @@ fun WsRibbonTabStrip(
     onSelectTab: (Int) -> Unit,
     isPinned: Boolean = true,
     isOverlayOpen: Boolean = false,
-    onTogglePin: (() -> Unit)? = null
+    onTogglePin: (() -> Unit)? = null,
+    onToggleDock: (() -> Unit)? = null,
+    isBottomDocked: Boolean = false
 ) {
     val p = LocalWsPalette.current
     Row(
@@ -404,9 +409,30 @@ fun WsRibbonTabStrip(
                 }
             }
         }
+        // Quick Top/Bottom Thumb-Zone Dock toggle button
+        if (onToggleDock != null) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (isBottomDocked) p.activeTabBg else Color.Transparent)
+                    .clickable(onClick = onToggleDock)
+                    .testTag("ws_ribbon_dock_btn"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isBottomDocked) Icons.Outlined.VerticalAlignTop else Icons.Outlined.VerticalAlignBottom,
+                    contentDescription = if (isBottomDocked) "Dock ribbon to top" else "Dock ribbon to bottom",
+                    tint = if (isBottomDocked) p.textPrimary else p.textMuted,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
         if (onTogglePin != null) {
             Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .size(28.dp)
                     .clip(RoundedCornerShape(7.dp))
                     .background(if (isPinned) p.activeTabBg else Color.Transparent)

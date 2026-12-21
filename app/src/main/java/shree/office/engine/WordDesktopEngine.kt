@@ -534,9 +534,98 @@ object WordDesktopEngine {
                 val out = StringBuilder()
                 val p = newParser(xml)
                 val metrics = floatArrayOf(595.3f, 841.9f, 54f, 54f, 64f, 64f)
+                val pageBorders = HashMap<String, String>()
                 var headerRid: String? = null
                 var footerRid: String? = null
                 var prevParaStyleId: String? = null
+
+                fun readTextBoxHtml(@Suppress("UNUSED_PARAMETER") inTable: Boolean): String {
+                    val inner = StringBuilder()
+                    var depth = 1
+                    while (depth > 0 && p.next() != XmlPullParser.END_DOCUMENT) {
+                        val t = p.eventType
+                        val tag = local(p.name)
+                        if (t == XmlPullParser.START_TAG) {
+                            depth++
+                            if (tag == "p") {
+                                // Recursively parse textbox paragraphs with outer context disabled
+                                inner.append(
+                                    run {
+                                        var tAlign: String? = null
+                                        var tRuns = StringBuilder()
+                                        var tInRun = false
+                                        var tInRPr = false
+                                        var tInPPr = false
+                                        var tInText = false
+                                        var tCurRun: RunStyle? = null
+                                        var tCurTxt = StringBuilder()
+                                        var pDepth = 1
+                                        while (pDepth > 0 && p.next() != XmlPullParser.END_DOCUMENT) {
+                                            val pt = p.eventType
+                                            val pTag = local(p.name)
+                                            if (pt == XmlPullParser.START_TAG) {
+                                                pDepth++
+                                                when (pTag) {
+                                                    "pPr" -> tInPPr = true
+                                                    "rPr" -> tInRPr = true
+                                                    "jc" -> if (tInPPr) tAlign = mapJc(attr(p, "val"))
+                                                    "r" -> {
+                                                        val rs = tCurRun
+                                                        val tx = sanitizeWordText(tCurTxt.toString())
+                                                        if (rs != null && rs.vanish != true && tx.isNotEmpty()) {
+                                                            val css = rs.toCss(darkPaper)
+                                                            val rendered = escWithTabsAndBreaks(tx)
+                                                            if (css.isNotEmpty()) tRuns.append("<span style=\"$css\">$rendered</span>")
+                                                            else tRuns.append(rendered)
+                                                        }
+                                                        tCurTxt = StringBuilder()
+                                                        tCurRun = RunStyle()
+                                                        tInRun = true
+                                                    }
+                                                    "t" -> if (tInRun) tInText = true
+                                                    "sym" -> if (tInRun) tCurTxt.append(mapSymbolGlyph(attr(p, "char"), attr(p, "font")))
+                                                    "b" -> if (tInRPr && tCurRun != null) tCurRun?.bold = parseBool(attr(p, "val"))
+                                                    "i" -> if (tInRPr && tCurRun != null) tCurRun?.italic = parseBool(attr(p, "val"))
+                                                    "u" -> if (tInRPr && tCurRun != null) tCurRun?.underline = attr(p, "val")?.equals("none", true) != true
+                                                    "sz" -> if (tInRPr && tCurRun != null) attr(p, "val")?.toFloatOrNull()?.div(2f)?.let { tCurRun?.fontSizePt = it }
+                                                    "color" -> if (tInRPr && tCurRun != null) resolveColor(p)?.let { tCurRun?.color = it }
+                                                }
+                                            } else if (pt == XmlPullParser.TEXT) {
+                                                if (tInText && tInRun) tCurTxt.append(p.text ?: "")
+                                            } else if (pt == XmlPullParser.END_TAG) {
+                                                when (pTag) {
+                                                    "t" -> tInText = false
+                                                    "pPr" -> tInPPr = false
+                                                    "rPr" -> tInRPr = false
+                                                    "r" -> {
+                                                        val rs = tCurRun
+                                                        val tx = sanitizeWordText(tCurTxt.toString())
+                                                        if (rs != null && rs.vanish != true && tx.isNotEmpty()) {
+                                                            val css = rs.toCss(darkPaper)
+                                                            val rendered = escWithTabsAndBreaks(tx)
+                                                            if (css.isNotEmpty()) tRuns.append("<span style=\"$css\">$rendered</span>")
+                                                            else tRuns.append(rendered)
+                                                        }
+                                                        tCurTxt = StringBuilder()
+                                                        tCurRun = null
+                                                        tInRun = false
+                                                    }
+                                                }
+                                                pDepth--
+                                            }
+                                        }
+                                        depth--
+                                        val pCss = if (tAlign != null) "text-align:$tAlign;margin:2pt 0;" else "margin:2pt 0;"
+                                        "<p style=\"$pCss\">${tRuns.toString().ifEmpty { "&nbsp;" }}</p>"
+                                    }
+                                )
+                            }
+                        } else if (t == XmlPullParser.END_TAG) {
+                            depth--
+                        }
+                    }
+                    return if (inner.isNotEmpty()) "<div class=\"doc-txbx\">$inner</div>" else ""
+                }
 
                 fun readParagraphHtml(inTable: Boolean): String {
                     var align: String? = null
@@ -559,6 +648,7 @@ object WordDesktopEngine {
                     var hasSectBreak = false
                     val customTabs = ArrayList<WordTabStop>()
                     var hasAnyTab = false
+                    var inPgBorders = false
 
                     val runs = StringBuilder()
                     val initStyle = resolveStyle(null)
@@ -575,9 +665,10 @@ object WordDesktopEngine {
                     var inText = false // CRITICAL: only capture text inside <w:t>, ignore XML indent whitespace!
                     var skipDepth = 0
 
+                    // Clean stray mojibake/PUA symbols and emit HTML-escaped run content
                     fun flushRun() {
                         val rs = curRun ?: return
-                        val txt = curRunText.toString()
+                        val txt = sanitizeWordText(curRunText.toString())
                         if (rs.vanish != true && txt.isNotEmpty()) {
                             val css = rs.toCss(darkPaper)
                             val rendered = buildString {
@@ -615,6 +706,7 @@ object WordDesktopEngine {
                                 "pBdr" -> if (inPPr) inPBdr = true
                                 "tabs" -> if (inPPr) inTabs = true
                                 "sectPr" -> if (inPPr) inSectPr = true
+                                "pgBorders" -> if (inSectPr && isMainBody) inPgBorders = true
                                 "pageBreakBefore" -> if (inPPr && parseBool(attr(p, "val")) && !inTable && isMainBody) {
                                     hasPageBreak = true
                                 }
@@ -640,9 +732,15 @@ object WordDesktopEngine {
                                         hasSectBreak = true
                                     }
                                 }
-                                "top", "bottom", "left", "right" -> if (inPBdr) {
-                                    borderCss(attr(p, "val"), attr(p, "sz"), attr(p, "color"))?.let {
-                                        pBorders[tag] = it
+                                "top", "bottom", "left", "right" -> {
+                                    if (inPgBorders && isMainBody) {
+                                        borderCss(attr(p, "val"), attr(p, "sz"), attr(p, "color"))?.let {
+                                            pageBorders[tag] = it
+                                        }
+                                    } else if (inPBdr) {
+                                        borderCss(attr(p, "val"), attr(p, "sz"), attr(p, "color"))?.let {
+                                            pBorders[tag] = it
+                                        }
                                     }
                                 }
                                 "pStyle" -> if (inPPr) {
@@ -769,6 +867,11 @@ object WordDesktopEngine {
                                 }
                                 "highlight" -> if (inRPr && curRun != null) curRun?.highlight = highlightToHex(attr(p, "val"))
                                 "vertAlign" -> if (inRPr && curRun != null) curRun?.vertAlign = attr(p, "val")
+                                "sym" -> {
+                                    if (inRun && curRun != null) {
+                                        curRunText.append(mapSymbolGlyph(attr(p, "char"), attr(p, "font")))
+                                    }
+                                }
                                 "noBreakHyphen" -> if (inRun && curRun != null) curRunText.append('-')
                                 "softHyphen" -> if (inRun && curRun != null) curRunText.append('\u00AD')
                                 "cr" -> {
@@ -806,6 +909,12 @@ object WordDesktopEngine {
                                         }
                                     }
                                 }
+                                // Isolate nested textbox content so inner paragraphs/styles never corrupt outer paragraph state
+                                "txbxContent" -> {
+                                    flushRun()
+                                    runs.append(readTextBoxHtml(inTable))
+                                    depth--
+                                }
                             }
                         } else if (t == XmlPullParser.TEXT) {
                             if (skipDepth == 0 && inText && inRun && curRun != null) {
@@ -822,6 +931,7 @@ object WordDesktopEngine {
                                 "pPr" -> inPPr = false
                                 "pBdr" -> inPBdr = false
                                 "tabs" -> inTabs = false
+                                "pgBorders" -> inPgBorders = false
                                 "sectPr" -> inSectPr = false
                                 "rPr" -> inRPr = false
                                 "r" -> { flushRun(); inRun = false }
@@ -1161,6 +1271,8 @@ object WordDesktopEngine {
                 }
 
                 var skipBodyDepth = 0
+                var inBodySectPr = false
+                var inBodyPgBorders = false
                 while (p.eventType != XmlPullParser.END_DOCUMENT) {
                     val evType = p.eventType
                     val tName = local(p.name)
@@ -1169,6 +1281,13 @@ object WordDesktopEngine {
                             skipBodyDepth++
                         } else when (tName) {
                             "Fallback" -> skipBodyDepth = 1
+                            "sectPr" -> if (isMainBody) inBodySectPr = true
+                            "pgBorders" -> if (inBodySectPr && isMainBody) inBodyPgBorders = true
+                            "top", "bottom", "left", "right" -> if (inBodyPgBorders && isMainBody) {
+                                borderCss(attr(p, "val"), attr(p, "sz"), attr(p, "color"))?.let {
+                                    pageBorders[tName] = it
+                                }
+                            }
                             "pgSz" -> if (isMainBody) {
                                 var w = attr(p, "w")?.toFloatOrNull()?.div(20f) ?: 595.3f
                                 var h = attr(p, "h")?.toFloatOrNull()?.div(20f) ?: 841.9f
@@ -1195,16 +1314,32 @@ object WordDesktopEngine {
                             "p" -> out.append(readParagraphHtml(inTable = false))
                             "tbl" -> out.append(readTableHtml())
                         }
-                    } else if (evType == XmlPullParser.END_TAG && skipBodyDepth > 0) {
-                        skipBodyDepth--
+                    } else if (evType == XmlPullParser.END_TAG) {
+                        if (skipBodyDepth > 0) skipBodyDepth--
+                        else when (tName) {
+                            "pgBorders" -> inBodyPgBorders = false
+                            "sectPr" -> inBodySectPr = false
+                        }
                     }
                     p.next()
+                }
+                val pageBorderCss = buildString {
+                    pageBorders["top"]?.let { append("border-top:$it;") }
+                    pageBorders["bottom"]?.let { append("border-bottom:$it;") }
+                    pageBorders["left"]?.let { append("border-left:$it;") }
+                    pageBorders["right"]?.let { append("border-right:$it;") }
+                }
+                if (pageBorderCss.isNotEmpty()) {
+                    out.insert(0, "<!--PGBDR:$pageBorderCss-->")
                 }
                 return Triple(out.toString(), metrics, headerRid to footerRid)
             }
 
             val docXml = zipText(zip, "word/document.xml") ?: return simpleMessage("Empty Word document", darkPaper)
-            val (mainBody, metrics, hfRids) = renderXmlStream(docXml, isMainBody = true)
+            val (rawMainBody, metrics, hfRids) = renderXmlStream(docXml, isMainBody = true)
+            val pgBdrMatch = Regex("""^<!--PGBDR:([^>]*)-->""").find(rawMainBody)
+            val pageBorderCss = pgBdrMatch?.groupValues?.get(1).orEmpty()
+            val mainBody = if (pgBdrMatch != null) rawMainBody.removePrefix(pgBdrMatch.value) else rawMainBody
             val headerHtml = hfRids.first?.let { rels[it] }?.let { tgt ->
                 val hp = if (tgt.startsWith("word/")) tgt else "word/$tgt"
                 zipText(zip, hp)?.let { xml ->
@@ -1233,7 +1368,8 @@ object WordDesktopEngine {
                     mLeftPt = metrics[4],
                     mRightPt = metrics[5],
                     darkPaper = darkPaper,
-                    singlePage = singlePage
+                    singlePage = singlePage,
+                    pageBorderCss = pageBorderCss
                 )
             )
         }
@@ -1387,11 +1523,14 @@ object WordDesktopEngine {
         return out.toString()
     }
 
-    private fun escWithTabsAndBreaks(s: String): String = buildString(s.length) {
-        for (ch in s) when (ch) {
-            '\t' -> append("<span class=\"w-tab\"></span>")
-            '\n' -> append("<br/>")
-            else -> appendEscChar(ch)
+    private fun escWithTabsAndBreaks(s: String): String {
+        val clean = sanitizeWordText(s)
+        return buildString(clean.length) {
+            for (ch in clean) when (ch) {
+                '\t' -> append("<span class=\"w-tab\"></span>")
+                '\n' -> append("<br/>")
+                else -> appendEscChar(ch)
+            }
         }
     }
 
@@ -1406,7 +1545,8 @@ object WordDesktopEngine {
         mLeftPt: Float,
         mRightPt: Float,
         darkPaper: Boolean,
-        singlePage: Boolean
+        singlePage: Boolean,
+        pageBorderCss: String = ""
     ): String {
         val deskBg = if (darkPaper) "#0B0E14" else "#DFE4EC"
         val paperBg = if (darkPaper) "#141821" else "#FFFFFF"
@@ -1473,6 +1613,7 @@ object WordDesktopEngine {
                 display:flex;
                 flex-direction:column;
                 justify-content:space-between;
+                $pageBorderCss
               }
               .doc-page-content{
                 padding:${mTopPt.roundToInt()}pt ${mRightPt.roundToInt()}pt ${mBottomPt.roundToInt()}pt ${mLeftPt.roundToInt()}pt;
@@ -1486,6 +1627,7 @@ object WordDesktopEngine {
                 user-select:none;
               }
               .doc-page-gap{height:18px;background:transparent;}
+              .doc-txbx{border:0.8pt solid $borderCol;padding:6pt 9pt;margin:4pt 0;border-radius:2pt;background:${if (darkPaper) "#192030" else "#F8FAFC"};}
               p,h1,h2,h3,blockquote{white-space:pre-wrap;word-wrap:break-word;overflow-wrap:break-word;}
               .w-tab{display:inline-block;width:12pt;vertical-align:baseline;}
               .doc-tbl{border-collapse:collapse;width:100%;margin:4pt 0;font-size:10pt;table-layout:fixed;}
@@ -1884,6 +2026,51 @@ object WordDesktopEngine {
             }
         }
         return sb.toString()
+    }
+
+    // Normalize UTF-8/Latin-1 NBSP mojibake (Â) and Wingdings/Symbol PUA codepoints
+    internal fun sanitizeWordText(raw: String): String {
+        if (raw.isEmpty()) return raw
+        val noMojibake = raw
+            .replace("\u00C2\u00A0", "\u00A0")
+            .replace("\u00C2 ", " ")
+            .replace("\u00C2\t", "\t")
+        return buildString(noMojibake.length) {
+            for (i in noMojibake.indices) {
+                val ch = noMojibake[i]
+                when {
+                    ch == '\u00C2' -> {
+                        val next = noMojibake.getOrNull(i + 1)
+                        if (next != null && !next.isLetterOrDigit()) Unit else append(ch)
+                    }
+                    ch in '\uF000'..'\uF0FF' -> append(mapPuaChar(ch.code))
+                    else -> append(ch)
+                }
+            }
+        }
+    }
+
+    // Map OOXML <w:sym w:char="..."/> hex codepoints to crisp Unicode equivalents
+    internal fun mapSymbolGlyph(charHex: String?, @Suppress("UNUSED_PARAMETER") fontName: String?): String {
+        val code = charHex?.trim()?.toIntOrNull(16) ?: return "•"
+        return if (code in 0xF000..0xF0FF) mapPuaChar(code).toString()
+        else if (code >= 0x20) code.toChar().toString()
+        else "•"
+    }
+
+    private fun mapPuaChar(code: Int): Char = when (code and 0xFF) {
+        0xB7, 0x9F, 0xA8 -> '•'
+        0xA7, 0x6E -> '▪'
+        0x6F -> '□'
+        0x76 -> '❖'
+        0xD8, 0xE8 -> '➢'
+        0xFC -> '✓'
+        0xFE -> '☑'
+        0xFB -> '✗'
+        0x2D -> '-'
+        0x20 -> ' '
+        0xE0 -> '→'
+        else -> '•'
     }
 
     private fun esc(s: String): String = buildString(s.length) {

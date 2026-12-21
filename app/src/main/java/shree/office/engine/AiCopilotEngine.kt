@@ -112,7 +112,7 @@ object AiCopilotEngine {
         ) {
             val spec = AiSettingsStore.LOCAL_MODELS.firstOrNull { it.tier == cfg.activeTier }
             if (spec != null && AiSettingsStore.isModelDownloaded(context, spec)) {
-                return "${spec.displayName} • Offline Semantic" to null
+                return "Zero-RAM Rule Engine (${spec.displayName} Profile)" to null
             }
             val name = spec?.displayName ?: cfg.activeTier.label
             return "${AiTier.ZERO_RAM.label} (Offline Fallback)" to
@@ -265,6 +265,7 @@ object AiCopilotEngine {
         return local.copy(sourceTierLabel = resolvedLabel, errorNotice = modelNotice)
     }
 
+    // Scans top rows to locate real multi-column table header row even when title banners occupy rows 1-2
     private fun inspectSheetSchema(
         sheet: Worksheet,
         evaluated: Map<String, EvalValue>
@@ -272,16 +273,27 @@ object AiCopilotEngine {
         val parsedKeys = sheet.cells.keys.mapNotNull { SpreadsheetUtils.parseCellKey(it) }
         val maxDataRowIdx = parsedKeys.maxOfOrNull { it.first } ?: 5
         val maxDataColIdx = (parsedKeys.maxOfOrNull { it.second } ?: 2).coerceIn(0, (sheet.colCount - 1).coerceAtLeast(0))
-        val firstHeaderRowHasText = (0..maxDataColIdx).any { c ->
-            val v = evaluated[SpreadsheetUtils.toCellKey(0, c)]
-            v != null && v.asPlainString().isNotBlank() && v.toDoubleOrNull() == null
+        val scanLimit = minOf(15, maxDataRowIdx)
+        val detectedMultiColHeader = (0..scanLimit).firstOrNull { r ->
+            val nonNumTextCount = (0..maxDataColIdx).count { c ->
+                val v = evaluated[SpreadsheetUtils.toCellKey(r, c)]
+                v != null && v.asPlainString().isNotBlank() && v.toDoubleOrNull() == null
+            }
+            nonNumTextCount >= 2
         }
-        val firstDataRowIdx = if (firstHeaderRowHasText && maxDataRowIdx >= 1) 1 else 0
+        val singleColRow0Header = if (detectedMultiColHeader == null && (0..maxDataColIdx).any { c ->
+                val v = evaluated[SpreadsheetUtils.toCellKey(0, c)]
+                v != null && v.asPlainString().isNotBlank() && v.toDoubleOrNull() == null
+            }) 0 else null
+        val headerRowIdx = detectedMultiColHeader ?: singleColRow0Header ?: -1
+        val firstDataRowIdx = if (headerRowIdx >= 0 && headerRowIdx < maxDataRowIdx) headerRowIdx + 1 else 0
 
         val cols = (0..maxDataColIdx.coerceAtMost(11)).mapNotNull { c ->
             val letter = SpreadsheetUtils.colIndexToName(c)
-            val headerVal = evaluated[SpreadsheetUtils.toCellKey(0, c)]?.asPlainString()?.trim().orEmpty()
-            val header = if (firstHeaderRowHasText && headerVal.isNotBlank()) headerVal else "Column $letter"
+            val headerVal = if (headerRowIdx >= 0) {
+                evaluated[SpreadsheetUtils.toCellKey(headerRowIdx, c)]?.asPlainString()?.trim().orEmpty()
+            } else ""
+            val header = if (headerVal.isNotBlank()) headerVal else "Column $letter"
             val nums = mutableListOf<Double>()
             val texts = mutableListOf<String>()
             var lastColRow = 0
@@ -402,15 +414,37 @@ object AiCopilotEngine {
                 val isHeaderFilterRequest = Regex("""\b(at|on|row|header|add\s+filter|enable\s+filter|turn\s+on\s+filter)\b""").containsMatchIn(q) &&
                     !anyKeyword(q, "above", "greater", ">", "below", "less", "<", "ekkuva")
                 if (isHeaderFilterRequest) {
-                    val rowNum = Regex("""(\d+)""").find(q)?.groupValues?.get(1) ?: "3"
+                    val rowNum = Regex("""(\d+)""").find(q)?.groupValues?.get(1) ?: firstRow.toString()
                     return AiReply(
                         "To add AutoFilter arrows on Row $rowNum without causing #SPILL!, tap any cell in Row $rowNum (e.g. A$rowNum) and tap Data → Filter. All rows above Row $rowNum stay locked as title rows.",
                         null,
                         AiTier.ZERO_RAM.label
                     )
                 }
-                val threshold = Regex("""(\d+(?:\.\d+)?)""").find(q)?.groupValues?.get(1) ?: "5000"
-                "=FILTER($tableRange, $sampleRange>$threshold, \"No Match\")" to "Dynamically spills every row from $tableRange where $sampleRange exceeds $threshold. Insert into an empty cell to avoid #SPILL!."
+                val numMatch = Regex("""(\d+(?:\.\d+)?)""").find(q)?.groupValues?.get(1)
+                if (numMatch != null) {
+                    "=FILTER($tableRange, $sampleRange>$numMatch, \"No Match\")" to "Dynamically spills every row from $tableRange where $sampleRange exceeds $numMatch. Insert into an empty cell to avoid #SPILL!."
+                } else {
+                    // Extract literal text filter term (e.g., "filter bhogapuram") and match against sheet text columns
+                    val filterTerm = prompt.trim()
+                        .replace(Regex("""\b(filter|only|rows|row|for|where|with|show|equals|is|in|the|by|values?|records?|data)\b""", RegexOption.IGNORE_CASE), " ")
+                        .replace(Regex("""[=:"'`]+"""), " ")
+                        .trim()
+                        .replace(Regex("""\s+"""), " ")
+                    if (filterTerm.isNotBlank()) {
+                        val termCol = schema.columns.firstOrNull { col ->
+                            col.textSamples.any { it.contains(filterTerm, ignoreCase = true) }
+                        } ?: schema.primaryTextCol ?: textCol
+                        val colLetter = termCol?.colLetter ?: textColLetter
+                        val colEndRow = (termCol?.lastRowOneBased ?: lastRow).coerceAtLeast(firstRow)
+                        val exactSample = termCol?.textSamples?.firstOrNull { it.equals(filterTerm, ignoreCase = true) } ?: filterTerm
+                        val safeTerm = exactSample.replace("\"", "")
+                        "=FILTER($tableRange, ISNUMBER(SEARCH(\"$safeTerm\", $colLetter$firstRow:$colLetter$colEndRow)), \"No Match\")" to
+                            "Dynamically spills every row from $tableRange where $colLetter$firstRow:$colLetter$colEndRow contains \"$safeTerm\". Insert into an empty cell to avoid #SPILL!."
+                    } else {
+                        "=FILTER($tableRange, $sampleRange>5000, \"No Match\")" to "Dynamically spills every row from $tableRange where $sampleRange exceeds 5000. Insert into an empty cell to avoid #SPILL!."
+                    }
+                }
             }
             anyKeyword(q, "sequence", "serial", "1 to", "number list", "సీక్వెన్స్") -> {
                 val count = Regex("""(\d+)""").find(q)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 50) ?: 10

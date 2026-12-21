@@ -1,5 +1,16 @@
 package shree.office.worksuite
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,31 +27,82 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.UnfoldLess
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Floating rounded Ribbon Deck card with subtle hairline border and horizontal scroll hint
+// Coordinates per-tab collapsible ribbon group expand/collapse state for compact mobile productivity
+@Stable
+class WsRibbonGroupExpansionState(
+    val allKeys: List<String>,
+    private val expandedMap: SnapshotStateMap<String, Boolean>
+) {
+    fun isExpanded(key: String): Boolean = expandedMap[key] ?: true
+    fun toggle(key: String) {
+        expandedMap[key] = !(expandedMap[key] ?: true)
+    }
+    val allExpanded: Boolean get() = allKeys.all { expandedMap[it] != false }
+    fun toggleAll() {
+        val target = !allExpanded
+        allKeys.forEach { expandedMap[it] = target }
+    }
+}
+
+// Remembers group expansion states per tab key, defaulting primary groups open and secondary ones collapsed
+@Composable
+fun rememberWsRibbonGroupExpansion(
+    tabKey: Any,
+    groupKeys: List<String>,
+    defaultExpanded: Set<String>
+): WsRibbonGroupExpansionState {
+    val map = remember(tabKey) {
+        mutableStateMapOf<String, Boolean>().apply {
+            groupKeys.forEach { key -> put(key, key in defaultExpanded) }
+        }
+    }
+    LaunchedEffect(groupKeys) {
+        groupKeys.forEach { key ->
+            if (!map.containsKey(key)) map[key] = key in defaultExpanded
+        }
+    }
+    return remember(tabKey, groupKeys) { WsRibbonGroupExpansionState(groupKeys, map) }
+}
+
+// Floating rounded Ribbon Deck card with optional Expand/Collapse All rail and horizontal scroll hint
 @Composable
 fun WsRibbonCard(
+    allExpanded: Boolean = true,
+    onToggleAll: (() -> Unit)? = null,
     content: @Composable RowScope.() -> Unit
 ) {
     val p = LocalWsPalette.current
@@ -69,9 +131,43 @@ fun WsRibbonCard(
                         .height(102.dp)
                         .horizontalScroll(scrollState)
                         .padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = content
-                )
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onToggleAll != null) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(min = 48.dp, max = 56.dp)
+                                .height(88.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(p.inputBg.copy(alpha = 0.72f))
+                                .border(0.7.dp, p.ribbonBorder, RoundedCornerShape(9.dp))
+                                .clickable(onClick = onToggleAll)
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .testTag("ws_ribbon_toggle_all_btn"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = if (allExpanded) Icons.Outlined.UnfoldLess else Icons.Outlined.UnfoldMore,
+                                contentDescription = if (allExpanded) "Collapse toolbar groups" else "Expand all toolbar groups",
+                                tint = p.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = if (allExpanded) "Compact" else "Expand\nAll",
+                                fontSize = 9.sp,
+                                lineHeight = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.textSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    content()
+                }
                 // Right-edge scroll hint chevron when content overflows horizontally
                 if (scrollState.canScrollForward) {
                     Box(
@@ -91,6 +187,110 @@ fun WsRibbonCard(
                     }
                 }
             }
+        }
+    }
+}
+
+// Collapsible mobile-friendly ribbon category group with spring expand/collapse transition
+@Composable
+fun WsCollapsibleRibbonGroup(
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    icon: ImageVector? = null,
+    accent: Color? = null,
+    showDividerAfter: Boolean = true,
+    content: @Composable RowScope.() -> Unit
+) {
+    val p = LocalWsPalette.current
+    val resolvedAccent = accent ?: p.themeAccent
+    val chevRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+        label = "ws_group_chev_$title"
+    )
+    val handleBg by animateColorAsState(
+        targetValue = if (expanded) resolvedAccent.copy(alpha = if (p.isDark) 0.18f else 0.10f) else p.inputBg.copy(alpha = 0.85f),
+        animationSpec = tween(180),
+        label = "ws_group_bg_$title"
+    )
+    val handleBorder by animateColorAsState(
+        targetValue = if (expanded) resolvedAccent.copy(alpha = 0.42f) else p.ribbonBorder,
+        animationSpec = tween(180),
+        label = "ws_group_border_$title"
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.animateContentSize(
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
+        )
+    ) {
+        // Minimum >=48.dp interactive category header pill for instant thumb collapse/expand
+        Column(
+            modifier = Modifier
+                .widthIn(min = if (expanded) 50.dp else 66.dp, max = if (expanded) 64.dp else 88.dp)
+                .height(88.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(handleBg)
+                .border(0.8.dp, handleBorder, RoundedCornerShape(9.dp))
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 5.dp, vertical = 6.dp)
+                .testTag("ws_ribbon_group_${title.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon ?: Icons.Outlined.FolderOpen,
+                contentDescription = if (expanded) "Collapse $title tools" else "Expand $title tools",
+                tint = if (expanded) resolvedAccent else p.iconTint,
+                modifier = Modifier.size(if (expanded) 17.dp else 20.dp)
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = title,
+                fontSize = if (expanded) 9.sp else 10.sp,
+                lineHeight = 11.sp,
+                color = if (expanded) resolvedAccent else p.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(2.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = if (expanded) resolvedAccent else p.textMuted,
+                modifier = Modifier
+                    .size(13.dp)
+                    .graphicsLayer { rotationZ = chevRotation }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandHorizontally(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                expandFrom = Alignment.Start
+            ) + fadeIn(animationSpec = tween(180)),
+            exit = shrinkHorizontally(
+                animationSpec = tween(170),
+                shrinkTowards = Alignment.Start
+            ) + fadeOut(animationSpec = tween(130))
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .height(88.dp)
+                    .padding(start = 6.dp),
+                content = content
+            )
+        }
+
+        if (showDividerAfter) {
+            WsRibbonDivider()
         }
     }
 }

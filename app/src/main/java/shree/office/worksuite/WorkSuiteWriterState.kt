@@ -7,7 +7,10 @@ import shree.office.model.DocBlockType
 import shree.office.model.DocDocument
 import shree.office.model.InkStroke
 import shree.office.model.PaperTheme
+import shree.office.model.RibbonDockPosition
+import shree.office.model.SuiteRibbonConfig
 import shree.office.model.TextFormatStyle
+import shree.office.model.WorkspaceRibbonMode
 
 // Encapsulates all Document Editor state and callbacks into a single UiState contract,
 // eliminating high-parameter-count composables and heavy Compose IR lowering spikes.
@@ -17,6 +20,8 @@ data class DocsEditorUiState(
     val documentTitle: String = "Document",
     val activeBlockIndex: Int = 0,
     val ribbonTab: WsWriterRibbonTab = WsWriterRibbonTab.HOME,
+    val wordRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO),
+    val ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
     val viewMode: WsWriterViewMode = WsWriterViewMode.PRINT_LAYOUT,
     val showRuler: Boolean = true,
     val showFormattingMarks: Boolean = false,
@@ -31,6 +36,7 @@ data class DocsEditorUiState(
     val hasFormatPainter: Boolean = false,
     val onOpenBackstage: () -> Unit = {},
     val onSelectRibbonTab: (WsWriterRibbonTab) -> Unit = {},
+    val onToggleRibbonDock: () -> Unit = {},
     val onJumpHandled: () -> Unit = {},
     val onSelectBlock: (Int) -> Unit = {},
     val onUpdateBlockText: (Int, String) -> Unit = { _, _ -> },
