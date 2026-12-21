@@ -456,52 +456,29 @@ object RibbonRegistry {
     )
 
     // =========================================================================
-    // B. COMPLETE SPREADSHEET (EXCEL) FEATURE TREE (8 Tabs, ALL Essential & Pro)
+    // B. STREAMLINED SPREADSHEET (EXCEL) FEATURE TREE (No Themes / No Clutter)
     // =========================================================================
     val EXCEL_TREE: List<RibbonTabSpec> = listOf(
-        RibbonTabSpec(
-            name = "File",
-            isProOnlyTab = false,
-            groups = listOf(
-                RibbonGroupSpec(
-                    "File", "Workbook", listOf(
-                        ess("x_file_new", "New", "File", "Workbook"),
-                        ess("x_file_open", "Open", "File", "Workbook"),
-                        ess("x_file_save", "Save", "File", "Workbook"),
-                        ess("x_file_save_as", "Save As (.xlsx/.csv/.pdf)", "File", "Workbook"),
-                        ess("x_file_print", "Print", "File", "Workbook")
-                    )
-                ),
-                RibbonGroupSpec(
-                    "File", "Info & Publish", listOf(
-                        pro("x_file_protect", "Protect Workbook", "File", "Info & Publish"),
-                        pro("x_file_inspect", "Inspect Workbook", "File", "Info & Publish"),
-                        pro("x_file_versions", "Version History", "File", "Info & Publish"),
-                        pro("x_file_publish", "Publish", "File", "Info & Publish"),
-                        pro("x_file_export", "Export", "File", "Info & Publish")
-                    )
-                )
-            )
-        ),
         RibbonTabSpec(
             name = "Home",
             isProOnlyTab = false,
             groups = listOf(
                 RibbonGroupSpec(
                     "Home", "Clipboard", listOf(
+                        ess("x_home_paste", "Paste", "Home", "Clipboard"),
                         ess("x_home_cut", "Cut", "Home", "Clipboard"),
                         ess("x_home_copy", "Copy", "Home", "Clipboard"),
-                        ess("x_home_paste", "Paste", "Home", "Clipboard"),
                         ess("x_home_painter", "Format Painter", "Home", "Clipboard")
                     )
                 ),
                 RibbonGroupSpec(
                     "Home", "Font", listOf(
                         ess("x_home_font_family", "Font Family", "Home", "Font"),
-                        ess("x_home_size", "Size", "Home", "Font"),
+                        ess("x_home_size", "Font Size", "Home", "Font"),
                         ess("x_home_bold", "Bold", "Home", "Font"),
                         ess("x_home_italic", "Italic", "Home", "Font"),
                         ess("x_home_underline", "Underline", "Home", "Font"),
+                        pro("x_home_strike", "Strikethrough", "Home", "Font"),
                         ess("x_home_borders", "Borders", "Home", "Font"),
                         ess("x_home_fill_color", "Fill Color", "Home", "Font"),
                         ess("x_home_font_color", "Font Color", "Home", "Font")
@@ -509,44 +486,44 @@ object RibbonRegistry {
                 ),
                 RibbonGroupSpec(
                     "Home", "Alignment", listOf(
-                        ess("x_home_valign", "Top/Mid/Bot Align", "Home", "Alignment"),
-                        ess("x_home_halign", "Left/Ctr/Right Align", "Home", "Alignment"),
+                        ess("x_home_valign", "Vertical Align", "Home", "Alignment"),
+                        ess("x_home_halign", "Horizontal Align", "Home", "Alignment"),
+                        pro("x_home_indent", "Indent", "Home", "Alignment"),
+                        pro("x_home_orientation", "Text Orientation", "Home", "Alignment"),
                         ess("x_home_wrap", "Wrap Text", "Home", "Alignment"),
-                        ess("x_home_merge", "Merge & Center", "Home", "Alignment"),
-                        pro("x_home_orientation", "Text Orientation", "Home", "Alignment")
+                        ess("x_home_merge", "Merge & Center", "Home", "Alignment")
                     )
                 ),
                 RibbonGroupSpec(
                     "Home", "Number", listOf(
-                        ess("x_home_num_fmt", "Format Dropdown", "Home", "Number"),
+                        ess("x_home_num_fmt", "Number Format", "Home", "Number"),
+                        ess("x_home_currency", "Currency Symbol", "Home", "Number"),
                         ess("x_home_pct", "Percent Style (%)", "Home", "Number"),
-                        ess("x_home_inc_dec", "Inc/Dec Decimal", "Home", "Number"),
-                        pro("x_home_accounting", "Accounting Format", "Home", "Number"),
-                        pro("x_home_comma", "Comma Style", "Home", "Number")
+                        pro("x_home_comma", "Comma Style (,)", "Home", "Number"),
+                        ess("x_home_inc_dec", "Inc/Dec Decimal", "Home", "Number")
                     )
                 ),
                 RibbonGroupSpec(
                     "Home", "Styles", listOf(
-                        ess("x_home_cond_fmt", "Conditional Fmt", "Home", "Styles"),
+                        ess("x_home_cond_fmt", "Conditional Formatting", "Home", "Styles"),
                         ess("x_home_fmt_table", "Format as Table", "Home", "Styles"),
-                        pro("x_home_cell_styles", "Cell Styles Gallery", "Home", "Styles")
+                        pro("x_home_cell_styles", "Cell Styles", "Home", "Styles")
                     )
                 ),
                 RibbonGroupSpec(
                     "Home", "Cells", listOf(
-                        ess("x_home_insert_cell", "Insert", "Home", "Cells"),
-                        ess("x_home_delete_cell", "Delete", "Home", "Cells"),
-                        ess("x_home_format_cell", "Row H / Col W", "Home", "Cells"),
-                        pro("x_home_hide_unhide", "Hide/Unhide R/C", "Home", "Cells")
+                        ess("x_home_insert_cell", "Insert Cells/R/C", "Home", "Cells"),
+                        ess("x_home_delete_cell", "Delete Cells/R/C", "Home", "Cells"),
+                        ess("x_home_format_cell", "Format (Row/Col/AutoFit)", "Home", "Cells")
                     )
                 ),
                 RibbonGroupSpec(
                     "Home", "Editing", listOf(
                         ess("x_home_autosum", "AutoSum", "Home", "Editing"),
+                        pro("x_home_fill", "Fill (Down/Right/Flash)", "Home", "Editing"),
+                        ess("x_home_clear_all", "Clear (All/Fmt/Content)", "Home", "Editing"),
                         ess("x_home_sort_filter", "Sort & Filter", "Home", "Editing"),
-                        ess("x_home_find_select", "Find & Select", "Home", "Editing"),
-                        pro("x_home_flash_fill", "Flash Fill", "Home", "Editing"),
-                        pro("x_home_clear_all", "Clear Formats/All", "Home", "Editing")
+                        ess("x_home_find_select", "Find & Select", "Home", "Editing")
                     )
                 )
             )
@@ -558,51 +535,53 @@ object RibbonRegistry {
                 RibbonGroupSpec(
                     "Insert", "Tables", listOf(
                         ess("x_ins_pivot", "PivotTable", "Insert", "Tables"),
-                        ess("x_ins_table", "Table", "Insert", "Tables"),
-                        pro("x_ins_rec_pivot", "Recommended Pivots", "Insert", "Tables")
+                        ess("x_ins_table", "Table", "Insert", "Tables")
                     )
                 ),
                 RibbonGroupSpec(
-                    "Insert", "Elements", listOf(
-                        ess("x_ins_checkbox", "Checkbox", "Insert", "Elements"),
-                        pro("x_ins_pictures", "Pictures", "Insert", "Elements"),
-                        pro("x_ins_icons", "Icons / Emoji", "Insert", "Elements")
+                    "Insert", "Illustrations", listOf(
+                        ess("x_ins_pictures", "Pictures", "Insert", "Illustrations"),
+                        pro("x_ins_shapes", "Shapes", "Insert", "Illustrations"),
+                        pro("x_ins_icons", "Icons", "Insert", "Illustrations")
                     )
                 ),
                 RibbonGroupSpec(
                     "Insert", "Charts", listOf(
-                        ess("x_ins_bar", "Bar Chart", "Insert", "Charts"),
-                        ess("x_ins_line", "Line Chart", "Insert", "Charts"),
-                        ess("x_ins_pie", "Pie Chart", "Insert", "Charts"),
-                        pro("x_ins_scatter", "Scatter Chart", "Insert", "Charts"),
-                        pro("x_ins_maps", "Maps", "Insert", "Charts"),
-                        pro("x_ins_pivot_chart", "PivotChart", "Insert", "Charts")
+                        ess("x_ins_charts", "Charts Gallery", "Insert", "Charts")
                     )
                 ),
                 RibbonGroupSpec(
-                    "Insert", "Sparklines", listOf(
-                        pro("x_ins_spark_line", "Spark Line", "Insert", "Sparklines"),
-                        pro("x_ins_spark_col", "Spark Column", "Insert", "Sparklines"),
-                        pro("x_ins_spark_winloss", "Spark Win/Loss", "Insert", "Sparklines")
+                    "Insert", "Sparklines & Filters", listOf(
+                        pro("x_ins_sparkline", "Sparklines", "Insert", "Sparklines & Filters"),
+                        pro("x_ins_slicer", "Slicer", "Insert", "Sparklines & Filters")
                     )
                 ),
                 RibbonGroupSpec(
-                    "Insert", "Filters", listOf(
-                        pro("x_ins_slicer", "Slicer", "Insert", "Filters"),
-                        pro("x_ins_timeline", "Timeline", "Insert", "Filters")
-                    )
-                ),
-                RibbonGroupSpec(
-                    "Insert", "Links", listOf(
-                        ess("x_ins_hyperlink", "Hyperlink", "Insert", "Links")
+                    "Insert", "Links & Controls", listOf(
+                        ess("x_ins_hyperlink", "Link", "Insert", "Links & Controls"),
+                        ess("x_ins_checkbox", "Checkbox", "Insert", "Links & Controls"),
+                        pro("x_ins_comment", "Note / Comment", "Insert", "Links & Controls"),
+                        pro("x_ins_controls", "Form Controls", "Insert", "Links & Controls")
                     )
                 ),
                 RibbonGroupSpec(
                     "Insert", "Text & Symbols", listOf(
-                        pro("x_ins_textbox", "Note / Text Box", "Insert", "Text & Symbols"),
+                        pro("x_ins_textbox", "Text Box", "Insert", "Text & Symbols"),
                         pro("x_ins_hdr_ftr", "Header & Footer", "Insert", "Text & Symbols"),
                         pro("x_ins_equation", "Equation", "Insert", "Text & Symbols"),
                         pro("x_ins_symbol", "Symbol", "Insert", "Text & Symbols")
+                    )
+                )
+            )
+        ),
+        RibbonTabSpec(
+            name = "Draw",
+            isProOnlyTab = true,
+            groups = listOf(
+                RibbonGroupSpec(
+                    "Draw", "Drawing Tools", listOf(
+                        pro("x_draw_pens", "Pens, Highlighter & Eraser", "Draw", "Drawing Tools"),
+                        pro("x_draw_ink_shape", "Ink to Shape", "Draw", "Drawing Tools")
                     )
                 )
             )
@@ -612,40 +591,25 @@ object RibbonRegistry {
             isProOnlyTab = false,
             groups = listOf(
                 RibbonGroupSpec(
-                    "Page Layout", "Themes", listOf(
-                        pro("x_pl_themes", "Themes", "Page Layout", "Themes"),
-                        pro("x_pl_colors", "Colors", "Page Layout", "Themes"),
-                        pro("x_pl_fonts", "Fonts", "Page Layout", "Themes"),
-                        pro("x_pl_effects", "Effects", "Page Layout", "Themes")
-                    )
-                ),
-                RibbonGroupSpec(
                     "Page Layout", "Page Setup", listOf(
+                        ess("x_pl_preview", "Print Preview", "Page Layout", "Page Setup"),
                         ess("x_pl_margins", "Margins", "Page Layout", "Page Setup"),
                         ess("x_pl_orientation", "Orientation", "Page Layout", "Page Setup"),
                         ess("x_pl_size", "Size", "Page Layout", "Page Setup"),
                         ess("x_pl_print_area", "Print Area", "Page Layout", "Page Setup"),
                         pro("x_pl_breaks", "Breaks", "Page Layout", "Page Setup"),
-                        pro("x_pl_background", "Background", "Page Layout", "Page Setup"),
                         pro("x_pl_print_titles", "Print Titles", "Page Layout", "Page Setup")
                     )
                 ),
                 RibbonGroupSpec(
                     "Page Layout", "Scale to Fit", listOf(
-                        ess("x_pl_scale_fit", "Fit W/H 1 Page", "Page Layout", "Scale to Fit")
+                        pro("x_pl_scale_fit", "Width / Height / Scale %", "Page Layout", "Scale to Fit")
                     )
                 ),
                 RibbonGroupSpec(
                     "Page Layout", "Sheet Options", listOf(
-                        pro("x_pl_sheet_opts", "View/Print Grid & Hdr", "Page Layout", "Sheet Options")
-                    )
-                ),
-                RibbonGroupSpec(
-                    "Page Layout", "Arrange", listOf(
-                        pro("x_pl_sel_pane", "Selection Pane", "Page Layout", "Arrange"),
-                        pro("x_pl_align", "Align", "Page Layout", "Arrange"),
-                        pro("x_pl_group", "Group", "Page Layout", "Arrange"),
-                        pro("x_pl_rotate", "Rotate", "Page Layout", "Arrange")
+                        ess("x_pl_gridlines", "Gridlines (View / Print)", "Page Layout", "Sheet Options"),
+                        ess("x_pl_headings", "Headings (View / Print)", "Page Layout", "Sheet Options")
                     )
                 )
             )
@@ -656,36 +620,22 @@ object RibbonRegistry {
             groups = listOf(
                 RibbonGroupSpec(
                     "Formulas", "Function Library", listOf(
-                        ess("x_fx_insert", "Insert Function fx", "Formulas", "Function Library"),
+                        ess("x_fx_insert", "Insert Function (fx)", "Formulas", "Function Library"),
                         ess("x_fx_autosum", "AutoSum", "Formulas", "Function Library"),
-                        ess("x_fx_basic", "Basic Math/Logical", "Formulas", "Function Library"),
-                        pro("x_fx_financial", "Financial", "Formulas", "Function Library"),
-                        pro("x_fx_logical", "Logical", "Formulas", "Function Library"),
-                        pro("x_fx_text", "Text", "Formulas", "Function Library"),
-                        pro("x_fx_datetime", "Date & Time", "Formulas", "Function Library"),
-                        pro("x_fx_lookup", "Lookup (V/XLOOKUP)", "Formulas", "Function Library"),
-                        pro("x_fx_math", "Math & Trig", "Formulas", "Function Library"),
-                        pro("x_fx_stats", "Statistical", "Formulas", "Function Library")
+                        pro("x_fx_categories", "Function Categories", "Formulas", "Function Library")
                     )
                 ),
                 RibbonGroupSpec(
                     "Formulas", "Defined Names", listOf(
-                        pro("x_fx_name_mgr", "Name Manager", "Formulas", "Defined Names"),
-                        pro("x_fx_define_name", "Define Name", "Formulas", "Defined Names")
+                        pro("x_fx_name_mgr", "Name Manager", "Formulas", "Defined Names")
                     )
                 ),
                 RibbonGroupSpec(
                     "Formulas", "Formula Auditing", listOf(
-                        pro("x_fx_precedents", "Trace Precedents", "Formulas", "Formula Auditing"),
-                        pro("x_fx_dependents", "Trace Dependents", "Formulas", "Formula Auditing"),
+                        pro("x_fx_trace", "Trace Precedents / Dependents", "Formulas", "Formula Auditing"),
                         pro("x_fx_show", "Show Formulas", "Formulas", "Formula Auditing"),
                         pro("x_fx_error_chk", "Error Checking", "Formulas", "Formula Auditing"),
                         pro("x_fx_evaluate", "Evaluate Formula", "Formulas", "Formula Auditing")
-                    )
-                ),
-                RibbonGroupSpec(
-                    "Formulas", "Calculation", listOf(
-                        pro("x_fx_calc_opts", "Calc Mode (Auto/Man)", "Formulas", "Calculation")
                     )
                 )
             )
@@ -695,44 +645,35 @@ object RibbonRegistry {
             isProOnlyTab = false,
             groups = listOf(
                 RibbonGroupSpec(
-                    "Data", "Import & Calc", listOf(
-                        pro("x_data_pq_file", "From CSV/XLSX", "Data", "Import & Calc"),
-                        pro("x_data_refresh", "Refresh All", "Data", "Import & Calc")
+                    "Data", "Import", listOf(
+                        pro("x_data_import_csv", "Import CSV / XLSX", "Data", "Import")
                     )
                 ),
                 RibbonGroupSpec(
                     "Data", "Sort & Filter", listOf(
-                        ess("x_data_sort_az", "Sort A–Z", "Data", "Sort & Filter"),
-                        ess("x_data_sort_za", "Sort Z–A", "Data", "Sort & Filter"),
-                        ess("x_data_filter", "Filter", "Data", "Sort & Filter"),
+                        ess("x_data_sort", "Sort A–Z / Z–A", "Data", "Sort & Filter"),
+                        ess("x_data_filter", "Filter / Clear / Reapply", "Data", "Sort & Filter"),
                         pro("x_data_adv_filter", "Advanced Filter", "Data", "Sort & Filter")
                     )
                 ),
                 RibbonGroupSpec(
                     "Data", "Data Tools", listOf(
-                        ess("x_data_dedup", "Remove Duplicates", "Data", "Data Tools"),
-                        ess("x_data_t2c", "Text to Columns", "Data", "Data Tools"),
+                        pro("x_data_t2c", "Text to Columns", "Data", "Data Tools"),
                         pro("x_data_flash", "Flash Fill", "Data", "Data Tools"),
-                        pro("x_data_trim", "Trim Whitespace", "Data", "Data Tools"),
-                        pro("x_data_col_stats", "Column Stats", "Data", "Data Tools"),
-                        pro("x_data_validate", "Data Validation", "Data", "Data Tools"),
-                        pro("x_data_consolidate", "Pivot Wizard", "Data", "Data Tools"),
-                        pro("x_data_relations", "Named Ranges", "Data", "Data Tools")
+                        ess("x_data_dedup", "Remove Duplicates", "Data", "Data Tools"),
+                        ess("x_data_validate", "Data Validation", "Data", "Data Tools")
                     )
                 ),
                 RibbonGroupSpec(
                     "Data", "Forecast", listOf(
-                        pro("x_data_scenario", "Scenario Manager", "Data", "Forecast"),
-                        pro("x_data_goal_seek", "Goal Seek", "Data", "Forecast"),
-                        pro("x_data_data_table", "Data Table", "Data", "Forecast"),
-                        pro("x_data_forecast", "Forecast Sheet", "Data", "Forecast")
+                        pro("x_data_goal_seek", "What-If / Goal Seek", "Data", "Forecast"),
+                        pro("x_data_forecast", "Forecast Sheet", "Data", "Forecast"),
+                        pro("x_data_stats", "Data Analysis", "Data", "Forecast")
                     )
                 ),
                 RibbonGroupSpec(
                     "Data", "Outline", listOf(
-                        pro("x_data_group", "Group", "Data", "Outline"),
-                        pro("x_data_ungroup", "Ungroup", "Data", "Outline"),
-                        pro("x_data_subtotal", "Subtotal", "Data", "Outline")
+                        pro("x_data_outline", "Group / Ungroup / Subtotal", "Data", "Outline")
                     )
                 )
             )
@@ -743,28 +684,18 @@ object RibbonRegistry {
             groups = listOf(
                 RibbonGroupSpec(
                     "Review", "Proofing", listOf(
-                        ess("x_rev_spelling", "Spelling", "Review", "Proofing"),
-                        pro("x_rev_thesaurus", "Thesaurus", "Review", "Proofing"),
-                        pro("x_rev_stats", "Workbook Statistics", "Review", "Proofing")
-                    )
-                ),
-                RibbonGroupSpec(
-                    "Review", "Accessibility & Lang", listOf(
-                        pro("x_rev_access", "Check Accessibility", "Review", "Accessibility & Lang"),
-                        pro("x_rev_lookup", "Smart Lookup", "Review", "Accessibility & Lang"),
-                        pro("x_rev_translate", "Translate", "Review", "Accessibility & Lang")
+                        ess("x_rev_error_chk", "Error Check", "Review", "Proofing")
                     )
                 ),
                 RibbonGroupSpec(
                     "Review", "Comments", listOf(
-                        pro("x_rev_comments", "Comments & Notes", "Review", "Comments")
+                        ess("x_rev_comments", "New Note", "Review", "Comments")
                     )
                 ),
                 RibbonGroupSpec(
                     "Review", "Protect", listOf(
                         ess("x_rev_protect_sheet", "Protect Sheet", "Review", "Protect"),
-                        pro("x_rev_protect_wb", "Protect Workbook", "Review", "Protect"),
-                        pro("x_rev_edit_ranges", "Allow Edit Ranges", "Review", "Protect")
+                        pro("x_rev_share", "Share Workbook", "Review", "Protect")
                     )
                 )
             )
@@ -775,27 +706,26 @@ object RibbonRegistry {
             groups = listOf(
                 RibbonGroupSpec(
                     "View", "Workbook Views", listOf(
-                        pro("x_view_page_break", "Page Break Preview", "View", "Workbook Views"),
-                        pro("x_view_page_layout", "Page Layout View", "View", "Workbook Views"),
-                        pro("x_view_custom", "Custom Views", "View", "Workbook Views")
+                        ess("x_view_normal", "Normal", "View", "Workbook Views"),
+                        ess("x_view_page_layout", "Page Layout", "View", "Workbook Views"),
+                        ess("x_view_page_break", "Page Break Preview", "View", "Workbook Views")
                     )
                 ),
                 RibbonGroupSpec(
                     "View", "Show", listOf(
                         ess("x_view_gridlines", "Gridlines", "View", "Show"),
-                        ess("x_view_formula_bar", "Formula Bar", "View", "Show"),
                         ess("x_view_headings", "Headings", "View", "Show"),
-                        pro("x_view_ruler", "Ruler", "View", "Show")
-                    )
-                ),
-                RibbonGroupSpec(
-                    "View", "Zoom", listOf(
-                        ess("x_view_zoom", "Zoom", "View", "Zoom")
+                        pro("x_view_formulas", "Formulas", "View", "Show")
                     )
                 ),
                 RibbonGroupSpec(
                     "View", "Freeze Panes", listOf(
                         ess("x_view_freeze", "Freeze Panes", "View", "Freeze Panes")
+                    )
+                ),
+                RibbonGroupSpec(
+                    "View", "Zoom", listOf(
+                        ess("x_view_zoom", "Zoom Presets", "View", "Zoom")
                     )
                 )
             )

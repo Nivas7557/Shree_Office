@@ -85,6 +85,7 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
             bold = st.bold,
             italic = st.italic,
             underline = st.underline,
+            strikethrough = st.strikethrough,
             hAlign = when (st.align) {
                 HorizontalAlign.CENTER -> WsHAlign.CENTER
                 HorizontalAlign.RIGHT -> WsHAlign.RIGHT
@@ -95,6 +96,7 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
                 VerticalAlign.BOTTOM -> WsVAlign.BOTTOM
                 VerticalAlign.MIDDLE -> WsVAlign.MIDDLE
             },
+            textRotationDeg = st.textRotationDeg,
             wrapText = st.wrapText,
             textColor = hexToColor(st.textColorHex),
             fillColor = hexToColor(st.bgColorHex),
@@ -210,7 +212,12 @@ fun SheetPageSetup.toWsPageSetup(): WsPageSetup = WsPageSetup(
     colPageBreaks = manualColBreaks,
     repeatHeaderRow = repeatHeaderRow,
     repeatHeaderCol = repeatHeaderCol,
-    fitToOnePage = fitToOnePage
+    fitToOnePage = fitToOnePage,
+    printGridlines = printGridlines,
+    printHeadings = printHeadings,
+    fitScalePct = fitScalePct,
+    fitWidthPages = fitWidthPages,
+    fitHeightPages = fitHeightPages
 )
 
 // Converts WorkSuite Page Setup DTO back into SheetPageSetup
@@ -226,6 +233,11 @@ fun WsPageSetup.toSheetPageSetup(existing: SheetPageSetup = SheetPageSetup()): S
     repeatHeaderRow = repeatHeaderRow,
     repeatHeaderCol = repeatHeaderCol,
     fitToOnePage = fitToOnePage,
+    printGridlines = printGridlines,
+    printHeadings = printHeadings,
+    fitScalePct = fitScalePct.coerceIn(10, 400),
+    fitWidthPages = fitWidthPages.coerceIn(0, 10),
+    fitHeightPages = fitHeightPages.coerceIn(0, 10),
     manualRowBreaks = pageBreaks,
     manualColBreaks = colPageBreaks
 )
@@ -261,6 +273,7 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
             bold = st.bold,
             italic = st.italic,
             underline = st.underline,
+            strikethrough = st.strikethrough,
             fontSizeSp = st.fontSize.toFloat(),
             fontFamily = st.fontFamily,
             textColorHex = colorToHex(st.textColor),
@@ -275,6 +288,7 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
                 WsVAlign.BOTTOM -> VerticalAlign.BOTTOM
                 WsVAlign.MIDDLE -> VerticalAlign.MIDDLE
             },
+            textRotationDeg = st.textRotationDeg,
             wrapText = st.wrapText,
             indent = st.indent,
             borderStyle = borderStyle,

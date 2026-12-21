@@ -523,6 +523,7 @@ class MainActivity : ComponentActivity() {
                                             recentFiles = state.recentFiles,
                                             autoSave = state.autoSaveEnabled,
                                             isDark = state.isDarkTheme,
+                                            excelRibbonConfig = state.excelRibbonConfig,
                                             onHomeClick = { vm.showDashboard() },
                                             onSelectTab = { vm.selectTab(it) },
                                             onOpenFileEntry = { vm.openFileEntry(it) },

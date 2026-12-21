@@ -384,6 +384,11 @@ data class SheetPageSetup(
     val repeatHeaderRow: Boolean = false, // Print Titles: repeat row 1 across pages
     val repeatHeaderCol: Boolean = false, // Print Titles: repeat col A across wide pages
     val fitToOnePage: Boolean = false,
+    val printGridlines: Boolean = true,
+    val printHeadings: Boolean = false,
+    val fitScalePct: Int = 100,
+    val fitWidthPages: Int = 0,
+    val fitHeightPages: Int = 0,
     val bgTintHex: String = "",
     val manualRowBreaks: Set<Int> = emptySet(),
     val manualColBreaks: Set<Int> = emptySet(),

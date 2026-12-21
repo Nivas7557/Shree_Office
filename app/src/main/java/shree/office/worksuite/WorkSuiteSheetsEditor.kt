@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -765,17 +766,18 @@ fun WsSheetsGrid(
                                                     )
                                                 }
                                                 display.isNotEmpty() -> {
+                                                    val decorations = buildList {
+                                                        if (!linkUrl.isNullOrBlank() || style?.underline == true) add(TextDecoration.Underline)
+                                                        if (style?.strikethrough == true) add(TextDecoration.LineThrough)
+                                                    }
+                                                    val rotDeg = style?.textRotationDeg ?: 0f
                                                     Text(
                                                         text = display,
                                                         fontFamily = wsComposeFontFamily(style?.fontFamily ?: "Calibri"),
                                                         fontSize = ((style?.fontSize ?: 11) * scale * 0.96f).sp,
                                                         fontWeight = if (style?.bold == true) FontWeight.Bold else FontWeight.Normal,
                                                         fontStyle = if (style?.italic == true) FontStyle.Italic else FontStyle.Normal,
-                                                        textDecoration = when {
-                                                            !linkUrl.isNullOrBlank() -> TextDecoration.Underline
-                                                            style?.underline == true -> TextDecoration.Underline
-                                                            else -> TextDecoration.None
-                                                        },
+                                                        textDecoration = if (decorations.isEmpty()) TextDecoration.None else TextDecoration.combine(decorations),
                                                         color = when {
                                                             !linkUrl.isNullOrBlank() -> Color(0xFF2563EB)
                                                             display.startsWith("#") -> Color(0xFFDC2626)
@@ -783,7 +785,8 @@ fun WsSheetsGrid(
                                                         },
                                                         textAlign = hAlign,
                                                         maxLines = if (style?.wrapText == true) 3 else 1,
-                                                        overflow = TextOverflow.Clip
+                                                        overflow = TextOverflow.Clip,
+                                                        modifier = if (rotDeg != 0f) Modifier.rotate(rotDeg) else Modifier
                                                     )
                                                 }
                                             }

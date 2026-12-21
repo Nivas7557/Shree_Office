@@ -92,7 +92,9 @@ import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
 import shree.office.model.SheetWorkbook
 import shree.office.model.SlideDeck
+import shree.office.model.SuiteRibbonConfig
 import shree.office.model.TextFormatStyle
+import shree.office.model.WorkspaceRibbonMode
 import shree.office.model.newUid
 import shree.office.ui.components.AiEngineInteractivePanel
 import shree.office.ui.components.DocsAiCopilotDialog
@@ -114,6 +116,7 @@ fun WorkSuiteEditorHost(
     recentFiles: List<FileEntry> = emptyList(),
     autoSave: Boolean,
     isDark: Boolean,
+    excelRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO),
     onHomeClick: () -> Unit,
     onSelectTab: (String) -> Unit,
     onOpenFileEntry: (FileEntry) -> Unit = {},
@@ -149,6 +152,12 @@ fun WorkSuiteEditorHost(
     var showBackstage by remember { mutableStateOf(false) }
     var backstageSection by remember { mutableStateOf(WsBackstageSection.RECENT) }
     var sheetsTab by remember { mutableStateOf(WsSheetsRibbonTab.HOME) }
+    val visibleSheetsTabs = remember(excelRibbonConfig) { wsSheetsVisibleTabs(excelRibbonConfig) }
+    LaunchedEffect(visibleSheetsTabs) {
+        if (sheetsTab !in visibleSheetsTabs) {
+            sheetsTab = visibleSheetsTabs.firstOrNull() ?: WsSheetsRibbonTab.HOME
+        }
+    }
     var writerTab by remember { mutableStateOf(WsWriterRibbonTab.HOME) }
     var slidesTab by remember { mutableStateOf(WsSlidesRibbonTab.HOME) }
     var ribbonPinned by remember { mutableStateOf(true) }
@@ -211,6 +220,7 @@ fun WorkSuiteEditorHost(
     var clipboardVal by remember { mutableStateOf("") }
     var clipboardComputed by remember { mutableStateOf("") }
     var clipboardStyle by remember { mutableStateOf<WsCellStyle?>(null) }
+    var sheetFormatPainterStyle by remember(activeTab.tabId) { mutableStateOf<WsCellStyle?>(null) }
 
     var activeDrawTool by remember { mutableStateOf(WsDrawTool.SELECT) }
     var viewMode by remember { mutableStateOf(WsSheetViewMode.NORMAL) }
@@ -433,7 +443,15 @@ fun WorkSuiteEditorHost(
         selectedFullCol = null
         selectAll = false
         customStatusMsg = null
-        formulaText = latest.cells[wsCellKey(selectedRow, selectedCol)].orEmpty()
+        val targetKey = wsCellKey(selectedRow, selectedCol)
+        // Apply pending single-shot Format Painter style when user taps destination cell
+        val paintStyle = sheetFormatPainterStyle
+        if (paintStyle != null && !latest.isProtected) {
+            mutateSheet { s -> s.copy(styles = s.styles + (targetKey to paintStyle)) }
+            sheetFormatPainterStyle = null
+            toast("Applied format to $targetKey")
+        }
+        formulaText = latest.cells[targetKey].orEmpty()
     }
 
     fun insertFormulaHelper(rawFn: String) {
@@ -897,6 +915,7 @@ fun WorkSuiteEditorHost(
                                     ) { currentRibbon ->
                                         WsSheetsRibbon(
                                             tab = currentRibbon,
+                                            ribbonConfig = excelRibbonConfig,
                                             activeStyle = selectedStyle,
                                             activeDrawTool = activeDrawTool,
                                             pageSetup = pageSetup,
@@ -905,6 +924,7 @@ fun WorkSuiteEditorHost(
                                             showFormulas = showFormulas,
                                             hasFilter = currentSheet.hasFilter,
                                             isProtected = currentSheet.isProtected,
+                                            formatPainterActive = sheetFormatPainterStyle != null,
                                             namedRanges = currentSheet.namedRanges,
                                             onPasteMode = { mode ->
                                             if (!guardEditable()) return@WsSheetsRibbon
@@ -944,6 +964,15 @@ fun WorkSuiteEditorHost(
                                             clipboardComputed = evaluatedValues[selectedKey] ?: clipboardVal
                                             clipboardStyle = currentSheet.styles[selectedKey]
                                             toast("Copied $selectedKey")
+                                        },
+                                        onToggleFormatPainter = {
+                                            if (sheetFormatPainterStyle != null) {
+                                                sheetFormatPainterStyle = null
+                                                toast("Format Painter canceled")
+                                            } else {
+                                                sheetFormatPainterStyle = currentSheet.styles[selectedKey] ?: WsCellStyle()
+                                                toast("Format Painter ready — tap a cell to apply")
+                                            }
                                         },
                                         onUpdateStyle = { transform ->
                                             if (!guardEditable()) return@WsSheetsRibbon
@@ -1059,6 +1088,7 @@ fun WorkSuiteEditorHost(
                                         onSelectDrawTool = { activeDrawTool = it },
                                         onUpdatePageSetup = { transform -> mutatePageSetup(transform) },
                                         onOpenPageSetupDialog = { showPageSetupDialog = true },
+                                        onOpenPrintPreview = { commitPendingCell(); showPrintPreview = true },
                                         onPageBreakOp = { op ->
                                             when (op) {
                                                 "INSERT" -> { mutatePageSetup { it.copy(pageBreaks = it.pageBreaks + selectedRow) }; viewMode = WsSheetViewMode.PAGE_BREAK; toast("Page break at row ${selectedRow + 1}") }
@@ -1194,11 +1224,56 @@ fun WorkSuiteEditorHost(
                                                 "COL_DELETE" -> { mutateSheet { it.deleteColAt(selectedCol) }; toast("Deleted column") }
                                                 "CLEAR_CELL" -> { mutateSheet { it.copy(cells = it.cells - selectedKey) }; formulaText = "" }
                                                 "CLEAR_FORMAT" -> { mutateSheet { it.copy(styles = it.styles - selectedKey) }; toast("Formatting cleared") }
+                                                "CLEAR_ALL" -> {
+                                                    mutateSheet { it.copy(cells = it.cells - selectedKey, styles = it.styles - selectedKey, comments = it.comments - selectedKey) }
+                                                    formulaText = ""
+                                                    toast("Cleared cell content, format & note")
+                                                }
                                                 "SHEET_INSERT" -> {
                                                     val nextIdx = sheets.size + 1
                                                     sheets.add(WsSheetData("s_$nextIdx", "Sheet$nextIdx"))
                                                     activeSheetIndex = sheets.lastIndex
                                                     pushWorkbook()
+                                                }
+                                            }
+                                        },
+                                        onFillAction = { act ->
+                                            if (!guardEditable()) return@WsSheetsRibbon
+                                            when (act) {
+                                                "FILL_DOWN" -> {
+                                                    if (selectedRow <= 0) {
+                                                        toast("No cell above to fill from")
+                                                    } else {
+                                                        val aboveKey = wsCellKey(selectedRow - 1, selectedCol)
+                                                        val aboveVal = currentSheet.cells[aboveKey].orEmpty()
+                                                        mutateSheet { s ->
+                                                            val next = s.cells.toMutableMap()
+                                                            if (aboveVal.isEmpty()) next.remove(selectedKey) else next[selectedKey] = aboveVal
+                                                            s.copy(cells = next)
+                                                        }
+                                                        formulaText = aboveVal
+                                                        toast("Filled down from $aboveKey")
+                                                    }
+                                                }
+                                                "FILL_RIGHT" -> {
+                                                    if (selectedCol <= 0) {
+                                                        toast("No cell to the left to fill from")
+                                                    } else {
+                                                        val leftKey = wsCellKey(selectedRow, selectedCol - 1)
+                                                        val leftVal = currentSheet.cells[leftKey].orEmpty()
+                                                        mutateSheet { s ->
+                                                            val next = s.cells.toMutableMap()
+                                                            if (leftVal.isEmpty()) next.remove(selectedKey) else next[selectedKey] = leftVal
+                                                            s.copy(cells = next)
+                                                        }
+                                                        formulaText = leftVal
+                                                        toast("Filled right from $leftKey")
+                                                    }
+                                                }
+                                                "FLASH_FILL" -> {
+                                                    val (next, cnt) = currentSheet.flashFillColumn(selectedCol)
+                                                    if (cnt > 0) { mutateSheet { next }; toast("Flash filled $cnt row(s)") }
+                                                    else toast("Add 1 example in $selectedKey beside source column")
                                                 }
                                             }
                                         },
@@ -1239,7 +1314,6 @@ fun WorkSuiteEditorHost(
                                                 "SHARE" -> onShare()
                                             }
                                         },
-                                        onOpenMasterCommands = { showMasterCommands = true },
                                         onCommandExecuted = { if (!ribbonPinned) transientRibbonOpen = false }
                                     )
                                 }
@@ -1262,8 +1336,8 @@ fun WorkSuiteEditorHost(
                                 ) {
                                     CompositionLocalProvider(LocalDensity provides scaledSheetsDensity) {
                                         WsRibbonTabStrip(
-                                            tabs = WsSheetsRibbonTab.entries.map { it.label },
-                                            selectedIndex = sheetsTab.ordinal,
+                                            tabs = visibleSheetsTabs.map { it.label },
+                                            selectedIndex = visibleSheetsTabs.indexOf(sheetsTab).coerceAtLeast(0),
                                             isPinned = ribbonPinned,
                                             isOverlayOpen = transientRibbonOpen,
                                             onTogglePin = {
@@ -1277,7 +1351,7 @@ fun WorkSuiteEditorHost(
                                                 showBackstage = true
                                             },
                                             onSelectTab = { idx ->
-                                                val chosen = WsSheetsRibbonTab.entries[idx]
+                                                val chosen = visibleSheetsTabs.getOrElse(idx) { WsSheetsRibbonTab.HOME }
                                                 if (!ribbonPinned) {
                                                     if (transientRibbonOpen && sheetsTab == chosen) {
                                                         transientRibbonOpen = false

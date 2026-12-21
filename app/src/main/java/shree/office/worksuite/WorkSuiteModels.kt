@@ -161,8 +161,10 @@ data class WsCellStyle(
     val bold: Boolean = false,
     val italic: Boolean = false,
     val underline: Boolean = false,
+    val strikethrough: Boolean = false,
     val hAlign: WsHAlign = WsHAlign.LEFT,
     val vAlign: WsVAlign = WsVAlign.MIDDLE,
+    val textRotationDeg: Float = 0f,
     val wrapText: Boolean = false,
     val textColor: Color? = null,
     val fillColor: Color? = null,
@@ -268,7 +270,12 @@ data class WsPageSetup(
     val colPageBreaks: Set<Int> = emptySet(),
     val repeatHeaderRow: Boolean = false,
     val repeatHeaderCol: Boolean = false,
-    val fitToOnePage: Boolean = false
+    val fitToOnePage: Boolean = false,
+    val printGridlines: Boolean = true,
+    val printHeadings: Boolean = false,
+    val fitScalePct: Int = 100,
+    val fitWidthPages: Int = 0,
+    val fitHeightPages: Int = 0
 )
 
 data class WsRecentDoc(

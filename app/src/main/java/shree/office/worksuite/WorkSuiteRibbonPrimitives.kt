@@ -38,7 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Floating rounded white Ribbon Deck card exactly matching video frame 00:00
+// Floating rounded Ribbon Deck card with subtle hairline border and horizontal scroll hint
 @Composable
 fun WsRibbonCard(
     content: @Composable RowScope.() -> Unit
@@ -48,14 +48,14 @@ fun WsRibbonCard(
         modifier = Modifier
             .fillMaxWidth()
             .background(p.chromeBrush)
-            .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 6.dp)
+            .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 5.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             color = Color.Transparent,
-            shadowElevation = if (p.isGlossy) 1.dp else 1.5.dp,
-            border = BorderStroke(0.75.dp, p.ribbonBorder)
+            shadowElevation = if (p.isGlossy) 1.dp else 1.2.dp,
+            border = BorderStroke(0.55.dp, p.ribbonBorder)
         ) {
             Box(
                 modifier = Modifier
@@ -66,31 +66,69 @@ fun WsRibbonCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(82.dp)
+                        .height(102.dp)
                         .horizontalScroll(scrollState)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     content = content
                 )
-                // Right-edge scroll hint chevron when content overflows horizontally (exact video feel)
+                // Right-edge scroll hint chevron when content overflows horizontally
                 if (scrollState.canScrollForward) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .height(64.dp)
-                            .width(22.dp)
-                            .background(p.ribbonBg.copy(alpha = 0.92f)),
+                            .height(82.dp)
+                            .width(20.dp)
+                            .background(p.ribbonBg.copy(alpha = 0.90f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                             contentDescription = "Scroll right",
                             tint = p.textMuted,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+// Desktop-style labeled ribbon section stacking controls cleanly above a bottom caption
+@Composable
+fun WsRibbonGroup(
+    title: String,
+    showDividerAfter: Boolean = true,
+    content: @Composable RowScope.() -> Unit
+) {
+    val p = LocalWsPalette.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.height(90.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.height(72.dp),
+                content = content
+            )
+            Text(
+                text = title,
+                fontSize = 9.sp,
+                lineHeight = 10.sp,
+                color = p.textMuted,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.2.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+        if (showDividerAfter) {
+            WsRibbonDivider()
         }
     }
 }
@@ -100,9 +138,9 @@ fun WsRibbonDivider() {
     val p = LocalWsPalette.current
     Box(
         modifier = Modifier
-            .padding(horizontal = 6.dp)
-            .width(1.dp)
-            .height(54.dp)
+            .padding(horizontal = 7.dp)
+            .width(0.75.dp)
+            .height(74.dp)
             .background(p.divider)
     )
 }
@@ -249,6 +287,7 @@ fun WsRibbonTinyIconBtn(
     glyphBold: Boolean = false,
     glyphItalic: Boolean = false,
     glyphUnderline: Boolean = false,
+    glyphStrikethrough: Boolean = false,
     underlineBarColor: Color? = null,
     hasDropdown: Boolean = false,
     active: Boolean = false,
@@ -267,13 +306,17 @@ fun WsRibbonTinyIconBtn(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (glyph != null) {
+                val deco = buildList {
+                    if (glyphUnderline) add(androidx.compose.ui.text.style.TextDecoration.Underline)
+                    if (glyphStrikethrough) add(androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                }
                 Text(
                     text = glyph,
                     fontSize = 13.sp,
                     fontWeight = if (glyphBold) FontWeight.Bold else FontWeight.Medium,
                     fontStyle = if (glyphItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
-                    textDecoration = if (glyphUnderline) androidx.compose.ui.text.style.TextDecoration.Underline else androidx.compose.ui.text.style.TextDecoration.None,
-                    color = if (active) p.textPrimary else p.iconTint
+                    textDecoration = if (deco.isEmpty()) androidx.compose.ui.text.style.TextDecoration.None else androidx.compose.ui.text.style.TextDecoration.combine(deco),
+                    color = if (active) p.sheetsGreen else p.iconTint
                 )
             } else if (icon != null) {
                 Icon(

@@ -25,20 +25,24 @@ import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.BorderAll
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.FormatAlignCenter
 import androidx.compose.material.icons.outlined.FormatColorFill
+import androidx.compose.material.icons.outlined.FormatPaint
 import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MoveDown
 import androidx.compose.material.icons.outlined.NearMe
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PivotTableChart
+import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material.icons.outlined.TableChart
@@ -64,10 +68,40 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import shree.office.model.RibbonRegistry
+import shree.office.model.SuiteRibbonConfig
+import shree.office.model.WorkspaceRibbonMode
+
+// Resolves visible spreadsheet ribbon tabs dynamically based on Essential / Advanced (Pro) / Custom config
+fun wsSheetsVisibleTabs(config: SuiteRibbonConfig): List<WsSheetsRibbonTab> {
+    val activeNames = config.activeTabsFor(RibbonRegistry.EXCEL_TREE).map { it.name }.toSet()
+    val ordered = listOf(
+        WsSheetsRibbonTab.HOME to "Home",
+        WsSheetsRibbonTab.INSERT to "Insert",
+        WsSheetsRibbonTab.DRAW to "Draw",
+        WsSheetsRibbonTab.PAGE_LAYOUT to "Page Layout",
+        WsSheetsRibbonTab.FORMULAS to "Formulas",
+        WsSheetsRibbonTab.DATA to "Data",
+        WsSheetsRibbonTab.REVIEW to "Review",
+        WsSheetsRibbonTab.VIEW to "View"
+    ).filter { (_, name) -> name in activeNames }.map { it.first }
+    return ordered.ifEmpty { listOf(WsSheetsRibbonTab.HOME) }
+}
+
+// Helper evaluating whether a specific spreadsheet ribbon tool ID is active under current profile
+internal fun SuiteRibbonConfig.isSheetToolOn(toolId: String): Boolean {
+    if (mode == WorkspaceRibbonMode.PRO) return true
+    val tool = RibbonRegistry.EXCEL_TREE
+        .flatMap { it.groups }
+        .flatMap { it.tools }
+        .firstOrNull { it.id == toolId } ?: return false
+    return isToolActive(tool)
+}
 
 @Composable
 fun WsSheetsRibbon(
     tab: WsSheetsRibbonTab,
+    ribbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO),
     activeStyle: WsCellStyle,
     activeDrawTool: WsDrawTool,
     pageSetup: WsPageSetup,
@@ -76,10 +110,12 @@ fun WsSheetsRibbon(
     showFormulas: Boolean,
     hasFilter: Boolean,
     isProtected: Boolean = false,
+    formatPainterActive: Boolean = false,
     namedRanges: Map<String, String>,
     onPasteMode: (String) -> Unit,
     onCut: () -> Unit,
     onCopy: () -> Unit,
+    onToggleFormatPainter: () -> Unit = {},
     onUpdateStyle: (WsCellStyle.() -> WsCellStyle) -> Unit,
     onMergeAction: (String) -> Unit,
     onInsertFunction: (String) -> Unit,
@@ -91,6 +127,7 @@ fun WsSheetsRibbon(
     onSelectDrawTool: (WsDrawTool) -> Unit,
     onUpdatePageSetup: (WsPageSetup.() -> WsPageSetup) -> Unit,
     onOpenPageSetupDialog: () -> Unit,
+    onOpenPrintPreview: () -> Unit = {},
     onPageBreakOp: (String) -> Unit,
     onPrintAreaOp: (Boolean) -> Unit,
     onToggleGridlines: () -> Unit,
@@ -101,6 +138,7 @@ fun WsSheetsRibbon(
     onToggleFilter: () -> Unit,
     onDataAction: (String) -> Unit,
     onInsertRowOrCol: (String) -> Unit,
+    onFillAction: (String) -> Unit = {},
     onCellFormatAction: (String) -> Unit,
     onFindAction: (String) -> Unit,
     sheetViewMode: WsSheetViewMode = WsSheetViewMode.NORMAL,
@@ -108,16 +146,18 @@ fun WsSheetsRibbon(
     onFreezeAction: (String) -> Unit = {},
     onZoomPreset: (Int) -> Unit = {},
     onReviewAction: (String) -> Unit = {},
-    onOpenMasterCommands: () -> Unit = {},
     onCommandExecuted: () -> Unit = {}
 ) {
     WsRibbonCard {
         when (tab) {
             WsSheetsRibbonTab.HOME -> WsSheetsHomeContent(
+                config = ribbonConfig,
                 activeStyle = activeStyle,
+                formatPainterActive = formatPainterActive,
                 onPasteMode = { onPasteMode(it); onCommandExecuted() },
                 onCut = { onCut(); onCommandExecuted() },
                 onCopy = { onCopy(); onCommandExecuted() },
+                onToggleFormatPainter = { onToggleFormatPainter(); onCommandExecuted() },
                 onUpdateStyle = { onUpdateStyle(it); onCommandExecuted() },
                 onMergeAction = { onMergeAction(it); onCommandExecuted() },
                 onInsertFunction = { onInsertFunction(it); onCommandExecuted() },
@@ -126,30 +166,38 @@ fun WsSheetsRibbon(
                 onSortColumn = { onSortColumn(it); onCommandExecuted() },
                 onToggleFilter = { onToggleFilter(); onCommandExecuted() },
                 onInsertRowOrCol = { onInsertRowOrCol(it); onCommandExecuted() },
+                onFillAction = { onFillAction(it); onCommandExecuted() },
                 onCellFormatAction = { onCellFormatAction(it); onCommandExecuted() },
-                onFindAction = { onFindAction(it); onCommandExecuted() }
+                onFindAction = { onFindAction(it); onCommandExecuted() },
+                onReviewAction = { onReviewAction(it); onCommandExecuted() },
+                isProtected = isProtected
             )
             WsSheetsRibbonTab.INSERT -> WsSheetsInsertContent(
+                config = ribbonConfig,
                 onInsertAction = { onInsertAction(it); onCommandExecuted() },
                 onInsertChart = { onInsertChart(it); onCommandExecuted() },
                 onInsertSymbol = { onInsertSymbol(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.DRAW -> WsSheetsDrawContent(
+                config = ribbonConfig,
                 activeTool = activeDrawTool,
                 onSelectTool = { onSelectDrawTool(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.PAGE_LAYOUT -> WsSheetsPageLayoutContent(
+                config = ribbonConfig,
                 pageSetup = pageSetup,
                 showGridlines = showGridlines,
                 showHeadings = showHeadings,
                 onUpdatePageSetup = { onUpdatePageSetup(it); onCommandExecuted() },
                 onOpenPageSetupDialog = { onOpenPageSetupDialog(); onCommandExecuted() },
+                onOpenPrintPreview = { onOpenPrintPreview(); onCommandExecuted() },
                 onPageBreakOp = { onPageBreakOp(it); onCommandExecuted() },
                 onPrintAreaOp = { onPrintAreaOp(it); onCommandExecuted() },
                 onToggleGridlines = { onToggleGridlines(); onCommandExecuted() },
                 onToggleHeadings = { onToggleHeadings(); onCommandExecuted() }
             )
             WsSheetsRibbonTab.FORMULAS -> WsSheetsFormulasContent(
+                config = ribbonConfig,
                 showFormulas = showFormulas,
                 namedRanges = namedRanges,
                 onInsertFunction = { onInsertFunction(it); onCommandExecuted() },
@@ -157,20 +205,22 @@ fun WsSheetsRibbon(
                 onFormulaAction = { onFormulaAction(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.DATA -> WsSheetsDataContent(
+                config = ribbonConfig,
                 hasFilter = hasFilter,
                 onSortColumn = { onSortColumn(it); onCommandExecuted() },
                 onToggleFilter = { onToggleFilter(); onCommandExecuted() },
                 onDataAction = { onDataAction(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.REVIEW -> WsSheetsReviewContent(
+                config = ribbonConfig,
                 hasFilter = hasFilter,
                 isProtected = isProtected,
                 onFormulaAction = { onFormulaAction(it); onCommandExecuted() },
                 onInsertAction = { onInsertAction(it); onCommandExecuted() },
-                onReviewAction = { onReviewAction(it); onCommandExecuted() },
-                onOpenMasterCommands = { onOpenMasterCommands(); onCommandExecuted() }
+                onReviewAction = { onReviewAction(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.VIEW -> WsSheetsViewContent(
+                config = ribbonConfig,
                 sheetViewMode = sheetViewMode,
                 showGridlines = showGridlines,
                 showHeadings = showHeadings,
@@ -180,8 +230,7 @@ fun WsSheetsRibbon(
                 onToggleHeadings = { onToggleHeadings(); onCommandExecuted() },
                 onToggleShowFormulas = { onToggleShowFormulas(); onCommandExecuted() },
                 onFreezeAction = { onFreezeAction(it); onCommandExecuted() },
-                onZoomPreset = { onZoomPreset(it); onCommandExecuted() },
-                onOpenMasterCommands = { onOpenMasterCommands(); onCommandExecuted() }
+                onZoomPreset = { onZoomPreset(it); onCommandExecuted() }
             )
             WsSheetsRibbonTab.FILE -> Unit
         }
@@ -190,10 +239,14 @@ fun WsSheetsRibbon(
 
 @Composable
 private fun WsSheetsHomeContent(
+    config: SuiteRibbonConfig,
     activeStyle: WsCellStyle,
+    formatPainterActive: Boolean,
+    isProtected: Boolean,
     onPasteMode: (String) -> Unit,
     onCut: () -> Unit,
     onCopy: () -> Unit,
+    onToggleFormatPainter: () -> Unit,
     onUpdateStyle: (WsCellStyle.() -> WsCellStyle) -> Unit,
     onMergeAction: (String) -> Unit,
     onInsertFunction: (String) -> Unit,
@@ -202,16 +255,21 @@ private fun WsSheetsHomeContent(
     onSortColumn: (Boolean) -> Unit,
     onToggleFilter: () -> Unit,
     onInsertRowOrCol: (String) -> Unit,
+    onFillAction: (String) -> Unit,
     onCellFormatAction: (String) -> Unit,
-    onFindAction: (String) -> Unit
+    onFindAction: (String) -> Unit,
+    onReviewAction: (String) -> Unit
 ) {
     val p = LocalWsPalette.current
+    val on = remember(config) { { id: String -> config.isSheetToolOn(id) } }
+
     var showPasteMenu by remember { mutableStateOf(false) }
     var showFontMenu by remember { mutableStateOf(false) }
     var showSizeMenu by remember { mutableStateOf(false) }
     var showBorderMenu by remember { mutableStateOf(false) }
     var showFillMenu by remember { mutableStateOf(false) }
     var showTextColorMenu by remember { mutableStateOf(false) }
+    var showAngleMenu by remember { mutableStateOf(false) }
     var showMergeMenu by remember { mutableStateOf(false) }
     var showFormatMenu by remember { mutableStateOf(false) }
     var showCurrencyMenu by remember { mutableStateOf(false) }
@@ -222,386 +280,575 @@ private fun WsSheetsHomeContent(
     var showDeleteCellMenu by remember { mutableStateOf(false) }
     var showFormatCellMenu by remember { mutableStateOf(false) }
     var showAutoSumMenu by remember { mutableStateOf(false) }
+    var showFillDataMenu by remember { mutableStateOf(false) }
+    var showClearMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showFindMenu by remember { mutableStateOf(false) }
 
-    // 1. Clipboard Group
-    WsRibbonLargeBtn(
-        label = "Paste",
-        customIcon = { WsPasteIcon(size = 26.dp) },
-        hasDropdown = true,
-        expanded = showPasteMenu,
-        onDismiss = { showPasteMenu = false },
-        onClick = { showPasteMenu = true },
-        menuContent = { dismiss ->
-            WsPastePopover(accent = p.sheetsGreen) { mode ->
-                onPasteMode(mode)
-                dismiss()
-            }
-        }
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        WsRibbonTinyIconBtn(icon = Icons.Outlined.ContentCut, onClick = onCut)
-        WsRibbonTinyIconBtn(icon = Icons.Outlined.ContentCopy, onClick = onCopy)
+    // Evaluate visible sections dynamically so dividers collapse automatically when a group is empty
+    val showClipboard = on("x_home_paste") || on("x_home_cut") || on("x_home_copy") || on("x_home_painter")
+    val showFont = on("x_home_font_family") || on("x_home_size") || on("x_home_bold") || on("x_home_italic") ||
+        on("x_home_underline") || on("x_home_strike") || on("x_home_borders") || on("x_home_fill_color") || on("x_home_font_color")
+    val showAlign = on("x_home_valign") || on("x_home_halign") || on("x_home_indent") ||
+        on("x_home_orientation") || on("x_home_wrap") || on("x_home_merge")
+    val showNumber = on("x_home_num_fmt") || on("x_home_currency") || on("x_home_pct") ||
+        on("x_home_comma") || on("x_home_inc_dec")
+    val showStyles = on("x_home_cond_fmt") || on("x_home_fmt_table") || on("x_home_cell_styles")
+    val showCells = on("x_home_insert_cell") || on("x_home_delete_cell") || on("x_home_format_cell")
+    val showEditing = on("x_home_autosum") || on("x_home_fill") || on("x_home_clear_all") ||
+        on("x_home_sort_filter") || on("x_home_find_select")
+
+    val sections = buildList {
+        if (showClipboard) add("CLIP")
+        if (showFont) add("FONT")
+        if (showAlign) add("ALIGN")
+        if (showNumber) add("NUM")
+        if (showStyles) add("STYLE")
+        if (showCells) add("CELL")
+        if (showEditing) add("EDIT")
     }
 
-    WsRibbonDivider()
+    sections.forEachIndexed { idx, key ->
+        val divAfter = idx < sections.lastIndex
+        when (key) {
+            // 1. Clipboard (Paste, Cut, Copy, Format Painter)
+            "CLIP" -> WsRibbonGroup("Clipboard", showDividerAfter = divAfter) {
+                if (on("x_home_paste")) {
+                    WsRibbonLargeBtn(
+                        label = "Paste",
+                        customIcon = { WsPasteIcon(size = 25.dp) },
+                        hasDropdown = true,
+                        expanded = showPasteMenu,
+                        onDismiss = { showPasteMenu = false },
+                        onClick = { showPasteMenu = true },
+                        menuContent = { dismiss ->
+                            WsPastePopover(accent = p.sheetsGreen) { mode ->
+                                onPasteMode(mode)
+                                dismiss()
+                            }
+                        }
+                    )
+                }
+                if (on("x_home_cut") || on("x_home_copy") || on("x_home_painter")) {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        if (on("x_home_cut")) {
+                            WsRibbonMiniRowBtn("Cut", icon = Icons.Outlined.ContentCut, onClick = onCut)
+                        }
+                        if (on("x_home_copy")) {
+                            WsRibbonMiniRowBtn("Copy", icon = Icons.Outlined.ContentCopy, onClick = onCopy)
+                        }
+                        if (on("x_home_painter")) {
+                            WsRibbonMiniRowBtn(
+                                label = "Painter",
+                                icon = Icons.Outlined.FormatPaint,
+                                active = formatPainterActive,
+                                onClick = onToggleFormatPainter
+                            )
+                        }
+                    }
+                }
+            }
 
-    // 2. Font Group
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box {
-                WsRibbonSelectBox(text = activeStyle.fontFamily, widthDp = 86, onClick = { showFontMenu = true })
-                DropdownMenu(expanded = showFontMenu, onDismissRequest = { showFontMenu = false }, containerColor = p.elevatedBg) {
-                    WsFontFamilies.forEach { fam ->
-                        WsMenuItem(fam, { onUpdateStyle { copy(fontFamily = fam) }; showFontMenu = false }, selected = activeStyle.fontFamily == fam)
+            // 2. Font (Family, Size, A▲/A▼, B/I/U/S, Borders, Fill Color, Font Color)
+            "FONT" -> WsRibbonGroup("Font", showDividerAfter = divAfter) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (on("x_home_font_family") || on("x_home_size")) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (on("x_home_font_family")) {
+                                Box {
+                                    WsRibbonSelectBox(text = activeStyle.fontFamily, widthDp = 86, onClick = { showFontMenu = true })
+                                    DropdownMenu(expanded = showFontMenu, onDismissRequest = { showFontMenu = false }, containerColor = p.elevatedBg) {
+                                        WsFontFamilies.forEach { fam ->
+                                            WsMenuItem(fam, { onUpdateStyle { copy(fontFamily = fam) }; showFontMenu = false }, selected = activeStyle.fontFamily == fam)
+                                        }
+                                    }
+                                }
+                            }
+                            if (on("x_home_size")) {
+                                Box {
+                                    WsRibbonSelectBox(text = activeStyle.fontSize.toString(), widthDp = 44, onClick = { showSizeMenu = true })
+                                    DropdownMenu(expanded = showSizeMenu, onDismissRequest = { showSizeMenu = false }, containerColor = p.elevatedBg) {
+                                        WsFontSizes.forEach { sz ->
+                                            WsMenuItem("$sz", { onUpdateStyle { copy(fontSize = sz) }; showSizeMenu = false }, selected = activeStyle.fontSize == sz)
+                                        }
+                                    }
+                                }
+                                WsRibbonTinyIconBtn(glyph = "A▲", onClick = { onUpdateStyle { copy(fontSize = (fontSize + 1).coerceAtMost(72)) } })
+                                WsRibbonTinyIconBtn(glyph = "A▼", onClick = { onUpdateStyle { copy(fontSize = (fontSize - 1).coerceAtLeast(8)) } })
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (on("x_home_bold")) {
+                            WsRibbonTinyIconBtn(glyph = "B", glyphBold = true, active = activeStyle.bold, onClick = { onUpdateStyle { copy(bold = !bold) } })
+                        }
+                        if (on("x_home_italic")) {
+                            WsRibbonTinyIconBtn(glyph = "I", glyphItalic = true, active = activeStyle.italic, onClick = { onUpdateStyle { copy(italic = !italic) } })
+                        }
+                        if (on("x_home_underline")) {
+                            WsRibbonTinyIconBtn(glyph = "U", glyphUnderline = true, active = activeStyle.underline, onClick = { onUpdateStyle { copy(underline = !underline) } })
+                        }
+                        if (on("x_home_strike")) {
+                            WsRibbonTinyIconBtn(glyph = "S", glyphStrikethrough = true, active = activeStyle.strikethrough, onClick = { onUpdateStyle { copy(strikethrough = !strikethrough) } })
+                        }
+                        if (on("x_home_borders")) {
+                            Box {
+                                WsRibbonTinyIconBtn(icon = Icons.Outlined.BorderAll, hasDropdown = true, active = activeStyle.borderMode != WsBorderMode.NONE || activeStyle.borderAll, onClick = { showBorderMenu = true })
+                                DropdownMenu(expanded = showBorderMenu, onDismissRequest = { showBorderMenu = false }, containerColor = p.elevatedBg) {
+                                    WsBorderPopover(currentMode = activeStyle.borderMode, accent = p.sheetsGreen) { mode ->
+                                        onUpdateStyle { copy(borderAll = mode != WsBorderMode.NONE && mode != WsBorderMode.BOTTOM, borderMode = mode) }
+                                        showBorderMenu = false
+                                    }
+                                }
+                            }
+                        }
+                        if (on("x_home_fill_color")) {
+                            Box {
+                                WsRibbonTinyIconBtn(
+                                    icon = Icons.Outlined.FormatColorFill,
+                                    underlineBarColor = activeStyle.fillColor ?: Color(0xFFFDE047),
+                                    hasDropdown = true,
+                                    onClick = { showFillMenu = true }
+                                )
+                                DropdownMenu(expanded = showFillMenu, onDismissRequest = { showFillMenu = false }, containerColor = p.elevatedBg) {
+                                    WsColorSwatchGrid(
+                                        title = "Fill Color",
+                                        onPick = { c -> onUpdateStyle { copy(fillColor = c) }; showFillMenu = false }
+                                    )
+                                }
+                            }
+                        }
+                        if (on("x_home_font_color")) {
+                            Box {
+                                WsRibbonTinyIconBtn(
+                                    glyph = "A",
+                                    glyphBold = true,
+                                    underlineBarColor = activeStyle.textColor ?: Color(0xFFDC2626),
+                                    hasDropdown = true,
+                                    onClick = { showTextColorMenu = true }
+                                )
+                                DropdownMenu(expanded = showTextColorMenu, onDismissRequest = { showTextColorMenu = false }, containerColor = p.elevatedBg) {
+                                    WsColorSwatchGrid(
+                                        title = "Font Color",
+                                        onPick = { c -> onUpdateStyle { copy(textColor = c) }; showTextColorMenu = false }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
-            Box {
-                WsRibbonSelectBox(text = activeStyle.fontSize.toString(), widthDp = 44, onClick = { showSizeMenu = true })
-                DropdownMenu(expanded = showSizeMenu, onDismissRequest = { showSizeMenu = false }, containerColor = p.elevatedBg) {
-                    WsFontSizes.forEach { sz ->
-                        WsMenuItem("$sz", { onUpdateStyle { copy(fontSize = sz) }; showSizeMenu = false }, selected = activeStyle.fontSize == sz)
+
+            // 3. Alignment (Vertical, Horizontal, Indent, Text Orientation, Wrap Text, Merge & Center)
+            "ALIGN" -> WsRibbonGroup("Alignment", showDividerAfter = divAfter) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (on("x_home_valign")) {
+                            WsRibbonTinyIconBtn(icon = Icons.Outlined.VerticalAlignTop, active = activeStyle.vAlign == WsVAlign.TOP, onClick = { onUpdateStyle { copy(vAlign = WsVAlign.TOP) } })
+                            WsRibbonTinyIconBtn(icon = Icons.Outlined.VerticalAlignCenter, active = activeStyle.vAlign == WsVAlign.MIDDLE, onClick = { onUpdateStyle { copy(vAlign = WsVAlign.MIDDLE) } })
+                            WsRibbonTinyIconBtn(icon = Icons.Outlined.VerticalAlignBottom, active = activeStyle.vAlign == WsVAlign.BOTTOM, onClick = { onUpdateStyle { copy(vAlign = WsVAlign.BOTTOM) } })
+                        }
+                        if (on("x_home_orientation")) {
+                            Box {
+                                WsRibbonTinyIconBtn(
+                                    icon = Icons.Outlined.ScreenRotation,
+                                    hasDropdown = true,
+                                    active = activeStyle.textRotationDeg != 0f,
+                                    onClick = { showAngleMenu = true }
+                                )
+                                DropdownMenu(expanded = showAngleMenu, onDismissRequest = { showAngleMenu = false }, containerColor = p.elevatedBg) {
+                                    listOf(
+                                        0f to "Horizontal (0°)",
+                                        -45f to "Angle Counterclockwise (-45°)",
+                                        45f to "Angle Clockwise (+45°)",
+                                        -90f to "Rotate Text Up (-90°)",
+                                        90f to "Rotate Text Down (+90°)"
+                                    ).forEach { (deg, label) ->
+                                        WsMenuItem(label, { onUpdateStyle { copy(textRotationDeg = deg) }; showAngleMenu = false }, selected = activeStyle.textRotationDeg == deg)
+                                    }
+                                }
+                            }
+                        }
+                        if (on("x_home_wrap")) {
+                            WsRibbonMiniRowBtn(label = "Wrap Text", icon = Icons.AutoMirrored.Outlined.WrapText, active = activeStyle.wrapText, onClick = { onUpdateStyle { copy(wrapText = !wrapText) } })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (on("x_home_halign")) {
+                            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatAlignLeft, active = activeStyle.hAlign == WsHAlign.LEFT, onClick = { onUpdateStyle { copy(hAlign = WsHAlign.LEFT) } })
+                            WsRibbonTinyIconBtn(icon = Icons.Outlined.FormatAlignCenter, active = activeStyle.hAlign == WsHAlign.CENTER, onClick = { onUpdateStyle { copy(hAlign = WsHAlign.CENTER) } })
+                            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatAlignRight, active = activeStyle.hAlign == WsHAlign.RIGHT, onClick = { onUpdateStyle { copy(hAlign = WsHAlign.RIGHT) } })
+                        }
+                        if (on("x_home_indent")) {
+                            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatIndentDecrease, onClick = { onUpdateStyle { copy(indent = (indent - 1).coerceAtLeast(0)) } })
+                            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatIndentIncrease, onClick = { onUpdateStyle { copy(indent = (indent + 1).coerceAtMost(8)) } })
+                        }
+                        if (on("x_home_merge")) {
+                            Box {
+                                WsRibbonMiniRowBtn(label = "Merge & Center", icon = Icons.AutoMirrored.Outlined.MergeType, hasDropdown = true, onClick = { showMergeMenu = true })
+                                DropdownMenu(expanded = showMergeMenu, onDismissRequest = { showMergeMenu = false }, containerColor = p.elevatedBg) {
+                                    WsMergePopover(accent = p.sheetsGreen) { act ->
+                                        onMergeAction(act)
+                                        showMergeMenu = false
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            WsRibbonTinyIconBtn(glyph = "A▲", onClick = { onUpdateStyle { copy(fontSize = (fontSize + 1).coerceAtMost(72)) } })
-            WsRibbonTinyIconBtn(glyph = "A▼", onClick = { onUpdateStyle { copy(fontSize = (fontSize - 1).coerceAtLeast(8)) } })
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            WsRibbonTinyIconBtn(glyph = "B", glyphBold = true, active = activeStyle.bold, onClick = { onUpdateStyle { copy(bold = !bold) } })
-            WsRibbonTinyIconBtn(glyph = "I", glyphItalic = true, active = activeStyle.italic, onClick = { onUpdateStyle { copy(italic = !italic) } })
-            WsRibbonTinyIconBtn(glyph = "U", glyphUnderline = true, active = activeStyle.underline, onClick = { onUpdateStyle { copy(underline = !underline) } })
-            Box {
-                WsRibbonTinyIconBtn(icon = Icons.Outlined.BorderAll, hasDropdown = true, active = activeStyle.borderMode != WsBorderMode.NONE || activeStyle.borderAll, onClick = { showBorderMenu = true })
-                DropdownMenu(expanded = showBorderMenu, onDismissRequest = { showBorderMenu = false }, containerColor = p.elevatedBg) {
-                    WsBorderPopover(currentMode = activeStyle.borderMode, accent = p.sheetsGreen) { mode ->
-                        onUpdateStyle { copy(borderAll = mode != WsBorderMode.NONE && mode != WsBorderMode.BOTTOM, borderMode = mode) }
-                        showBorderMenu = false
+
+            // 4. Number (Format dropdown, Currency symbol, %, Comma, Inc/Dec decimals)
+            "NUM" -> WsRibbonGroup("Number", showDividerAfter = divAfter) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (on("x_home_num_fmt")) {
+                        Box {
+                            WsRibbonSelectBox(text = activeStyle.numberFormat, widthDp = 104, onClick = { showFormatMenu = true })
+                            DropdownMenu(expanded = showFormatMenu, onDismissRequest = { showFormatMenu = false }, containerColor = p.elevatedBg) {
+                                listOf("General", "Number", "Currency", "Accounting", "Percent", "Date", "Scientific", "Comma", "Integer", "Text").forEach { fmt ->
+                                    WsMenuItem(fmt, { onUpdateStyle { copy(numberFormat = fmt) }; showFormatMenu = false }, selected = activeStyle.numberFormat == fmt)
+                                }
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (on("x_home_currency")) {
+                            Box {
+                                WsRibbonTinyIconBtn(glyph = activeStyle.currencySymbol, hasDropdown = true, onClick = { showCurrencyMenu = true })
+                                DropdownMenu(expanded = showCurrencyMenu, onDismissRequest = { showCurrencyMenu = false }, containerColor = p.elevatedBg) {
+                                    WsMenuItem("$ English (US)", { onUpdateStyle { copy(numberFormat = "Currency", currencySymbol = "$") }; showCurrencyMenu = false })
+                                    WsMenuItem("₹ INR (India)", { onUpdateStyle { copy(numberFormat = "Currency", currencySymbol = "₹") }; showCurrencyMenu = false })
+                                    WsMenuItem("€ Euro", { onUpdateStyle { copy(numberFormat = "Currency", currencySymbol = "€") }; showCurrencyMenu = false })
+                                    WsMenuItem("£ Pound", { onUpdateStyle { copy(numberFormat = "Currency", currencySymbol = "£") }; showCurrencyMenu = false })
+                                }
+                            }
+                        }
+                        if (on("x_home_pct")) {
+                            WsRibbonTinyIconBtn(glyph = "%", active = activeStyle.numberFormat == "Percent", onClick = { onUpdateStyle { copy(numberFormat = "Percent") } })
+                        }
+                        if (on("x_home_comma")) {
+                            WsRibbonTinyIconBtn(glyph = ",", active = activeStyle.numberFormat == "Comma", onClick = { onUpdateStyle { copy(numberFormat = "Comma") } })
+                        }
+                        if (on("x_home_inc_dec")) {
+                            WsRibbonTinyIconBtn(glyph = ".0→", onClick = { onUpdateStyle { copy(decimals = (decimals + 1).coerceAtMost(6)) } })
+                            WsRibbonTinyIconBtn(glyph = "→.0", onClick = { onUpdateStyle { copy(decimals = (decimals - 1).coerceAtLeast(0)) } })
+                        }
                     }
                 }
             }
-            Box {
-                WsRibbonTinyIconBtn(
-                    icon = Icons.Outlined.FormatColorFill,
-                    underlineBarColor = activeStyle.fillColor ?: Color(0xFFFDE047),
-                    hasDropdown = true,
-                    onClick = { showFillMenu = true }
-                )
-                DropdownMenu(expanded = showFillMenu, onDismissRequest = { showFillMenu = false }, containerColor = p.elevatedBg) {
-                    WsColorSwatchGrid(
-                        title = "Fill Color",
-                        onPick = { c -> onUpdateStyle { copy(fillColor = c) }; showFillMenu = false }
+
+            // 5. Styles (Conditional Formatting, Format as Table, Cell Styles)
+            "STYLE" -> WsRibbonGroup("Styles", showDividerAfter = divAfter) {
+                if (on("x_home_cond_fmt")) {
+                    WsRibbonLargeBtn(
+                        label = "Conditional\nFormatting",
+                        icon = Icons.AutoMirrored.Outlined.FormatListBulleted,
+                        hasDropdown = true,
+                        expanded = showCondMenu,
+                        onDismiss = { showCondMenu = false },
+                        onClick = { showCondMenu = true },
+                        menuContent = { dismiss ->
+                            WsCondFormatPopover(accent = p.sheetsGreen) { rule ->
+                                onCondRule(rule)
+                                dismiss()
+                            }
+                        }
+                    )
+                }
+                if (on("x_home_fmt_table")) {
+                    WsRibbonLargeBtn(
+                        label = "Format\nas Table",
+                        icon = Icons.Outlined.TableChart,
+                        hasDropdown = true,
+                        expanded = showTableMenu,
+                        onDismiss = { showTableMenu = false },
+                        onClick = { showTableMenu = true },
+                        menuContent = { dismiss ->
+                            WsTableStylePopover(accent = p.sheetsGreen) { hBg, hFg, sBg ->
+                                onFormatTable(hBg, hFg, sBg)
+                                dismiss()
+                            }
+                        }
+                    )
+                }
+                if (on("x_home_cell_styles")) {
+                    WsRibbonLargeBtn(
+                        label = "Cell\nStyles",
+                        icon = Icons.Outlined.Palette,
+                        hasDropdown = true,
+                        expanded = showStylesMenu,
+                        onDismiss = { showStylesMenu = false },
+                        onClick = { showStylesMenu = true },
+                        menuContent = { dismiss ->
+                            WsCellStylePopover(accent = p.sheetsGreen) { transform ->
+                                onUpdateStyle(transform)
+                                dismiss()
+                            }
+                        }
                     )
                 }
             }
-            Box {
-                WsRibbonTinyIconBtn(
-                    glyph = "A",
-                    glyphBold = true,
-                    underlineBarColor = activeStyle.textColor ?: Color(0xFFDC2626),
-                    hasDropdown = true,
-                    onClick = { showTextColorMenu = true }
-                )
-                DropdownMenu(expanded = showTextColorMenu, onDismissRequest = { showTextColorMenu = false }, containerColor = p.elevatedBg) {
-                    WsColorSwatchGrid(
-                        title = "Font Color",
-                        onPick = { c -> onUpdateStyle { copy(textColor = c) }; showTextColorMenu = false }
+
+            // 6. Cells (Insert, Delete, Format)
+            "CELL" -> WsRibbonGroup("Cells", showDividerAfter = divAfter) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    if (on("x_home_insert_cell")) {
+                        Box {
+                            WsRibbonMiniRowBtn("Insert", icon = Icons.Outlined.AddBox, hasDropdown = true, onClick = { showInsertCellMenu = true })
+                            DropdownMenu(expanded = showInsertCellMenu, onDismissRequest = { showInsertCellMenu = false }, containerColor = p.elevatedBg) {
+                                WsMenuItem("Insert Sheet Rows", { onInsertRowOrCol("ROW_INSERT"); showInsertCellMenu = false })
+                                WsMenuItem("Insert Sheet Columns", { onInsertRowOrCol("COL_INSERT"); showInsertCellMenu = false })
+                                WsMenuItem("Insert Sheet", { onInsertRowOrCol("SHEET_INSERT"); showInsertCellMenu = false })
+                            }
+                        }
+                    }
+                    if (on("x_home_delete_cell")) {
+                        Box {
+                            WsRibbonMiniRowBtn("Delete", icon = Icons.Outlined.DeleteOutline, hasDropdown = true, onClick = { showDeleteCellMenu = true })
+                            DropdownMenu(expanded = showDeleteCellMenu, onDismissRequest = { showDeleteCellMenu = false }, containerColor = p.elevatedBg) {
+                                WsMenuItem("Delete Sheet Rows", { onInsertRowOrCol("ROW_DELETE"); showDeleteCellMenu = false })
+                                WsMenuItem("Delete Sheet Columns", { onInsertRowOrCol("COL_DELETE"); showDeleteCellMenu = false })
+                                WsMenuItem("Clear Cell Content", { onInsertRowOrCol("CLEAR_CELL"); showDeleteCellMenu = false })
+                                WsMenuItem("Clear Formatting", { onInsertRowOrCol("CLEAR_FORMAT"); showDeleteCellMenu = false })
+                            }
+                        }
+                    }
+                    if (on("x_home_format_cell")) {
+                        Box {
+                            WsRibbonMiniRowBtn("Format", icon = Icons.Outlined.Tune, hasDropdown = true, onClick = { showFormatCellMenu = true })
+                            DropdownMenu(expanded = showFormatCellMenu, onDismissRequest = { showFormatCellMenu = false }, containerColor = p.elevatedBg) {
+                                WsMenuItem("Row Height...", { onCellFormatAction("ROW_HEIGHT"); showFormatCellMenu = false })
+                                WsMenuItem("Column Width...", { onCellFormatAction("COL_WIDTH"); showFormatCellMenu = false })
+                                WsMenuItem("AutoFit Selection", { onCellFormatAction("AUTOFIT"); showFormatCellMenu = false })
+                                HorizontalDivider(color = p.divider)
+                                WsMenuItem(
+                                    text = if (isProtected) "Unprotect Sheet" else "Protect Sheet",
+                                    onClick = { onReviewAction("PROTECT_SHEET"); showFormatCellMenu = false }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 7. Editing (AutoSum, Fill, Clear, Sort & Filter, Find & Select)
+            "EDIT" -> WsRibbonGroup("Editing", showDividerAfter = divAfter) {
+                if (on("x_home_autosum") || on("x_home_fill") || on("x_home_clear_all")) {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        if (on("x_home_autosum")) {
+                            Box {
+                                WsRibbonMiniRowBtn("AutoSum", leadingText = "Σ", hasDropdown = true, onClick = { showAutoSumMenu = true })
+                                DropdownMenu(expanded = showAutoSumMenu, onDismissRequest = { showAutoSumMenu = false }, containerColor = p.elevatedBg) {
+                                    WsAutoSumPopover(accent = p.sheetsGreen, onPickFn = { fn ->
+                                        onInsertFunction("AUTO_$fn")
+                                        showAutoSumMenu = false
+                                    })
+                                }
+                            }
+                        }
+                        if (on("x_home_fill")) {
+                            Box {
+                                WsRibbonMiniRowBtn("Fill", icon = Icons.Outlined.MoveDown, hasDropdown = true, onClick = { showFillDataMenu = true })
+                                DropdownMenu(expanded = showFillDataMenu, onDismissRequest = { showFillDataMenu = false }, containerColor = p.elevatedBg) {
+                                    WsMenuItem("Down", { onFillAction("FILL_DOWN"); showFillDataMenu = false }, subtitle = "Copy value from cell above")
+                                    WsMenuItem("Right", { onFillAction("FILL_RIGHT"); showFillDataMenu = false }, subtitle = "Copy value from cell left")
+                                    WsMenuItem("Flash Fill", { onFillAction("FLASH_FILL"); showFillDataMenu = false }, subtitle = "Auto-detect column pattern")
+                                }
+                            }
+                        }
+                        if (on("x_home_clear_all")) {
+                            Box {
+                                WsRibbonMiniRowBtn("Clear", icon = Icons.Outlined.CleaningServices, hasDropdown = true, onClick = { showClearMenu = true })
+                                DropdownMenu(expanded = showClearMenu, onDismissRequest = { showClearMenu = false }, containerColor = p.elevatedBg) {
+                                    WsMenuItem("Clear All", { onInsertRowOrCol("CLEAR_ALL"); showClearMenu = false })
+                                    WsMenuItem("Clear Formats", { onInsertRowOrCol("CLEAR_FORMAT"); showClearMenu = false })
+                                    WsMenuItem("Clear Contents", { onInsertRowOrCol("CLEAR_CELL"); showClearMenu = false })
+                                }
+                            }
+                        }
+                    }
+                }
+                if (on("x_home_sort_filter")) {
+                    WsRibbonLargeBtn(
+                        label = "Sort &\nFilter",
+                        icon = Icons.Outlined.SortByAlpha,
+                        hasDropdown = true,
+                        expanded = showSortMenu,
+                        onDismiss = { showSortMenu = false },
+                        onClick = { showSortMenu = true },
+                        menuContent = { dismiss ->
+                            WsMenuItem("Sort A to Z", { onSortColumn(true); dismiss() })
+                            WsMenuItem("Sort Z to A", { onSortColumn(false); dismiss() })
+                            WsMenuItem("Toggle Filter", { onToggleFilter(); dismiss() })
+                        }
+                    )
+                }
+                if (on("x_home_find_select")) {
+                    WsRibbonLargeBtn(
+                        label = "Find &\nSelect",
+                        icon = Icons.Outlined.Search,
+                        hasDropdown = true,
+                        expanded = showFindMenu,
+                        onDismiss = { showFindMenu = false },
+                        onClick = { showFindMenu = true },
+                        menuContent = { dismiss ->
+                            WsMenuItem("Find...", { onFindAction("FIND"); dismiss() })
+                            WsMenuItem("Replace...", { onFindAction("REPLACE"); dismiss() })
+                            WsMenuItem("Go To Cell...", { onFindAction("GOTO"); dismiss() })
+                        }
                     )
                 }
             }
         }
     }
-
-    WsRibbonDivider()
-
-    // 3. Alignment Group
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            WsRibbonTinyIconBtn(icon = Icons.Outlined.VerticalAlignTop, active = activeStyle.vAlign == WsVAlign.TOP, onClick = { onUpdateStyle { copy(vAlign = WsVAlign.TOP) } })
-            WsRibbonTinyIconBtn(icon = Icons.Outlined.VerticalAlignCenter, active = activeStyle.vAlign == WsVAlign.MIDDLE, onClick = { onUpdateStyle { copy(vAlign = WsVAlign.MIDDLE) } })
-            WsRibbonTinyIconBtn(icon = Icons.Outlined.VerticalAlignBottom, active = activeStyle.vAlign == WsVAlign.BOTTOM, onClick = { onUpdateStyle { copy(vAlign = WsVAlign.BOTTOM) } })
-            WsRibbonMiniRowBtn(label = "Wrap Text", icon = Icons.AutoMirrored.Outlined.WrapText, active = activeStyle.wrapText, onClick = { onUpdateStyle { copy(wrapText = !wrapText) } })
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatAlignLeft, active = activeStyle.hAlign == WsHAlign.LEFT, onClick = { onUpdateStyle { copy(hAlign = WsHAlign.LEFT) } })
-            WsRibbonTinyIconBtn(icon = Icons.Outlined.FormatAlignCenter, active = activeStyle.hAlign == WsHAlign.CENTER, onClick = { onUpdateStyle { copy(hAlign = WsHAlign.CENTER) } })
-            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatAlignRight, active = activeStyle.hAlign == WsHAlign.RIGHT, onClick = { onUpdateStyle { copy(hAlign = WsHAlign.RIGHT) } })
-            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatIndentDecrease, onClick = { onUpdateStyle { copy(indent = (indent - 1).coerceAtLeast(0)) } })
-            WsRibbonTinyIconBtn(icon = Icons.AutoMirrored.Outlined.FormatIndentIncrease, onClick = { onUpdateStyle { copy(indent = (indent + 1).coerceAtMost(8)) } })
-            Box {
-                WsRibbonMiniRowBtn(label = "Merge & Center", icon = Icons.AutoMirrored.Outlined.MergeType, hasDropdown = true, onClick = { showMergeMenu = true })
-                DropdownMenu(expanded = showMergeMenu, onDismissRequest = { showMergeMenu = false }, containerColor = p.elevatedBg) {
-                    WsMergePopover(accent = p.sheetsGreen) { act ->
-                        onMergeAction(act)
-                        showMergeMenu = false
-                    }
-                }
-            }
-        }
-    }
-
-    WsRibbonDivider()
-
-    // 4. Number Group
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box {
-            WsRibbonSelectBox(text = activeStyle.numberFormat, widthDp = 96, onClick = { showFormatMenu = true })
-            DropdownMenu(expanded = showFormatMenu, onDismissRequest = { showFormatMenu = false }, containerColor = p.elevatedBg) {
-                listOf("General", "Number", "Currency", "Accounting", "Percent", "Date", "Scientific", "Comma", "Integer", "Text").forEach { fmt ->
-                    WsMenuItem(fmt, { onUpdateStyle { copy(numberFormat = fmt) }; showFormatMenu = false }, selected = activeStyle.numberFormat == fmt)
-                }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Box {
-                WsRibbonTinyIconBtn(glyph = activeStyle.currencySymbol, hasDropdown = true, onClick = { showCurrencyMenu = true })
-                DropdownMenu(expanded = showCurrencyMenu, onDismissRequest = { showCurrencyMenu = false }, containerColor = p.elevatedBg) {
-                    WsMenuItem("$ English (US)", { onUpdateStyle { copy(numberFormat = "Currency", currencySymbol = "$") }; showCurrencyMenu = false })
-                    WsMenuItem("₹ INR (India)", { onUpdateStyle { copy(numberFormat = "Currency", currencySymbol = "₹") }; showCurrencyMenu = false })
-                    WsMenuItem("€ Euro", { onUpdateStyle { copy(numberFormat = "Currency", currencySymbol = "€") }; showCurrencyMenu = false })
-                    WsMenuItem("£ Pound", { onUpdateStyle { copy(numberFormat = "Currency", currencySymbol = "£") }; showCurrencyMenu = false })
-                }
-            }
-            WsRibbonTinyIconBtn(glyph = "%", onClick = { onUpdateStyle { copy(numberFormat = "Percent") } })
-            WsRibbonTinyIconBtn(glyph = ",", onClick = { onUpdateStyle { copy(numberFormat = "Comma") } })
-            WsRibbonTinyIconBtn(glyph = ".0→", onClick = { onUpdateStyle { copy(decimals = (decimals + 1).coerceAtMost(6)) } })
-            WsRibbonTinyIconBtn(glyph = "→.0", onClick = { onUpdateStyle { copy(decimals = (decimals - 1).coerceAtLeast(0)) } })
-        }
-    }
-
-    WsRibbonDivider()
-
-    // 5. Styles Group
-    WsRibbonLargeBtn(
-        label = "Conditional\nFormatting",
-        icon = Icons.AutoMirrored.Outlined.FormatListBulleted,
-        hasDropdown = true,
-        expanded = showCondMenu,
-        onDismiss = { showCondMenu = false },
-        onClick = { showCondMenu = true },
-        menuContent = { dismiss ->
-            WsCondFormatPopover(accent = p.sheetsGreen) { rule ->
-                onCondRule(rule)
-                dismiss()
-            }
-        }
-    )
-    WsRibbonLargeBtn(
-        label = "Format\nas Table",
-        icon = Icons.Outlined.TableChart,
-        hasDropdown = true,
-        expanded = showTableMenu,
-        onDismiss = { showTableMenu = false },
-        onClick = { showTableMenu = true },
-        menuContent = { dismiss ->
-            WsTableStylePopover(accent = p.sheetsGreen) { hBg, hFg, sBg ->
-                onFormatTable(hBg, hFg, sBg)
-                dismiss()
-            }
-        }
-    )
-    WsRibbonLargeBtn(
-        label = "Cell\nStyles",
-        icon = Icons.Outlined.Palette,
-        hasDropdown = true,
-        expanded = showStylesMenu,
-        onDismiss = { showStylesMenu = false },
-        onClick = { showStylesMenu = true },
-        menuContent = { dismiss ->
-            WsCellStylePopover(accent = p.sheetsGreen) { transform ->
-                onUpdateStyle(transform)
-                dismiss()
-            }
-        }
-    )
-
-    WsRibbonDivider()
-
-    // 6. Cells Group
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Box {
-            WsRibbonMiniRowBtn("Insert", icon = Icons.Outlined.AddBox, hasDropdown = true, onClick = { showInsertCellMenu = true })
-            DropdownMenu(expanded = showInsertCellMenu, onDismissRequest = { showInsertCellMenu = false }, containerColor = p.elevatedBg) {
-                WsMenuItem("Insert Sheet Rows", { onInsertRowOrCol("ROW_INSERT"); showInsertCellMenu = false })
-                WsMenuItem("Insert Sheet Columns", { onInsertRowOrCol("COL_INSERT"); showInsertCellMenu = false })
-                WsMenuItem("Insert Sheet", { onInsertRowOrCol("SHEET_INSERT"); showInsertCellMenu = false })
-            }
-        }
-        Box {
-            WsRibbonMiniRowBtn("Delete", icon = Icons.Outlined.DeleteOutline, hasDropdown = true, onClick = { showDeleteCellMenu = true })
-            DropdownMenu(expanded = showDeleteCellMenu, onDismissRequest = { showDeleteCellMenu = false }, containerColor = p.elevatedBg) {
-                WsMenuItem("Delete Sheet Rows", { onInsertRowOrCol("ROW_DELETE"); showDeleteCellMenu = false })
-                WsMenuItem("Delete Sheet Columns", { onInsertRowOrCol("COL_DELETE"); showDeleteCellMenu = false })
-                WsMenuItem("Clear Cell Content", { onInsertRowOrCol("CLEAR_CELL"); showDeleteCellMenu = false })
-                WsMenuItem("Clear Formatting", { onInsertRowOrCol("CLEAR_FORMAT"); showDeleteCellMenu = false })
-            }
-        }
-        Box {
-            WsRibbonMiniRowBtn("Format", icon = Icons.Outlined.Tune, hasDropdown = true, onClick = { showFormatCellMenu = true })
-            DropdownMenu(expanded = showFormatCellMenu, onDismissRequest = { showFormatCellMenu = false }, containerColor = p.elevatedBg) {
-                WsMenuItem("Row Height...", { onCellFormatAction("ROW_HEIGHT"); showFormatCellMenu = false })
-                WsMenuItem("Column Width...", { onCellFormatAction("COL_WIDTH"); showFormatCellMenu = false })
-                WsMenuItem("AutoFit Selection", { onCellFormatAction("AUTOFIT"); showFormatCellMenu = false })
-            }
-        }
-    }
-
-    WsRibbonDivider()
-
-    // 7. Editing Group
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Box {
-            WsRibbonMiniRowBtn("AutoSum", leadingText = "Σ", hasDropdown = true, onClick = { showAutoSumMenu = true })
-            DropdownMenu(expanded = showAutoSumMenu, onDismissRequest = { showAutoSumMenu = false }, containerColor = p.elevatedBg) {
-                WsAutoSumPopover(accent = p.sheetsGreen, onPickFn = { fn ->
-                    onInsertFunction("AUTO_$fn")
-                    showAutoSumMenu = false
-                })
-            }
-        }
-        WsRibbonMiniRowBtn("Clear", icon = Icons.Outlined.DeleteOutline, onClick = { onInsertRowOrCol("CLEAR_CELL") })
-    }
-    WsRibbonLargeBtn(
-        label = "Sort &\nFilter",
-        icon = Icons.Outlined.SortByAlpha,
-        hasDropdown = true,
-        expanded = showSortMenu,
-        onDismiss = { showSortMenu = false },
-        onClick = { showSortMenu = true },
-        menuContent = { dismiss ->
-            WsMenuItem("Sort A to Z", { onSortColumn(true); dismiss() })
-            WsMenuItem("Sort Z to A", { onSortColumn(false); dismiss() })
-            WsMenuItem("Toggle Filter", { onToggleFilter(); dismiss() })
-        }
-    )
-    WsRibbonLargeBtn(
-        label = "Find &\nSelect",
-        icon = Icons.Outlined.Search,
-        hasDropdown = true,
-        expanded = showFindMenu,
-        onDismiss = { showFindMenu = false },
-        onClick = { showFindMenu = true },
-        menuContent = { dismiss ->
-            WsMenuItem("Find...", { onFindAction("FIND"); dismiss() })
-            WsMenuItem("Replace...", { onFindAction("REPLACE"); dismiss() })
-            WsMenuItem("Go To Cell...", { onFindAction("GOTO"); dismiss() })
-        }
-    )
 }
 
 @Composable
 private fun WsSheetsInsertContent(
+    config: SuiteRibbonConfig,
     onInsertAction: (String) -> Unit,
     onInsertChart: (WsChartType) -> Unit,
     onInsertSymbol: (String) -> Unit
 ) {
-    var showPicMenu by remember { mutableStateOf(false) }
+    val p = LocalWsPalette.current
+    val on = remember(config) { { id: String -> config.isSheetToolOn(id) } }
     var showShapeMenu by remember { mutableStateOf(false) }
     var showIconMenu by remember { mutableStateOf(false) }
     var showSymbolMenu by remember { mutableStateOf(false) }
 
-    WsRibbonLargeBtn("PivotTable", icon = Icons.Outlined.PivotTableChart, onClick = { onInsertAction("PIVOT") })
-    WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = { onInsertAction("TABLE") })
-    WsRibbonDivider()
-    WsRibbonLargeBtn(
-        "Pictures",
-        icon = Icons.Outlined.Image,
-        onClick = { onInsertAction("PICTURE_PICK") }
-    )
-    WsRibbonLargeBtn(
-        "Shapes", icon = Icons.Outlined.Category, hasDropdown = true,
-        expanded = showShapeMenu, onDismiss = { showShapeMenu = false }, onClick = { showShapeMenu = true },
-        menuContent = { d ->
-            WsShapesGridPopover(
-                shapes = listOf("Rectangle", "Rounded Box", "Circle", "Arrow", "Callout"),
-                accent = LocalWsPalette.current.sheetsGreen
-            ) { s ->
-                onInsertAction("SHAPE:$s")
-                d()
+    val showTables = on("x_ins_pivot") || on("x_ins_table")
+    val showIllus = on("x_ins_pictures") || on("x_ins_shapes") || on("x_ins_icons")
+    val showCharts = on("x_ins_charts")
+    val showSparks = on("x_ins_sparkline") || on("x_ins_slicer")
+    val showControls = on("x_ins_hyperlink") || on("x_ins_checkbox") || on("x_ins_comment") || on("x_ins_controls")
+    val showText = on("x_ins_textbox") || on("x_ins_hdr_ftr") || on("x_ins_equation") || on("x_ins_symbol")
+
+    val sections = buildList {
+        if (showTables) add("TBL")
+        if (showIllus) add("ILL")
+        if (showCharts) add("CHT")
+        if (showSparks) add("SPK")
+        if (showControls) add("CTL")
+        if (showText) add("TXT")
+    }
+
+    sections.forEachIndexed { idx, key ->
+        val divAfter = idx < sections.lastIndex
+        when (key) {
+            "TBL" -> WsRibbonGroup("Tables", showDividerAfter = divAfter) {
+                if (on("x_ins_pivot")) WsRibbonLargeBtn("PivotTable", icon = Icons.Outlined.PivotTableChart, onClick = { onInsertAction("PIVOT") })
+                if (on("x_ins_table")) WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = { onInsertAction("TABLE") })
             }
-        }
-    )
-    WsRibbonLargeBtn(
-        "Icons", icon = Icons.Outlined.GridOn, hasDropdown = true,
-        expanded = showIconMenu, onDismiss = { showIconMenu = false }, onClick = { showIconMenu = true },
-        menuContent = { d ->
-            WsSymbolGridPopover(
-                title = "Status Icons",
-                items = listOf("✓" to "Check", "★" to "Star", "⚑" to "Flag", "↗" to "Trend", "⚠" to "Alert", "●" to "Dot", "▲" to "Up", "▼" to "Down"),
-                accent = LocalWsPalette.current.sheetsGreen
-            ) { sym ->
-                onInsertSymbol(sym)
-                d()
-            }
-        }
-    )
-    WsRibbonDivider()
-    WsRibbonLargeBtn("Recommended\nCharts", icon = Icons.AutoMirrored.Outlined.ShowChart, onClick = { onInsertChart(WsChartType.COLUMN) })
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(0 to WsChartType.COLUMN, 1 to WsChartType.BAR, 2 to WsChartType.LINE).forEach { (kind, cType) ->
-                Box(Modifier.clip(RoundedCornerShape(4.dp)).clickable { onInsertChart(cType) }.padding(3.dp)) {
-                    WsMiniChartIcon(kind, size = 18.dp)
+            "ILL" -> WsRibbonGroup("Illustrations", showDividerAfter = divAfter) {
+                if (on("x_ins_pictures")) WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = { onInsertAction("PICTURE_PICK") })
+                if (on("x_ins_shapes")) {
+                    WsRibbonLargeBtn(
+                        "Shapes", icon = Icons.Outlined.Category, hasDropdown = true,
+                        expanded = showShapeMenu, onDismiss = { showShapeMenu = false }, onClick = { showShapeMenu = true },
+                        menuContent = { d ->
+                            WsShapesGridPopover(
+                                shapes = listOf("Rectangle", "Rounded Box", "Circle", "Arrow", "Callout"),
+                                accent = p.sheetsGreen
+                            ) { s -> onInsertAction("SHAPE:$s"); d() }
+                        }
+                    )
+                }
+                if (on("x_ins_icons")) {
+                    WsRibbonLargeBtn(
+                        "Icons", icon = Icons.Outlined.GridOn, hasDropdown = true,
+                        expanded = showIconMenu, onDismiss = { showIconMenu = false }, onClick = { showIconMenu = true },
+                        menuContent = { d ->
+                            WsSymbolGridPopover(
+                                title = "Status Icons",
+                                items = listOf("✓" to "Check", "★" to "Star", "⚑" to "Flag", "↗" to "Trend", "⚠" to "Alert", "●" to "Dot", "▲" to "Up", "▼" to "Down"),
+                                accent = p.sheetsGreen
+                            ) { sym -> onInsertSymbol(sym); d() }
+                        }
+                    )
                 }
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(3 to WsChartType.PIE, 4 to WsChartType.SCATTER, 5 to WsChartType.AREA).forEach { (kind, cType) ->
-                Box(Modifier.clip(RoundedCornerShape(4.dp)).clickable { onInsertChart(cType) }.padding(3.dp)) {
-                    WsMiniChartIcon(kind, size = 18.dp)
+            "CHT" -> WsRibbonGroup("Charts", showDividerAfter = divAfter) {
+                WsRibbonLargeBtn("Column\nChart", icon = Icons.AutoMirrored.Outlined.ShowChart, onClick = { onInsertChart(WsChartType.COLUMN) })
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0 to WsChartType.COLUMN, 1 to WsChartType.BAR, 2 to WsChartType.LINE).forEach { (kind, cType) ->
+                            Box(Modifier.clip(RoundedCornerShape(4.dp)).clickable { onInsertChart(cType) }.padding(3.dp)) {
+                                WsMiniChartIcon(kind, size = 18.dp)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(3 to WsChartType.PIE, 4 to WsChartType.SCATTER, 5 to WsChartType.AREA).forEach { (kind, cType) ->
+                            Box(Modifier.clip(RoundedCornerShape(4.dp)).clickable { onInsertChart(cType) }.padding(3.dp)) {
+                                WsMiniChartIcon(kind, size = 18.dp)
+                            }
+                        }
+                    }
+                }
+            }
+            "SPK" -> WsRibbonGroup("Sparklines & Filters", showDividerAfter = divAfter) {
+                if (on("x_ins_sparkline")) WsRibbonLargeBtn("Sparklines", icon = Icons.AutoMirrored.Outlined.ShowChart, onClick = { onInsertAction("SPARKLINE") })
+                if (on("x_ins_slicer")) WsRibbonLargeBtn("Slicer", icon = Icons.Outlined.FilterAlt, onClick = { onInsertAction("SLICER") })
+            }
+            "CTL" -> WsRibbonGroup("Links & Controls", showDividerAfter = divAfter) {
+                if (on("x_ins_controls")) {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        WsRibbonMiniRowBtn("Button", icon = Icons.Outlined.AddBox, onClick = { onInsertAction("CTRL_BUTTON") })
+                        WsRibbonMiniRowBtn("Slider", icon = Icons.Outlined.Tune, onClick = { onInsertAction("CTRL_SLIDER") })
+                        WsRibbonMiniRowBtn("Spin", icon = Icons.Outlined.ViewHeadline, onClick = { onInsertAction("CTRL_SPIN") })
+                    }
+                }
+                if (on("x_ins_checkbox")) WsRibbonLargeBtn("Checkbox", icon = Icons.Outlined.CheckBox, onClick = { onInsertAction("CHECKBOX") })
+                if (on("x_ins_hyperlink")) WsRibbonLargeBtn("Link", icon = Icons.Outlined.Link, onClick = { onInsertAction("LINK") })
+                if (on("x_ins_comment")) WsRibbonLargeBtn("Note", icon = Icons.AutoMirrored.Outlined.Comment, onClick = { onInsertAction("COMMENT") })
+            }
+            "TXT" -> WsRibbonGroup("Text & Symbols", showDividerAfter = divAfter) {
+                if (on("x_ins_textbox")) WsRibbonLargeBtn("Text\nBox", icon = Icons.Outlined.TextFields, onClick = { onInsertAction("TEXTBOX") })
+                if (on("x_ins_hdr_ftr")) WsRibbonLargeBtn("Header &\nFooter", icon = Icons.Outlined.TableRows, onClick = { onInsertAction("HEADER_FOOTER") })
+                if (on("x_ins_equation")) WsRibbonLargeBtn("Equation", icon = Icons.Outlined.Functions, onClick = { onInsertAction("EQUATION") })
+                if (on("x_ins_symbol")) {
+                    WsRibbonLargeBtn(
+                        "Symbol", icon = Icons.AutoMirrored.Outlined.TextSnippet, hasDropdown = true,
+                        expanded = showSymbolMenu, onDismiss = { showSymbolMenu = false }, onClick = { showSymbolMenu = true },
+                        menuContent = { d ->
+                            WsSymbolGridPopover(
+                                title = "Math & Currency Symbols",
+                                items = listOf("₹" to "INR", "€" to "EUR", "£" to "GBP", "±" to "PlusMin", "×" to "Mul", "÷" to "Div", "π" to "Pi", "Ω" to "Ohm", "∑" to "Sum", "√" to "Root", "°" to "Deg", "≈" to "Approx"),
+                                accent = p.sheetsGreen
+                            ) { sym -> onInsertSymbol(sym); d() }
+                        }
+                    )
                 }
             }
         }
     }
-    WsRibbonDivider()
-    WsRibbonLargeBtn("Slicer", icon = Icons.Outlined.FilterAlt, onClick = { onInsertAction("SLICER") })
-    WsRibbonLargeBtn("Sparklines", icon = Icons.AutoMirrored.Outlined.ShowChart, onClick = { onInsertAction("SPARKLINE") })
-    WsRibbonDivider()
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        WsRibbonMiniRowBtn("Button", icon = Icons.Outlined.AddBox, onClick = { onInsertAction("CTRL_BUTTON") })
-        WsRibbonMiniRowBtn("Slider", icon = Icons.Outlined.Tune, onClick = { onInsertAction("CTRL_SLIDER") })
-        WsRibbonMiniRowBtn("Spin Button", icon = Icons.Outlined.ViewHeadline, onClick = { onInsertAction("CTRL_SPIN") })
-    }
-    WsRibbonDivider()
-    WsRibbonLargeBtn("Checkbox", icon = Icons.Outlined.CheckBox, onClick = { onInsertAction("CHECKBOX") })
-    WsRibbonLargeBtn("Link", icon = Icons.Outlined.Link, onClick = { onInsertAction("LINK") })
-    WsRibbonLargeBtn("Comment", icon = Icons.AutoMirrored.Outlined.Comment, onClick = { onInsertAction("COMMENT") })
-    WsRibbonLargeBtn("Text\nBox", icon = Icons.Outlined.TextFields, onClick = { onInsertAction("TEXTBOX") })
-    WsRibbonLargeBtn("Header &\nFooter", icon = Icons.Outlined.TableRows, onClick = { onInsertAction("HEADER_FOOTER") })
-    WsRibbonDivider()
-    WsRibbonLargeBtn("Equation", icon = Icons.Outlined.Functions, onClick = { onInsertAction("EQUATION") })
-    WsRibbonLargeBtn(
-        "Symbol", icon = Icons.AutoMirrored.Outlined.TextSnippet, hasDropdown = true,
-        expanded = showSymbolMenu, onDismiss = { showSymbolMenu = false }, onClick = { showSymbolMenu = true },
-        menuContent = { d ->
-            WsSymbolGridPopover(
-                title = "Math & Currency Symbols",
-                items = listOf("₹" to "INR", "€" to "EUR", "£" to "GBP", "±" to "PlusMin", "×" to "Mul", "÷" to "Div", "π" to "Pi", "Ω" to "Ohm", "∑" to "Sum", "√" to "Root", "°" to "Deg", "≈" to "Approx"),
-                accent = LocalWsPalette.current.sheetsGreen
-            ) { sym ->
-                onInsertSymbol(sym)
-                d()
-            }
-        }
-    )
 }
 
 @Composable
 private fun WsSheetsDrawContent(
+    config: SuiteRibbonConfig,
     activeTool: WsDrawTool,
     onSelectTool: (WsDrawTool) -> Unit
 ) {
-    WsRibbonLargeBtn("Select\nObjects", icon = Icons.Outlined.NearMe, active = activeTool == WsDrawTool.SELECT, onClick = { onSelectTool(WsDrawTool.SELECT) })
-    WsRibbonDivider()
-    WsRibbonLargeBtn("Pen\nBlue", customIcon = { WsPenNibIcon(Color(0xFF2563EB)) }, active = activeTool == WsDrawTool.PEN_BLUE, onClick = { onSelectTool(WsDrawTool.PEN_BLUE) })
-    WsRibbonLargeBtn("Pen\nBlack", customIcon = { WsPenNibIcon(Color(0xFF1F2937)) }, active = activeTool == WsDrawTool.PEN_BLACK, onClick = { onSelectTool(WsDrawTool.PEN_BLACK) })
-    WsRibbonLargeBtn("Pen\nRed", customIcon = { WsPenNibIcon(Color(0xFFDC2626)) }, active = activeTool == WsDrawTool.PEN_RED, onClick = { onSelectTool(WsDrawTool.PEN_RED) })
-    WsRibbonLargeBtn("Highlighter", customIcon = { WsPenNibIcon(Color(0xFFFACC15), isHighlighter = true) }, active = activeTool == WsDrawTool.HIGHLIGHTER, onClick = { onSelectTool(WsDrawTool.HIGHLIGHTER) })
-    WsRibbonLargeBtn("Eraser", customIcon = { WsEraserIcon() }, active = activeTool == WsDrawTool.ERASER, onClick = { onSelectTool(WsDrawTool.ERASER) })
-    WsRibbonDivider()
-    WsRibbonLargeBtn("Ink to\nShape", icon = Icons.Outlined.Gesture, active = activeTool == WsDrawTool.INK_TO_SHAPE, onClick = { onSelectTool(WsDrawTool.INK_TO_SHAPE) })
+    val on = remember(config) { { id: String -> config.isSheetToolOn(id) } }
+    val showPens = on("x_draw_pens")
+    val showConvert = on("x_draw_ink_shape")
+
+    if (showPens) {
+        WsRibbonGroup("Drawing Tools", showDividerAfter = showConvert) {
+            WsRibbonLargeBtn("Select\nObjects", icon = Icons.Outlined.NearMe, active = activeTool == WsDrawTool.SELECT, onClick = { onSelectTool(WsDrawTool.SELECT) })
+            WsRibbonLargeBtn("Pen\nBlue", customIcon = { WsPenNibIcon(Color(0xFF2563EB)) }, active = activeTool == WsDrawTool.PEN_BLUE, onClick = { onSelectTool(WsDrawTool.PEN_BLUE) })
+            WsRibbonLargeBtn("Pen\nBlack", customIcon = { WsPenNibIcon(Color(0xFF1F2937)) }, active = activeTool == WsDrawTool.PEN_BLACK, onClick = { onSelectTool(WsDrawTool.PEN_BLACK) })
+            WsRibbonLargeBtn("Pen\nRed", customIcon = { WsPenNibIcon(Color(0xFFDC2626)) }, active = activeTool == WsDrawTool.PEN_RED, onClick = { onSelectTool(WsDrawTool.PEN_RED) })
+            WsRibbonLargeBtn("Highlighter", customIcon = { WsPenNibIcon(Color(0xFFFACC15), isHighlighter = true) }, active = activeTool == WsDrawTool.HIGHLIGHTER, onClick = { onSelectTool(WsDrawTool.HIGHLIGHTER) })
+            WsRibbonLargeBtn("Eraser", customIcon = { WsEraserIcon() }, active = activeTool == WsDrawTool.ERASER, onClick = { onSelectTool(WsDrawTool.ERASER) })
+        }
+    }
+    if (showConvert) {
+        WsRibbonGroup("Convert", showDividerAfter = false) {
+            WsRibbonLargeBtn("Ink to\nShape", icon = Icons.Outlined.Gesture, active = activeTool == WsDrawTool.INK_TO_SHAPE, onClick = { onSelectTool(WsDrawTool.INK_TO_SHAPE) })
+        }
+    }
 }
 
 @Composable
