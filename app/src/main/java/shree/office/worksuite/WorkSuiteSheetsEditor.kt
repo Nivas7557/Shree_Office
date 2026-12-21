@@ -1,5 +1,8 @@
 package shree.office.worksuite
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -10,6 +13,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -40,6 +45,7 @@ import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.InsertPageBreak
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -52,6 +58,7 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,7 +96,6 @@ import androidx.compose.ui.window.Dialog
 import shree.office.engine.PrintEngine
 import shree.office.model.SheetCell
 import shree.office.model.Worksheet
-import shree.office.ui.components.twoFingerPinchZoom
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -392,7 +398,6 @@ fun WsSheetsGrid(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .twoFingerPinchZoom(onZoomFactor = onZoomFactor)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Sticky Column Header Row
@@ -1079,76 +1084,164 @@ fun WsSheetTabStrip(
     }
 }
 
-// Glossy theme-synced Bottom Status Bar
+// Glossy theme-synced Bottom Status Bar with centered Reset 100% zoom trigger
 @Composable
 fun WsStatusBar(
     statusText: String = "Ready",
     viewMode: WsSheetViewMode,
     zoomPercent: Int,
     onSetViewMode: (WsSheetViewMode) -> Unit,
-    onZoomChange: (Int) -> Unit
+    onZoomChange: (Int) -> Unit,
+    slidesViewMode: WsSlidesViewMode? = null,
+    onSetSlidesViewMode: ((WsSlidesViewMode) -> Unit)? = null
 ) {
     val p = LocalWsPalette.current
-    HorizontalDivider(thickness = 0.7.dp, color = p.divider)
-    Row(
+    val isOutOfResetRange = zoomPercent != 100
+    val accent = if (slidesViewMode != null) p.slidesOrange else p.themeAccent
+
+    HorizontalDivider(thickness = 0.55.dp, color = p.divider)
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .background(p.chromeBrush)
             .navigationBarsPadding()
-            .height(32.dp)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .height(38.dp)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Text(statusText, fontSize = 11.sp, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                Triple(WsSheetViewMode.NORMAL, Icons.Outlined.GridOn, "Normal"),
-                Triple(WsSheetViewMode.PAGE_LAYOUT, Icons.Outlined.AutoAwesomeMosaic, "Page Layout"),
-                Triple(WsSheetViewMode.PAGE_BREAK, Icons.Outlined.InsertPageBreak, "Page Break Preview")
-            ).forEach { (mode, icon, desc) ->
-                val active = viewMode == mode
+        val showSlider = maxWidth >= 460.dp || !isOutOfResetRange
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Left section: active selection or slide status
+            Text(
+                text = statusText,
+                fontSize = 10.5.sp,
+                color = p.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            // Center section: Reset 100% pill rendered whenever zoom differs from 100%
+            AnimatedVisibility(
+                visible = isOutOfResetRange,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (active) p.activeTabBg else Color.Transparent)
-                        .clickable { onSetViewMode(mode) },
+                        .padding(horizontal = 4.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.14f))
+                        .border(0.55.dp, accent.copy(alpha = 0.45f), CircleShape)
+                        .clickable { onZoomChange(100) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .testTag("status_reset_zoom_btn"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(icon, contentDescription = desc, tint = if (active) p.themeAccent else p.textMuted, modifier = Modifier.size(15.dp))
+                    Text(
+                        text = "Reset 100%",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        maxLines = 1
+                    )
                 }
             }
-            Spacer(Modifier.width(4.dp))
-            Icon(
-                Icons.Outlined.Remove,
-                contentDescription = "Zoom out",
-                tint = p.textSecondary,
-                modifier = Modifier.size(15.dp).clickable { onZoomChange((zoomPercent - 10).coerceAtLeast(60)) }
-            )
-            Slider(
-                value = zoomPercent.toFloat(),
-                onValueChange = { onZoomChange(it.roundToInt()) },
-                valueRange = 60f..180f,
-                modifier = Modifier.width(86.dp).height(18.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = p.themeAccent,
-                    activeTrackColor = p.themeAccent,
-                    inactiveTrackColor = p.strongDivider
+
+            // Right section: view mode icons + zoom control
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
+            ) {
+                if (slidesViewMode != null && onSetSlidesViewMode != null) {
+                    listOf(
+                        Triple(WsSlidesViewMode.NORMAL, Icons.Outlined.Slideshow, "Normal Slide"),
+                        Triple(WsSlidesViewMode.PAGE_BREAK, Icons.Outlined.InsertPageBreak, "Page Break View")
+                    ).forEach { (mode, icon, desc) ->
+                        val active = slidesViewMode == mode
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (active) p.activeTabBg else Color.Transparent)
+                                .clickable { onSetSlidesViewMode(mode) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(icon, contentDescription = desc, tint = if (active) accent else p.textMuted, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                } else {
+                    listOf(
+                        Triple(WsSheetViewMode.NORMAL, Icons.Outlined.GridOn, "Normal"),
+                        Triple(WsSheetViewMode.PAGE_LAYOUT, Icons.Outlined.AutoAwesomeMosaic, "Page Layout"),
+                        Triple(WsSheetViewMode.PAGE_BREAK, Icons.Outlined.InsertPageBreak, "Page Break Preview")
+                    ).forEach { (mode, icon, desc) ->
+                        val active = viewMode == mode
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (active) p.activeTabBg else Color.Transparent)
+                                .clickable { onSetViewMode(mode) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(icon, contentDescription = desc, tint = if (active) accent else p.textMuted, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.width(2.dp))
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable { onZoomChange((zoomPercent - 10).coerceAtLeast(50)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.Remove, contentDescription = "Zoom out", tint = p.textSecondary, modifier = Modifier.size(13.dp))
+                }
+                if (showSlider) {
+                    Slider(
+                        value = zoomPercent.toFloat().coerceIn(50f, 200f),
+                        onValueChange = { onZoomChange(it.roundToInt()) },
+                        valueRange = 50f..200f,
+                        modifier = Modifier.width(68.dp).height(18.dp),
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent,
+                            activeTrackColor = accent,
+                            inactiveTrackColor = p.strongDivider
+                        )
+                    )
+                }
+                Text(
+                    text = "$zoomPercent%",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.textSecondary,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onZoomChange(100) }
+                        .padding(horizontal = 3.dp, vertical = 2.dp)
                 )
-            )
-            Icon(
-                Icons.Outlined.Add,
-                contentDescription = "Zoom in",
-                tint = p.textSecondary,
-                modifier = Modifier.size(15.dp).clickable { onZoomChange((zoomPercent + 10).coerceAtMost(180)) }
-            )
-            Text(
-                text = "$zoomPercent%",
-                fontSize = 11.sp,
-                color = p.textSecondary,
-                modifier = Modifier.clickable { onZoomChange(100) }
-            )
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable { onZoomChange((zoomPercent + 10).coerceAtMost(200)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = "Zoom in", tint = p.textSecondary, modifier = Modifier.size(13.dp))
+                }
+            }
         }
     }
 }

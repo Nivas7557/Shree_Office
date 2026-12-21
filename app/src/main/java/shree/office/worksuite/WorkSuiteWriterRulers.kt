@@ -1,11 +1,15 @@
 package shree.office.worksuite
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,20 +17,26 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.InsertPageBreak
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -38,8 +48,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.model.DocBlockType
@@ -208,7 +220,7 @@ fun WsWriterReadModeCanvas(
     }
 }
 
-// Desktop Document Bottom Status Bar (Page X of Y | N words | Read/Print toggles | Zoom Slider)
+// Desktop Document Bottom Status Bar with centered Reset 100% zoom trigger and view mode toggles
 @Composable
 fun WsWriterStatusBar(
     currentPage: Int,
@@ -221,65 +233,162 @@ fun WsWriterStatusBar(
     onZoomChange: (Int) -> Unit
 ) {
     val p = LocalWsPalette.current
-    val dispZoom = if (zoomPercent <= 0) "Fit" else "$zoomPercent%"
-    Row(
+    val normalizedZoom = if (zoomPercent <= 0) 100 else zoomPercent
+    val isOutOfResetRange = normalizedZoom != 100
+
+    HorizontalDivider(thickness = 0.55.dp, color = p.divider)
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp)
             .background(p.statusBarBg)
-            .border(0.5.dp, p.divider)
+            .navigationBarsPadding()
+            .height(38.dp)
             .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = "Page $currentPage of $totalPages",
-            fontSize = 10.5.sp,
-            color = p.textSecondary,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1
-        )
-        Text(
-            text = "$wordCount words",
-            fontSize = 10.5.sp,
-            color = p.textSecondary,
-            maxLines = 1,
-            modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onOpenEditor).padding(horizontal = 3.dp, vertical = 2.dp)
-        )
-        Spacer(Modifier.weight(1f))
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(if (viewMode == WsWriterViewMode.READ_MODE) p.writerPillBg else Color.Transparent)
-                .clickable { onSetViewMode(WsWriterViewMode.READ_MODE) },
-            contentAlignment = Alignment.Center
+        val showSlider = maxWidth >= 460.dp || !isOutOfResetRange
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.AutoMirrored.Outlined.MenuBook, "Read Mode", tint = if (viewMode == WsWriterViewMode.READ_MODE) p.writerBlue else p.textMuted, modifier = Modifier.size(15.dp))
+            // Left section: Page counter & clickable word count
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Pg $currentPage/$totalPages",
+                    fontSize = 10.5.sp,
+                    color = p.textSecondary,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+                Text(
+                    text = "${wordCount}w",
+                    fontSize = 10.5.sp,
+                    color = p.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(onClick = onOpenEditor)
+                        .padding(horizontal = 3.dp, vertical = 2.dp)
+                )
+            }
+
+            // Center section: Reset 100% pill shown only when zoom differs from 100%
+            AnimatedVisibility(
+                visible = isOutOfResetRange,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(p.writerBlue.copy(alpha = 0.14f))
+                        .border(0.55.dp, p.writerBlue.copy(alpha = 0.45f), CircleShape)
+                        .clickable { onZoomChange(100) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .testTag("status_reset_zoom_btn"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Reset 100%",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = p.writerBlue,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Right section: Read / Print / Page Break views + Zoom control
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (viewMode == WsWriterViewMode.READ_MODE) p.writerPillBg else Color.Transparent)
+                        .clickable { onSetViewMode(WsWriterViewMode.READ_MODE) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.MenuBook, "Read Mode", tint = if (viewMode == WsWriterViewMode.READ_MODE) p.writerBlue else p.textMuted, modifier = Modifier.size(14.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (viewMode == WsWriterViewMode.PRINT_LAYOUT) p.writerPillBg else Color.Transparent)
+                        .clickable { onSetViewMode(WsWriterViewMode.PRINT_LAYOUT) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.Description, "Print Layout", tint = if (viewMode == WsWriterViewMode.PRINT_LAYOUT) p.writerBlue else p.textMuted, modifier = Modifier.size(14.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (viewMode == WsWriterViewMode.PAGE_BREAK) p.writerPillBg else Color.Transparent)
+                        .clickable { onSetViewMode(WsWriterViewMode.PAGE_BREAK) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.InsertPageBreak, "Page Break View", tint = if (viewMode == WsWriterViewMode.PAGE_BREAK) p.writerBlue else p.textMuted, modifier = Modifier.size(14.dp))
+                }
+                Spacer(Modifier.width(2.dp))
+                if (showSlider) {
+                    Slider(
+                        value = normalizedZoom.toFloat().coerceIn(50f, 180f),
+                        onValueChange = { onZoomChange(it.roundToInt()) },
+                        valueRange = 50f..180f,
+                        colors = SliderDefaults.colors(thumbColor = p.writerBlue, activeTrackColor = p.writerBlue),
+                        modifier = Modifier.width(64.dp).height(18.dp)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .clickable { onZoomChange((normalizedZoom - 10).coerceAtLeast(50)) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Remove, "Zoom out", tint = p.textSecondary, modifier = Modifier.size(13.dp))
+                    }
+                }
+                Text(
+                    text = "$normalizedZoom%",
+                    fontSize = 10.sp,
+                    color = p.textSecondary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onZoomChange(100) }
+                        .padding(horizontal = 3.dp, vertical = 2.dp)
+                )
+                if (!showSlider) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .clickable { onZoomChange((normalizedZoom + 10).coerceAtMost(180)) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Add, "Zoom in", tint = p.textSecondary, modifier = Modifier.size(13.dp))
+                    }
+                }
+            }
         }
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(if (viewMode == WsWriterViewMode.PRINT_LAYOUT) p.writerPillBg else Color.Transparent)
-                .clickable { onSetViewMode(WsWriterViewMode.PRINT_LAYOUT) },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Outlined.Description, "Print Layout", tint = if (viewMode == WsWriterViewMode.PRINT_LAYOUT) p.writerBlue else p.textMuted, modifier = Modifier.size(15.dp))
-        }
-        Slider(
-            value = (if (zoomPercent <= 0) 65 else zoomPercent).toFloat(),
-            onValueChange = { onZoomChange(it.roundToInt()) },
-            valueRange = 40f..160f,
-            colors = SliderDefaults.colors(thumbColor = p.writerBlue, activeTrackColor = p.writerBlue),
-            modifier = Modifier.width(68.dp)
-        )
-        Text(
-            text = dispZoom,
-            fontSize = 10.sp,
-            color = p.textSecondary,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable { onZoomChange(if (zoomPercent == 0) 100 else 0) }.padding(horizontal = 2.dp)
-        )
     }
 }

@@ -11,13 +11,28 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -25,27 +40,31 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.FloatingActionButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
@@ -188,12 +207,16 @@ class MainActivity : ComponentActivity() {
                 val isEditorRoute = currentDestination?.hasRoute<AppRoute.Editor>() == true
                 val isToolsRoute = currentDestination?.hasRoute<AppRoute.Tools>() == true
 
+                // Sync active tab when navigating back or switching routes via NavController
                 DisposableEffect(navController) {
                     var wasEditor = false
                     val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
                         val nowEditor = destination.hasRoute<AppRoute.Editor>()
-                        val nowTools = destination.hasRoute<AppRoute.Tools>()
-                        val landedTab = if (nowTools) HomeNavTab.TOOLS else HomeNavTab.HOME
+                        val landedTab = if (destination.hasRoute<AppRoute.Tools>()) {
+                            HomeNavTab.TOOLS
+                        } else {
+                            HomeNavTab.HOME
+                        }
                         if (wasEditor && !nowEditor) {
                             vm.syncBackFromNavEditor(landedTab)
                         } else if (!nowEditor) {
@@ -205,15 +228,15 @@ class MainActivity : ComponentActivity() {
                     onDispose { navController.removeOnDestinationChangedListener(listener) }
                 }
 
+                // Drive NavController routes from OfficeViewModel UI state
                 LaunchedEffect(state.isViewingEditor, state.activeTabId, state.selectedHomeTab, state.homeSubView) {
                     val active = state.activeTab
                     CrashLogger.setBreadcrumb(
                         if (state.isViewingEditor && active != null) {
                             "Editor: ${active.fileEntry.title} (${active.type.shortBadge})"
-                        } else if (state.selectedHomeTab == HomeNavTab.TOOLS) {
-                            "Tools / Settings"
-                        } else {
-                            "Home (${state.homeSubView.name})"
+                        } else when (state.selectedHomeTab) {
+                            HomeNavTab.TOOLS -> "Tools / Settings"
+                            HomeNavTab.HOME -> "Home (${state.homeSubView.name})"
                         }
                     )
                     val targetTabId = state.activeTabId
@@ -229,7 +252,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     } else {
-                        val targetRoute: AppRoute = if (state.selectedHomeTab == HomeNavTab.TOOLS) AppRoute.Tools else AppRoute.Home
+                        val targetRoute: AppRoute = when (state.selectedHomeTab) {
+                            HomeNavTab.HOME -> AppRoute.Home
+                            HomeNavTab.TOOLS -> AppRoute.Tools
+                        }
                         val alreadyAtTarget = when (targetRoute) {
                             AppRoute.Home -> navController.currentDestination?.hasRoute<AppRoute.Home>() == true
                             AppRoute.Tools -> navController.currentDestination?.hasRoute<AppRoute.Tools>() == true
@@ -262,7 +288,6 @@ class MainActivity : ComponentActivity() {
                 )
                 val crystalChrome = LocalCrystalTheme.current
                 val fabAccent = MaterialTheme.colorScheme.primary
-                val fabInk = OfficeTokens.contrastInkOn(fabAccent)
                 val showHomeChrome = !isEditorRoute && !state.isViewingEditor
 
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -270,76 +295,110 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize().crystalBackground(),
                         containerColor = Color.Transparent,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                        floatingActionButton = {
-                            if (showHomeChrome) {
-                                FloatingActionButton(
-                                    onClick = { createRollupOpen = !createRollupOpen },
-                                    containerColor = Color.Transparent,
-                                    contentColor = fabInk,
-                                    elevation = FloatingActionButtonDefaults.elevation(
-                                        defaultElevation = 4.dp,
-                                        pressedElevation = 8.dp
-                                    ),
-                                    modifier = Modifier
-                                        .glossyPill(
-                                            shape = RoundedCornerShape(16.dp),
-                                            colors = listOf(
-                                                fabAccent,
-                                                state.themePalette.swatchStops.lastOrNull() ?: fabAccent
-                                            ),
-                                            borderColor = Color.White.copy(alpha = if (crystalChrome.isDark) 0.40f else 0.65f),
-                                            borderWidth = 0.9.dp
-                                        )
-                                        .testTag("home_create_fab")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Add,
-                                        contentDescription = if (createRollupOpen) "Close create menu" else "Create Document, Sheet, or Slide",
-                                        tint = Color.White,
-                                        modifier = Modifier.rotate(fabRotation)
-                                    )
-                                }
-                            }
-                        },
                         bottomBar = {
                             if (showHomeChrome) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    HorizontalDivider(thickness = 0.65.dp, color = crystalChrome.hairlineBorder)
-                                    NavigationBar(
-                                        containerColor = crystalChrome.dockBg,
-                                        tonalElevation = 0.dp,
-                                        modifier = Modifier.testTag("home_bottom_nav")
+                                // Lightweight floating crystal bottom dock pairing Home & Tools tabs with inline New action
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .widthIn(max = 460.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        NavigationBarItem(
-                                            selected = !isToolsRoute && state.selectedHomeTab == HomeNavTab.HOME,
-                                            onClick = {
-                                                createRollupOpen = false
-                                                vm.selectHomeNav(HomeNavTab.HOME)
-                                            },
-                                            icon = {
-                                                Icon(
-                                                    if (!isToolsRoute && state.selectedHomeTab == HomeNavTab.HOME) Icons.Default.Home else Icons.Outlined.Home,
-                                                    contentDescription = "Home"
+                                        val homeSelected = !isToolsRoute && state.selectedHomeTab == HomeNavTab.HOME
+                                        val toolsSelected = isToolsRoute || state.selectedHomeTab == HomeNavTab.TOOLS
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(50.dp)
+                                                .shadow(
+                                                    elevation = if (crystalChrome.isDark) 6.dp else 8.dp,
+                                                    shape = RoundedCornerShape(25.dp),
+                                                    ambientColor = Color.Black.copy(alpha = 0.16f),
+                                                    spotColor = fabAccent.copy(alpha = 0.14f)
                                                 )
-                                            },
-                                            label = { Text("Home") },
-                                            modifier = Modifier.testTag("nav_home")
-                                        )
-                                        NavigationBarItem(
-                                            selected = isToolsRoute || state.selectedHomeTab == HomeNavTab.TOOLS,
-                                            onClick = {
-                                                createRollupOpen = false
-                                                vm.selectHomeNav(HomeNavTab.TOOLS)
-                                            },
-                                            icon = {
-                                                Icon(
-                                                    if (isToolsRoute || state.selectedHomeTab == HomeNavTab.TOOLS) Icons.Default.Build else Icons.Outlined.Build,
-                                                    contentDescription = "Tools and Settings"
+                                                .clip(RoundedCornerShape(25.dp))
+                                                .background(crystalChrome.popoverBg.copy(alpha = if (crystalChrome.isDark) 0.90f else 0.95f))
+                                                .border(0.55.dp, crystalChrome.hairlineBorder, RoundedCornerShape(25.dp))
+                                                .padding(horizontal = 3.dp, vertical = 1.dp)
+                                                .testTag("home_bottom_nav"),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            StudioBottomDockItem(
+                                                label = "Home",
+                                                selectedIcon = Icons.Default.Home,
+                                                unselectedIcon = Icons.Outlined.Home,
+                                                selected = homeSelected,
+                                                accent = fabAccent,
+                                                tag = "nav_home",
+                                                modifier = Modifier.weight(1f),
+                                                onClick = {
+                                                    createRollupOpen = false
+                                                    vm.selectHomeNav(HomeNavTab.HOME)
+                                                }
+                                            )
+                                            StudioBottomDockItem(
+                                                label = "Tools",
+                                                selectedIcon = Icons.Default.Build,
+                                                unselectedIcon = Icons.Outlined.Build,
+                                                selected = toolsSelected,
+                                                accent = fabAccent,
+                                                tag = "nav_tools",
+                                                modifier = Modifier.weight(1f),
+                                                onClick = {
+                                                    createRollupOpen = false
+                                                    vm.selectHomeNav(HomeNavTab.TOOLS)
+                                                }
+                                            )
+                                        }
+
+                                        // Sleek Create action pill aligned on the same bottom baseline
+                                        Row(
+                                            modifier = Modifier
+                                                .height(50.dp)
+                                                .minimumInteractiveComponentSize()
+                                                .shadow(
+                                                    elevation = 6.dp,
+                                                    shape = RoundedCornerShape(25.dp),
+                                                    spotColor = fabAccent.copy(alpha = 0.32f)
                                                 )
-                                            },
-                                            label = { Text("Tools") },
-                                            modifier = Modifier.testTag("nav_tools")
-                                        )
+                                                .glossyPill(
+                                                    shape = RoundedCornerShape(25.dp),
+                                                    colors = listOf(
+                                                        fabAccent,
+                                                        state.themePalette.swatchStops.lastOrNull() ?: fabAccent
+                                                    ),
+                                                    borderColor = Color.White.copy(alpha = if (crystalChrome.isDark) 0.28f else 0.55f),
+                                                    borderWidth = 0.55.dp
+                                                )
+                                                .clickable { createRollupOpen = !createRollupOpen }
+                                                .padding(horizontal = 16.dp)
+                                                .testTag("home_create_fab"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Add,
+                                                contentDescription = if (createRollupOpen) "Close create menu" else "Create Document, Sheet, or Slide",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(19.dp).rotate(fabRotation)
+                                            )
+                                            Text(
+                                                text = if (createRollupOpen) "Close" else "New",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -351,93 +410,91 @@ class MainActivity : ComponentActivity() {
                             Modifier.fillMaxSize().gpuAcceleratedLayer()
                         }
 
+                        // Map top-level routes to directional tab indices for horizontal shared-axis transitions
+                        fun routeIndex(dest: androidx.navigation.NavDestination?): Int = when {
+                            dest?.hasRoute<AppRoute.Tools>() == true -> 1
+                            else -> 0
+                        }
+
                         NavHost(
                             navController = navController,
                             startDestination = AppRoute.Home,
                             modifier = contentModifier,
-                            enterTransition = { MotionTokens.horizontalTabEnter(true) },
-                            exitTransition = { MotionTokens.horizontalTabExit(true) },
-                            popEnterTransition = { MotionTokens.horizontalTabEnter(false) },
-                            popExitTransition = { MotionTokens.horizontalTabExit(false) }
+                            enterTransition = {
+                                val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
+                                MotionTokens.horizontalTabEnter(forward)
+                            },
+                            exitTransition = {
+                                val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
+                                MotionTokens.horizontalTabExit(forward)
+                            },
+                            popEnterTransition = {
+                                val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
+                                MotionTokens.horizontalTabEnter(forward)
+                            },
+                            popExitTransition = {
+                                val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
+                                MotionTokens.horizontalTabExit(forward)
+                            }
                         ) {
                             composable<AppRoute.Home> {
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    HomeScreen(
-                                        state = state,
-                                        onSelectSubView = { vm.selectHomeSubView(it) },
-                                        onResumeActiveTab = {
-                                            val targetId = state.activeTabId ?: state.openTabs.lastOrNull()?.tabId
-                                            if (targetId != null) vm.selectTab(targetId)
-                                        },
-                                        onSelectOpenTab = { vm.selectTab(it) },
-                                        onSearchChange = { vm.setSearchQuery(it) },
-                                        onToggleSearchRegex = { vm.toggleSearchRegex() },
-                                        onToggleSearchCase = { vm.toggleSearchMatchCase() },
-                                        onOpenSearchHit = { vm.openSearchHit(it) },
-                                        onTypeFilterChange = { vm.setTypeFilter(it) },
-                                        onTogglePinnedOnly = { vm.togglePinnedOnly() },
-                                        onSortModeChange = { vm.setSortMode(it) },
-                                        onImportClick = { importLauncher.launch(arrayOf("*/*")) },
-                                        onOpenFile = { vm.openFileEntry(it) },
-                                        onTogglePin = { vm.togglePin(it) },
-                                        onRenameFile = { e, n -> vm.renameEntry(e, n) },
-                                        onDuplicateFile = { vm.duplicateFile(it) },
-                                        onDeleteFile = { vm.deleteEntry(it) },
-                                        onOpenFolder = { vm.openFolder(it) },
-                                        onNavigateUpFolder = { vm.navigateUpFolder() },
-                                        onCreateFolder = { vm.createFolder(it) },
-                                        onMoveFile = { e, f -> vm.moveFile(e, f) },
-                                        onExportPdfShare = { vm.exportFileEntryToPdf(it) },
-                                        onSavePdfToDevice = { entry ->
-                                            pendingPdfEntry = entry
-                                            savePdfLauncher.launch("${entry.title}.pdf")
-                                        }
-                                    )
-
-                                    HomeCreateRollupOverlay(
-                                        visible = createRollupOpen,
-                                        onDismiss = { createRollupOpen = false },
-                                        onCreateDoc = { quickCreateAndOpen(OfficeFileType.DOC) },
-                                        onCreateSheet = { quickCreateAndOpen(OfficeFileType.SHEET) },
-                                        onCreateSlide = { quickCreateAndOpen(OfficeFileType.SLIDE) },
-                                        onImportFile = { importLauncher.launch(arrayOf("*/*")) }
-                                    )
-                                }
+                                HomeScreen(
+                                    state = state,
+                                    onSelectSubView = { vm.selectHomeSubView(it) },
+                                    onResumeActiveTab = {
+                                        val targetId = state.activeTabId ?: state.openTabs.lastOrNull()?.tabId
+                                        if (targetId != null) vm.selectTab(targetId)
+                                    },
+                                    onSelectOpenTab = { vm.selectTab(it) },
+                                    onQuickCreate = { quickCreateAndOpen(it) },
+                                    onSearchChange = { vm.setSearchQuery(it) },
+                                    onToggleSearchRegex = { vm.toggleSearchRegex() },
+                                    onToggleSearchCase = { vm.toggleSearchMatchCase() },
+                                    onOpenSearchHit = { vm.openSearchHit(it) },
+                                    onTypeFilterChange = { vm.setTypeFilter(it) },
+                                    onTogglePinnedOnly = { vm.togglePinnedOnly() },
+                                    onSortModeChange = { vm.setSortMode(it) },
+                                    onImportClick = { importLauncher.launch(arrayOf("*/*")) },
+                                    onOpenFile = { vm.openFileEntry(it) },
+                                    onTogglePin = { vm.togglePin(it) },
+                                    onRenameFile = { e, n -> vm.renameEntry(e, n) },
+                                    onDuplicateFile = { vm.duplicateFile(it) },
+                                    onDeleteFile = { vm.deleteEntry(it) },
+                                    onOpenFolder = { vm.openFolder(it) },
+                                    onNavigateUpFolder = { vm.navigateUpFolder() },
+                                    onCreateFolder = { vm.createFolder(it) },
+                                    onMoveFile = { e, f -> vm.moveFile(e, f) },
+                                    onExportPdfShare = { vm.exportFileEntryToPdf(it) },
+                                    onSavePdfToDevice = { entry ->
+                                        pendingPdfEntry = entry
+                                        savePdfLauncher.launch("${entry.title}.pdf")
+                                    }
+                                )
                             }
 
                             composable<AppRoute.Tools> {
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    ToolsScreen(
-                                        state = state,
-                                        onToggleTheme = { vm.toggleDarkTheme() },
-                                        onSelectThemeMode = { vm.setThemeMode(it) },
-                                        onSelectThemePalette = { vm.setThemePalette(it) },
-                                        onToggleAutoSave = { vm.toggleAutoSave() },
-                                        onSelectDefaultPaper = { vm.setDefaultPaperTheme(it) },
-                                        onImportClick = { importLauncher.launch(arrayOf("*/*")) },
-                                        onOpenFolders = {
-                                            vm.selectHomeSubView(HomeSubView.FILES)
-                                            vm.selectHomeNav(HomeNavTab.HOME)
-                                        },
-                                        onSelectTemplate = { tpl ->
-                                            vm.createAndOpenFile(tpl.title, tpl.type, tpl.id, inCurrentFolder = false)
-                                        },
-                                        onSelectOpenTab = { vm.selectTab(it) },
-                                        onCloseOpenTab = { vm.closeTab(it) },
-                                        onCloseAllTabs = { vm.closeAllTabs() },
-                                        onOpenLocalShare = { showLocalShareDialog = true },
-                                        onOpenRibbonSettings = { showRibbonSettings = true }
-                                    )
-
-                                    HomeCreateRollupOverlay(
-                                        visible = createRollupOpen,
-                                        onDismiss = { createRollupOpen = false },
-                                        onCreateDoc = { quickCreateAndOpen(OfficeFileType.DOC) },
-                                        onCreateSheet = { quickCreateAndOpen(OfficeFileType.SHEET) },
-                                        onCreateSlide = { quickCreateAndOpen(OfficeFileType.SLIDE) },
-                                        onImportFile = { importLauncher.launch(arrayOf("*/*")) }
-                                    )
-                                }
+                                ToolsScreen(
+                                    state = state,
+                                    onSetDarkTheme = { vm.setDarkTheme(it) },
+                                    onSetGlossyPolymorphic = { vm.setGlossyPolymorphic(it) },
+                                    onSelectThemePalette = { vm.setThemePalette(it) },
+                                    onSelectRibbonLayoutMode = { vm.setRibbonLayoutMode(it) },
+                                    onSetMaxOpenTabs = { vm.setMaxOpenTabs(it) },
+                                    onSelectTabSleepMode = { vm.setTabSleepMode(it) },
+                                    onToggleAutoSave = { vm.toggleAutoSave() },
+                                    onSetAutoSaveIntervalSec = { vm.setAutoSaveIntervalSec(it) },
+                                    onSetAutoSaveOnTabSwitch = { vm.setAutoSaveOnTabSwitch(it) },
+                                    onSetAiAutoNamingEnabled = { vm.setAiAutoNamingEnabled(it) },
+                                    onSelectDefaultPaper = { vm.setDefaultPaperTheme(it) },
+                                    onSelectTemplate = { tpl ->
+                                        vm.createAndOpenFile(tpl.title, tpl.type, tpl.id, inCurrentFolder = false)
+                                    },
+                                    onSelectOpenTab = { vm.selectTab(it) },
+                                    onCloseOpenTab = { vm.closeTab(it) },
+                                    onCloseAllTabs = { vm.closeAllTabs() },
+                                    onOpenLocalShare = { showLocalShareDialog = true },
+                                    onOpenRibbonSettings = { showRibbonSettings = true }
+                                )
                             }
 
                             composable<AppRoute.Editor>(
@@ -463,10 +520,12 @@ class MainActivity : ComponentActivity() {
                                         WorkSuiteEditorHost(
                                             openTabs = state.openTabs,
                                             activeTab = tab,
+                                            recentFiles = state.recentFiles,
                                             autoSave = state.autoSaveEnabled,
                                             isDark = state.isDarkTheme,
                                             onHomeClick = { vm.showDashboard() },
                                             onSelectTab = { vm.selectTab(it) },
+                                            onOpenFileEntry = { vm.openFileEntry(it) },
                                             onCloseTab = { vm.closeTab(it) },
                                             onCreateNew = { quickCreateAndOpen(it) },
                                             onCreateFromTemplate = { type, tplId ->
@@ -487,12 +546,25 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onUpdateWorkbook = { wb -> vm.updateActiveSheet { wb } },
                                             onUpdateDoc = { doc -> vm.updateActiveDoc { doc } },
-                                            onUpdateSlides = { deck -> vm.updateActiveSlides { deck } }
+                                            onUpdateSlides = { deck -> vm.updateActiveSlides { deck } },
+                                            onCreateSlidesDeck = { title, deck -> vm.createAndOpenSlideDeck(title, deck) }
                                         )
                                     }
                                 }
                             }
                         }
+                    }
+
+                    // Render quick-create roll-up menu cleanly above the floating bottom dock when in Home/Tools
+                    if (showHomeChrome) {
+                        HomeCreateRollupOverlay(
+                            visible = createRollupOpen,
+                            onDismiss = { createRollupOpen = false },
+                            onCreateDoc = { quickCreateAndOpen(OfficeFileType.DOC) },
+                            onCreateSheet = { quickCreateAndOpen(OfficeFileType.SHEET) },
+                            onCreateSlide = { quickCreateAndOpen(OfficeFileType.SLIDE) },
+                            onImportFile = { importLauncher.launch(arrayOf("*/*")) }
+                        )
                     }
 
                     state.exportingLabel?.let { label ->
@@ -533,3 +605,63 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+// Single animated pill tab inside the floating crystal bottom navigation capsule
+@Composable
+private fun StudioBottomDockItem(
+    label: String,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
+    selected: Boolean,
+    accent: Color,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+    val pillBg by animateColorAsState(
+        targetValue = if (selected) accent.copy(alpha = if (crystal.isDark) 0.24f else 0.14f) else Color.Transparent,
+        animationSpec = spring(stiffness = 500f),
+        label = "dock_pill_bg"
+    )
+    val contentTint by animateColorAsState(
+        targetValue = if (selected) accent else colors.onSurfaceVariant,
+        animationSpec = spring(stiffness = 500f),
+        label = "dock_pill_tint"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 1f,
+        animationSpec = MotionTokens.FloatingPillSpring,
+        label = "dock_icon_scale"
+    )
+
+    Row(
+        modifier = modifier
+            .height(48.dp)
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .background(pillBg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp)
+            .testTag(tag),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (selected) selectedIcon else unselectedIcon,
+            contentDescription = label,
+            tint = contentTint,
+            modifier = Modifier.size(18.dp).scale(iconScale)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = contentTint,
+            maxLines = 1
+        )
+    }
+}
+

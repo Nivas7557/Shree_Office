@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -19,14 +20,20 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.InsertPageBreak
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,13 +41,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import shree.office.ui.components.WsAiFloatingFab
 import shree.office.ui.components.twoFingerPinchZoom
 import shree.office.ui.screens.computeDocPageMetrics
 import shree.office.ui.screens.paginateDocBlocks
+import kotlin.math.roundToInt
 
 // Lightweight, single-parameter Document Editor screen backed by DocsEditorUiState
 @Composable
@@ -60,79 +72,107 @@ fun DocsEditorScreen(
         )
     }
 
+    val p = LocalWsPalette.current
+    val baseDensity = LocalDensity.current
+    val normalizedZoom = if (uiState.zoomPercent <= 0) 100 else uiState.zoomPercent
+    val ribbonScale = (normalizedZoom / 100f).coerceIn(0.76f, 1.28f)
+    val scaledRibbonDensity = remember(baseDensity, ribbonScale) {
+        Density(baseDensity.density * ribbonScale, baseDensity.fontScale)
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
-        WsRibbonTabStrip(
-            tabs = WsWriterRibbonTab.entries.map { it.label },
-            selectedIndex = uiState.ribbonTab.ordinal,
-            isPinned = ribbonPinned,
-            isOverlayOpen = transientRibbonOpen,
-            onTogglePin = {
-                ribbonPinned = !ribbonPinned
-                transientRibbonOpen = false
-            },
-            onFileClick = {
-                transientRibbonOpen = false
-                uiState.onOpenBackstage()
-            },
-            onSelectTab = { idx ->
-                val chosen = WsWriterRibbonTab.entries[idx]
-                if (!ribbonPinned) {
-                    if (transientRibbonOpen && uiState.ribbonTab == chosen) {
+        // Unified pinch-zoom region: scales ribbon & workspace together while excluding tabs, QAT, and status bar
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .twoFingerPinchZoom(onZoomFactor = uiState.onPinchZoom)
+        ) {
+            CompositionLocalProvider(LocalDensity provides scaledRibbonDensity) {
+                WsRibbonTabStrip(
+                    tabs = WsWriterRibbonTab.entries.map { it.label },
+                    selectedIndex = uiState.ribbonTab.ordinal,
+                    isPinned = ribbonPinned,
+                    isOverlayOpen = transientRibbonOpen,
+                    onTogglePin = {
+                        ribbonPinned = !ribbonPinned
                         transientRibbonOpen = false
-                    } else {
-                        uiState.onSelectRibbonTab(chosen)
-                        transientRibbonOpen = true
+                    },
+                    onFileClick = {
+                        transientRibbonOpen = false
+                        uiState.onOpenBackstage()
+                    },
+                    onSelectTab = { idx ->
+                        val chosen = WsWriterRibbonTab.entries[idx]
+                        if (!ribbonPinned) {
+                            if (transientRibbonOpen && uiState.ribbonTab == chosen) {
+                                transientRibbonOpen = false
+                            } else {
+                                uiState.onSelectRibbonTab(chosen)
+                                transientRibbonOpen = true
+                            }
+                        } else {
+                            uiState.onSelectRibbonTab(chosen)
+                        }
+                        if (chosen != WsWriterRibbonTab.DRAW) uiState.onSelectDrawKind(WsWriterDrawKind.SELECT)
                     }
-                } else {
-                    uiState.onSelectRibbonTab(chosen)
-                }
-                if (chosen != WsWriterRibbonTab.DRAW) uiState.onSelectDrawKind(WsWriterDrawKind.SELECT)
-            }
-        )
-        if (ribbonPinned) {
-            WsWriterWordRibbon(uiState = scopedUiState)
-        }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                WsWriterDesktopCanvas(
-                    uiState = scopedUiState,
-                    modifier = Modifier.weight(1f).fillMaxWidth()
                 )
-                WsWriterStatusBar(
-                    currentPage = uiState.currentPage,
-                    totalPages = uiState.totalPages,
-                    wordCount = uiState.doc.countWords(),
-                    viewMode = uiState.viewMode,
-                    zoomPercent = uiState.zoomPercent,
-                    onOpenEditor = { uiState.onOpenDialog("EDITOR") },
-                    onSetViewMode = uiState.onSetViewMode,
-                    onZoomChange = uiState.onSetZoom
-                )
-            }
-            if (!ribbonPinned && transientRibbonOpen) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.08f))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { transientRibbonOpen = false }
-                )
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = transientRibbonOpen,
-                    enter = fadeIn() + slideInVertically { -it / 4 },
-                    exit = fadeOut() + slideOutVertically { -it / 4 },
-                    modifier = Modifier.align(Alignment.TopCenter)
-                ) {
+                if (ribbonPinned) {
                     WsWriterWordRibbon(uiState = scopedUiState)
                 }
             }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                WsWriterDesktopCanvas(
+                    uiState = scopedUiState,
+                    modifier = Modifier.fillMaxSize()
+                )
+                WsAiFloatingFab(
+                    accent = p.themeAccent,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 14.dp),
+                    onClick = uiState.onOpenAiStudio
+                )
+                if (!ribbonPinned && transientRibbonOpen) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.08f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { transientRibbonOpen = false }
+                    )
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = transientRibbonOpen,
+                        enter = fadeIn() + slideInVertically { -it / 4 },
+                        exit = fadeOut() + slideOutVertically { -it / 4 },
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    ) {
+                        CompositionLocalProvider(LocalDensity provides scaledRibbonDensity) {
+                            WsWriterWordRibbon(uiState = scopedUiState)
+                        }
+                    }
+                }
+            }
         }
+
+        // Fixed unscaled bottom status bar
+        WsWriterStatusBar(
+            currentPage = uiState.currentPage,
+            totalPages = uiState.totalPages,
+            wordCount = uiState.doc.countWords(),
+            viewMode = uiState.viewMode,
+            zoomPercent = uiState.zoomPercent,
+            onOpenEditor = { uiState.onOpenDialog("EDITOR") },
+            onSetViewMode = uiState.onSetViewMode,
+            onZoomChange = uiState.onSetZoom
+        )
     }
 }
 
-// Slim Desktop Print Layout Paginated Canvas delegating page rendering & ink overlay to dedicated files
+// Slim Desktop Print Layout & Page Break Paginated Canvas
 @Composable
 fun WsWriterDesktopCanvas(
     uiState: DocsEditorUiState,
@@ -182,11 +222,12 @@ fun WsWriterDesktopCanvas(
         modifier = modifier
             .fillMaxSize()
             .background(deskColor)
-            .twoFingerPinchZoom(onZoomFactor = uiState.onPinchZoom)
     ) {
-        val availableWidthDp = (maxWidth.value - if (uiState.showRuler) 38f else 20f).coerceAtLeast(220f)
+        val showRulersNow = uiState.showRuler && (uiState.viewMode == WsWriterViewMode.PRINT_LAYOUT || uiState.viewMode == WsWriterViewMode.PAGE_BREAK)
+        val availableWidthDp = (maxWidth.value - if (showRulersNow) 38f else 20f).coerceAtLeast(220f)
         val fitScale = (availableWidthDp / metrics.pageWidthDp).coerceIn(0.45f, 1.35f)
-        val effectiveScale = if (uiState.zoomPercent <= 0) fitScale else (uiState.zoomPercent / 100f).coerceIn(0.45f, 1.85f)
+        val zoomMultiplier = if (uiState.zoomPercent <= 0) 1f else (uiState.zoomPercent / 100f).coerceIn(0.45f, 1.85f)
+        val effectiveScale = (fitScale * zoomMultiplier).coerceIn(0.42f, 2.15f)
         val scaledPageW = if (uiState.viewMode == WsWriterViewMode.WEB_LAYOUT) availableWidthDp else metrics.pageWidthDp * effectiveScale
         val scaledPageH = metrics.pageHeightDp * effectiveScale
         val hScroll = rememberScrollState()
@@ -225,7 +266,44 @@ fun WsWriterDesktopCanvas(
                 HorizontalDivider(thickness = 0.6.dp, color = bannerFg.copy(alpha = 0.25f))
             }
 
-            if (uiState.showRuler && uiState.viewMode == WsWriterViewMode.PRINT_LAYOUT) {
+            if (uiState.viewMode == WsWriterViewMode.PAGE_BREAK) {
+                val curH = doc.pageSetup.customPageHeightPt ?: metrics.pageHeightDp
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF1E3A8A).copy(alpha = if (p.isDark) 0.35f else 0.10f))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Outlined.InsertPageBreak, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(14.dp))
+                        Text(
+                            text = "Page Break View • Height ${curH.roundToInt()}pt (${pages.size} pg)",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+                        )
+                    }
+                    if (doc.pageSetup.customPageHeightPt != null) {
+                        Text(
+                            text = "Auto Height",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF2563EB),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xFF2563EB).copy(alpha = 0.14f))
+                                .border(0.55.dp, Color(0xFF2563EB).copy(alpha = 0.45f), CircleShape)
+                                .clickable { uiState.onAdjustPageHeightPt(0f) }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 0.6.dp, color = Color(0xFF2563EB).copy(alpha = 0.3f))
+            }
+
+            if (showRulersNow) {
                 WsHorizontalRuler(
                     pageWidthDp = scaledPageW,
                     marginLeftDp = pageLayout.marginH,
@@ -238,7 +316,7 @@ fun WsWriterDesktopCanvas(
             }
 
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (uiState.showRuler && uiState.viewMode == WsWriterViewMode.PRINT_LAYOUT) {
+                if (showRulersNow) {
                     WsVerticalRuler()
                 }
 

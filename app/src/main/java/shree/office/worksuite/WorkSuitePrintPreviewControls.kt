@@ -125,20 +125,23 @@ fun PrintTabContent(
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 PrintIconChip(
                     "Collated",
                     Icons.Outlined.ContentCopy,
                     settings.printOrder == PrintOrder.COLLATED,
                     accent,
-                    Modifier.fillMaxWidth()
+                    Modifier.weight(1f)
                 ) { onUpdateSettings(settings.copy(printOrder = PrintOrder.COLLATED)) }
                 PrintIconChip(
                     "Uncollated",
                     Icons.Outlined.FilterNone,
                     settings.printOrder == PrintOrder.UNCOLLATED,
                     accent,
-                    Modifier.fillMaxWidth()
+                    Modifier.weight(1f)
                 ) { onUpdateSettings(settings.copy(printOrder = PrintOrder.UNCOLLATED)) }
             }
         }
@@ -219,9 +222,9 @@ fun PrintTabContent(
             ) {
                 PrintDuplexMode.entries.forEach { d ->
                     val lbl = when (d) {
-                        PrintDuplexMode.ONE_SIDED -> "1-Side"
-                        PrintDuplexMode.DUPLEX_LONG -> "Long"
-                        PrintDuplexMode.DUPLEX_SHORT -> "Short"
+                        PrintDuplexMode.ONE_SIDED -> "One-Sided"
+                        PrintDuplexMode.DUPLEX_LONG -> "Long Edge"
+                        PrintDuplexMode.DUPLEX_SHORT -> "Short Edge"
                     }
                     PrintIconChip(lbl, Icons.Outlined.FlipToFront, settings.duplexMode == d, accent) {
                         onUpdateSettings(settings.copy(duplexMode = d))
@@ -517,13 +520,21 @@ private fun PrintSectionBox(title: String, content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(p.ribbonBrush)
-            .border(0.7.dp, p.divider, RoundedCornerShape(10.dp))
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(p.elevatedBg)
+            .border(0.55.dp, p.divider, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(title, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text = title.uppercase(),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.6.sp,
+            color = p.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         content()
     }
 }
@@ -541,21 +552,21 @@ fun PrintIconChip(
     Row(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (selected) accent.copy(alpha = 0.17f) else p.inputBg)
-            .border(if (selected) 1.dp else 0.7.dp, if (selected) accent else p.divider, RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) accent.copy(alpha = 0.16f) else p.inputBg)
+            .border(if (selected) 0.85.dp else 0.55.dp, if (selected) accent else p.divider, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
         if (icon != null) {
-            Icon(icon, null, tint = if (selected) accent else p.textSecondary, modifier = Modifier.size(12.dp))
-            Spacer(Modifier.width(3.dp))
+            Icon(icon, null, tint = if (selected) accent else p.textSecondary, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(5.dp))
         }
         Text(
             label,
-            fontSize = 10.sp,
+            fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) accent else p.textPrimary,
             maxLines = 1,

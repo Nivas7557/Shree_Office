@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.InsertPageBreak
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Title
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -61,8 +64,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -80,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import kotlin.math.roundToInt
 
 // Fully live Writer Ribbon (every option updates real document content/style!)
 @Composable
@@ -455,6 +461,7 @@ fun WsSlidesCanvas(
     drawTool: WsDrawTool,
     strokes: List<WsInkStroke>,
     zoomPercent: Int = 100,
+    viewMode: WsSlidesViewMode = WsSlidesViewMode.NORMAL,
     onAddStroke: (WsInkStroke) -> Unit,
     onEraseNear: (Offset) -> Unit,
     onSelectSlide: (Int) -> Unit,
@@ -465,11 +472,36 @@ fun WsSlidesCanvas(
     val p = LocalWsPalette.current
     val livePoints = remember { mutableStateListOf<Offset>() }
     val slideScale = (zoomPercent / 100f).coerceIn(0.6f, 1.8f)
+    val isPageBreakMode = viewMode == WsSlidesViewMode.PAGE_BREAK
+    val pageBreakBlue = Color(0xFF2563EB)
 
     Column(
         modifier = modifier.fillMaxSize().background(p.chromeBrush).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (isPageBreakMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(pageBreakBlue.copy(alpha = if (p.isDark) 0.28f else 0.10f))
+                    .border(0.6.dp, pageBreakBlue.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Outlined.InsertPageBreak, contentDescription = null, tint = pageBreakBlue, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = "Page Break View • Slide ${activeIndex + 1} (${(960 * slideScale).roundToInt()}×${(540 * slideScale).roundToInt()}pt)",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+                    )
+                }
+                Text("16:9 Fit", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = pageBreakBlue)
+            }
+        }
         AnimatedContent(
             targetState = activeIndex,
             transitionSpec = {
@@ -487,7 +519,13 @@ fun WsSlidesCanvas(
             val accentCol = Color(current.accentHex)
 
             Surface(
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .then(
+                        if (isPageBreakMode) Modifier.border(1.4.dp, pageBreakBlue.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+                        else Modifier
+                    ),
                 color = slideBg,
                 shadowElevation = 3.dp,
                 shape = RoundedCornerShape(6.dp)
@@ -589,6 +627,39 @@ fun WsSlidesCanvas(
                         }
                         strokes.filter { it.pageIndex == idx }.forEach { draw(it.points, it.color, it.widthPx) }
                         if (livePoints.size > 1) draw(livePoints, Color(0xFFD24726), 5f)
+                    }
+                    // Desktop-style blue dashed safe-print margin & page-break boundary lines
+                    if (isPageBreakMode) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+                            val insetX = size.width * 0.055f
+                            val insetY = size.height * 0.07f
+                            drawRect(
+                                color = pageBreakBlue.copy(alpha = 0.78f),
+                                topLeft = Offset(insetX, insetY),
+                                size = Size((size.width - insetX * 2f).coerceAtLeast(12f), (size.height - insetY * 2f).coerceAtLeast(12f)),
+                                style = Stroke(width = 1.6.dp.toPx(), pathEffect = dash)
+                            )
+                            drawLine(
+                                color = pageBreakBlue,
+                                start = Offset(0f, size.height - 2f),
+                                end = Offset(size.width, size.height - 2f),
+                                strokeWidth = 2.4.dp.toPx(),
+                                pathEffect = dash
+                            )
+                        }
+                        Text(
+                            text = "Slide ${idx + 1} Break",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .clip(CircleShape)
+                                .background(pageBreakBlue.copy(alpha = 0.88f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
                     }
                 }
             }

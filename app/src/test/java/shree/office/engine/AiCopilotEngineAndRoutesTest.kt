@@ -6,13 +6,21 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import shree.office.data.OfficeTemplates
+import shree.office.model.FileEntry
+import shree.office.model.OfficeFileType
+import shree.office.model.OpenTab
 import shree.office.model.SheetCell
 import shree.office.model.SlideDeck
 import shree.office.model.SlideElement
 import shree.office.model.SlideElementKind
 import shree.office.model.SlidePage
+import shree.office.model.TabSleepMode
 import shree.office.model.Worksheet
 import shree.office.navigation.AppRoute
+import shree.office.viewmodel.HomeNavTab
+import shree.office.viewmodel.RibbonLayoutMode
+import shree.office.worksuite.WsBackstageSection
 
 class AiCopilotEngineAndRoutesTest {
 
@@ -25,6 +33,58 @@ class AiCopilotEngineAndRoutesTest {
         assertEquals(AppRoute.Home, Json.decodeFromString<AppRoute>(homeJson))
         assertEquals(AppRoute.Tools, Json.decodeFromString<AppRoute>(toolsJson))
         assertEquals(AppRoute.Editor("tab_42"), Json.decodeFromString<AppRoute>(editorJson))
+    }
+
+    @Test
+    fun suiteProfilesSleepModesBackstageAndStarterGuidesAreConfigured() {
+        // Verify Essentials, Advanced, Custom suite profiles
+        assertEquals(listOf(RibbonLayoutMode.ESSENTIAL, RibbonLayoutMode.ADVANCED, RibbonLayoutMode.CUSTOM), RibbonLayoutMode.entries)
+        assertEquals(RibbonLayoutMode.ADVANCED, RibbonLayoutMode.fromId("ADVANCED"))
+
+        // Verify HomeNavTab contains streamlined Home and Tools tabs (AI lives in Tools tab & workspace FAB)
+        assertEquals(listOf(HomeNavTab.HOME, HomeNavTab.TOOLS), HomeNavTab.entries)
+
+        // Verify TabSleepMode and OpenTab.isSleeping default/copy
+        assertEquals(listOf(TabSleepMode.OFF, TabSleepMode.SMART, TabSleepMode.LOW_RAM), TabSleepMode.entries)
+        val tab = OpenTab(
+            fileEntry = FileEntry(
+                path = "/tmp/guide.omnidoc",
+                name = "guide.omnidoc",
+                title = "Guide",
+                relativeFolder = "",
+                isFolder = false,
+                type = OfficeFileType.DOC
+            ),
+            type = OfficeFileType.DOC,
+            isSleeping = true
+        )
+        assertTrue(tab.isSleeping)
+
+        // Verify left-side File overlay includes Recent, New, Open, Save, Save As, Print Preview, Share, Info, Close
+        val sections = WsBackstageSection.entries.toSet()
+        assertTrue(
+            sections.containsAll(
+                listOf(
+                    WsBackstageSection.RECENT,
+                    WsBackstageSection.NEW,
+                    WsBackstageSection.OPEN,
+                    WsBackstageSection.SAVE,
+                    WsBackstageSection.SAVE_AS,
+                    WsBackstageSection.PRINT_PREVIEW,
+                    WsBackstageSection.SHARE,
+                    WsBackstageSection.INFO,
+                    WsBackstageSection.CLOSE
+                )
+            )
+        )
+
+        // Verify multi-page starter guides exist for all 4 document types
+        assertTrue(OfficeTemplates.createDoc("doc_proposal_guide").blocks.size >= 4)
+        assertTrue(OfficeTemplates.createDoc("pdf_startup_guide").blocks.size >= 4)
+        assertTrue(OfficeTemplates.createSheet("xl_startup_guide").sheets.size >= 2)
+        assertTrue(OfficeTemplates.createSlideDeck("ppt_startup_guide").slides.size >= 2)
+        assertTrue(OfficeTemplates.CATALOG.any { it.id == "xl_startup_guide" })
+        assertTrue(OfficeTemplates.CATALOG.any { it.id == "ppt_startup_guide" })
     }
 
     @Test

@@ -22,7 +22,7 @@ import shree.office.ui.theme.AppThemePalette
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
-// Top-level bottom navigation destinations inside the Home Shell (Left: Home, Right: Tools)
+// Top-level bottom navigation destinations inside the Home Shell (Home, Tools)
 enum class HomeNavTab(val label: String) {
     HOME("Home"),
     TOOLS("Tools")
@@ -42,12 +42,14 @@ enum class FileSortMode(val label: String) {
     TYPE("By Type")
 }
 
-// Customizable Ribbon & Menu density mode selectable in Settings
+// Unified 3-tier Suite Profile selectable in App Settings (Essentials, Advanced, Custom)
 enum class RibbonLayoutMode(val label: String, val subtitle: String) {
-    ESSENTIAL("Essential", "Core everyday tools"),
-    ADVANCED("Advanced", "Full desktop suite tree");
+    ESSENTIAL("Essentials", "Clean everyday toolbar"),
+    ADVANCED("Advanced", "Full desktop suite power"),
+    CUSTOM("Custom", "Tailor Writer & Sheets tools");
 
     companion object {
+        // Parses a saved suite profile safely
         fun fromId(id: String?): RibbonLayoutMode =
             entries.find { it.name.equals(id, ignoreCase = true) } ?: ESSENTIAL
     }
@@ -60,9 +62,14 @@ data class OfficeUiState(
     val themePalette: AppThemePalette = AppThemePalette.AURORA_MIST,
     val ribbonLayoutMode: RibbonLayoutMode = RibbonLayoutMode.ESSENTIAL,
     val ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
+    val maxOpenTabs: Int = 6,
+    val tabSleepMode: TabSleepMode = TabSleepMode.SMART,
     val wordRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(),
     val excelRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(),
     val autoSaveEnabled: Boolean = true,
+    val autoSaveIntervalSec: Int = 1,
+    val autoSaveOnTabSwitch: Boolean = true,
+    val aiAutoNamingEnabled: Boolean = true,
     val defaultPaperTheme: PaperTheme = PaperTheme.CRISP,
     val selectedHomeTab: HomeNavTab = HomeNavTab.HOME,
     val homeSubView: HomeSubView = HomeSubView.RECENT,
@@ -96,6 +103,15 @@ data class OfficeUiState(
             isDarkTheme -> AppThemeMode.DARK
             else -> AppThemeMode.LIGHT
         }
+
+    // Human-readable active surface name shown beside the Theme Surface controls
+    val surfaceModeBadge: String
+        get() = when {
+            isDarkTheme && glossyPolymorphic -> "Dark Glass"
+            !isDarkTheme && glossyPolymorphic -> "Light Glass"
+            isDarkTheme -> "Dark"
+            else -> "Light"
+        }
 }
 
 // Central MVVM ViewModel coordinating multi-tab document sessions, debounced low-RAM persistence, undo/redo, and File Manager storage
@@ -118,15 +134,20 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
-        // Restore persisted crystal theme, paper, auto-save & ribbon preferences immediately so first frame matches user choice
+        // Restore persisted theme, ribbon profile, tab limit, and sleep mode preferences before first frame
         val savedDark = repository.getIsDarkTheme()
         val savedGlossy = repository.getGlossyPolymorphic()
         val savedPalette = AppThemePalette.fromId(repository.getThemePaletteId())
         val savedLayout = RibbonLayoutMode.fromId(repository.getRibbonLayoutMode())
         val savedDockPos = repository.getRibbonDockPosition()
+        val savedMaxTabs = repository.getMaxOpenTabs()
+        val savedSleepMode = repository.getTabSleepMode()
         val savedWordCfg = repository.getWordRibbonConfig()
         val savedExcelCfg = repository.getExcelRibbonConfig()
         val savedAutoSave = repository.getAutoSaveEnabled()
+        val savedAutoSaveInterval = repository.getAutoSaveIntervalSec()
+        val savedAutoSaveOnSwitch = repository.getAutoSaveOnTabSwitch()
+        val savedAiAutoNaming = repository.getAiAutoNamingEnabled()
         val savedDefaultPaper = repository.getDefaultPaperTheme()
         _uiState.update {
             it.copy(
@@ -135,9 +156,14 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 themePalette = savedPalette,
                 ribbonLayoutMode = savedLayout,
                 ribbonDockPosition = savedDockPos,
+                maxOpenTabs = savedMaxTabs,
+                tabSleepMode = savedSleepMode,
                 wordRibbonConfig = savedWordCfg,
                 excelRibbonConfig = savedExcelCfg,
                 autoSaveEnabled = savedAutoSave,
+                autoSaveIntervalSec = savedAutoSaveInterval,
+                autoSaveOnTabSwitch = savedAutoSaveOnSwitch,
+                aiAutoNamingEnabled = savedAiAutoNaming,
                 defaultPaperTheme = savedDefaultPaper
             )
         }
@@ -172,9 +198,19 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     // Toggles between Dark and Light polarity (preserves Glossy Polymorphic state) and persists preference
     fun toggleDarkTheme() {
-        val next = !_uiState.value.isDarkTheme
-        repository.setIsDarkTheme(next)
-        _uiState.update { it.copy(isDarkTheme = next) }
+        setDarkTheme(!_uiState.value.isDarkTheme)
+    }
+
+    // Explicitly sets Dark or Light polarity independently of Glossy surface state
+    fun setDarkTheme(dark: Boolean) {
+        repository.setIsDarkTheme(dark)
+        _uiState.update { it.copy(isDarkTheme = dark) }
+    }
+
+    // Explicitly enables or disables Glossy glass surface independently of Dark/Light polarity
+    fun setGlossyPolymorphic(enabled: Boolean) {
+        repository.setGlossyPolymorphic(enabled)
+        _uiState.update { it.copy(glossyPolymorphic = enabled) }
     }
 
     // Switches between clean Light, clean Dark, and custom Glossy Polymorphic themes
@@ -203,16 +239,103 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(themePalette = palette) }
     }
 
-    // Switches between Essential (clean beginner tools) and Advanced (full MS Office menu tree)
+    // Switches unified Suite Profile across Essentials, Advanced, and Custom modes
     fun setRibbonLayoutMode(mode: RibbonLayoutMode) {
         repository.setRibbonLayoutMode(mode.name)
-        val mapped = if (mode == RibbonLayoutMode.ADVANCED) WorkspaceRibbonMode.PRO else WorkspaceRibbonMode.ESSENTIAL
+        val mapped = when (mode) {
+            RibbonLayoutMode.ESSENTIAL -> WorkspaceRibbonMode.ESSENTIAL
+            RibbonLayoutMode.ADVANCED -> WorkspaceRibbonMode.PRO
+            RibbonLayoutMode.CUSTOM -> WorkspaceRibbonMode.CUSTOM
+        }
         val nextWord = _uiState.value.wordRibbonConfig.withMode(mapped)
         val nextExcel = _uiState.value.excelRibbonConfig.withMode(mapped)
         repository.setWordRibbonConfig(nextWord)
         repository.setExcelRibbonConfig(nextExcel)
         _uiState.update {
             it.copy(ribbonLayoutMode = mode, wordRibbonConfig = nextWord, excelRibbonConfig = nextExcel)
+        }
+    }
+
+    // Updates max open tabs count (2..12) and trims oldest inactive tabs if currently above the limit
+    fun setMaxOpenTabs(count: Int) {
+        val clamped = count.coerceIn(2, 12)
+        repository.setMaxOpenTabs(clamped)
+        val evicted = mutableListOf<OpenTab>()
+        _uiState.update { state ->
+            var list = state.openTabs
+            while (list.size > clamped) {
+                val victim = list.filter { it.tabId != state.activeTabId }.minByOrNull { it.lastAccessedAt }
+                    ?: break
+                evicted.add(victim)
+                list = list.filterNot { it.tabId == victim.tabId }
+            }
+            state.copy(
+                maxOpenTabs = clamped,
+                openTabs = list,
+                statusBanner = if (evicted.isNotEmpty()) "Trimmed ${evicted.size} oldest tab(s) for $clamped-tab limit" else state.statusBanner
+            )
+        }
+        if (evicted.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                evicted.forEach { tab ->
+                    pendingSaveJobs.remove(tab.tabId)?.cancel()
+                    persistTabSync(tab)
+                }
+            }
+        }
+    }
+
+    // Updates background Tab Sleep mode and immediately applies hibernation rules
+    fun setTabSleepMode(mode: TabSleepMode) {
+        repository.setTabSleepMode(mode)
+        _uiState.update { it.copy(tabSleepMode = mode) }
+        enforceSleepPolicyAsync()
+    }
+
+    // Applies background tab sleep rules on a worker thread after flushing dirty tabs
+    private fun enforceSleepPolicyAsync() {
+        val snap = _uiState.value
+        val activeId = snap.activeTabId
+        val mode = snap.tabSleepMode
+        val keepAwakeCount = when (mode) {
+            TabSleepMode.OFF -> Int.MAX_VALUE
+            TabSleepMode.SMART -> 2
+            TabSleepMode.LOW_RAM -> 1
+        }
+        val awakeIds = snap.openTabs
+            .sortedByDescending { if (it.tabId == activeId) Long.MAX_VALUE else it.lastAccessedAt }
+            .take(keepAwakeCount)
+            .map { it.tabId }
+            .toSet()
+
+        val dirtyToFlush = snap.openTabs.filter { it.tabId !in awakeIds && it.isDirty }
+        if (dirtyToFlush.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                dirtyToFlush.forEach { tab ->
+                    pendingSaveJobs.remove(tab.tabId)?.cancel()
+                    persistTabSync(tab)
+                }
+            }
+        }
+
+        _uiState.update { state ->
+            val updated = state.openTabs.map { tab ->
+                if (mode == TabSleepMode.OFF || tab.tabId in awakeIds) {
+                    if (tab.isSleeping) tab.copy(isSleeping = false) else tab
+                } else {
+                    // Put older background tab to sleep; LOW_RAM also drops in-memory payload after persisting
+                    tab.copy(
+                        isSleeping = true,
+                        isDirty = false,
+                        undoStack = emptyList(),
+                        redoStack = emptyList(),
+                        docDocument = if (mode == TabSleepMode.LOW_RAM) null else tab.docDocument,
+                        sheetWorkbook = if (mode == TabSleepMode.LOW_RAM) null else tab.sheetWorkbook,
+                        slideDeck = if (mode == TabSleepMode.LOW_RAM) null else tab.slideDeck
+                    )
+                }
+            }
+            state.copy(openTabs = updated)
         }
     }
 
@@ -302,6 +425,25 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(autoSaveEnabled = next) }
     }
 
+    // Sets custom background auto-save cadence (1=Instant, 5s, 15s, 30s)
+    fun setAutoSaveIntervalSec(seconds: Int) {
+        val safe = if (seconds in listOf(1, 5, 15, 30)) seconds else 1
+        repository.setAutoSaveIntervalSec(safe)
+        _uiState.update { it.copy(autoSaveIntervalSec = safe) }
+    }
+
+    // Toggles automatic flush when switching between tabs or leaving the editor
+    fun setAutoSaveOnTabSwitch(enabled: Boolean) {
+        repository.setAutoSaveOnTabSwitch(enabled)
+        _uiState.update { it.copy(autoSaveOnTabSwitch = enabled) }
+    }
+
+    // Toggles AI-assisted automatic naming when saving untitled new files
+    fun setAiAutoNamingEnabled(enabled: Boolean) {
+        repository.setAiAutoNamingEnabled(enabled)
+        _uiState.update { it.copy(aiAutoNamingEnabled = enabled) }
+    }
+
     // Sets the preferred default paper theme applied to newly created Word documents and persists preference
     fun setDefaultPaperTheme(theme: PaperTheme) {
         repository.setDefaultPaperTheme(theme)
@@ -310,7 +452,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     // Switches the active bottom Home navigation tab (Home or Tools) and returns to the Home shell
     fun selectHomeNav(tab: HomeNavTab) {
-        flushActiveTabSave()
+        if (_uiState.value.autoSaveOnTabSwitch) flushActiveTabSave()
         _uiState.update { it.copy(selectedHomeTab = tab, isViewingEditor = false) }
     }
 
@@ -463,6 +605,34 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             refreshFilesSync()
             openFileEntry(entry)
             _uiState.update { it.copy(statusBanner = "Created ${entry.title} (${deck.slides.size} slides)") }
+        }
+    }
+
+    // Creates a populated Writer document directly from AI-generated content and opens it immediately
+    fun createDocumentFromText(title: String, body: String) {
+        val paperPref = _uiState.value.defaultPaperTheme
+        viewModelScope.launch(Dispatchers.IO) {
+            val cleanTitle = title.trim().ifBlank { "AI Draft" }.take(40)
+            val entry = repository.createFile(cleanTitle, OfficeFileType.DOC, "doc_blank", "")
+            val f = File(entry.path)
+            val paragraphs = body.split(Regex("""\n{2,}"""))
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .ifEmpty { listOf(body.trim()) }
+            val blocks = buildList {
+                add(DocBlock(type = DocBlockType.TITLE, text = cleanTitle))
+                paragraphs.forEach { para ->
+                    add(DocBlock(type = DocBlockType.PARAGRAPH, text = para))
+                }
+            }
+            val doc = DocDocument(
+                blocks = blocks,
+                pageSetup = PageSetup(paperTheme = paperPref)
+            )
+            repository.saveDoc(f, doc)
+            refreshFilesSync()
+            openFileEntry(entry)
+            _uiState.update { it.copy(statusBanner = "Draft opened in Writer") }
         }
     }
 
@@ -637,17 +807,29 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                         isViewingEditor = true
                     )
                 } else {
+                    val now = System.currentTimeMillis()
+                    var nextTabs = state.openTabs + newTab.copy(lastAccessedAt = now)
+                    var notice: String? = null
+                    while (nextTabs.size > state.maxOpenTabs) {
+                        val victim = nextTabs.filter { it.tabId != newTab.tabId }.minByOrNull { it.lastAccessedAt } ?: break
+                        pendingSaveJobs.remove(victim.tabId)?.cancel()
+                        persistTabSync(victim)
+                        nextTabs = nextTabs.filterNot { it.tabId == victim.tabId }
+                        notice = "Max tabs (${state.maxOpenTabs}) reached — saved & closed ${victim.fileEntry.title}"
+                    }
                     state.copy(
-                        openTabs = state.openTabs + newTab,
+                        openTabs = nextTabs,
                         activeTabId = newTab.tabId,
-                        isViewingEditor = true
+                        isViewingEditor = true,
+                        statusBanner = notice ?: state.statusBanner
                     )
                 }
             }
+            enforceSleepPolicyAsync()
         }
     }
 
-    // Opens a FileEntry in the active window stack (or activates it if already open)
+    // Opens a FileEntry in the active window stack (enforcing maxOpenTabs and waking sleeping tabs)
     fun openFileEntry(entry: FileEntry) {
         if (entry.isFolder) {
             val nextFolder = if (_uiState.value.currentFolder.isEmpty()) entry.name else "${_uiState.value.currentFolder}/${entry.name}"
@@ -657,7 +839,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         flushActiveTabSave()
         val existing = _uiState.value.openTabs.find { it.fileEntry.path == entry.path }
         if (existing != null) {
-            _uiState.update { it.copy(activeTabId = existing.tabId, isViewingEditor = true) }
+            selectTab(existing.tabId)
             return
         }
         val type = entry.type ?: return
@@ -672,23 +854,84 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { state ->
                 val dedup = state.openTabs.find { it.fileEntry.path == entry.path }
                 if (dedup != null) {
-                    state.copy(activeTabId = dedup.tabId, isViewingEditor = true)
-                } else {
                     state.copy(
-                        openTabs = state.openTabs + newTab,
-                        activeTabId = newTab.tabId,
+                        openTabs = state.openTabs.map {
+                            if (it.tabId == dedup.tabId) it.copy(isSleeping = false, lastAccessedAt = System.currentTimeMillis()) else it
+                        },
+                        activeTabId = dedup.tabId,
                         isViewingEditor = true
+                    )
+                } else {
+                    val now = System.currentTimeMillis()
+                    var nextTabs = state.openTabs + newTab.copy(lastAccessedAt = now)
+                    var notice: String? = null
+                    while (nextTabs.size > state.maxOpenTabs) {
+                        val victim = nextTabs.filter { it.tabId != newTab.tabId }.minByOrNull { it.lastAccessedAt } ?: break
+                        pendingSaveJobs.remove(victim.tabId)?.cancel()
+                        persistTabSync(victim)
+                        nextTabs = nextTabs.filterNot { it.tabId == victim.tabId }
+                        notice = "Max tabs (${state.maxOpenTabs}) reached — saved & closed ${victim.fileEntry.title}"
+                    }
+                    state.copy(
+                        openTabs = nextTabs,
+                        activeTabId = newTab.tabId,
+                        isViewingEditor = true,
+                        statusBanner = notice ?: state.statusBanner
                     )
                 }
             }
+            enforceSleepPolicyAsync()
         }
     }
 
-    // Activates a specific open window from the bottom-left roll-up window stack
+    // Activates a specific open tab and transparently wakes sleeping or deep-hibernated tabs from disk
     fun selectTab(tabId: String) {
-        if (tabId == _uiState.value.activeTabId && _uiState.value.isViewingEditor) return
-        flushActiveTabSave()
-        _uiState.update { it.copy(activeTabId = tabId, isViewingEditor = true) }
+        val target = _uiState.value.openTabs.find { it.tabId == tabId } ?: return
+        if (tabId == _uiState.value.activeTabId && _uiState.value.isViewingEditor && !target.isSleeping) return
+        if (_uiState.value.autoSaveOnTabSwitch) flushActiveTabSave()
+
+        val needsDiskWake = when (target.type) {
+            OfficeFileType.DOC -> target.docDocument == null
+            OfficeFileType.SHEET -> target.sheetWorkbook == null
+            OfficeFileType.SLIDE -> target.slideDeck == null
+            OfficeFileType.PDF -> false
+        }
+        if (needsDiskWake) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val f = File(target.fileEntry.path)
+                val wokenDoc = if (target.type == OfficeFileType.DOC) repository.loadDoc(f) else null
+                val wokenSheet = if (target.type == OfficeFileType.SHEET) repository.loadSheet(f) else null
+                val wokenDeck = if (target.type == OfficeFileType.SLIDE) repository.loadSlideDeck(f) else null
+                _uiState.update { state ->
+                    state.copy(
+                        openTabs = state.openTabs.map { t ->
+                            if (t.tabId != tabId) t
+                            else t.copy(
+                                isSleeping = false,
+                                lastAccessedAt = System.currentTimeMillis(),
+                                docDocument = wokenDoc ?: t.docDocument,
+                                sheetWorkbook = wokenSheet ?: t.sheetWorkbook,
+                                slideDeck = wokenDeck ?: t.slideDeck
+                            )
+                        },
+                        activeTabId = tabId,
+                        isViewingEditor = true
+                    )
+                }
+                enforceSleepPolicyAsync()
+            }
+        } else {
+            _uiState.update { state ->
+                state.copy(
+                    openTabs = state.openTabs.map { t ->
+                        if (t.tabId == tabId) t.copy(isSleeping = false, lastAccessedAt = System.currentTimeMillis()) else t
+                    },
+                    activeTabId = tabId,
+                    isViewingEditor = true
+                )
+            }
+            enforceSleepPolicyAsync()
+        }
     }
 
     // Closes an open window (auto-saving first) and switches to a neighbor window or Home
@@ -756,16 +999,55 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Saves the currently active document window immediately and notifies the user
+    // Returns true if the filename is an auto-generated default placeholder suitable for AI auto-naming
+    private fun isDefaultUntitledName(title: String): Boolean {
+        val t = title.trim()
+        return t.isEmpty() ||
+            t.startsWith("Untitled_", ignoreCase = true) ||
+            t.equals("Untitled", ignoreCase = true) ||
+            t.matches(Regex("^(Document|Workbook|Spreadsheet|Presentation|Book|AutoDeck)[ _0-9]*$", RegexOption.IGNORE_CASE))
+    }
+
+    // Saves the currently active document window immediately and auto-names untitled files when enabled
     fun saveActiveTab() {
-        val tab = _uiState.value.activeTab ?: return
+        val snap = _uiState.value
+        val tab = snap.activeTab ?: return
         pendingSaveJobs.remove(tab.tabId)?.cancel()
-        persistTabImmediately(tab, refreshAfter = true)
-        _uiState.update { state ->
-            state.copy(
-                openTabs = state.openTabs.map { if (it.tabId == tab.tabId) it.copy(isDirty = false) else it },
-                statusBanner = "Saved ${tab.fileEntry.title}"
-            )
+        viewModelScope.launch(Dispatchers.IO) {
+            persistTabSync(tab)
+            var finalTitle = tab.fileEntry.title
+            // Derive a content-aware title via AI if user saves an untitled file without naming it
+            if (snap.aiAutoNamingEnabled && isDefaultUntitledName(tab.fileEntry.title)) {
+                val suggested = shree.office.engine.AiCopilotEngine.suggestSmartTitle(
+                    type = tab.type,
+                    doc = tab.docDocument,
+                    workbook = tab.sheetWorkbook,
+                    deck = tab.slideDeck
+                )
+                if (!suggested.isNullOrBlank()) {
+                    val renamed = repository.renameEntryUnique(tab.fileEntry.path, suggested)
+                    if (renamed != null) {
+                        finalTitle = renamed.title
+                        _uiState.update { state ->
+                            state.copy(
+                                openTabs = state.openTabs.map {
+                                    if (it.tabId == tab.tabId) it.copy(fileEntry = renamed, isDirty = false) else it
+                                },
+                                statusBanner = "AI auto-named & saved: $finalTitle"
+                            )
+                        }
+                        refreshFilesSync()
+                        return@launch
+                    }
+                }
+            }
+            refreshFilesSync()
+            _uiState.update { state ->
+                state.copy(
+                    openTabs = state.openTabs.map { if (it.tabId == tab.tabId) it.copy(isDirty = false) else it },
+                    statusBanner = "Saved $finalTitle"
+                )
+            }
         }
     }
 
@@ -862,10 +1144,25 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Renames the currently active document from the File Backstage ribbon tab
+    // Renames the active document; falls back to AI title generation when user leaves the name blank
     fun renameActiveTab(newTitle: String) {
-        val tab = _uiState.value.activeTab ?: return
-        renameEntry(tab.fileEntry, newTitle)
+        val snap = _uiState.value
+        val tab = snap.activeTab ?: return
+        val resolvedTitle = newTitle.trim().ifBlank {
+            if (snap.aiAutoNamingEnabled) {
+                shree.office.engine.AiCopilotEngine.suggestSmartTitle(
+                    type = tab.type,
+                    doc = tab.docDocument,
+                    workbook = tab.sheetWorkbook,
+                    deck = tab.slideDeck
+                ).orEmpty()
+            } else ""
+        }
+        if (resolvedTitle.isBlank()) {
+            _uiState.update { it.copy(statusBanner = "Enter a file name first") }
+            return
+        }
+        renameEntry(tab.fileEntry, resolvedTitle)
     }
 
     // ========================================================================
@@ -1018,12 +1315,17 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         restoredTab?.let { scheduleDebouncedSave(it) }
     }
 
-    // Schedules a debounced background write so rapid typing never causes disk or GC lag
+    // Schedules a debounced background write honoring the user's configured auto-save interval
     private fun scheduleDebouncedSave(tab: OpenTab) {
-        if (!_uiState.value.autoSaveEnabled) return
+        val snap = _uiState.value
+        if (!snap.autoSaveEnabled) return
+        val delayMs = when (snap.autoSaveIntervalSec) {
+            1 -> AUTOSAVE_DEBOUNCE_MS
+            else -> snap.autoSaveIntervalSec * 1000L
+        }
         pendingSaveJobs[tab.tabId]?.cancel()
         pendingSaveJobs[tab.tabId] = viewModelScope.launch(Dispatchers.IO) {
-            delay(AUTOSAVE_DEBOUNCE_MS)
+            delay(delayMs)
             val latestTab = _uiState.value.openTabs.find { it.tabId == tab.tabId } ?: return@launch
             persistTabSync(latestTab)
             _uiState.update { state ->

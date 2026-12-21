@@ -1,17 +1,28 @@
 package shree.office.engine
 
 import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 // 3-Tier AI Engine architecture requested by user:
 // 1) ZERO_RAM -> Primary inbuilt 0 MB instant engine (no internet, no download, no RAM overhead)
-// 2) LOCAL_TINY_NLP / LOCAL_MICRO_LLM -> Secondary open-source one-time downloadable models in Settings
+// 2) LOCAL_TINY_NLP / LOCAL_MICRO_LLM -> Secondary open-source one-time downloadable or locally uploaded models
 // 3) CUSTOM_API -> Tertiary private API-based BYOK providers (Gemini, Groq, OpenAI, DeepSeek, OpenRouter, Ollama)
 enum class AiTier(val label: String, val badge: String, val description: String) {
     ZERO_RAM(
@@ -22,12 +33,12 @@ enum class AiTier(val label: String, val badge: String, val description: String)
     LOCAL_TINY_NLP(
         "MiniLM-L6-v2 (Open-Source)",
         "~23 MB • Local",
-        "Quantized ONNX embedding/NLP pack downloaded once for deeper offline semantic matching."
+        "Quantized ONNX embedding/NLP pack downloaded once or imported locally for deeper offline semantic matching."
     ),
     LOCAL_MICRO_LLM(
         "SmolLM2-135M (Open-Source)",
         "~105 MB • Local",
-        "Compact HuggingFace Q4 GGUF model downloaded once for offline drafting & summarization."
+        "Compact HuggingFace Q4 GGUF model downloaded once or uploaded locally for offline drafting & summarization."
     ),
     CUSTOM_API(
         "Custom Private AI (API)",
@@ -80,6 +91,25 @@ enum class CustomApiPreset(
     )
 }
 
+// Lifecycle states for downloadable or locally imported AI model weights
+enum class ModelDownloadState {
+    IDLE,
+    DOWNLOADING,
+    PAUSED,
+    VERIFYING,
+    READY,
+    FAILED
+}
+
+// Live transfer progress snapshot per downloadable AI tier
+data class ModelTransferStatus(
+    val state: ModelDownloadState = ModelDownloadState.IDLE,
+    val progressPercent: Int = 0,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val message: String? = null
+)
+
 data class LocalModelSpec(
     val tier: AiTier,
     val fileName: String,
@@ -112,7 +142,7 @@ object AiSettingsStore {
             displayName = "All-MiniLM-L6-v2 (ONNX Q8)",
             approxSizeLabel = "~23 MB",
             downloadUrl = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model_quantized.onnx",
-            instructions = "One-time Wi-Fi download stored privately in app files. Used for semantic formula lookup and document search without sending any data online."
+            instructions = "One-time Wi-Fi download or local ONNX upload stored privately in app files for deeper offline semantic matching."
         ),
         LocalModelSpec(
             tier = AiTier.LOCAL_MICRO_LLM,
@@ -120,10 +150,11 @@ object AiSettingsStore {
             displayName = "SmolLM2-135M-Instruct (GGUF)",
             approxSizeLabel = "~105 MB",
             downloadUrl = "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf",
-            instructions = "Open-source Apache-2.0 micro LLM from HuggingFace. Download once on Wi-Fi; works fully offline afterwards. You can also place a custom .gguf file in ShreeWorkspace/Models."
+            instructions = "Open-source Apache-2.0 micro LLM. Download online (supports Pause/Resume) or upload a local .gguf file."
         )
     )
 
+    // Loads persisted AI tier and BYOK API preferences
     fun load(context: Context): AiConfig {
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val tier = runCatching { AiTier.valueOf(sp.getString(K_TIER, AiTier.ZERO_RAM.name) ?: AiTier.ZERO_RAM.name) }
@@ -139,6 +170,7 @@ object AiSettingsStore {
         )
     }
 
+    // Persists active AI tier and private API configuration
     fun save(context: Context, config: AiConfig) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(K_TIER, config.activeTier.name)
@@ -149,19 +181,24 @@ object AiSettingsStore {
             .apply()
     }
 
+    // Directory storing offline AI weights privately in internal storage
     fun modelsDir(context: Context): File = File(context.filesDir, "ai_models").apply { mkdirs() }
 
+    // Final verified model file path for the given model spec
     fun modelFile(context: Context, spec: LocalModelSpec): File = File(modelsDir(context), spec.fileName)
 
+    // Partial download staging file path enabling Pause & HTTP Range Resume
+    fun partFile(context: Context, spec: LocalModelSpec): File = File(modelsDir(context), "${spec.fileName}.part")
+
+    // Checks magic header bytes and rejects accidental HTML error responses
     fun hasValidModelHeader(file: File, spec: LocalModelSpec): Boolean {
-        if (!file.exists() || file.length() < 1024L * 1024L) return false
+        if (!file.exists() || file.length() < 512L * 1024L) return false
         return runCatching {
             file.inputStream().use { ins ->
                 val head = ByteArray(16)
                 val read = ins.read(head)
                 if (read < 4) return@runCatching false
                 val textHead = String(head, 0, read, Charsets.US_ASCII)
-                // Reject HTML error pages mistakenly saved during redirects
                 if (textHead.trimStart().startsWith("<html", ignoreCase = true) ||
                     textHead.trimStart().startsWith("<!doc", ignoreCase = true)
                 ) return@runCatching false
@@ -177,28 +214,33 @@ object AiSettingsStore {
         }.getOrDefault(false)
     }
 
+    // Returns true if the local model is present and passes header validation
     fun isModelDownloaded(context: Context, spec: LocalModelSpec): Boolean =
         hasValidModelHeader(modelFile(context, spec), spec)
 
+    // Formats installed model size cleanly for UI badges
     fun downloadedSizeMb(context: Context, spec: LocalModelSpec): String {
         val f = modelFile(context, spec)
         if (!f.exists()) return "0 MB"
-        return String.format(java.util.Locale.US, "%.1f MB", f.length() / (1024.0 * 1024.0))
+        return String.format(Locale.US, "%.1f MB", f.length() / (1024.0 * 1024.0))
     }
 
+    // Deletes both the installed model weights and any partial download file
     fun deleteModel(context: Context, spec: LocalModelSpec): Boolean {
         val f = modelFile(context, spec)
+        val p = partFile(context, spec)
+        if (p.exists()) p.delete()
         return !f.exists() || f.delete()
     }
 
-    // Real streaming HTTP downloader for one-time open-source local model weights (supports redirects)
+    // Legacy direct download entry point kept for compatibility
     suspend fun downloadModel(
         context: Context,
         spec: LocalModelSpec,
         onProgress: (percent: Int, downloadedMb: Float, totalMb: Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         val target = modelFile(context, spec)
-        val tmp = File(target.parentFile, "${spec.fileName}.part")
+        val tmp = partFile(context, spec)
         var conn: HttpURLConnection? = null
         var activeConn: HttpURLConnection? = null
         try {
@@ -277,4 +319,340 @@ object AiSettingsStore {
             if (conn !== activeConn) conn?.disconnect()
         }
     }
+}
+
+// App-scoped transfer manager supporting Pause, HTTP Range Resume (Continue), Cancel, and SAF Local Model Upload
+object AiModelTransferManager {
+
+    private enum class StopIntent { NONE, PAUSE, CANCEL }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activeJobs = ConcurrentHashMap<AiTier, Job>()
+    private val stopIntents = ConcurrentHashMap<AiTier, StopIntent>()
+    private val activeConnections = ConcurrentHashMap<AiTier, HttpURLConnection>()
+
+    private val _statuses = MutableStateFlow<Map<AiTier, ModelTransferStatus>>(emptyMap())
+    val statuses: StateFlow<Map<AiTier, ModelTransferStatus>> = _statuses.asStateFlow()
+
+    // Synchronizes in-memory transfer state with installed models or paused .part files on disk
+    fun syncFromDisk(context: Context) {
+        val appCtx = context.applicationContext
+        val next = mutableMapOf<AiTier, ModelTransferStatus>()
+        AiSettingsStore.LOCAL_MODELS.forEach { spec ->
+            val current = _statuses.value[spec.tier]
+            if (current != null && (current.state == ModelDownloadState.DOWNLOADING || current.state == ModelDownloadState.VERIFYING)) {
+                next[spec.tier] = current
+                return@forEach
+            }
+            val modelFile = AiSettingsStore.modelFile(appCtx, spec)
+            val partFile = AiSettingsStore.partFile(appCtx, spec)
+            next[spec.tier] = when {
+                AiSettingsStore.hasValidModelHeader(modelFile, spec) -> ModelTransferStatus(
+                    state = ModelDownloadState.READY,
+                    progressPercent = 100,
+                    downloadedBytes = modelFile.length(),
+                    totalBytes = modelFile.length(),
+                    message = "Ready offline (${AiSettingsStore.downloadedSizeMb(appCtx, spec)})"
+                )
+                partFile.exists() && partFile.length() > 0L -> ModelTransferStatus(
+                    state = ModelDownloadState.PAUSED,
+                    progressPercent = -1,
+                    downloadedBytes = partFile.length(),
+                    totalBytes = 0L,
+                    message = String.format(Locale.US, "Paused • %.1f MB saved", partFile.length() / (1024f * 1024f))
+                )
+                else -> ModelTransferStatus(state = ModelDownloadState.IDLE)
+            }
+        }
+        _statuses.value = next
+    }
+
+    // Starts a fresh online download or resumes from an existing .part offset via HTTP Range
+    fun startOrResumeDownload(context: Context, spec: LocalModelSpec, onActivated: ((AiTier) -> Unit)? = null) {
+        val appCtx = context.applicationContext
+        if (activeJobs[spec.tier]?.isActive == true) return
+        stopIntents[spec.tier] = StopIntent.NONE
+
+        val part = AiSettingsStore.partFile(appCtx, spec)
+        val resumeFrom = if (part.exists()) part.length() else 0L
+        updateStatus(
+            spec.tier,
+            ModelTransferStatus(
+                state = ModelDownloadState.DOWNLOADING,
+                progressPercent = if (resumeFrom > 0L) -1 else 0,
+                downloadedBytes = resumeFrom,
+                totalBytes = 0L,
+                message = if (resumeFrom > 0L) "Resuming from ${formatMb(resumeFrom)}..." else "Connecting..."
+            )
+        )
+
+        activeJobs[spec.tier] = scope.launch {
+            var conn: HttpURLConnection? = null
+            var activeConn: HttpURLConnection? = null
+            try {
+                val target = AiSettingsStore.modelFile(appCtx, spec)
+                var currentUrl = spec.downloadUrl
+                var redirects = 0
+                var verifiedConn: HttpURLConnection? = null
+                var requestOffset = resumeFrom
+
+                while (redirects < 6) {
+                    if (stopIntents[spec.tier] != StopIntent.NONE) throw CancellationException("User stopped")
+                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15_000
+                        readTimeout = 30_000
+                        setRequestProperty("User-Agent", "ShreeOffice-Android/1.0")
+                        if (requestOffset > 0L) {
+                            setRequestProperty("Range", "bytes=$requestOffset-")
+                        }
+                    }
+                    activeConnections[spec.tier] = conn
+                    val code = conn.responseCode
+                    if (code in listOf(301, 302, 303, 307, 308)) {
+                        val loc = conn.getHeaderField("Location") ?: error("Redirect missing Location header")
+                        conn.disconnect()
+                        activeConnections.remove(spec.tier)
+                        conn = null
+                        currentUrl = if (loc.startsWith("http")) loc else URL(URL(currentUrl), loc).toString()
+                        redirects++
+                        continue
+                    }
+                    // Restart cleanly if range exceeded remote size
+                    if (code == 416 && requestOffset > 0L) {
+                        conn.disconnect()
+                        activeConnections.remove(spec.tier)
+                        conn = null
+                        part.delete()
+                        requestOffset = 0L
+                        redirects++
+                        continue
+                    }
+                    if (code !in 200..299 && code != 206) error("HTTP $code downloading model")
+                    verifiedConn = conn
+                    break
+                }
+                activeConn = verifiedConn ?: error("Too many HTTP redirects")
+                val responseCode = activeConn.responseCode
+                val appendMode = responseCode == 206 && requestOffset > 0L
+                val existingBytes = if (appendMode) requestOffset else 0L
+                val contentRangeHeader = activeConn.getHeaderField("Content-Range")
+                val rangeTotal = contentRangeHeader?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+                val totalBytes = when {
+                    rangeTotal > 0L -> rangeTotal
+                    activeConn.contentLengthLong > 0L -> existingBytes + activeConn.contentLengthLong
+                    else -> 0L
+                }
+
+                activeConn.inputStream.use { input ->
+                    FileOutputStream(part, appendMode).use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        var done = existingBytes
+                        var lastEmitBytes = done
+                        var lastPct = if (totalBytes > 0L) ((done * 100L) / totalBytes).toInt() else -1
+                        while (true) {
+                            if (stopIntents[spec.tier] != StopIntent.NONE) throw CancellationException("User stopped")
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            done += read
+                            val pct = if (totalBytes > 0L) ((done * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
+                            if ((pct >= 0 && pct != lastPct) || (done - lastEmitBytes >= 192L * 1024L)) {
+                                lastPct = pct
+                                lastEmitBytes = done
+                                val msg = if (totalBytes > 0L) {
+                                    "${formatMb(done)} / ${formatMb(totalBytes)} ($pct%)"
+                                } else {
+                                    "${formatMb(done)} downloaded..."
+                                }
+                                updateStatus(
+                                    spec.tier,
+                                    ModelTransferStatus(
+                                        state = ModelDownloadState.DOWNLOADING,
+                                        progressPercent = pct,
+                                        downloadedBytes = done,
+                                        totalBytes = totalBytes,
+                                        message = msg
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (stopIntents[spec.tier] != StopIntent.NONE) throw CancellationException("User stopped")
+                updateStatus(
+                    spec.tier,
+                    ModelTransferStatus(
+                        state = ModelDownloadState.VERIFYING,
+                        progressPercent = 100,
+                        downloadedBytes = part.length(),
+                        totalBytes = totalBytes.coerceAtLeast(part.length()),
+                        message = "Verifying model file..."
+                    )
+                )
+                if (!AiSettingsStore.hasValidModelHeader(part, spec)) {
+                    part.delete()
+                    error("Downloaded file is incomplete or invalid format")
+                }
+                if (target.exists()) target.delete()
+                if (!part.renameTo(target)) {
+                    part.copyTo(target, overwrite = true)
+                    part.delete()
+                }
+                val cfg = AiSettingsStore.load(appCtx).copy(activeTier = spec.tier)
+                AiSettingsStore.save(appCtx, cfg)
+                updateStatus(
+                    spec.tier,
+                    ModelTransferStatus(
+                        state = ModelDownloadState.READY,
+                        progressPercent = 100,
+                        downloadedBytes = target.length(),
+                        totalBytes = target.length(),
+                        message = "Ready offline (${AiSettingsStore.downloadedSizeMb(appCtx, spec)})"
+                    )
+                )
+                withContext(Dispatchers.Main) {
+                    onActivated?.invoke(spec.tier)
+                }
+            } catch (_: CancellationException) {
+                when (stopIntents[spec.tier]) {
+                    StopIntent.PAUSE -> {
+                        val savedBytes = if (part.exists()) part.length() else 0L
+                        val prevTotal = _statuses.value[spec.tier]?.totalBytes ?: 0L
+                        val pct = if (prevTotal > 0L) ((savedBytes * 100L) / prevTotal).toInt().coerceIn(0, 99) else -1
+                        updateStatus(
+                            spec.tier,
+                            ModelTransferStatus(
+                                state = ModelDownloadState.PAUSED,
+                                progressPercent = pct,
+                                downloadedBytes = savedBytes,
+                                totalBytes = prevTotal,
+                                message = "Paused at ${formatMb(savedBytes)} • Tap Continue to resume"
+                            )
+                        )
+                    }
+                    else -> {
+                        if (part.exists()) part.delete()
+                        updateStatus(spec.tier, ModelTransferStatus(state = ModelDownloadState.IDLE, message = "Cancelled"))
+                    }
+                }
+            } catch (e: Exception) {
+                // Keep partial file on transient network drop if >= 64 KB so user can tap Continue
+                val savedBytes = if (part.exists()) part.length() else 0L
+                val canResume = savedBytes >= 64L * 1024L
+                if (!canResume && part.exists()) part.delete()
+                updateStatus(
+                    spec.tier,
+                    ModelTransferStatus(
+                        state = if (canResume) ModelDownloadState.PAUSED else ModelDownloadState.FAILED,
+                        progressPercent = -1,
+                        downloadedBytes = if (canResume) savedBytes else 0L,
+                        totalBytes = _statuses.value[spec.tier]?.totalBytes ?: 0L,
+                        message = if (canResume) "Paused (${e.message ?: "Network drop"}) • Tap Continue"
+                        else "Failed: ${e.message ?: "Check Wi-Fi"}"
+                    )
+                )
+            } finally {
+                activeConnections.remove(spec.tier)
+                activeConn?.disconnect()
+                if (conn !== activeConn) conn?.disconnect()
+                activeJobs.remove(spec.tier)
+                stopIntents.remove(spec.tier)
+            }
+        }
+    }
+
+    // Pauses an active download while preserving partial bytes on disk for Continue/Resume
+    fun pauseDownload(spec: LocalModelSpec) {
+        stopIntents[spec.tier] = StopIntent.PAUSE
+        activeJobs[spec.tier]?.cancel()
+        runCatching { activeConnections.remove(spec.tier)?.disconnect() }
+    }
+
+    // Cancels an active or paused download and removes partial bytes cleanly
+    fun cancelDownload(context: Context, spec: LocalModelSpec) {
+        val appCtx = context.applicationContext
+        stopIntents[spec.tier] = StopIntent.CANCEL
+        activeJobs[spec.tier]?.cancel()
+        runCatching { activeConnections.remove(spec.tier)?.disconnect() }
+        val part = AiSettingsStore.partFile(appCtx, spec)
+        if (part.exists()) part.delete()
+        updateStatus(spec.tier, ModelTransferStatus(state = ModelDownloadState.IDLE, message = "Download cancelled"))
+    }
+
+    // Imports a locally stored .onnx or .gguf model file chosen via Android document picker
+    fun importLocalModel(
+        context: Context,
+        spec: LocalModelSpec,
+        uri: Uri,
+        onComplete: ((Boolean, String) -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        activeJobs[spec.tier]?.cancel()
+        updateStatus(
+            spec.tier,
+            ModelTransferStatus(state = ModelDownloadState.VERIFYING, progressPercent = -1, message = "Importing local file...")
+        )
+        scope.launch {
+            val part = AiSettingsStore.partFile(appCtx, spec)
+            val target = AiSettingsStore.modelFile(appCtx, spec)
+            try {
+                appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(part).use { output ->
+                        input.copyTo(output, bufferSize = 32 * 1024)
+                    }
+                } ?: error("Unable to open selected file")
+
+                if (!AiSettingsStore.hasValidModelHeader(part, spec)) {
+                    part.delete()
+                    val expected = if (spec.fileName.endsWith(".gguf")) ".gguf model (>512 KB)" else ".onnx model (>512 KB)"
+                    error("Invalid local model file — expected $expected")
+                }
+                if (target.exists()) target.delete()
+                if (!part.renameTo(target)) {
+                    part.copyTo(target, overwrite = true)
+                    part.delete()
+                }
+                val cfg = AiSettingsStore.load(appCtx).copy(activeTier = spec.tier)
+                AiSettingsStore.save(appCtx, cfg)
+                val sizeMsg = AiSettingsStore.downloadedSizeMb(appCtx, spec)
+                updateStatus(
+                    spec.tier,
+                    ModelTransferStatus(
+                        state = ModelDownloadState.READY,
+                        progressPercent = 100,
+                        downloadedBytes = target.length(),
+                        totalBytes = target.length(),
+                        message = "Imported locally ($sizeMsg)"
+                    )
+                )
+                withContext(Dispatchers.Main) {
+                    onComplete?.invoke(true, "${spec.displayName} imported & activated")
+                }
+            } catch (e: Exception) {
+                if (part.exists()) part.delete()
+                val msg = e.message ?: "Local import failed"
+                updateStatus(spec.tier, ModelTransferStatus(state = ModelDownloadState.FAILED, message = msg))
+                withContext(Dispatchers.Main) {
+                    onComplete?.invoke(false, msg)
+                }
+            }
+        }
+    }
+
+    // Deletes an installed local model and refreshes status
+    fun deleteModel(context: Context, spec: LocalModelSpec) {
+        val appCtx = context.applicationContext
+        cancelDownload(appCtx, spec)
+        AiSettingsStore.deleteModel(appCtx, spec)
+        updateStatus(spec.tier, ModelTransferStatus(state = ModelDownloadState.IDLE))
+    }
+
+    private fun updateStatus(tier: AiTier, status: ModelTransferStatus) {
+        _statuses.update { it + (tier to status) }
+    }
+
+    private fun formatMb(bytes: Long): String =
+        String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f))
 }

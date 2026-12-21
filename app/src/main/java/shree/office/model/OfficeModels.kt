@@ -590,12 +590,27 @@ object SlideThemes {
 // MULTI-WINDOW OPEN WORKSPACE SESSION MODELS
 // ============================================================================
 
-// Represents an active open document window stored in session state
+// Controls how inactive background document tabs conserve memory
+enum class TabSleepMode(val label: String, val subtitle: String) {
+    OFF("Off", "Keep all open tabs fully loaded"),
+    SMART("Smart Sleep", "Hibernate older background tabs automatically"),
+    LOW_RAM("Deep RAM Saver", "Sleep every background tab & clear undo stacks");
+
+    companion object {
+        // Parses a saved sleep mode name safely
+        fun fromId(id: String?): TabSleepMode =
+            entries.find { it.name.equals(id, ignoreCase = true) } ?: SMART
+    }
+}
+
+// Represents an active or sleeping document window stored in session state
 data class OpenTab(
     val tabId: String = newUid("tab"),
     val fileEntry: FileEntry,
     val type: OfficeFileType,
     val isDirty: Boolean = false,
+    val isSleeping: Boolean = false,
+    val lastAccessedAt: Long = System.currentTimeMillis(),
     val docDocument: DocDocument? = null,
     val sheetWorkbook: SheetWorkbook? = null,
     val slideDeck: SlideDeck? = null,

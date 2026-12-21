@@ -1,8 +1,12 @@
 package shree.office.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -21,14 +25,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import shree.office.R
 import shree.office.engine.GlobalSearchHit
 import shree.office.engine.SearchEngine
 import shree.office.engine.SearchOptions
@@ -45,7 +53,9 @@ import shree.office.ui.components.suiteIcon
 import shree.office.ui.theme.JetBrainsMonoFamily
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
+import shree.office.ui.theme.crystalAuraSurface
 import shree.office.ui.theme.crystalBackground
+import shree.office.ui.theme.crystalSurface
 import shree.office.viewmodel.FileSortMode
 import shree.office.viewmodel.HomeSubView
 import shree.office.viewmodel.OfficeUiState
@@ -53,14 +63,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Open, fluid editorial Home Hub: underline navigation, borderless tonal search, inline filter counts,
-// and divider-separated document rows (zero boxed card clutter).
+// Modern thumb-zoned Home Hub keeping the document canvas spacious while placing Search, Import, Filters, Sort & View Switcher within thumb reach
 @Composable
 fun HomeScreen(
     state: OfficeUiState,
     onSelectSubView: (HomeSubView) -> Unit,
     onResumeActiveTab: () -> Unit,
     onSelectOpenTab: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onQuickCreate: ((OfficeFileType) -> Unit)? = null,
     onSearchChange: (String) -> Unit,
     onToggleSearchRegex: () -> Unit,
     onToggleSearchCase: () -> Unit,
@@ -120,22 +130,44 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxHeight()
                 .fillMaxWidth()
-                .widthIn(max = 760.dp)
+                .widthIn(max = 780.dp)
         ) {
-            // Editorial Top Header
+            // Clean architectural header with brand mark, live counts, and active-tabs resume pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = hPad, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    colors.primary.copy(alpha = 0.22f),
+                                    (state.themePalette.swatchStops.lastOrNull() ?: colors.primary).copy(alpha = 0.16f)
+                                )
+                            )
+                        )
+                        .border(0.8.dp, crystal.hairlineBorder, RoundedCornerShape(13.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_shree_office_mark),
+                        contentDescription = "Shree Office Emblem",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(30.dp).clip(RoundedCornerShape(9.dp))
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Shree Office",
-                        fontSize = 22.sp,
+                        fontSize = 21.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.4).sp,
+                        letterSpacing = (-0.5).sp,
                         color = colors.onBackground
                     )
                     Text(
@@ -145,81 +177,30 @@ fun HomeScreen(
                         color = colors.onSurfaceVariant
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (state.openTabs.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .background(colors.primary.copy(alpha = if (crystal.isDark) 0.22f else 0.12f))
-                                .clickable(onClick = onResumeActiveTab)
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                                .testTag("home_resume_windows_pill"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(colors.primary))
-                            Text(
-                                text = "${state.openTabs.size} Open",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.primary
-                            )
-                        }
-                    }
-                    IconButton(onClick = onImportClick, modifier = Modifier.testTag("home_import_btn")) {
-                        Icon(Icons.Default.UploadFile, contentDescription = "Import Office or PDF File", tint = colors.onBackground, modifier = Modifier.size(22.dp))
-                    }
-                }
-            }
-
-            // Clean Underline Sub-Navigation (Recent | Folders) — Zero boxed capsule
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = hPad),
-                horizontalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
-                HomeSubView.entries.forEach { sub ->
-                    val selected = state.homeSubView == sub
-                    Column(
+                if (state.openTabs.isNotEmpty()) {
+                    val sleepingCount = state.openTabs.count { it.isSleeping }
+                    Row(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clickable { onSelectSubView(sub) }
-                            .padding(top = 4.dp)
-                            .testTag("home_sub_${sub.name.lowercase()}"),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .crystalAuraSurface(shape = CircleShape, accent = colors.primary, selected = true)
+                            .clickable(onClick = onResumeActiveTab)
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .testTag("home_resume_windows_pill"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (sub == HomeSubView.RECENT) Icons.Default.History else Icons.Default.FolderOpen,
-                                contentDescription = sub.label,
-                                tint = if (selected) colors.primary else colors.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = sub.label,
-                                fontSize = 13.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) colors.onBackground else colors.onSurfaceVariant
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .width(56.dp)
-                                .height(2.5.dp)
-                                .clip(CircleShape)
-                                .background(if (selected) colors.primary else Color.Transparent)
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(colors.primary))
+                        Text(
+                            text = if (sleepingCount > 0) "${state.openTabs.size}/${state.maxOpenTabs} Tabs" else "${state.openTabs.size} Open",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.primary
                         )
                     }
                 }
             }
-            HorizontalDivider(thickness = 0.65.dp, color = crystal.hairlineBorder.copy(alpha = 0.55f))
 
+            // Main Content Canvas (Files & Open Sessions)
             AnimatedContent(
                 targetState = state.homeSubView,
                 transitionSpec = {
@@ -249,73 +230,18 @@ fun HomeScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp)
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Borderless Tonal Search Bar with Regex (.*) & Case (Aa)
-                        item(key = "search_bar", contentType = "search") {
-                            Column(
-                                modifier = Modifier.padding(horizontal = hPad, vertical = 2.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                val searchBg = if (crystal.isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.055f)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clip(CircleShape)
-                                        .background(if (state.globalSearchError != null) OfficeTokens.DangerRed.copy(alpha = 0.12f) else searchBg)
-                                        .padding(start = 16.dp, end = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Default.Search, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
-                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                        if (state.searchQuery.isEmpty()) {
-                                            Text(
-                                                text = if (state.searchUseRegex) "Regex search..." else "Search files & content...",
-                                                fontSize = 13.5.sp,
-                                                color = colors.onSurfaceVariant.copy(alpha = 0.78f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        BasicTextField(
-                                            value = state.searchQuery,
-                                            onValueChange = onSearchChange,
-                                            singleLine = true,
-                                            cursorBrush = SolidColor(colors.primary),
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, color = colors.onSurface),
-                                            modifier = Modifier.fillMaxWidth().testTag("home_search_field")
-                                        )
-                                    }
-                                    HomeSearchToggle(".*", state.searchUseRegex, "Toggle Regex", "home_search_regex_btn", onToggleSearchRegex)
-                                    HomeSearchToggle("Aa", state.searchMatchCase, "Toggle Case", "home_search_case_btn", onToggleSearchCase)
-                                    if (state.searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { onSearchChange("") }) {
-                                            Icon(Icons.Default.Clear, contentDescription = "Clear Search", tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-                                if (state.globalSearchError != null) {
-                                    Text(
-                                        text = "Regex error: ${state.globalSearchError}",
-                                        fontSize = 11.sp,
-                                        color = OfficeTokens.DangerRed,
-                                        modifier = Modifier.padding(start = 12.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Open Tabs Horizontal Rail
+                        // Active Open Tabs Horizontal Rail
                         if (state.openTabs.isNotEmpty()) {
                             item(key = "active_windows_strip") {
-                                Column(modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) {
+                                Column(modifier = Modifier.padding(bottom = 2.dp)) {
                                     Text(
-                                        text = "ACTIVE WORKSPACES",
+                                        text = "CONTINUE EDITING (${state.openTabs.size}/${state.maxOpenTabs})",
                                         fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.8.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.9.sp,
                                         color = colors.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = hPad, vertical = 4.dp)
                                     )
@@ -332,8 +258,7 @@ fun HomeScreen(
                                             Row(
                                                 modifier = Modifier
                                                     .minimumInteractiveComponentSize()
-                                                    .clip(CircleShape)
-                                                    .background(accent.copy(alpha = if (crystal.isDark) 0.18f else 0.11f))
+                                                    .crystalAuraSurface(shape = CircleShape, accent = accent, selected = tab.tabId == state.activeTabId)
                                                     .clickable { onSelectOpenTab(tab.tabId) }
                                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -349,70 +274,17 @@ fun HomeScreen(
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.widthIn(max = 135.dp)
                                                 )
+                                                if (tab.isSleeping) {
+                                                    Icon(
+                                                        Icons.Default.Bedtime,
+                                                        contentDescription = "Sleeping tab",
+                                                        tint = OfficeTokens.adaptiveAccent(OfficeTokens.FolderAmber, crystal.isDark),
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            }
-                        }
-
-                        // Fluid Filter Pills (with counts embedded — zero boxed grid!)
-                        item(key = "filter_chips", contentType = "filters") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 10.dp, bottom = 6.dp)
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = hPad),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                HomeEditorialFilterPill(
-                                    label = "All ${state.recentFiles.size}",
-                                    selected = state.typeFilter == null && !state.pinnedOnly,
-                                    accent = colors.primary,
-                                    onClick = { onTypeFilterChange(null) }
-                                )
-                                HomeEditorialFilterPill(
-                                    label = "Pinned",
-                                    icon = Icons.Default.PushPin,
-                                    selected = state.pinnedOnly,
-                                    accent = colors.primary,
-                                    onClick = onTogglePinnedOnly
-                                )
-                                OfficeFileType.entries.forEach { t ->
-                                    val cnt = counts[t] ?: 0
-                                    HomeEditorialFilterPill(
-                                        label = "${t.shortBadge} $cnt",
-                                        icon = suiteIcon(t),
-                                        selected = state.typeFilter == t,
-                                        accent = suiteAccentColor(t),
-                                        onClick = { onTypeFilterChange(if (state.typeFilter == t) null else t) }
-                                    )
-                                }
-                                var sortBubbleOpen by remember { mutableStateOf(false) }
-                                Box {
-                                    HomeEditorialFilterPill(
-                                        label = "${state.sortMode.label} ▾",
-                                        icon = Icons.AutoMirrored.Filled.Sort,
-                                        selected = false,
-                                        accent = colors.primary,
-                                        onClick = { sortBubbleOpen = true }
-                                    )
-                                    ContextualBubbleMenu(
-                                        expanded = sortBubbleOpen,
-                                        onDismissRequest = { sortBubbleOpen = false },
-                                        title = "Sort Files",
-                                        direction = BubbleDirection.ROLL_DOWN,
-                                        accentColor = colors.primary,
-                                        options = FileSortMode.entries.map { mode ->
-                                            BubbleOption(
-                                                label = mode.label,
-                                                selected = state.sortMode == mode,
-                                                onClick = { onSortModeChange(mode) }
-                                            )
-                                        }
-                                    )
                                 }
                             }
                         }
@@ -428,14 +300,14 @@ fun HomeScreen(
                             )
                             item(key = "global_hits_header", contentType = "header") {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = 6.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
                                         text = if (state.isGlobalSearching) "SEARCHING DOCUMENTS..." else "CONTENT MATCHES (${state.globalSearchHits.size})",
                                         fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
                                         letterSpacing = 0.8.sp,
                                         color = colors.primary
                                     )
@@ -455,15 +327,17 @@ fun HomeScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .padding(horizontal = hPad)
                                         .gpu120HzScrollLayer()
+                                        .crystalSurface(shape = RoundedCornerShape(16.dp), accentTint = accent)
                                         .clickable { onOpenSearchHit(hit) }
-                                        .padding(horizontal = hPad, vertical = 10.dp)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
                                         .testTag("global_hit_${hit.id}"),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Box(
-                                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)),
+                                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(accent.copy(alpha = 0.16f)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(suiteIcon(hit.entry.type ?: OfficeFileType.DOC), contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
@@ -477,45 +351,261 @@ fun HomeScreen(
                                     }
                                     Text("${hit.matchCount}×", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent)
                                 }
-                                HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder.copy(alpha = 0.40f), modifier = Modifier.padding(horizontal = hPad))
                             }
                         }
 
-                        // Open Editorial Document List
+                        // Modern Elevated Document List
                         if (filteredFiles.isEmpty()) {
                             item(key = "empty_state", contentType = "empty") {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = 56.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad, vertical = 28.dp)
+                                        .crystalSurface(shape = RoundedCornerShape(22.dp))
+                                        .padding(horizontal = 24.dp, vertical = 34.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = colors.onSurfaceVariant.copy(alpha = 0.45f), modifier = Modifier.size(54.dp))
-                                    Text("No matching documents", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    Text("Tap + at bottom-right to start a fresh document, sheet, or slide.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.primary.copy(alpha = 0.12f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.FolderOpen, contentDescription = null, tint = colors.primary, modifier = Modifier.size(32.dp))
+                                    }
+                                    Text("No matching documents", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Tap + New below to create Docs, Sheets, Slides or adjust filters.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant
+                                    )
                                 }
                             }
                         } else {
                             items(filteredFiles, key = { it.path }, contentType = { "file_row" }) { entry ->
-                                Column(modifier = Modifier.gpu120HzScrollLayer()) {
-                                    Box(modifier = Modifier.padding(horizontal = hPad)) {
-                                        OfficeFileRowCard(
-                                            entry = entry,
-                                            onOpen = { onOpenFile(entry) },
-                                            onTogglePin = { onTogglePin(entry) },
-                                            onRename = { renameTarget = entry; renameText = entry.title },
-                                            onDuplicate = { onDuplicateFile(entry) },
-                                            onExportPdfShare = { onExportPdfShare(entry) },
-                                            onSavePdfToDevice = { onSavePdfToDevice(entry) },
-                                            onDelete = { onDeleteFile(entry) }
-                                        )
-                                    }
-                                    HorizontalDivider(
-                                        thickness = 0.55.dp,
-                                        color = crystal.hairlineBorder.copy(alpha = 0.42f),
-                                        modifier = Modifier.padding(start = hPad + 54.dp, end = hPad)
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = hPad)
+                                        .gpu120HzScrollLayer()
+                                ) {
+                                    OfficeFileRowCard(
+                                        entry = entry,
+                                        onOpen = { onOpenFile(entry) },
+                                        onTogglePin = { onTogglePin(entry) },
+                                        onRename = { renameTarget = entry; renameText = entry.title },
+                                        onDuplicate = { onDuplicateFile(entry) },
+                                        onExportPdfShare = { onExportPdfShare(entry) },
+                                        onSavePdfToDevice = { onSavePdfToDevice(entry) },
+                                        onDelete = { onDeleteFile(entry) }
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Bottom Thumb Zone Dock: Filters + Search & Import + Segmented Recent/Folders Switcher
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                if (state.homeSubView == HomeSubView.RECENT) {
+                    // Fluid Type Filter & Sort Pills within thumb reach
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = hPad),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HomeEditorialFilterPill(
+                            label = "All ${state.recentFiles.size}",
+                            selected = state.typeFilter == null && !state.pinnedOnly,
+                            accent = colors.primary,
+                            onClick = { onTypeFilterChange(null) }
+                        )
+                        HomeEditorialFilterPill(
+                            label = "Pinned",
+                            icon = Icons.Default.PushPin,
+                            selected = state.pinnedOnly,
+                            accent = colors.primary,
+                            onClick = onTogglePinnedOnly
+                        )
+                        OfficeFileType.entries.forEach { t ->
+                            val cnt = counts[t] ?: 0
+                            HomeEditorialFilterPill(
+                                label = "${t.shortBadge} $cnt",
+                                icon = suiteIcon(t),
+                                selected = state.typeFilter == t,
+                                accent = suiteAccentColor(t),
+                                onClick = { onTypeFilterChange(if (state.typeFilter == t) null else t) }
+                            )
+                        }
+                        var sortBubbleOpen by remember { mutableStateOf(false) }
+                        Box {
+                            HomeEditorialFilterPill(
+                                label = "${state.sortMode.label} ▴",
+                                icon = Icons.AutoMirrored.Filled.Sort,
+                                selected = false,
+                                accent = colors.primary,
+                                onClick = { sortBubbleOpen = true }
+                            )
+                            ContextualBubbleMenu(
+                                expanded = sortBubbleOpen,
+                                onDismissRequest = { sortBubbleOpen = false },
+                                title = "Sort Files",
+                                direction = BubbleDirection.ROLL_UP,
+                                accentColor = colors.primary,
+                                options = FileSortMode.entries.map { mode ->
+                                    BubbleOption(
+                                        label = mode.label,
+                                        selected = state.sortMode == mode,
+                                        onClick = { onSortModeChange(mode) }
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    // Bottom Frosted Search Capsule (Regex .*, Match Case Aa) + Import action
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .crystalSurface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    elevated = true,
+                                    accentTint = if (state.globalSearchError != null) OfficeTokens.DangerRed else null
+                                )
+                                .padding(start = 13.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                if (state.searchQuery.isEmpty()) {
+                                    Text(
+                                        text = if (state.searchUseRegex) "Regex search..." else "Search docs, sheets, slides...",
+                                        fontSize = 13.sp,
+                                        color = colors.onSurfaceVariant.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = state.searchQuery,
+                                    onValueChange = onSearchChange,
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(colors.primary),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, color = colors.onSurface),
+                                    modifier = Modifier.fillMaxWidth().testTag("home_search_field")
+                                )
+                            }
+                            HomeSearchToggle(".*", state.searchUseRegex, "Toggle Regex", "home_search_regex_btn", onToggleSearchRegex)
+                            HomeSearchToggle("Aa", state.searchMatchCase, "Toggle Case", "home_search_case_btn", onToggleSearchCase)
+                            if (state.searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onSearchChange("") }) {
+                                    Icon(Icons.Default.Clear, contentDescription = "Clear Search", tint = colors.onSurfaceVariant, modifier = Modifier.size(17.dp))
+                                }
+                            }
+                        }
+
+                        IconButton(
+                            onClick = onImportClick,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(crystal.cardBg)
+                                .border(0.55.dp, crystal.hairlineBorder, RoundedCornerShape(15.dp))
+                                .testTag("home_import_btn")
+                        ) {
+                            Icon(
+                                Icons.Default.UploadFile,
+                                contentDescription = "Import Office or PDF File",
+                                tint = colors.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (state.globalSearchError != null) {
+                        Text(
+                            text = "Regex error: ${state.globalSearchError}",
+                            fontSize = 11.sp,
+                            color = OfficeTokens.DangerRed,
+                            modifier = Modifier.padding(horizontal = hPad + 8.dp)
+                        )
+                    }
+                }
+
+                // Segmented Frosted Pill Switcher (Recent | Folders) anchored right at the thumb base
+                val switcherBg = if (crystal.isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF0F172A).copy(alpha = 0.045f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(switcherBg)
+                        .border(0.55.dp, crystal.hairlineBorder, RoundedCornerShape(15.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    HomeSubView.entries.forEach { sub ->
+                        val selected = state.homeSubView == sub
+                        val pillColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                if (crystal.isDark) colors.primary.copy(alpha = 0.24f) else Color.White
+                            } else Color.Transparent,
+                            animationSpec = spring(stiffness = 500f),
+                            label = "subview_pill_bg"
+                        )
+                        val tintColor by animateColorAsState(
+                            targetValue = if (selected) colors.primary else colors.onSurfaceVariant,
+                            animationSpec = spring(stiffness = 500f),
+                            label = "subview_pill_tint"
+                        )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(pillColor)
+                                .then(
+                                    if (selected && !crystal.isDark) {
+                                        Modifier.border(0.6.dp, crystal.hairlineBorder, RoundedCornerShape(12.dp))
+                                    } else Modifier
+                                )
+                                .clickable { onSelectSubView(sub) }
+                                .padding(vertical = 8.dp)
+                                .testTag("home_sub_${sub.name.lowercase()}"),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (sub == HomeSubView.RECENT) Icons.Default.History else Icons.Default.FolderOpen,
+                                contentDescription = sub.label,
+                                tint = tintColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                text = sub.label,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) colors.onBackground else colors.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -548,7 +638,7 @@ fun HomeScreen(
     }
 }
 
-// Clean borderless editorial file row shared across HomeScreen & FileManagerScreen
+// Modern frosted file card shared across HomeScreen & FileManagerScreen with 48dp touch targets
 @Composable
 fun OfficeFileRowCard(
     entry: FileEntry,
@@ -562,6 +652,7 @@ fun OfficeFileRowCard(
     onDelete: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
     var menuOpen by remember { mutableStateOf(false) }
     val dateStr = remember(entry.lastModified) {
         SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(entry.lastModified))
@@ -578,26 +669,30 @@ fun OfficeFileRowCard(
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
+            .crystalSurface(
+                shape = RoundedCornerShape(18.dp),
+                elevated = entry.isPinned,
+                accentTint = if (entry.isPinned) accent else null
+            )
             .clickable(onClick = onOpen)
-            .padding(vertical = 10.dp),
+            .padding(start = 12.dp, end = 4.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(accent.copy(alpha = 0.14f)),
+                .size(44.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(accent.copy(alpha = if (crystal.isDark) 0.20f else 0.13f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = entry.title, tint = accent, modifier = Modifier.size(21.dp))
+            Icon(icon, contentDescription = entry.title, tint = accent, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = entry.title,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
                     color = colors.onSurface,
                     maxLines = 1,
@@ -605,17 +700,28 @@ fun OfficeFileRowCard(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 if (entry.isPinned) {
-                    Spacer(Modifier.width(5.dp))
-                    Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = colors.primary, modifier = Modifier.size(12.dp))
+                    Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = colors.primary, modifier = Modifier.size(13.dp))
                 }
             }
-            Text(
-                text = "${entry.type?.shortBadge ?: "Folder"} • ${entry.relativeFolder} • $sizeStr • $dateStr",
-                fontSize = 11.sp,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = entry.type?.shortBadge ?: "Folder",
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+                Text(
+                    text = "${entry.relativeFolder} • $sizeStr • $dateStr",
+                    fontSize = 11.sp,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         if (!entry.isFolder && entry.type != OfficeFileType.PDF && onExportPdfShare != null) {
             IconButton(
@@ -625,7 +731,7 @@ fun OfficeFileRowCard(
                 Icon(
                     imageVector = Icons.Default.PictureAsPdf,
                     contentDescription = "Convert ${entry.title} to PDF",
-                    tint = OfficeTokens.DangerRed.copy(alpha = 0.85f),
+                    tint = OfficeTokens.DangerRed.copy(alpha = 0.88f),
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -727,15 +833,7 @@ private fun HomeEditorialFilterPill(
     Row(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .clip(CircleShape)
-            .background(
-                when {
-                    selected && crystal.isDark -> accent.copy(alpha = 0.24f)
-                    selected -> accent.copy(alpha = 0.14f)
-                    crystal.isDark -> Color.White.copy(alpha = 0.06f)
-                    else -> Color(0xFF0F172A).copy(alpha = 0.045f)
-                }
-            )
+            .crystalAuraSurface(shape = CircleShape, accent = accent, selected = selected)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,

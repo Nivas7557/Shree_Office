@@ -1,12 +1,14 @@
 package shree.office.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -21,11 +23,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.model.FileEntry
+import shree.office.ui.components.gpu120HzScrollLayer
+import shree.office.ui.theme.LocalCrystalTheme
+import shree.office.ui.theme.crystalAuraSurface
 import shree.office.ui.theme.crystalBackground
 import shree.office.ui.theme.crystalSurface
 import shree.office.viewmodel.OfficeUiState
 
-// Dedicated hierarchical local File Manager supporting folders, breadcrumbs, move, rename, duplicate, and SAF import
+// Dedicated hierarchical local File Manager supporting folders, connected pill breadcrumbs, move, rename, duplicate, and SAF import
 @Composable
 fun FileManagerScreen(
     state: OfficeUiState,
@@ -44,6 +49,7 @@ fun FileManagerScreen(
     onDelete: (FileEntry) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<FileEntry?>(null) }
@@ -71,108 +77,156 @@ fun FileManagerScreen(
             .let { if (!embeddedInHome) it.crystalBackground().statusBarsPadding() else it },
         contentAlignment = Alignment.TopCenter
     ) {
-        val hPad = (maxWidth * 0.04f).coerceIn(12.dp, 28.dp)
+        val hPad = (maxWidth * 0.045f).coerceIn(14.dp, 28.dp)
         Column(
             modifier = Modifier
                 .fillMaxHeight()
                 .fillMaxWidth()
-                .widthIn(max = 720.dp)
+                .widthIn(max = 780.dp)
                 .padding(horizontal = hPad)
         ) {
-        // File Manager Header
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = if (embeddedInHome) 2.dp else 10.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (state.currentFolder.isNotEmpty()) {
-                IconButton(onClick = onNavigateUp, modifier = Modifier.testTag("fm_up_btn")) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Up one folder")
+            // File Manager Header with Back action, current folder count badge, and New Folder button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (embeddedInHome) 4.dp else 10.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (state.currentFolder.isNotEmpty()) {
+                    IconButton(
+                        onClick = onNavigateUp,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(crystal.cardBg)
+                            .border(0.65.dp, crystal.hairlineBorder, CircleShape)
+                            .testTag("fm_up_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Up one folder", tint = colors.onSurface)
+                    }
                 }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (embeddedInHome) breadcrumbs.last().first else "File Manager",
-                    style = if (embeddedInHome) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text("${state.folderEntries.size} items", fontSize = 12.sp, color = colors.onSurfaceVariant)
-            }
-            IconButton(onClick = { newFolderName = ""; showNewFolderDialog = true }, modifier = Modifier.testTag("fm_new_folder_btn")) {
-                Icon(Icons.Default.CreateNewFolder, contentDescription = "Create New Folder", tint = colors.primary)
-            }
-            if (!embeddedInHome) {
-                IconButton(onClick = onImportClick, modifier = Modifier.testTag("fm_import_btn")) {
-                    Icon(Icons.Default.UploadFile, contentDescription = "Import External File", tint = colors.primary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (embeddedInHome) breadcrumbs.last().first else "File Manager",
+                        style = if (embeddedInHome) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onBackground
+                    )
+                    Text("${state.folderEntries.size} items in folder", fontSize = 11.5.sp, color = colors.onSurfaceVariant)
                 }
-            }
-        }
-
-        // Clickable Breadcrumb Trail
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            breadcrumbs.forEachIndexed { idx, (label, path) ->
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .crystalSurface(
-                            shape = RoundedCornerShape(10.dp),
-                            accentTint = if (idx == breadcrumbs.lastIndex) colors.primary else null
-                        )
-                        .clickable { onOpenFolder(path) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .crystalAuraSurface(shape = CircleShape, accent = colors.primary, selected = false)
+                        .clickable { newFolderName = ""; showNewFolderDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .testTag("fm_new_folder_btn"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text(
-                        text = label,
-                        fontSize = 12.sp,
-                        fontWeight = if (idx == breadcrumbs.lastIndex) FontWeight.Bold else FontWeight.Medium,
-                        color = if (idx == breadcrumbs.lastIndex) colors.onPrimaryContainer else colors.onSurfaceVariant
-                    )
+                    Icon(Icons.Default.CreateNewFolder, contentDescription = "Create New Folder", tint = colors.primary, modifier = Modifier.size(17.dp))
+                    Text("Folder", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = colors.primary)
                 }
-                if (idx < breadcrumbs.lastIndex) {
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                if (!embeddedInHome) {
+                    IconButton(onClick = onImportClick, modifier = Modifier.testTag("fm_import_btn")) {
+                        Icon(Icons.Default.UploadFile, contentDescription = "Import External File", tint = colors.primary)
+                    }
                 }
             }
-        }
 
-        // Folder & File Listing
-        if (state.folderEntries.isEmpty()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.FolderCopy, contentDescription = null, modifier = Modifier.size(56.dp), tint = colors.onSurfaceVariant.copy(alpha = 0.45f))
-                    Spacer(Modifier.height(10.dp))
-                    Text("This folder is empty", style = MaterialTheme.typography.titleMedium)
-                    Text("Create a subfolder, import a file, or tap + below.", fontSize = 12.sp, color = colors.onSurfaceVariant)
+            // Connected Pill Breadcrumb Trail
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                breadcrumbs.forEachIndexed { idx, (label, path) ->
+                    val isCurrent = idx == breadcrumbs.lastIndex
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .crystalAuraSurface(
+                                shape = CircleShape,
+                                accent = colors.primary,
+                                selected = isCurrent
+                            )
+                            .clickable { onOpenFolder(path) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (idx == 0) {
+                            Icon(
+                                Icons.Default.Home,
+                                contentDescription = null,
+                                tint = if (isCurrent) colors.primary else colors.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        Text(
+                            text = label,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isCurrent) colors.primary else colors.onSurfaceVariant
+                        )
+                    }
+                    if (!isCurrent) {
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariant.copy(alpha = 0.7f))
+                    }
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(state.folderEntries, key = { it.path }) { entry ->
-                    OfficeFileRowCard(
-                        entry = entry,
-                        onOpen = { onOpenEntry(entry) },
-                        onTogglePin = { onTogglePin(entry) },
-                        onRename = { renameTarget = entry; renameValue = entry.title },
-                        onDuplicate = { onDuplicate(entry) },
-                        onMove = { moveTarget = entry },
-                        onExportPdfShare = { onExportPdfShare(entry) },
-                        onSavePdfToDevice = { onSavePdfToDevice(entry) },
-                        onDelete = { onDelete(entry) }
-                    )
+
+            // Folder & File Listing
+            if (state.folderEntries.isEmpty()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .crystalSurface(shape = RoundedCornerShape(22.dp))
+                            .padding(horizontal = 24.dp, vertical = 34.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(CircleShape)
+                                .background(colors.primary.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.FolderCopy, contentDescription = null, modifier = Modifier.size(30.dp), tint = colors.primary)
+                        }
+                        Text("This folder is empty", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Create a subfolder, import a file, or tap + New below.", fontSize = 12.sp, color = colors.onSurfaceVariant)
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(state.folderEntries, key = { it.path }) { entry ->
+                        Box(modifier = Modifier.gpu120HzScrollLayer()) {
+                            OfficeFileRowCard(
+                                entry = entry,
+                                onOpen = { onOpenEntry(entry) },
+                                onTogglePin = { onTogglePin(entry) },
+                                onRename = { renameTarget = entry; renameValue = entry.title },
+                                onDuplicate = { onDuplicate(entry) },
+                                onMove = { moveTarget = entry },
+                                onExportPdfShare = { onExportPdfShare(entry) },
+                                onSavePdfToDevice = { onSavePdfToDevice(entry) },
+                                onDelete = { onDelete(entry) }
+                            )
+                        }
+                    }
                 }
             }
         }
-    }
     }
 
     // Create Folder Dialog
@@ -234,7 +288,7 @@ fun FileManagerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(colors.surfaceVariant)
                                 .clickable {
                                     moveTarget?.let { onMove(it, folder) }

@@ -15,6 +15,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -310,10 +312,47 @@ private fun buildCrystalTokens(
     )
 }
 
-// Paints the active solid or flowing gradient crystal backdrop behind any screen
+// Paints the active solid or flowing gradient crystal backdrop with soft atmospheric ambient glow behind any screen
 fun Modifier.crystalBackground(): Modifier = composed {
     val crystal = LocalCrystalTheme.current
-    this.background(crystal.backgroundBrush)
+    val primaryGlow = crystal.palette.swatchStops.firstOrNull() ?: crystal.accent
+    val secondaryGlow = crystal.palette.swatchStops.lastOrNull() ?: crystal.accent
+    this
+        .background(crystal.backgroundBrush)
+        .drawBehind {
+            // Subtle ambient radial halo at top-right and bottom-left for spatial depth without reducing legibility
+            val topAlpha = when {
+                crystal.glossyPolymorphic && crystal.isDark -> 0.16f
+                crystal.glossyPolymorphic -> 0.13f
+                crystal.isDark -> 0.07f
+                else -> 0.06f
+            }
+            val bottomAlpha = when {
+                crystal.glossyPolymorphic && crystal.isDark -> 0.11f
+                crystal.glossyPolymorphic -> 0.09f
+                else -> 0.03f
+            }
+            val topRadius = size.maxDimension * 0.62f
+            val bottomRadius = size.maxDimension * 0.54f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(primaryGlow.copy(alpha = topAlpha), Color.Transparent),
+                    center = Offset(size.width * 0.92f, size.height * 0.08f),
+                    radius = topRadius
+                ),
+                radius = topRadius,
+                center = Offset(size.width * 0.92f, size.height * 0.08f)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(secondaryGlow.copy(alpha = bottomAlpha), Color.Transparent),
+                    center = Offset(size.width * 0.10f, size.height * 0.88f),
+                    radius = bottomRadius
+                ),
+                radius = bottomRadius,
+                center = Offset(size.width * 0.10f, size.height * 0.88f)
+            )
+        }
 }
 
 // Clean single-border polymorphic surface (NO double inner+outer outlines!)
@@ -321,7 +360,7 @@ fun Modifier.glossySurface(
     shape: Shape,
     elevated: Boolean = false,
     accentTint: Color? = null,
-    borderWidth: Dp = 0.65.dp
+    borderWidth: Dp = 0.55.dp
 ): Modifier = composed {
     val crystal = LocalCrystalTheme.current
     val baseFill = when {
@@ -331,7 +370,7 @@ fun Modifier.glossySurface(
         else -> crystal.cardBg
     }
     val borderColor = when {
-        accentTint != null -> accentTint.copy(alpha = if (crystal.isDark) 0.38f else 0.30f)
+        accentTint != null -> accentTint.copy(alpha = if (crystal.isDark) 0.34f else 0.26f)
         else -> crystal.hairlineBorder
     }
 
@@ -353,8 +392,8 @@ fun Modifier.crystalSurface(
 fun Modifier.glossyPill(
     shape: Shape,
     colors: List<Color>,
-    borderColor: Color = Color.White.copy(alpha = 0.28f),
-    borderWidth: Dp = 0.65.dp
+    borderColor: Color = Color.White.copy(alpha = 0.24f),
+    borderWidth: Dp = 0.55.dp
 ): Modifier = composed {
     val enriched = remember(colors) {
         if (colors.isEmpty()) listOf(OfficeTokens.DocBlue, Color(0xFF0F2D5C))
@@ -394,11 +433,11 @@ fun Modifier.crystalAuraSurface(
         )
     }
     val borderCol = if (selected) {
-        accent.copy(alpha = if (crystal.isDark) 0.72f else 0.58f)
+        accent.copy(alpha = if (crystal.isDark) 0.62f else 0.48f)
     } else {
         crystal.hairlineBorder
     }
-    val borderW = if (selected) 1.dp else 0.65.dp
+    val borderW = if (selected) 0.85.dp else 0.55.dp
 
     this
         .clip(shape)

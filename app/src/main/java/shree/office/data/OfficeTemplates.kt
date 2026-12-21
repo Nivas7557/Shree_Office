@@ -16,18 +16,21 @@ object OfficeTemplates {
 
     val CATALOG = listOf(
         OfficeTemplateItem("doc_blank", "Blank Document", "Clean A4 page", OfficeFileType.DOC, "Blank"),
+        OfficeTemplateItem("doc_proposal_guide", "Project Proposal", "2-page proposal & Writer startup guide", OfficeFileType.DOC, "Proposal"),
         OfficeTemplateItem("doc_proposal", "Official Letter", "Formal correspondence with ref & sign-off", OfficeFileType.DOC, "Official"),
         OfficeTemplateItem("doc_resume", "Resume (CV)", "Summary, experience, education & skills", OfficeFileType.DOC, "Career"),
         OfficeTemplateItem("doc_meeting", "Meeting Minutes", "Agenda, attendees & action checklist", OfficeFileType.DOC, "Office"),
         OfficeTemplateItem("doc_invoice", "GST Tax Invoice", "Itemized billing table & tax breakdown", OfficeFileType.DOC, "Finance"),
 
         OfficeTemplateItem("xl_blank", "Blank Workbook", "Clean sheet with formula bar", OfficeFileType.SHEET, "Blank"),
+        OfficeTemplateItem("xl_startup_guide", "Startup Guide & KPI Model", "Multi-tab financials & formula guide", OfficeFileType.SHEET, "Guide"),
         OfficeTemplateItem("xl_budget", "Monthly Budget", "Income vs expense with SUM & IF", OfficeFileType.SHEET, "Finance"),
         OfficeTemplateItem("xl_gst", "GST Sales Register", "CGST/SGST auto calculation", OfficeFileType.SHEET, "Tax/GST"),
         OfficeTemplateItem("xl_sales", "KPI Tracker", "Targets, actuals & sparklines", OfficeFileType.SHEET, "Analytics"),
         OfficeTemplateItem("xl_emi", "Loan EMI Schedule", "PMT, interest & principal breakdown", OfficeFileType.SHEET, "Finance"),
 
         OfficeTemplateItem("ppt_blank", "Blank Presentation", "Clean 16:9 widescreen slide", OfficeFileType.SLIDE, "Blank"),
+        OfficeTemplateItem("ppt_startup_guide", "Startup Pitch & Guide", "Multi-slide deck & presentation guide", OfficeFileType.SLIDE, "Guide"),
         OfficeTemplateItem("ppt_pitch", "Business Deck", "Title, metrics & quarterly chart", OfficeFileType.SLIDE, "Business"),
         OfficeTemplateItem("ppt_review", "Quarterly Review", "Highlights, comparisons & priorities", OfficeFileType.SLIDE, "Report"),
         OfficeTemplateItem("ppt_product", "Project Overview", "Launch pillars & deliverables", OfficeFileType.SLIDE, "Project")
@@ -35,6 +38,173 @@ object OfficeTemplates {
 
     // Builds a fresh DocDocument from a template ID with realistic, ready-to-edit content
     fun createDoc(templateId: String): DocDocument = when (templateId) {
+        // Two-page Project Proposal + Docs Startup Guide seeded on launch
+        "doc_proposal_guide" -> DocDocument(
+            pageSetup = PageSetup(
+                paperTheme = PaperTheme.CRISP,
+                showPageNumbers = true,
+                headerText = "Shree Office • Project Proposal & Guide",
+                footerText = "Confidential Workspace Starter"
+            ),
+            blocks = listOf(
+                DocBlock(
+                    type = DocBlockType.TITLE,
+                    text = "PROJECT PROPOSAL: WORKSPACE MODERNIZATION",
+                    style = TextFormatStyle(fontSizeSp = 20f, bold = true, textColorHex = "#1E3A8A", spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.SUBTITLE,
+                    text = "Prepared for Operations & Engineering Leadership • FY 2026–27",
+                    style = TextFormatStyle(fontSizeSp = 12f, italic = true, textColorHex = "#475569", spaceAfterDp = 10)
+                ),
+                DocBlock(type = DocBlockType.DIVIDER),
+                DocBlock(
+                    type = DocBlockType.HEADING_1,
+                    text = "1. Executive Summary",
+                    style = TextFormatStyle(fontSizeSp = 15f, bold = true, textColorHex = "#185ABD", spaceBeforeDp = 6f, spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.PARAGRAPH,
+                    text = "This proposal outlines a 12-week rollout to unify document authoring, financial spreadsheets, and executive slide decks inside an offline-first mobile productivity hub. Teams gain deterministic OOXML interoperability alongside fast PDF export without cloud lock-in.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 8)
+                ),
+                DocBlock(
+                    type = DocBlockType.HEADING_2,
+                    text = "2. Milestones & Resource Allocation",
+                    style = TextFormatStyle(fontSizeSp = 13f, bold = true, textColorHex = "#1E3A8A", spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.TABLE,
+                    tableRows = listOf(
+                        listOf("Phase", "Deliverable", "Owner", "Timeline"),
+                        listOf("Phase 1", "Template Standardization & Styles", "Design Ops", "Weeks 1–3"),
+                        listOf("Phase 2", "Dynamic Financial Workbooks", "Finance Team", "Weeks 4–7"),
+                        listOf("Phase 3", "Executive Pitch & PDF Workflows", "Product Lead", "Weeks 8–12")
+                    )
+                ),
+                DocBlock(
+                    type = DocBlockType.CALLOUT,
+                    text = "Projected Impact: 34% faster proposal turnaround and zero formatting drift across .docx, .xlsx, .pptx, and .pdf deliverables.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceBeforeDp = 8f, spaceAfterDp = 8)
+                ),
+                // Explicit page break separating Page 1 (Proposal) and Page 2 (Writer Quick-Start Guide)
+                DocBlock(type = DocBlockType.PAGE_BREAK),
+                DocBlock(
+                    type = DocBlockType.HEADING_1,
+                    text = "Shree Docs — Quick-Start Guide (Page 2)",
+                    style = TextFormatStyle(fontSizeSp = 16f, bold = true, textColorHex = "#185ABD", spaceAfterDp = 6)
+                ),
+                DocBlock(
+                    type = DocBlockType.PARAGRAPH,
+                    text = "Welcome to Shree Docs! Edit any paragraph directly on the page and use the top/bottom Ribbon to customize typography, layout, headers, and comments.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 6)
+                ),
+                DocBlock(
+                    type = DocBlockType.BULLET,
+                    text = "File Overlay Menu: Tap 'File' on the ribbon strip to Save, Save As, open recent Docs, start from templates, launch Print Preview, or share PDF/DOCX.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.BULLET,
+                    text = "Essential, Advanced & Custom Profiles: Switch toolbar density anytime inside Tools → Settings.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.BULLET,
+                    text = "AI Workbench: Use the AI tab on the main dock or in-editor Copilot to summarize, proofread grammar, or draft sections offline.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 6)
+                ),
+                DocBlock(
+                    type = DocBlockType.CHECKLIST,
+                    text = "Try tapping Print Preview from the File menu to inspect live multi-page margins & PDF export.",
+                    checked = false,
+                    style = TextFormatStyle(fontSizeSp = 11f)
+                )
+            )
+        )
+        // Two-page starter PDF content exported to disk on first launch
+        "pdf_startup_guide" -> DocDocument(
+            pageSetup = PageSetup(
+                paperTheme = PaperTheme.CRISP,
+                showPageNumbers = true,
+                headerText = "Shree Office • Startup Handbook",
+                footerText = "Docs • Sheets • Slides • PDF • AI"
+            ),
+            blocks = listOf(
+                DocBlock(
+                    type = DocBlockType.TITLE,
+                    text = "SHREE OFFICE STARTUP HANDBOOK",
+                    style = TextFormatStyle(fontSizeSp = 20f, bold = true, textColorHex = "#0F172A", spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.SUBTITLE,
+                    text = "Complete 2-Page Quick Reference for Documents, Spreadsheets, Presentations & AI",
+                    style = TextFormatStyle(fontSizeSp = 11.5f, italic = true, textColorHex = "#475569", spaceAfterDp = 10)
+                ),
+                DocBlock(type = DocBlockType.DIVIDER),
+                DocBlock(
+                    type = DocBlockType.HEADING_1,
+                    text = "1. Suite Overview & Navigation",
+                    style = TextFormatStyle(fontSizeSp = 14f, bold = true, textColorHex = "#185ABD", spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.BULLET,
+                    text = "Home Hub (Thumb-Zoned): Browse recent documents or folders cleanly, with search, type filters, and quick import comfortably at the bottom.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.BULLET,
+                    text = "Tools & Suite Settings: Customize Light/Dark/Glossy themes, choose Essentials / Advanced / Custom ribbon profiles, set Max Open Tabs limits, and enable Tab Sleep mode.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.BULLET,
+                    text = "Interactive AI Tab: Run offline Zero-RAM prompts, manage resumable local model downloads (Pause/Continue/Cancel/Upload), or connect a private API.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 8)
+                ),
+                DocBlock(
+                    type = DocBlockType.HEADING_1,
+                    text = "2. Supported Formats & Exports",
+                    style = TextFormatStyle(fontSizeSp = 14f, bold = true, textColorHex = "#107C41", spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.TABLE,
+                    tableRows = listOf(
+                        listOf("Suite", "Native / Import", "Export Options"),
+                        listOf("Writer (Docs)", ".omnidoc, .docx, .txt", "DOCX, Crisp Multi-Page PDF"),
+                        listOf("Sheets (Excel)", ".omnixl, .xlsx, .csv", "XLSX, CSV, Scaled PDF"),
+                        listOf("Slides (PPT)", ".omnippt, .pptx", "PPTX, Widescreen PDF"),
+                        listOf("PDF Reader", ".pdf", "Page Zoom, Share & Print")
+                    )
+                ),
+                DocBlock(type = DocBlockType.PAGE_BREAK),
+                DocBlock(
+                    type = DocBlockType.HEADING_1,
+                    text = "3. Workspace Tips & Shortcuts (Page 2)",
+                    style = TextFormatStyle(fontSizeSp = 15f, bold = true, textColorHex = "#C2410C", spaceAfterDp = 6)
+                ),
+                DocBlock(
+                    type = DocBlockType.NUMBERED,
+                    text = "Left-Side File Overlay: Tap File inside any editor to open the slide-over File menu without losing your document canvas.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.NUMBERED,
+                    text = "190+ Sheet Formulas: Try =SUM(), =XLOOKUP(), =UNIQUE(), =FILTER(), =PMT(), and live Sparklines inside Sheets.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 4)
+                ),
+                DocBlock(
+                    type = DocBlockType.NUMBERED,
+                    text = "Offline LAN Wi-Fi Share: Share files directly with nearby devices using QR codes in Tools → Local Wi-Fi Share.",
+                    style = TextFormatStyle(fontSizeSp = 11f, spaceAfterDp = 8)
+                ),
+                DocBlock(
+                    type = DocBlockType.CALLOUT,
+                    text = "Tip: Enable Smart Sleep in Tools → Settings to save RAM automatically when keeping many documents open.",
+                    style = TextFormatStyle(fontSizeSp = 11f)
+                )
+            )
+        )
         "doc_proposal" -> DocDocument(
             pageSetup = PageSetup(paperTheme = PaperTheme.CRISP, showPageNumbers = false),
             blocks = listOf(
@@ -173,6 +343,56 @@ object OfficeTemplates {
 
     // Builds a fresh SheetWorkbook from a template ID with real working formulas
     fun createSheet(templateId: String): SheetWorkbook = when (templateId) {
+        // Two-tab Excel Startup Guide + Interactive Project Budget seeded on launch
+        "xl_startup_guide" -> {
+            val hdr = CellStyle(bold = true, bgColorHex = "#107C41", textColorHex = "#FFFFFF", align = HorizontalAlign.CENTER)
+            val subHdr = CellStyle(bold = true, bgColorHex = "#E6F4EA", textColorHex = "#065F46")
+            val cur = CellStyle(numberFormat = NumberFormatType.CURRENCY_INR, decimals = 0, align = HorizontalAlign.RIGHT)
+            val tot = CellStyle(bold = true, bgColorHex = "#14532D", textColorHex = "#DCFCE7", numberFormat = NumberFormatType.CURRENCY_INR, decimals = 0, align = HorizontalAlign.RIGHT)
+            val guideCells = mapOf(
+                "A1" to SheetCell("SHREE SHEETS — STARTUP GUIDE", hdr),
+                "B1" to SheetCell("Live Example", hdr),
+                "C1" to SheetCell("Result / Formula", hdr),
+                "A2" to SheetCell("1. Sum Column Range", subHdr), "B2" to SheetCell("Select cell & type =SUM(D2:D5)"), "C2" to SheetCell("=SUM(12000,18500,9500)"),
+                "A3" to SheetCell("2. Conditional Check", subHdr), "B3" to SheetCell("Flag targets using =IF(cond, yes, no)"), "C3" to SheetCell("=IF(C2>30000,\"Approved\",\"Review\")"),
+                "A4" to SheetCell("3. GST 18% Helper", subHdr), "B4" to SheetCell("Multiply base amount by 18%"), "C4" to SheetCell("=ROUND(C2*0.18,2)"),
+                "A5" to SheetCell("4. EMI Calculator", subHdr), "B5" to SheetCell("Loan ₹5L @ 9% for 60m"), "C5" to SheetCell("=ROUND(ABS(PMT(0.09/12,60,500000)),0)"),
+                "A7" to SheetCell("Quick Tips:", CellStyle(bold = true)),
+                "A8" to SheetCell("• Tap Fx beside Formula Bar for 190+ functions."),
+                "A9" to SheetCell("• Switch tabs below to inspect the Live Budget sheet."),
+                "A10" to SheetCell("• Use File -> Print Preview for scaled PDF pages.")
+            )
+            val budgetCells = mapOf(
+                "A1" to SheetCell("Workstream", hdr), "B1" to SheetCell("Planned", hdr), "C1" to SheetCell("Actual", hdr), "D1" to SheetCell("Variance", hdr), "E1" to SheetCell("Status", hdr),
+                "A2" to SheetCell("Core Engineering"), "B2" to SheetCell("120000", cur), "C2" to SheetCell("114000", cur), "D2" to SheetCell("=B2-C2", cur), "E2" to SheetCell("=IF(C2<=B2,\"On Track\",\"Over\")"),
+                "A3" to SheetCell("Design & UX"), "B3" to SheetCell("45000", cur), "C3" to SheetCell("42500", cur), "D3" to SheetCell("=B3-C3", cur), "E3" to SheetCell("=IF(C3<=B3,\"On Track\",\"Over\")"),
+                "A4" to SheetCell("QA & Devices"), "B4" to SheetCell("30000", cur), "C4" to SheetCell("31800", cur), "D4" to SheetCell("=B4-C4", cur), "E4" to SheetCell("=IF(C4<=B4,\"On Track\",\"Over\")"),
+                "A5" to SheetCell("Documentation"), "B5" to SheetCell("18000", cur), "C5" to SheetCell("15200", cur), "D5" to SheetCell("=B5-C5", cur), "E5" to SheetCell("=IF(C5<=B5,\"On Track\",\"Over\")"),
+                "A6" to SheetCell("TOTAL", tot), "B6" to SheetCell("=SUM(B2:B5)", tot), "C6" to SheetCell("=SUM(C2:C5)", tot), "D6" to SheetCell("=SUM(D2:D5)", tot), "E6" to SheetCell("=COUNTIF(E2:E5,\"On Track\")&\"/4 OK\"", tot)
+            )
+            SheetWorkbook(
+                sheets = listOf(
+                    Worksheet(
+                        name = "Startup Guide",
+                        cells = guideCells,
+                        colWidthsDp = mapOf(0 to 165f, 1 to 210f, 2 to 135f),
+                        frozenRows = 1
+                    ),
+                    Worksheet(
+                        name = "Project Budget",
+                        cells = budgetCells,
+                        frozenRows = 1,
+                        conditionalRules = listOf(
+                            ConditionalRule(colIndex = 4, operator = "=", threshold = "Over", fillHex = "#7F1D1D", textHex = "#FCA5A5"),
+                            ConditionalRule(colIndex = 4, operator = "=", threshold = "On Track", fillHex = "#14532D", textHex = "#86EFAC")
+                        ),
+                        charts = listOf(
+                            SheetChart(title = "Workstream Spend", kind = ChartKind.BAR, labelCol = 0, valueCol = 2, startRow = 1, endRow = 4)
+                        )
+                    )
+                )
+            )
+        }
         "xl_budget" -> {
             val headerStyle = CellStyle(bold = true, bgColorHex = "#1E3A8A", textColorHex = "#FFFFFF", align = HorizontalAlign.CENTER)
             val moneyStyle = CellStyle(numberFormat = NumberFormatType.CURRENCY_INR, decimals = 0, align = HorizontalAlign.RIGHT)
@@ -395,6 +615,43 @@ object OfficeTemplates {
 
     // Builds a fresh SlideDeck from a template ID with multi-slide visual layouts
     fun createSlideDeck(templateId: String): SlideDeck = when (templateId) {
+        // Multi-slide Startup Guide & Pitch Primer seeded on launch
+        "ppt_startup_guide" -> SlideDeck(
+            themeId = "obsidian_glass",
+            slides = listOf(
+                SlidePage(
+                    layout = SlideLayout.TITLE,
+                    transition = SlideTransition.FADE,
+                    speakerNotes = "Welcome to Shree Slides! Tap the slide text directly to edit titles, add shapes, or customize deck themes.",
+                    elements = listOf(
+                        SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.06f, y = 0.14f, width = 0.28f, height = 0.09f, text = "STARTUP GUIDE", fontSizeSp = 10f, bold = true, fillColorHex = "#38BDF8", textColorHex = "#041421", align = HorizontalAlign.CENTER),
+                        SlideElement(kind = SlideElementKind.TEXT, x = 0.06f, y = 0.28f, width = 0.88f, height = 0.26f, text = "Shree Slides Studio", fontSizeSp = 30f, bold = true, textColorHex = "#F8FAFC"),
+                        SlideElement(kind = SlideElementKind.TEXT, x = 0.06f, y = 0.56f, width = 0.84f, height = 0.18f, text = "Build Widescreen Decks, Speaker Notes & Export PDF/PPTX Offline", fontSizeSp = 14f, textColorHex = "#94A3B8")
+                    )
+                ),
+                SlidePage(
+                    layout = SlideLayout.TWO_COLUMN,
+                    transition = SlideTransition.SLIDE,
+                    speakerNotes = "Explain how File overlay, Design themes, and Slide Show mode work cleanly together.",
+                    elements = listOf(
+                        SlideElement(kind = SlideElementKind.TEXT, x = 0.06f, y = 0.08f, width = 0.88f, height = 0.14f, text = "Quick-Start Workflow", fontSizeSp = 21f, bold = true, textColorHex = "#F8FAFC"),
+                        SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.06f, y = 0.26f, width = 0.42f, height = 0.60f, text = "1. Edit & Design\n• Tap text to edit inline\n• Pick themes in Design tab\n• Add Shapes & Tables", fontSizeSp = 13f, fillColorHex = "#1E293B", borderColorHex = "#38BDF8", textColorHex = "#F8FAFC"),
+                        SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.52f, y = 0.26f, width = 0.42f, height = 0.60f, text = "2. Present & Share\n• Tap Slide Show to present\n• Use File → Print Preview\n• Export PPTX or PDF", fontSizeSp = 13f, fillColorHex = "#1E293B", borderColorHex = "#F97316", textColorHex = "#F8FAFC")
+                    )
+                ),
+                SlidePage(
+                    layout = SlideLayout.BIG_METRIC,
+                    transition = SlideTransition.ZOOM,
+                    speakerNotes = "Sample KPI overview showing offline performance benchmarks.",
+                    elements = listOf(
+                        SlideElement(kind = SlideElementKind.TEXT, x = 0.06f, y = 0.08f, width = 0.88f, height = 0.14f, text = "Suite Readiness Highlights", fontSizeSp = 22f, bold = true, textColorHex = "#F8FAFC"),
+                        SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.06f, y = 0.30f, width = 0.27f, height = 0.45f, text = "190+\nFormulas", fontSizeSp = 15f, bold = true, fillColorHex = "#10B981", textColorHex = "#032116", align = HorizontalAlign.CENTER),
+                        SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.365f, y = 0.30f, width = 0.27f, height = 0.45f, text = "4 Suites\n100% Local", fontSizeSp = 15f, bold = true, fillColorHex = "#3B82F6", textColorHex = "#FFFFFF", align = HorizontalAlign.CENTER),
+                        SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.67f, y = 0.30f, width = 0.27f, height = 0.45f, text = "1-Tap\nPDF Export", fontSizeSp = 15f, bold = true, fillColorHex = "#F97316", textColorHex = "#FFFFFF", align = HorizontalAlign.CENTER)
+                    )
+                )
+            )
+        )
         "ppt_pitch" -> SlideDeck(
             themeId = "obsidian_glass",
             slides = listOf(

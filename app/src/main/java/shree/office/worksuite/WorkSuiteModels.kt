@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import shree.office.engine.EvalValue
 import shree.office.engine.FormulaEngine
+import shree.office.model.FileEntry
 import shree.office.model.SheetWorkbook
 import java.util.Locale
 import kotlin.math.abs
@@ -43,8 +44,14 @@ enum class WsWriterRibbonTab(val label: String) {
 
 enum class WsWriterViewMode(val label: String) {
     PRINT_LAYOUT("Print Layout"),
+    PAGE_BREAK("Page Break"),
     READ_MODE("Read Mode"),
     WEB_LAYOUT("Web Layout")
+}
+
+enum class WsSlidesViewMode(val label: String) {
+    NORMAL("Normal"),
+    PAGE_BREAK("Page Break")
 }
 
 enum class WsSlidesRibbonTab(val label: String) {
@@ -57,13 +64,16 @@ enum class WsSlidesRibbonTab(val label: String) {
     SLIDE_SHOW("Slide Show")
 }
 
+// Sections inside the left-side File backstage drawer overlay
 enum class WsBackstageSection(val label: String) {
-    HOME("Home"),
+    RECENT("Recent"),
     NEW("New"),
     OPEN("Open"),
     SAVE("Save"),
     SAVE_AS("Save As"),
-    EXPORT("Export"),
+    PRINT_PREVIEW("Print"),
+    SHARE("Share"),
+    INFO("Info"),
     CLOSE("Close")
 }
 
@@ -266,7 +276,8 @@ data class WsRecentDoc(
     val title: String,
     val suite: WsSuiteApp,
     val subtitle: String,
-    val timestampLabel: String
+    val timestampLabel: String,
+    val fileEntry: FileEntry? = null
 )
 
 data class WsWriterDoc(

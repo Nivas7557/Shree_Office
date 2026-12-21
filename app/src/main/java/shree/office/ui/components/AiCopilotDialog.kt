@@ -1,8 +1,11 @@
 package shree.office.ui.components
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import shree.office.engine.*
 import shree.office.model.SlideDeck
@@ -42,6 +46,54 @@ import shree.office.ui.theme.crystalAuraSurface
 import shree.office.ui.theme.crystalSurface
 import shree.office.ui.theme.glossyPill
 import java.util.Locale
+
+// Floating AI Copilot FAB rendered inside active document workspaces cleanly above the bottom status bar
+@Composable
+fun WsAiFloatingFab(
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val crystal = LocalCrystalTheme.current
+    val secondaryStop = crystal.palette.swatchStops.lastOrNull() ?: accent
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = Color.Transparent,
+        shadowElevation = 6.dp,
+        border = BorderStroke(0.55.dp, Color.White.copy(alpha = if (crystal.isDark) 0.28f else 0.55f)),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 48.dp)
+            .glossyPill(
+                shape = CircleShape,
+                colors = listOf(accent, secondaryStop),
+                borderColor = Color.White.copy(alpha = if (crystal.isDark) 0.28f else 0.55f),
+                borderWidth = 0.55.dp
+            )
+            .testTag("worksuite_ai_fab")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.AutoAwesome,
+                contentDescription = "Open AI Copilot",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "AI",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1
+            )
+        }
+    }
+}
 
 // Sleek %-based crystal floating dialog shell used across AI Copilot & Settings panels
 @Composable
@@ -65,58 +117,68 @@ private fun CrystalModalShell(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
-            val maxDialogHeight = maxHeight * 0.80f
-            Column(
+            val maxDialogHeight = maxHeight * 0.84f
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = crystal.popoverBg,
+                shadowElevation = 14.dp,
+                border = BorderStroke(0.55.dp, crystal.hairlineBorder),
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
                     .widthIn(max = 520.dp)
                     .heightIn(max = maxDialogHeight)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(crystal.popoverBg)
-                    .border(0.7.dp, crystal.hairlineBorder, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(accent.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(subtitle, fontSize = 11.sp, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    headerAction?.invoke()
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
-                    }
-                }
-
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    content = content
-                )
-
-                if (footer != null) {
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
-                        content = footer
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.14f))
+                                .border(0.55.dp, accent.copy(alpha = 0.30f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(subtitle, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        headerAction?.invoke()
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        content = content
                     )
+
+                    if (footer != null) {
+                        HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                            content = footer
+                        )
+                    }
                 }
             }
         }
@@ -136,7 +198,7 @@ private fun AiFallbackNoticeBanner(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(warnAccent.copy(alpha = 0.14f))
-            .border(0.75.dp, warnAccent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+            .border(0.55.dp, warnAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -612,12 +674,32 @@ fun AiEngineInteractivePanel(
             }
         )
     }
-    var downloadProgress by remember { mutableStateOf<Map<AiTier, Int>>(emptyMap()) }
-    var downloadStatus by remember { mutableStateOf<Map<AiTier, String>>(emptyMap()) }
-    var downloadedVersion by remember { mutableIntStateOf(0) }
+    val transferStatuses by AiModelTransferManager.statuses.collectAsStateWithLifecycle()
+    var pendingUploadSpec by remember { mutableStateOf<LocalModelSpec?>(null) }
     var testingApi by remember { mutableStateOf(false) }
     var apiTestMessage by remember { mutableStateOf<String?>(null) }
     var showApiKeyPlain by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        AiModelTransferManager.syncFromDisk(context)
+    }
+
+    // SAF launcher allowing offline model upload (.onnx / .gguf) directly from device storage
+    val localUploadLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val spec = pendingUploadSpec
+        pendingUploadSpec = null
+        if (uri != null && spec != null) {
+            AiModelTransferManager.importLocalModel(context, spec, uri) { ok, msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                if (ok) {
+                    config = config.copy(activeTier = spec.tier)
+                    onConfigChanged?.invoke(config)
+                }
+            }
+        }
+    }
 
     fun persist(next: AiConfig) {
         config = next
@@ -644,17 +726,18 @@ fun AiEngineInteractivePanel(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Compact 3-Tier Segmented Bar (flat recessed track, single clean pill)
+        // Modern segmented 3-tier pill bar matching Studio Appearance & Home controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(
-                    if (crystal.isDark) Color.Black.copy(alpha = 0.28f)
-                    else Color(0xFF0F172A).copy(alpha = 0.06f)
+                    if (crystal.isDark) Color.White.copy(alpha = 0.06f)
+                    else Color(0xFF0F172A).copy(alpha = 0.05f)
                 )
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                .border(0.55.dp, crystal.hairlineBorder, RoundedCornerShape(16.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             tierTabs.forEachIndexed { idx, label ->
                 val active = selectedSection == idx
@@ -667,28 +750,28 @@ fun AiEngineInteractivePanel(
                             if (active) {
                                 if (crystal.glossyPolymorphic) {
                                     Modifier.glossyPill(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         colors = listOf(tint, tint.copy(alpha = 0.80f)),
                                         borderColor = Color.White.copy(alpha = 0.35f),
                                         borderWidth = 0.65.dp
                                     )
                                 } else {
                                     Modifier
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .background(tint)
                                 }
                             } else {
-                                Modifier.clip(RoundedCornerShape(8.dp))
+                                Modifier.clip(RoundedCornerShape(12.dp))
                             }
                         )
                         .clickable { selectedSection = idx }
-                        .padding(vertical = 7.dp)
+                        .padding(vertical = 8.dp)
                         .testTag("ai_tier_tab_$idx"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         color = if (active) Color.White else colors.onSurfaceVariant,
                         maxLines = 1
@@ -711,9 +794,9 @@ fun AiEngineInteractivePanel(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .crystalAuraSurface(shape = RoundedCornerShape(13.dp), accent = sheetAccent, selected = active)
+                            .crystalAuraSurface(shape = RoundedCornerShape(20.dp), accent = sheetAccent, selected = active)
                             .clickable { persist(config.copy(activeTier = AiTier.ZERO_RAM)) }
-                            .padding(14.dp),
+                            .padding(15.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -763,16 +846,19 @@ fun AiEngineInteractivePanel(
                 1 -> {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         AiSettingsStore.LOCAL_MODELS.forEach { spec ->
-                            val isDownloaded = remember(downloadedVersion) { AiSettingsStore.isModelDownloaded(context, spec) }
-                            val sizeText = remember(downloadedVersion) { AiSettingsStore.downloadedSizeMb(context, spec) }
+                            val transfer = transferStatuses[spec.tier] ?: ModelTransferStatus()
+                            val isDownloaded = transfer.state == ModelDownloadState.READY ||
+                                AiSettingsStore.isModelDownloaded(context, spec)
+                            val sizeText = AiSettingsStore.downloadedSizeMb(context, spec)
                             val isActive = config.activeTier == spec.tier
-                            val pct = downloadProgress[spec.tier]
-                            val status = downloadStatus[spec.tier]
+                            val isDownloading = transfer.state == ModelDownloadState.DOWNLOADING
+                            val isPaused = transfer.state == ModelDownloadState.PAUSED
+                            val isVerifying = transfer.state == ModelDownloadState.VERIFYING
 
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .crystalAuraSurface(shape = RoundedCornerShape(13.dp), accent = docAccent, selected = isActive)
+                                    .crystalAuraSurface(shape = RoundedCornerShape(14.dp), accent = docAccent, selected = isActive)
                                     .padding(13.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -789,83 +875,175 @@ fun AiEngineInteractivePanel(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(spec.displayName, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colors.onSurface)
                                         Text(
-                                            if (isDownloaded) "Ready Offline • $sizeText" else "One-time Wi-Fi • ${spec.approxSizeLabel}",
+                                            text = when {
+                                                isDownloaded -> "Ready Offline • $sizeText"
+                                                isDownloading -> "Downloading • ${spec.approxSizeLabel}"
+                                                isPaused -> "Paused • Resumable"
+                                                isVerifying -> "Verifying Model..."
+                                                else -> "Online or Local Upload • ${spec.approxSizeLabel}"
+                                            },
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (isDownloaded) sheetAccent else docAccent
                                         )
                                     }
-                                    if (isActive) Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = docAccent, modifier = Modifier.size(20.dp))
+                                    if (isActive && isDownloaded) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = docAccent, modifier = Modifier.size(20.dp))
+                                    }
                                 }
                                 Text(spec.instructions, fontSize = 11.5.sp, color = colors.onSurfaceVariant, lineHeight = 16.sp)
-                                if (pct != null) {
-                                    if (pct >= 0) {
+
+                                // Live progress indicator for active, paused, or verifying transfers
+                                if (isDownloading || isPaused || isVerifying) {
+                                    if (transfer.progressPercent >= 0) {
                                         LinearProgressIndicator(
-                                            progress = { pct / 100f },
-                                            color = docAccent,
+                                            progress = { (transfer.progressPercent / 100f).coerceIn(0f, 1f) },
+                                            color = if (isPaused) OfficeTokens.FolderAmber else docAccent,
                                             modifier = Modifier.fillMaxWidth().clip(CircleShape)
                                         )
-                                        Text(status ?: "Downloading $pct%...", fontSize = 10.5.sp, color = docAccent)
                                     } else {
                                         LinearProgressIndicator(
-                                            color = docAccent,
+                                            color = if (isPaused) OfficeTokens.FolderAmber else docAccent,
                                             modifier = Modifier.fillMaxWidth().clip(CircleShape)
                                         )
-                                        Text(status ?: "Downloading...", fontSize = 10.5.sp, color = docAccent)
                                     }
-                                } else if (!status.isNullOrBlank()) {
-                                    Text(status, fontSize = 10.5.sp, color = if (status.startsWith("Failed")) dangerAccent else sheetAccent)
+                                    transfer.message?.let { msg ->
+                                        Text(
+                                            text = msg,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isPaused) OfficeTokens.adaptiveAccent(OfficeTokens.FolderAmber, crystal.isDark) else docAccent
+                                        )
+                                    }
+                                } else if (!transfer.message.isNullOrBlank()) {
+                                    Text(
+                                        text = transfer.message,
+                                        fontSize = 10.5.sp,
+                                        color = if (transfer.state == ModelDownloadState.FAILED) dangerAccent else sheetAccent
+                                    )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    if (isDownloaded) {
-                                        Button(
-                                            onClick = { persist(config.copy(activeTier = spec.tier)) },
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                        ) { Text(if (isActive) "Active" else "Use Model", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                                        IconButton(
-                                            onClick = {
-                                                AiSettingsStore.deleteModel(context, spec)
-                                                if (config.activeTier == spec.tier) {
-                                                    persist(config.copy(activeTier = AiTier.ZERO_RAM))
-                                                }
-                                                downloadedVersion++
+
+                                // Transfer controls: Online Download / Pause / Continue / Cancel / Local Upload
+                                when {
+                                    isDownloaded -> {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Button(
+                                                onClick = { persist(config.copy(activeTier = spec.tier)) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            ) { Text(if (isActive) "Active" else "Use Model", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                            IconButton(
+                                                onClick = {
+                                                    pendingUploadSpec = spec
+                                                    localUploadLauncher.launch(arrayOf("*/*"))
+                                                },
+                                                modifier = Modifier.testTag("ai_replace_local_${spec.tier.name}")
+                                            ) {
+                                                Icon(Icons.Default.UploadFile, contentDescription = "Replace from local storage", tint = docAccent)
                                             }
-                                        ) {
-                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete model", tint = dangerAccent)
+                                            IconButton(
+                                                onClick = {
+                                                    AiModelTransferManager.deleteModel(context, spec)
+                                                    if (config.activeTier == spec.tier) {
+                                                        persist(config.copy(activeTier = AiTier.ZERO_RAM))
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("ai_delete_${spec.tier.name}")
+                                            ) {
+                                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete model", tint = dangerAccent)
+                                            }
                                         }
-                                    } else {
-                                        Button(
-                                            onClick = {
-                                                downloadProgress = downloadProgress + (spec.tier to 0)
-                                                downloadStatus = downloadStatus + (spec.tier to "Connecting...")
-                                                scope.launch {
-                                                    val res = AiSettingsStore.downloadModel(context, spec) { p, doneMb, totMb ->
-                                                        downloadProgress = downloadProgress + (spec.tier to p)
-                                                        val statusMsg = if (p >= 0 && totMb > 0f) {
-                                                            String.format(Locale.US, "%.1f / %.1f MB (%d%%)", doneMb, totMb, p)
-                                                        } else {
-                                                            String.format(Locale.US, "%.1f MB downloaded...", doneMb)
-                                                        }
-                                                        downloadStatus = downloadStatus + (spec.tier to statusMsg)
+                                    }
+                                    isDownloading -> {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            OutlinedButton(
+                                                onClick = { AiModelTransferManager.pauseDownload(spec) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ai_pause_${spec.tier.name}")
+                                            ) {
+                                                Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Pause", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { AiModelTransferManager.cancelDownload(context, spec) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = dangerAccent),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ai_cancel_${spec.tier.name}")
+                                            ) {
+                                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Cancel", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                    isPaused -> {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Button(
+                                                onClick = {
+                                                    AiModelTransferManager.startOrResumeDownload(context, spec) { tier ->
+                                                        persist(config.copy(activeTier = tier))
                                                     }
-                                                    downloadProgress = downloadProgress - spec.tier
-                                                    res.onSuccess {
-                                                        downloadStatus = downloadStatus + (spec.tier to "Ready offline!")
-                                                        persist(config.copy(activeTier = spec.tier))
-                                                        downloadedVersion++
-                                                    }.onFailure { err ->
-                                                        downloadStatus = downloadStatus + (spec.tier to "Failed: ${err.message ?: "Check Wi-Fi"}")
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DocBlue, contentColor = Color.White),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ai_continue_${spec.tier.name}")
+                                            ) {
+                                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("Continue", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { AiModelTransferManager.cancelDownload(context, spec) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = dangerAccent),
+                                                modifier = Modifier.heightIn(min = 48.dp).testTag("ai_cancel_paused_${spec.tier.name}")
+                                            ) {
+                                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Cancel", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    pendingUploadSpec = spec
+                                                    localUploadLauncher.launch(arrayOf("*/*"))
+                                                },
+                                                modifier = Modifier.testTag("ai_upload_paused_${spec.tier.name}")
+                                            ) {
+                                                Icon(Icons.Default.UploadFile, contentDescription = "Upload local model", tint = docAccent)
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Button(
+                                                enabled = !isVerifying,
+                                                onClick = {
+                                                    AiModelTransferManager.startOrResumeDownload(context, spec) { tier ->
+                                                        persist(config.copy(activeTier = tier))
                                                     }
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DocBlue, contentColor = Color.White),
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                        ) {
-                                            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(17.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Download (${spec.approxSizeLabel})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DocBlue, contentColor = Color.White),
+                                                modifier = Modifier.weight(1.35f).heightIn(min = 48.dp).testTag("ai_online_dl_${spec.tier.name}")
+                                            ) {
+                                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Online (${spec.approxSizeLabel})", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                            OutlinedButton(
+                                                enabled = !isVerifying,
+                                                onClick = {
+                                                    pendingUploadSpec = spec
+                                                    localUploadLauncher.launch(arrayOf("*/*"))
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ai_local_upload_${spec.tier.name}")
+                                            ) {
+                                                Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("Local File", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                            }
                                         }
                                     }
                                 }
@@ -898,7 +1076,7 @@ fun AiEngineInteractivePanel(
                                         .minimumInteractiveComponentSize()
                                         .clip(CircleShape)
                                         .background(if (picked) slideAccent.copy(alpha = 0.20f) else crystal.cardBg)
-                                        .border(0.7.dp, if (picked) slideAccent else crystal.hairlineBorder, CircleShape)
+                                        .border(0.55.dp, if (picked) slideAccent else crystal.hairlineBorder, CircleShape)
                                         .clickable {
                                             persist(
                                                 config.copy(

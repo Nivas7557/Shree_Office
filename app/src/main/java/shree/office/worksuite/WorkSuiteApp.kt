@@ -8,18 +8,25 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,15 +34,20 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.layout.ContentScale
-import coil.compose.AsyncImage
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -49,29 +61,46 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import android.app.Activity
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import androidx.compose.runtime.DisposableEffect
+import shree.office.engine.AiCopilotEngine
+import shree.office.engine.FormulaEngine
 import shree.office.model.DocBlock
 import shree.office.model.DocBlockType
 import shree.office.model.DocComment
 import shree.office.model.DocDocument
 import shree.office.model.DocRevision
+import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
 import shree.office.model.SheetWorkbook
 import shree.office.model.SlideDeck
 import shree.office.model.TextFormatStyle
 import shree.office.model.newUid
+import shree.office.ui.components.AiEngineInteractivePanel
+import shree.office.ui.components.DocsAiCopilotDialog
 import shree.office.ui.components.MotionTokens
+import shree.office.ui.components.SheetAiCopilotDialog
+import shree.office.ui.components.SlidesAiCopilotDialog
+import shree.office.ui.components.WsAiFloatingFab
+import shree.office.ui.components.twoFingerPinchZoom
 import shree.office.ui.theme.LocalCrystalTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -82,10 +111,12 @@ import kotlin.math.roundToInt
 fun WorkSuiteEditorHost(
     openTabs: List<OpenTab>,
     activeTab: OpenTab,
+    recentFiles: List<FileEntry> = emptyList(),
     autoSave: Boolean,
     isDark: Boolean,
     onHomeClick: () -> Unit,
     onSelectTab: (String) -> Unit,
+    onOpenFileEntry: (FileEntry) -> Unit = {},
     onCloseTab: (String) -> Unit,
     onCreateNew: (OfficeFileType) -> Unit,
     onCreateFromTemplate: (OfficeFileType, String) -> Unit,
@@ -101,7 +132,8 @@ fun WorkSuiteEditorHost(
     onSavePdf: (() -> Unit)? = null,
     onUpdateWorkbook: (SheetWorkbook) -> Unit,
     onUpdateDoc: (DocDocument) -> Unit,
-    onUpdateSlides: (SlideDeck) -> Unit
+    onUpdateSlides: (SlideDeck) -> Unit,
+    onCreateSlidesDeck: (String, SlideDeck) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -115,7 +147,7 @@ fun WorkSuiteEditorHost(
     }
 
     var showBackstage by remember { mutableStateOf(false) }
-    var backstageSection by remember { mutableStateOf(WsBackstageSection.HOME) }
+    var backstageSection by remember { mutableStateOf(WsBackstageSection.RECENT) }
     var sheetsTab by remember { mutableStateOf(WsSheetsRibbonTab.HOME) }
     var writerTab by remember { mutableStateOf(WsWriterRibbonTab.HOME) }
     var slidesTab by remember { mutableStateOf(WsSlidesRibbonTab.HOME) }
@@ -216,6 +248,9 @@ fun WorkSuiteEditorHost(
     var showMasterCommands by remember { mutableStateOf(false) }
     var showGoToDialog by remember { mutableStateOf(false) }
     var showSlideSearchDialog by remember { mutableStateOf(false) }
+    var showAiCopilot by remember { mutableStateOf(false) }
+    var showAiEngineModal by remember { mutableStateOf(false) }
+    var slidesViewMode by remember(activeTab.tabId) { mutableStateOf(WsSlidesViewMode.NORMAL) }
 
     // Rich desktop document editor state (zero plain-text flattening)
     val docModel = activeTab.docDocument ?: DocDocument()
@@ -223,7 +258,7 @@ fun WorkSuiteEditorHost(
     var writerViewMode by remember(activeTab.tabId) { mutableStateOf(WsWriterViewMode.PRINT_LAYOUT) }
     var writerShowRuler by remember(activeTab.tabId) { mutableStateOf(true) }
     var writerShowMarks by remember(activeTab.tabId) { mutableStateOf(false) }
-    var writerZoomPercent by remember(activeTab.tabId) { mutableIntStateOf(0) } // 0 = auto-fit desktop page width!
+    var writerZoomPercent by remember(activeTab.tabId) { mutableIntStateOf(100) } // 100 = auto-fit desktop page width!
     var writerCurrentPage by remember(activeTab.tabId) { mutableIntStateOf(1) }
     var writerTotalPages by remember(activeTab.tabId) { mutableIntStateOf(1) }
     var writerJumpPage by remember(activeTab.tabId) { mutableStateOf<Int?>(null) }
@@ -433,24 +468,75 @@ fun WorkSuiteEditorHost(
         customStatusMsg ?: currentSheet.computeSelectionStatus(selectedRow, selectedCol, selectedFullRow, selectedFullCol, selectAll, evaluatedValues)
     }
 
-    val recentDocs = remember(openTabs) {
-        openTabs.map {
-            WsRecentDoc(
-                id = it.tabId,
-                title = it.fileEntry.title,
-                suite = when (it.type) {
-                    OfficeFileType.DOC -> WsSuiteApp.WRITER
-                    OfficeFileType.SLIDE -> WsSuiteApp.SLIDES
-                    else -> WsSuiteApp.SHEETS
-                },
-                subtitle = it.type.displayName,
-                timestampLabel = "Open"
+    // Build suite-filtered recent files list combining active tabs and saved disk entries
+    val recentDocs = remember(openTabs, recentFiles, activeTab.type, activeSuite) {
+        fun fmtSize(bytes: Long): String = when {
+            bytes >= 1024L * 1024L -> "${"%.1f".format(Locale.US, bytes / (1024.0 * 1024.0))} MB"
+            bytes >= 1024L -> "${bytes / 1024L} KB"
+            else -> "${bytes.coerceAtLeast(1)} B"
+        }
+        val openFilePaths = mutableSetOf<String>()
+        val list = mutableListOf<WsRecentDoc>()
+        openTabs.filter { it.type == activeTab.type }.forEach { t ->
+            openFilePaths.add(t.fileEntry.path)
+            list.add(
+                WsRecentDoc(
+                    id = t.tabId,
+                    title = t.fileEntry.title,
+                    suite = activeSuite,
+                    subtitle = "Open tab • ${fmtSize(t.fileEntry.sizeBytes)}",
+                    timestampLabel = if (t.isSleeping) "Sleeping" else "Active"
+                )
             )
+        }
+        recentFiles.filter { it.type == activeTab.type && it.path !in openFilePaths }.forEach { entry ->
+            list.add(
+                WsRecentDoc(
+                    id = entry.path,
+                    title = entry.title,
+                    suite = activeSuite,
+                    subtitle = "${entry.relativeFolder.ifBlank { "Root" }} • ${fmtSize(entry.sizeBytes)}",
+                    timestampLabel = "Saved",
+                    fileEntry = entry
+                )
+            )
+        }
+        list
+    }
+
+    // Live metadata summary displayed inside File -> Info
+    val docSummaryText = remember(activeSuite, docModel, sheets.toList(), slideItems.toList(), activeTab.fileEntry, openTabs.size) {
+        val kbSize = "${(activeTab.fileEntry.sizeBytes / 1024L).coerceAtLeast(1)} KB"
+        when (activeSuite) {
+            WsSuiteApp.WRITER -> {
+                val words = docModel.blocks.sumOf { b ->
+                    b.text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+                }
+                "Format: ${activeTab.type.displayName}\nParagraphs: ${docModel.blocks.size} • Words: $words\nSize: $kbSize • Open Tabs: ${openTabs.size}"
+            }
+            WsSuiteApp.SHEETS -> {
+                val cellCount = sheets.sumOf { it.cells.size }
+                "Format: ${activeTab.type.displayName}\nWorksheets: ${sheets.size} • Populated Cells: $cellCount\nSize: $kbSize • Open Tabs: ${openTabs.size}"
+            }
+            WsSuiteApp.SLIDES -> {
+                "Format: ${activeTab.type.displayName}\nSlides: ${slideItems.size} • Ratio: 16:9 Widescreen\nSize: $kbSize • Open Tabs: ${openTabs.size}"
+            }
+        }
+    }
+
+    // Page setup summary displayed inside File -> Print
+    val pageSetupSummaryText = remember(activeSuite, docModel.pageSetup, pageSetup, slideItems.size) {
+        when (activeSuite) {
+            WsSuiteApp.WRITER -> "Paper: ${docModel.pageSetup.paperSize} (${if (docModel.pageSetup.isLandscape) "Landscape" else "Portrait"})\nMargins: ${docModel.pageSetup.margin.label} • Columns: ${docModel.pageSetup.columnCount}"
+            WsSuiteApp.SHEETS -> "Paper: ${pageSetup.paperSize} (${pageSetup.orientation})\nMargins: ${pageSetup.marginPreset} • Gridlines: ${if (currentSheet.showGridlines) "Shown" else "Hidden"}"
+            WsSuiteApp.SLIDES -> "Output: 16:9 Landscape Slide Deck\nTotal Slides: ${slideItems.size} • Fit to Page Enabled"
         }
     }
 
     BackHandler(enabled = true) {
         when {
+            showAiEngineModal -> showAiEngineModal = false
+            showAiCopilot -> showAiCopilot = false
             showMasterCommands -> showMasterCommands = false
             showPrintPreview -> showPrintPreview = false
             writerDialog != null -> writerDialog = null
@@ -488,7 +574,7 @@ fun WorkSuiteEditorHost(
         totalPages = writerTotalPages,
         jumpToPageRequest = writerJumpPage,
         hasFormatPainter = writerFormatPainter != null,
-        onOpenBackstage = { backstageSection = WsBackstageSection.HOME; showBackstage = true },
+        onOpenBackstage = { backstageSection = WsBackstageSection.RECENT; showBackstage = true },
         onSelectRibbonTab = { writerTab = it },
         onJumpHandled = { writerJumpPage = null },
         onSelectBlock = { activeBlockIndex = it },
@@ -536,8 +622,8 @@ fun WorkSuiteEditorHost(
             }
         },
         onPinchZoom = { factor ->
-            val base = if (writerZoomPercent <= 0) 70f else writerZoomPercent.toFloat()
-            writerZoomPercent = (base * factor).roundToInt().coerceIn(40, 180)
+            val base = if (writerZoomPercent <= 0) 100f else writerZoomPercent.toFloat()
+            writerZoomPercent = (base * factor).roundToInt().coerceIn(50, 180)
         },
         onPageChanged = { cur, tot -> writerCurrentPage = cur; writerTotalPages = tot },
         onUpdateBlockStyle = { transform ->
@@ -738,84 +824,68 @@ fun WorkSuiteEditorHost(
             activeBlockIndex = 0
             toast("Table of Contents inserted")
         },
-        onOpenMasterCommands = { showMasterCommands = true }
+        onOpenMasterCommands = { showMasterCommands = true },
+        onOpenAiStudio = { showAiCopilot = true },
+        onAdjustPageHeightPt = { pt ->
+            mutateDoc { d ->
+                d.copy(pageSetup = d.pageSetup.copy(customPageHeightPt = if (pt <= 0f) null else pt))
+            }
+        }
     )
 
     CompositionLocalProvider(LocalWsPalette provides palette) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.chromeBrush)
-                .imePadding()
-        ) {
-            WsOpenTabsBar(
-                openTabs = openTabs,
-                activeTabId = activeTab.tabId,
-                onHomeClick = { if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onHomeClick() },
-                onSelectTab = { targetId -> if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onSelectTab(targetId) },
-                onCloseTab = onCloseTab,
-                onCreateNew = { type -> if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onCreateNew(type) }
-            )
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(palette.chromeBrush)
+                    .imePadding()
+            ) {
+                WsOpenTabsBar(
+                    openTabs = openTabs,
+                    activeTabId = activeTab.tabId,
+                    onHomeClick = { if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onHomeClick() },
+                    onSelectTab = { targetId -> if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onSelectTab(targetId) },
+                    onCloseTab = onCloseTab,
+                    onCreateNew = { type -> if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onCreateNew(type) }
+                )
 
-            WsQuickAccessBar(
-                autoSave = autoSave,
-                canUndo = activeTab.undoStack.isNotEmpty(),
-                canRedo = activeTab.redoStack.isNotEmpty(),
-                isDark = isDark,
-                onToggleAutoSave = { onToggleAutoSave(); toast(if (!autoSave) "AutoSave On" else "AutoSave Off") },
-                onUndo = { onUndo(); customStatusMsg = "Undone" },
-                onRedo = { onRedo(); customStatusMsg = "Redone" },
-                onSave = { if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
-                onPrint = { showPrintPreview = true },
-                onComments = {
-                    when (activeSuite) {
-                        WsSuiteApp.SHEETS -> { commentTargetKey = selectedKey; showCommentDialog = true }
-                        WsSuiteApp.WRITER -> { writerDialog = "ADD_COMMENT" }
-                        WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
+                WsQuickAccessBar(
+                    autoSave = autoSave,
+                    canUndo = activeTab.undoStack.isNotEmpty(),
+                    canRedo = activeTab.redoStack.isNotEmpty(),
+                    isDark = isDark,
+                    onToggleAutoSave = { onToggleAutoSave(); toast(if (!autoSave) "AutoSave On" else "AutoSave Off") },
+                    onUndo = { onUndo(); customStatusMsg = "Undone" },
+                    onRedo = { onRedo(); customStatusMsg = "Redone" },
+                    onSave = { if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
+                    onPrint = { showPrintPreview = true },
+                    onComments = {
+                        when (activeSuite) {
+                            WsSuiteApp.SHEETS -> { commentTargetKey = selectedKey; showCommentDialog = true }
+                            WsSuiteApp.WRITER -> { writerDialog = "ADD_COMMENT" }
+                            WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
+                        }
+                    },
+                    onToggleDark = onToggleDark,
+                    onShare = onShare,
+                    onShareFile = onShareFile,
+                    onSearch = {
+                        when (activeSuite) {
+                            WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
+                            WsSuiteApp.WRITER -> { writerDialog = "FIND" }
+                            WsSuiteApp.SLIDES -> showSlideSearchDialog = true
+                        }
                     }
-                },
-                onToggleDark = onToggleDark,
-                onShare = onShare,
-                onShareFile = onShareFile,
-                onSearch = {
-                    when (activeSuite) {
-                        WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
-                        WsSuiteApp.WRITER -> { writerDialog = "FIND" }
-                        WsSuiteApp.SLIDES -> showSlideSearchDialog = true
-                    }
-                }
-            )
+                )
 
-            AnimatedContent(
-                targetState = showBackstage to activeTab.tabId,
-                transitionSpec = { MotionTokens.horizontalTabEnter(true).togetherWith(MotionTokens.horizontalTabExit(true)) },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                label = "ws_workspace_transition"
-            ) { (backstageOpen, _) ->
-                if (backstageOpen) {
-                    WsBackstageView(
-                        suite = activeSuite,
-                        activeSection = backstageSection,
-                        recentDocs = recentDocs,
-                        onBack = { showBackstage = false },
-                        onSelectSection = { backstageSection = it },
-                        onOpenRecentDoc = { tabId -> onSelectTab(tabId) },
-                        onPickTemplate = { suite, tplId ->
-                            showBackstage = false
-                            val type = when (suite) {
-                                WsSuiteApp.WRITER -> OfficeFileType.DOC
-                                WsSuiteApp.SLIDES -> OfficeFileType.SLIDE
-                                WsSuiteApp.SHEETS -> OfficeFileType.SHEET
-                            }
-                            onCreateFromTemplate(type, tplId)
-                        },
-                        onSaveNow = { onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
-                        onSaveAs = { showSaveAsDialog = true },
-                        onExportPdf = onShare,
-                        onCloseDocument = { showBackstage = false; onCloseTab(activeTab.tabId) },
-                        onActionToast = ::toast
-                    )
-                } else {
+                // Keep the live workspace mounted even when the left-side File overlay drawer opens
+                AnimatedContent(
+                    targetState = activeTab.tabId,
+                    transitionSpec = { MotionTokens.horizontalTabEnter(true).togetherWith(MotionTokens.horizontalTabExit(true)) },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    label = "ws_workspace_transition"
+                ) { _ ->
                     Column(modifier = Modifier.fillMaxSize()) {
                         when (activeSuite) {
                             WsSuiteApp.SHEETS -> {
@@ -1175,43 +1245,60 @@ fun WorkSuiteEditorHost(
                                 }
                                 }
 
-                                WsRibbonTabStrip(
-                                    tabs = WsSheetsRibbonTab.entries.map { it.label },
-                                    selectedIndex = sheetsTab.ordinal,
-                                    isPinned = ribbonPinned,
-                                    isOverlayOpen = transientRibbonOpen,
-                                    onTogglePin = {
-                                        ribbonPinned = !ribbonPinned
-                                        transientRibbonOpen = false
-                                    },
-                                    onFileClick = {
-                                        transientRibbonOpen = false
-                                        commitPendingCell()
-                                        backstageSection = WsBackstageSection.HOME
-                                        showBackstage = true
-                                    },
-                                    onSelectTab = { idx ->
-                                        val chosen = WsSheetsRibbonTab.entries[idx]
-                                        if (!ribbonPinned) {
-                                            if (transientRibbonOpen && sheetsTab == chosen) {
-                                                transientRibbonOpen = false
-                                            } else {
-                                                sheetsTab = chosen
-                                                transientRibbonOpen = true
-                                            }
-                                        } else {
-                                            sheetsTab = chosen
-                                        }
-                                        if (chosen != WsSheetsRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
-                                    }
-                                )
-
-                                if (ribbonPinned) {
-                                    sheetsRibbonContent()
+                                val baseDensity = LocalDensity.current
+                                val sheetsRibbonScale = (zoomPercent / 100f).coerceIn(0.76f, 1.28f)
+                                val scaledSheetsDensity = remember(baseDensity, sheetsRibbonScale) {
+                                    Density(baseDensity.density * sheetsRibbonScale, baseDensity.fontScale)
                                 }
 
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    Column(modifier = Modifier.fillMaxSize()) {
+                                // Unified pinch-zoom region scaling ribbon & grid together while keeping tabs/QAT/status bar fixed
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .twoFingerPinchZoom { factor ->
+                                            zoomPercent = (zoomPercent * factor).roundToInt().coerceIn(50, 200)
+                                        }
+                                ) {
+                                    CompositionLocalProvider(LocalDensity provides scaledSheetsDensity) {
+                                        WsRibbonTabStrip(
+                                            tabs = WsSheetsRibbonTab.entries.map { it.label },
+                                            selectedIndex = sheetsTab.ordinal,
+                                            isPinned = ribbonPinned,
+                                            isOverlayOpen = transientRibbonOpen,
+                                            onTogglePin = {
+                                                ribbonPinned = !ribbonPinned
+                                                transientRibbonOpen = false
+                                            },
+                                            onFileClick = {
+                                                transientRibbonOpen = false
+                                                commitPendingCell()
+                                                backstageSection = WsBackstageSection.RECENT
+                                                showBackstage = true
+                                            },
+                                            onSelectTab = { idx ->
+                                                val chosen = WsSheetsRibbonTab.entries[idx]
+                                                if (!ribbonPinned) {
+                                                    if (transientRibbonOpen && sheetsTab == chosen) {
+                                                        transientRibbonOpen = false
+                                                    } else {
+                                                        sheetsTab = chosen
+                                                        transientRibbonOpen = true
+                                                    }
+                                                } else {
+                                                    sheetsTab = chosen
+                                                }
+                                                if (chosen != WsSheetsRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
+                                            }
+                                        )
+
+                                        if (ribbonPinned) {
+                                            sheetsRibbonContent()
+                                        }
+                                    }
+
+                                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                        Column(modifier = Modifier.fillMaxSize()) {
                                 WsFormulaBar(
                                     cellAddress = selectedKey,
                                     formulaText = formulaText,
@@ -1487,6 +1574,34 @@ fun WorkSuiteEditorHost(
                                     modifier = Modifier.weight(1f).fillMaxWidth()
                                 )
 
+                                        }
+                                        WsAiFloatingFab(
+                                            accent = palette.themeAccent,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(end = 14.dp, bottom = 14.dp),
+                                            onClick = { showAiCopilot = true }
+                                        )
+                                        if (!ribbonPinned && transientRibbonOpen) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color.Black.copy(alpha = 0.08f))
+                                                    .clickable(
+                                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                                        indication = null
+                                                    ) { transientRibbonOpen = false }
+                                            )
+                                            Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                                                CompositionLocalProvider(LocalDensity provides scaledSheetsDensity) {
+                                                    sheetsRibbonContent()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Fixed unscaled sheet tab strip & bottom status bar
                                 WsSheetTabStrip(
                                     sheets = sheets,
                                     activeIndex = activeSheetIndex,
@@ -1527,22 +1642,6 @@ fun WorkSuiteEditorHost(
                                     onSetViewMode = { viewMode = it },
                                     onZoomChange = { zoomPercent = it }
                                 )
-                                    }
-                                    if (!ribbonPinned && transientRibbonOpen) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(Color.Black.copy(alpha = 0.08f))
-                                                .clickable(
-                                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                                    indication = null
-                                                ) { transientRibbonOpen = false }
-                                        )
-                                        Box(modifier = Modifier.align(Alignment.TopCenter)) {
-                                            sheetsRibbonContent()
-                                        }
-                                    }
-                                }
                             }
 
                             WsSuiteApp.WRITER -> DocsEditorScreen(uiState = docsUiState)
@@ -1604,40 +1703,56 @@ fun WorkSuiteEditorHost(
                                         onCommandExecuted = { if (!ribbonPinned) transientRibbonOpen = false }
                                     )
                                 }
-                                WsRibbonTabStrip(
-                                    tabs = WsSlidesRibbonTab.entries.map { it.label },
-                                    selectedIndex = slidesTab.ordinal,
-                                    isPinned = ribbonPinned,
-                                    isOverlayOpen = transientRibbonOpen,
-                                    onTogglePin = {
-                                        ribbonPinned = !ribbonPinned
-                                        transientRibbonOpen = false
-                                    },
-                                    onFileClick = {
-                                        transientRibbonOpen = false
-                                        backstageSection = WsBackstageSection.HOME
-                                        showBackstage = true
-                                    },
-                                    onSelectTab = { idx ->
-                                        val chosen = WsSlidesRibbonTab.entries[idx]
-                                        if (!ribbonPinned) {
-                                            if (transientRibbonOpen && slidesTab == chosen) {
-                                                transientRibbonOpen = false
-                                            } else {
-                                                slidesTab = chosen
-                                                transientRibbonOpen = true
-                                            }
-                                        } else {
-                                            slidesTab = chosen
-                                        }
-                                        if (chosen != WsSlidesRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
-                                    }
-                                )
-                                if (ribbonPinned) {
-                                    slidesRibbonContent()
+                                val baseDensity = LocalDensity.current
+                                val slidesRibbonScale = (slideZoomPercent / 100f).coerceIn(0.76f, 1.28f)
+                                val scaledSlidesDensity = remember(baseDensity, slidesRibbonScale) {
+                                    Density(baseDensity.density * slidesRibbonScale, baseDensity.fontScale)
                                 }
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    Column(modifier = Modifier.fillMaxSize()) {
+
+                                // Unified pinch-zoom region scaling Slides ribbon & canvas while keeping top bars and status bar fixed
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .twoFingerPinchZoom { factor ->
+                                            slideZoomPercent = (slideZoomPercent * factor).roundToInt().coerceIn(50, 200)
+                                        }
+                                ) {
+                                    CompositionLocalProvider(LocalDensity provides scaledSlidesDensity) {
+                                        WsRibbonTabStrip(
+                                            tabs = WsSlidesRibbonTab.entries.map { it.label },
+                                            selectedIndex = slidesTab.ordinal,
+                                            isPinned = ribbonPinned,
+                                            isOverlayOpen = transientRibbonOpen,
+                                            onTogglePin = {
+                                                ribbonPinned = !ribbonPinned
+                                                transientRibbonOpen = false
+                                            },
+                                            onFileClick = {
+                                                transientRibbonOpen = false
+                                                backstageSection = WsBackstageSection.RECENT
+                                                showBackstage = true
+                                            },
+                                            onSelectTab = { idx ->
+                                                val chosen = WsSlidesRibbonTab.entries[idx]
+                                                if (!ribbonPinned) {
+                                                    if (transientRibbonOpen && slidesTab == chosen) {
+                                                        transientRibbonOpen = false
+                                                    } else {
+                                                        slidesTab = chosen
+                                                        transientRibbonOpen = true
+                                                    }
+                                                } else {
+                                                    slidesTab = chosen
+                                                }
+                                                if (chosen != WsSlidesRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
+                                            }
+                                        )
+                                        if (ribbonPinned) {
+                                            slidesRibbonContent()
+                                        }
+                                    }
+                                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                         WsSlidesCanvas(
                                             slides = slideItems,
                                             activeIndex = activeSlideIndex,
@@ -1645,6 +1760,7 @@ fun WorkSuiteEditorHost(
                                             drawTool = activeDrawTool,
                                             strokes = slideStrokes,
                                             zoomPercent = slideZoomPercent,
+                                            viewMode = slidesViewMode,
                                             onAddStroke = { slideStrokes.add(it) },
                                             onEraseNear = { pos ->
                                                 // Erase only strokes belonging to the active slide
@@ -1661,34 +1777,145 @@ fun WorkSuiteEditorHost(
                                                 slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(subtitle = it)
                                                 onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
                                             },
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.fillMaxSize()
                                         )
-                                        WsStatusBar(
-                                            statusText = "Slide ${activeSlideIndex + 1} of ${slideItems.size} • ${slideTransition.label}",
-                                            viewMode = WsSheetViewMode.NORMAL,
-                                            zoomPercent = slideZoomPercent,
-                                            onSetViewMode = {},
-                                            onZoomChange = { slideZoomPercent = it }
-                                        )
-                                    }
-                                    if (!ribbonPinned && transientRibbonOpen) {
-                                        Box(
+                                        WsAiFloatingFab(
+                                            accent = palette.themeAccent,
                                             modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(Color.Black.copy(alpha = 0.08f))
-                                                .clickable(
-                                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                                    indication = null
-                                                ) { transientRibbonOpen = false }
+                                                .align(Alignment.BottomEnd)
+                                                .padding(end = 14.dp, bottom = 14.dp),
+                                            onClick = { showAiCopilot = true }
                                         )
-                                        Box(modifier = Modifier.align(Alignment.TopCenter)) {
-                                            slidesRibbonContent()
+                                        if (!ribbonPinned && transientRibbonOpen) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color.Black.copy(alpha = 0.08f))
+                                                    .clickable(
+                                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                                        indication = null
+                                                    ) { transientRibbonOpen = false }
+                                            )
+                                            Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                                                CompositionLocalProvider(LocalDensity provides scaledSlidesDensity) {
+                                                    slidesRibbonContent()
+                                                }
+                                            }
                                         }
                                     }
                                 }
+
+                                // Fixed unscaled bottom status bar with Slides Page Break toggle & Reset 100% pill
+                                WsStatusBar(
+                                    statusText = "Slide ${activeSlideIndex + 1} of ${slideItems.size} • ${slideTransition.label}",
+                                    viewMode = WsSheetViewMode.NORMAL,
+                                    zoomPercent = slideZoomPercent,
+                                    onSetViewMode = {},
+                                    onZoomChange = { slideZoomPercent = it },
+                                    slidesViewMode = slidesViewMode,
+                                    onSetSlidesViewMode = { slidesViewMode = it }
+                                )
                             }
                         }
                     }
+                }
+            }
+
+            // Dimmed scrim over live editor + slide-in left-side File overlay drawer
+            AnimatedVisibility(
+                visible = showBackstage,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(160))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.44f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showBackstage = false }
+                        )
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showBackstage,
+                enter = slideInHorizontally(
+                    initialOffsetX = { -it },
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)
+                ) + fadeIn(tween(160)),
+                exit = slideOutHorizontally(
+                    targetOffsetX = { -it },
+                    animationSpec = tween(180)
+                ) + fadeOut(tween(140)),
+                modifier = Modifier.align(Alignment.CenterStart)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(0.90f)
+                        .widthIn(max = 520.dp)
+                        .shadow(24.dp, RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp))
+                        .clip(RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .testTag("file_backstage_overlay"),
+                    color = palette.surfaceBg,
+                    shape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp)
+                ) {
+                    WsBackstageView(
+                        suite = activeSuite,
+                        documentTitle = activeTab.fileEntry.title,
+                        documentSummary = docSummaryText,
+                        pageSetupSummary = pageSetupSummaryText,
+                        autoSave = autoSave,
+                        activeSection = backstageSection,
+                        recentDocs = recentDocs,
+                        onBack = { showBackstage = false },
+                        onSelectSection = { backstageSection = it },
+                        onOpenRecentDoc = { tabId ->
+                            if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell()
+                            onSelectTab(tabId)
+                        },
+                        onOpenRecentFile = { entry ->
+                            if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell()
+                            onOpenFileEntry(entry)
+                        },
+                        onImportDeviceFile = onImportFile,
+                        onPickTemplate = { suite, tplId ->
+                            showBackstage = false
+                            val type = when (suite) {
+                                WsSuiteApp.WRITER -> OfficeFileType.DOC
+                                WsSuiteApp.SLIDES -> OfficeFileType.SLIDE
+                                WsSuiteApp.SHEETS -> OfficeFileType.SHEET
+                            }
+                            onCreateFromTemplate(type, tplId)
+                        },
+                        onSaveNow = {
+                            if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell()
+                            onSaveNow()
+                            toast("Saved ${activeTab.fileEntry.title}")
+                        },
+                        onRenameSaveAs = { newTitle ->
+                            if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell()
+                            onRenameActiveDoc(newTitle)
+                            onSaveNow()
+                            toast("Saved as $newTitle")
+                        },
+                        onOpenPrintPreview = { showPrintPreview = true },
+                        onShareOriginal = onShareFile,
+                        onExportPdf = onShare,
+                        onSavePdfCopy = onSavePdf,
+                        onToggleAutoSave = onToggleAutoSave,
+                        onCloseDocument = {
+                            showBackstage = false
+                            onCloseTab(activeTab.tabId)
+                        }
+                    )
                 }
             }
         }
@@ -2111,6 +2338,153 @@ fun WorkSuiteEditorHost(
                 commands = cmdList,
                 onDismiss = { showMasterCommands = false }
             )
+        }
+
+        // In-editor AI Copilot modal wired directly to the floating workspace AI button
+        if (showAiCopilot) {
+            when (activeSuite) {
+                WsSuiteApp.SHEETS -> {
+                    val tempWb = remember(sheets.toList(), activeSheetIndex) {
+                        wb.updateFromWsSheets(sheets.toList(), activeSheetIndex)
+                    }
+                    val modelSheet = tempWb.sheets.getOrElse(activeSheetIndex) { tempWb.sheets.first() }
+                    val evalTyped = remember(tempWb, activeSheetIndex) {
+                        FormulaEngine.evaluateWorksheet(tempWb, activeSheetIndex)
+                    }
+                    SheetAiCopilotDialog(
+                        sheet = modelSheet,
+                        evaluated = evalTyped,
+                        activeRange = selectedKey,
+                        onInsertFormula = { formula ->
+                            if (guardEditable()) {
+                                formulaText = formula
+                                commitPendingCell()
+                                toast("Inserted $formula")
+                            }
+                        },
+                        onOpenSettings = { showAiEngineModal = true },
+                        onDismiss = { showAiCopilot = false }
+                    )
+                }
+
+                WsSuiteApp.WRITER -> {
+                    val plainText = remember(docModel.blocks) {
+                        docModel.blocks.joinToString("\n") { it.text }
+                    }
+                    DocsAiCopilotDialog(
+                        documentText = plainText,
+                        onInsertText = { generated ->
+                            mutateDoc("Inserted AI content") { d ->
+                                val list = d.blocks.toMutableList()
+                                list.add((safeBlockIdx + 1).coerceIn(0, list.size), DocBlock(text = generated))
+                                d.copy(blocks = list)
+                            }
+                            activeBlockIndex = safeBlockIdx + 1
+                            toast("Inserted AI text")
+                        },
+                        onReplaceBlock = { generated ->
+                            mutateDoc("Replaced block with AI text") { d ->
+                                val list = d.blocks.toMutableList()
+                                if (list.isNotEmpty()) list[safeBlockIdx] = list[safeBlockIdx].copy(text = generated)
+                                d.copy(blocks = list)
+                            }
+                            toast("Updated paragraph")
+                        },
+                        onGenerateSlidesDeck = {
+                            val deck = AiCopilotEngine.convertDocBlocksToSlideDeck(activeTab.fileEntry.title, docModel.blocks)
+                            onCreateSlidesDeck("${activeTab.fileEntry.title} Deck", deck)
+                            toast("Generated Slides deck")
+                        },
+                        onOpenSettings = { showAiEngineModal = true },
+                        onDismiss = { showAiCopilot = false }
+                    )
+                }
+
+                WsSuiteApp.SLIDES -> {
+                    val latestDeck = remember(slideItems.toList(), activeSlideIndex) {
+                        slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex)
+                    }
+                    SlidesAiCopilotDialog(
+                        deck = latestDeck,
+                        activeSlideIndex = activeSlideIndex,
+                        onInsertSlide = { slidePage ->
+                            val updatedSlides = latestDeck.slides.toMutableList().apply {
+                                add((activeSlideIndex + 1).coerceIn(0, size), slidePage)
+                            }
+                            val nextIdx = (activeSlideIndex + 1).coerceIn(0, updatedSlides.lastIndex)
+                            onUpdateSlides(latestDeck.copy(slides = updatedSlides, activeSlideIndex = nextIdx))
+                            activeSlideIndex = nextIdx
+                            toast("Added AI slide")
+                        },
+                        onSaveSpeakerNotes = { notes ->
+                            val cur = slideItems[activeSlideIndex]
+                            slideItems[activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + notes)
+                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                            toast("Saved speaker notes")
+                        },
+                        onAddTextToSlide = { txt ->
+                            val cur = slideItems[activeSlideIndex]
+                            slideItems[activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + txt)
+                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                            toast("Added text to slide")
+                        },
+                        onOpenSettings = { showAiEngineModal = true },
+                        onDismiss = { showAiCopilot = false }
+                    )
+                }
+            }
+        }
+
+        // Inline AI Engine Settings modal so users can switch Zero-RAM / Local / Private API without leaving the workspace
+        if (showAiEngineModal) {
+            Dialog(
+                onDismissRequest = { showAiEngineModal = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = crystal.popoverBg,
+                    shadowElevation = 14.dp,
+                    border = androidx.compose.foundation.BorderStroke(0.55.dp, crystal.hairlineBorder),
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .widthIn(max = 520.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.themeAccent.copy(alpha = 0.14f))
+                                    .border(0.55.dp, palette.themeAccent.copy(alpha = 0.30f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = palette.themeAccent, modifier = Modifier.size(18.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("AI Profile Settings", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                                Text("Zero-RAM • Local • Private API", fontSize = 11.sp, color = palette.textSecondary)
+                            }
+                            IconButton(onClick = { showAiEngineModal = false }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Close", tint = palette.textSecondary)
+                            }
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder)
+                        AiEngineInteractivePanel()
+                    }
+                }
+            }
         }
     }
 }

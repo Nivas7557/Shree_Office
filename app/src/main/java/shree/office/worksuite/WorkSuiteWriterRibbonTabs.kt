@@ -319,6 +319,7 @@ internal fun WsWriterViewRibbonRow(
 ) {
     val viewMode = uiState.viewMode
     WsRibbonLargeBtn("Print\nLayout", icon = Icons.Outlined.Description, active = viewMode == WsWriterViewMode.PRINT_LAYOUT, onClick = { uiState.onSetViewMode(WsWriterViewMode.PRINT_LAYOUT) })
+    WsRibbonLargeBtn("Page\nBreak", icon = Icons.Outlined.InsertPageBreak, active = viewMode == WsWriterViewMode.PAGE_BREAK, onClick = { uiState.onSetViewMode(WsWriterViewMode.PAGE_BREAK) })
     WsRibbonLargeBtn("Read\nMode", icon = Icons.AutoMirrored.Outlined.MenuBook, active = viewMode == WsWriterViewMode.READ_MODE, onClick = { uiState.onSetViewMode(WsWriterViewMode.READ_MODE) })
     WsRibbonLargeBtn("Web\nLayout", icon = Icons.Outlined.Web, active = viewMode == WsWriterViewMode.WEB_LAYOUT, onClick = { uiState.onSetViewMode(WsWriterViewMode.WEB_LAYOUT) })
     WsRibbonDivider()
@@ -331,7 +332,7 @@ internal fun WsWriterViewRibbonRow(
         expanded = openMenu == "zoom", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("zoom") },
         menuContent = { d ->
             WsZoomPresetsPopover(
-                presets = listOf(0 to "Fit Width", 75 to "75%", 100 to "100%", 125 to "125%", 150 to "150%"),
+                presets = listOf(100 to "100% (Fit)", 75 to "75%", 125 to "125%", 150 to "150%"),
                 accent = LocalWsPalette.current.writerBlue
             ) { z ->
                 uiState.onSetZoom(z)

@@ -15,7 +15,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import shree.office.model.DocBlock
 import shree.office.model.DocBlockType
+import shree.office.model.DocDocument
 import shree.office.model.HorizontalAlign
+import shree.office.model.OfficeFileType
+import shree.office.model.SheetWorkbook
 import shree.office.model.SlideDeck
 import shree.office.model.SlideElement
 import shree.office.model.SlideElementKind
@@ -1015,6 +1018,56 @@ object AiCopilotEngine {
             systemPrompt = "Reply with OK and your model name in 6 words or less.",
             userPrompt = "Ping"
         )
+    }
+
+    // Generates a clean content-aware filename title for untitled documents on save/rename
+    fun suggestSmartTitle(
+        type: OfficeFileType,
+        doc: DocDocument? = null,
+        workbook: SheetWorkbook? = null,
+        deck: SlideDeck? = null
+    ): String? {
+        val rawCandidate = when (type) {
+            OfficeFileType.DOC, OfficeFileType.PDF -> {
+                val blocks = doc?.blocks.orEmpty()
+                val titleBlock = blocks.firstOrNull {
+                    it.type in setOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2) &&
+                        it.text.isNotBlank()
+                }
+                val firstText = blocks.firstOrNull { it.text.trim().length >= 3 }
+                (titleBlock?.text ?: firstText?.text)?.lineSequence()?.firstOrNull()
+            }
+
+            OfficeFileType.SHEET -> {
+                val ws = workbook?.sheets?.getOrNull(workbook.activeSheetIndex)
+                    ?: workbook?.sheets?.firstOrNull()
+                if (ws == null) null
+                else {
+                    val topRowTitle = listOf("A1", "B1", "A2")
+                        .mapNotNull { ws.cells[it]?.rawValue?.trim() }
+                        .firstOrNull { it.length >= 3 && !it.startsWith("=") && it.toDoubleOrNull() == null }
+                    topRowTitle ?: ws.name.takeIf { it.isNotBlank() && !it.equals("Sheet1", ignoreCase = true) }
+                }
+            }
+
+            OfficeFileType.SLIDE -> {
+                val firstSlide = deck?.slides?.firstOrNull()
+                firstSlide?.elements
+                    ?.firstOrNull { it.kind == SlideElementKind.TEXT && it.text.trim().length >= 3 }
+                    ?.text
+                    ?.lineSequence()
+                    ?.firstOrNull()
+            }
+        } ?: return null
+
+        val cleaned = rawCandidate
+            .replace(Regex("[\\\\/:*?\"<>|\\r\\n]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('.', '-', '_')
+
+        if (cleaned.length < 3) return null
+        return if (cleaned.length <= 42) cleaned else cleaned.take(42).substringBeforeLast(' ').ifBlank { cleaned.take(42) }
     }
 
     private fun anyKeyword(text: String, vararg keys: String): Boolean =

@@ -213,7 +213,7 @@ fun EditorTopActionBar(
 // HOME BOTTOM-RIGHT `+` GLOSSY ROLL-UP CREATION MENU (WORD, EXCEL, PPT)
 // ============================================================================
 
-// Floating glossy translucent roll-up menu anchored above the Home bottom-right `+` FAB
+// Floating frosted crystal roll-up sheet anchored gracefully above the bottom studio dock
 @Composable
 fun BoxScope.HomeCreateRollupOverlay(
     visible: Boolean,
@@ -224,18 +224,19 @@ fun BoxScope.HomeCreateRollupOverlay(
     onImportFile: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val isDark = colors.background.luminance() < 0.5f
+    val crystal = LocalCrystalTheme.current
+    val isDark = crystal.isDark
 
-    // Tap-outside translucent scrim
+    // Tap-outside translucent scrim dims background cleanly during menu focus
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(130)),
-        exit = fadeOut(tween(110))
+        enter = fadeIn(tween(150)),
+        exit = fadeOut(tween(120))
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (isDark) 0.32f else 0.16f))
+                .background(Color.Black.copy(alpha = if (isDark) 0.44f else 0.22f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -244,42 +245,58 @@ fun BoxScope.HomeCreateRollupOverlay(
         )
     }
 
-    // Hardware-accelerated spring roll-up card hovering cleanly above the bottom-right `+` FAB
+    // Hardware-accelerated spring roll-up menu aligned above the floating dock create button
     AnimatedVisibility(
         visible = visible,
-        enter = MotionTokens.rollupEnter(pivotY = 1f),
-        exit = MotionTokens.rollupExit(pivotY = 1f),
+        enter = MotionTokens.rollupEnter(pivotY = 1f, pivotX = 0.85f),
+        exit = MotionTokens.rollupExit(pivotY = 1f, pivotX = 0.85f),
         modifier = Modifier
             .align(Alignment.BottomEnd)
+            .navigationBarsPadding()
             .padding(end = 16.dp, bottom = 84.dp)
             .gpuAcceleratedLayer()
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.68f)
-                .widthIn(min = 212.dp, max = 290.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(LocalCrystalTheme.current.popoverBg)
-                .border(0.7.dp, LocalCrystalTheme.current.hairlineBorder, RoundedCornerShape(16.dp))
+                .fillMaxWidth(0.76f)
+                .widthIn(min = 240.dp, max = 316.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(crystal.popoverBg)
+                .border(0.85.dp, crystal.specularRim, RoundedCornerShape(24.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 )
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = "CREATE NEW",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.7.sp,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "NEW WORKSPACE",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.9.sp,
+                    color = colors.onSurfaceVariant
+                )
+                Text(
+                    text = "OOXML",
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.primary.copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
             RollupCreateItem(
                 title = "Writer Document",
-                subtitle = ".docx • Rich Layout",
+                subtitle = ".docx • Rich pages & ink",
                 icon = Icons.Default.Description,
                 accent = OfficeTokens.DocBlue,
                 tag = "rollup_create_word",
@@ -287,7 +304,7 @@ fun BoxScope.HomeCreateRollupOverlay(
             )
             RollupCreateItem(
                 title = "Sheet Workbook",
-                subtitle = ".xlsx • 190+ Formulas",
+                subtitle = ".xlsx • 190+ live formulas",
                 icon = Icons.Default.TableChart,
                 accent = OfficeTokens.SheetGreen,
                 tag = "rollup_create_excel",
@@ -295,16 +312,16 @@ fun BoxScope.HomeCreateRollupOverlay(
             )
             RollupCreateItem(
                 title = "Slide Deck",
-                subtitle = ".pptx • 16:9 Slides",
+                subtitle = ".pptx • 16:9 presentation",
                 icon = Icons.Default.Slideshow,
                 accent = OfficeTokens.SlideOrange,
                 tag = "rollup_create_ppt",
                 onClick = { onDismiss(); onCreateSlide() }
             )
-            HorizontalDivider(color = colors.outline.copy(alpha = 0.3f))
+            HorizontalDivider(thickness = 0.65.dp, color = crystal.hairlineBorder.copy(alpha = 0.65f))
             RollupCreateItem(
-                title = "Import File",
-                subtitle = "Open from device",
+                title = "Import from Device",
+                subtitle = "Open DOCX, XLSX, PPTX, PDF",
                 icon = Icons.Default.UploadFile,
                 accent = colors.primary,
                 tag = "rollup_import_file",
@@ -314,6 +331,7 @@ fun BoxScope.HomeCreateRollupOverlay(
     }
 }
 
+// Single tactile action row inside the floating creation sheet with 48dp touch target and luminous badge
 @Composable
 private fun RollupCreateItem(
     title: String,
@@ -324,31 +342,35 @@ private fun RollupCreateItem(
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+    val resolvedAccent = OfficeTokens.adaptiveAccent(accent, crystal.isDark)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(11.dp))
-            .background(accent.copy(alpha = 0.11f))
+            .clip(RoundedCornerShape(15.dp))
+            .background(resolvedAccent.copy(alpha = if (crystal.isDark) 0.14f else 0.085f))
+            .border(0.6.dp, resolvedAccent.copy(alpha = if (crystal.isDark) 0.28f else 0.20f), RoundedCornerShape(15.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 7.dp)
+            .padding(horizontal = 11.dp, vertical = 9.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(accent.copy(alpha = 0.22f)),
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(resolvedAccent.copy(alpha = 0.20f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = title, tint = resolvedAccent, modifier = Modifier.size(21.dp))
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(11.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.onSurface, maxLines = 1)
-            Text(subtitle, fontSize = 10.sp, color = colors.onSurfaceVariant, maxLines = 1)
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colors.onSurface, maxLines = 1)
+            Text(subtitle, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1)
         }
+        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = resolvedAccent.copy(alpha = 0.78f), modifier = Modifier.size(18.dp))
     }
 }
 

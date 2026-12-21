@@ -79,6 +79,8 @@ data class DocsEditorUiState(
     val onStartVoiceDictation: () -> Unit = {},
     val onReadAloud: () -> Unit = {},
     val onInsertToc: () -> Unit = {},
+    val onOpenAiStudio: () -> Unit = {},
+    val onAdjustPageHeightPt: (Float) -> Unit = {},
     val onOpenMasterCommands: () -> Unit = {},
     val onCommandExecuted: () -> Unit = {}
 ) {
