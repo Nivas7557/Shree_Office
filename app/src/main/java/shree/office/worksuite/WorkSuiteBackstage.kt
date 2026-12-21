@@ -89,6 +89,7 @@ fun WsBackstageView(
     onShareOriginal: () -> Unit,
     onExportPdf: () -> Unit,
     onSavePdfCopy: (() -> Unit)?,
+    onOpenExportOptions: (() -> Unit)? = null,
     onToggleAutoSave: () -> Unit,
     onCloseDocument: () -> Unit
 ) {
@@ -581,6 +582,19 @@ fun WsBackstageView(
                                     onClick = {
                                         onBack()
                                         onSavePdfCopy()
+                                    }
+                                )
+                            }
+                            if (onOpenExportOptions != null) {
+                                WsOverlayActionCard(
+                                    title = "Export & Format Options...",
+                                    subtitle = "Export as PDF, DOCX, HTML, Markdown, or TXT",
+                                    icon = Icons.Outlined.IosShare,
+                                    accent = accent,
+                                    tag = "backstage_export_options_btn",
+                                    onClick = {
+                                        onBack()
+                                        onOpenExportOptions()
                                     }
                                 )
                             }

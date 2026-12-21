@@ -227,6 +227,7 @@ fun WsQuickAccessBar(
     onToggleDark: () -> Unit,
     onShare: () -> Unit,
     onShareFile: () -> Unit = onShare,
+    onOpenExportOptions: (() -> Unit)? = null,
     onSearch: () -> Unit
 ) {
     val p = LocalWsPalette.current
@@ -312,6 +313,14 @@ fun WsQuickAccessBar(
                     leading = { Icon(Icons.Outlined.PictureAsPdf, null, tint = Color(0xFFDC2626), modifier = Modifier.size(17.dp)) },
                     subtitle = "Export & share PDF copy"
                 )
+                if (onOpenExportOptions != null) {
+                    WsMenuItem(
+                        text = "Export Options...",
+                        onClick = { showShareMenu = false; onOpenExportOptions() },
+                        leading = { Icon(Icons.Outlined.IosShare, null, tint = p.writerBlue, modifier = Modifier.size(17.dp)) },
+                        subtitle = "PDF, DOCX, HTML, Markdown, TXT"
+                    )
+                }
             }
         }
         Spacer(Modifier.width(2.dp))

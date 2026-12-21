@@ -48,10 +48,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -397,9 +402,50 @@ private fun WsDocParagraphBlock(
 
             Column(modifier = Modifier.weight(1f)) {
                 if (isSelected && !isReadOnly) {
+                    val syncedSelection = remember(block.id, block.text, uiState.activeSelection) {
+                        val len = block.text.length
+                        TextRange(
+                            uiState.activeSelection.start.coerceIn(0, len),
+                            uiState.activeSelection.end.coerceIn(0, len)
+                        )
+                    }
+                    var tfValue by remember(block.id) {
+                        mutableStateOf(TextFieldValue(text = block.text, selection = syncedSelection))
+                    }
+                    if (tfValue.text != block.text) {
+                        val len = block.text.length
+                        tfValue = tfValue.copy(
+                            text = block.text,
+                            selection = TextRange(
+                                tfValue.selection.start.coerceIn(0, len),
+                                tfValue.selection.end.coerceIn(0, len)
+                            )
+                        )
+                    }
+                    val richVisualTransform = remember(block.inlineSpans, computed.inkColor, computed.fontFam, uiState.searchQuery) {
+                        VisualTransformation { _ ->
+                            val styled = buildEditableBlockAnnotatedString(
+                                block = block,
+                                baseColor = computed.inkColor,
+                                defaultFont = computed.fontFam,
+                                searchQuery = uiState.searchQuery
+                            )
+                            TransformedText(styled, OffsetMapping.Identity)
+                        }
+                    }
                     BasicTextField(
-                        value = block.text,
-                        onValueChange = { uiState.onUpdateBlockText(blockIndex, it) },
+                        value = tfValue,
+                        onValueChange = { nextVal ->
+                            val prevSel = tfValue.selection
+                            tfValue = nextVal
+                            if (nextVal.selection != prevSel || nextVal.selection != uiState.activeSelection) {
+                                uiState.onSelectionChanged(blockIndex, nextVal.selection)
+                            }
+                            if (nextVal.text != block.text) {
+                                uiState.onUpdateBlockText(blockIndex, nextVal.text)
+                            }
+                        },
+                        visualTransformation = richVisualTransform,
                         textStyle = TextStyle(
                             fontFamily = effectiveFam,
                             fontSize = computed.scaledSp.sp,

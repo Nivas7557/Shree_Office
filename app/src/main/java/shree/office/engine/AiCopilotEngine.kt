@@ -36,6 +36,26 @@ import java.util.Locale
 import kotlin.math.ln
 import kotlin.math.sqrt
 
+// Direct executable actions parsed from natural user intents across Telugu, Tanglish & English
+sealed class AiSheetAction {
+    abstract val label: String
+    data class ApplyFilter(val headerRow: Int, override val label: String) : AiSheetAction()
+    data class InsertRows(val atRow: Int, val count: Int, override val label: String) : AiSheetAction()
+    data class InsertCols(val atCol: Int, val count: Int, override val label: String) : AiSheetAction()
+    data class DeleteRows(val range: IntRange, override val label: String) : AiSheetAction()
+    data class DeleteCols(val range: IntRange, override val label: String) : AiSheetAction()
+    data class SortColumn(val colIndex: Int, val ascending: Boolean, override val label: String) : AiSheetAction()
+    data class AutoFit(val isCol: Boolean, val index: Int, override val label: String) : AiSheetAction()
+    data class ClearFormat(override val label: String) : AiSheetAction()
+}
+
+sealed class AiDocAction {
+    abstract val label: String
+    data class InsertTable(val rows: Int, val cols: Int, override val label: String) : AiDocAction()
+    data class InsertPageBreak(override val label: String) : AiDocAction()
+    data class ClearFormatting(override val label: String) : AiDocAction()
+}
+
 // Structured response from any of the 3 AI Engine tiers
 data class AiReply(
     val text: String,
@@ -43,7 +63,9 @@ data class AiReply(
     val sourceTierLabel: String,
     val errorNotice: String? = null,
     val suggestedSlide: SlidePage? = null,
-    val suggestedNotes: String? = null
+    val suggestedNotes: String? = null,
+    val suggestedAction: AiSheetAction? = null,
+    val suggestedDocAction: AiDocAction? = null
 )
 
 private data class SheetColumnInfo(
@@ -359,6 +381,102 @@ object AiCopilotEngine {
         val targetColLetter = targetNumCol?.colLetter ?: "C"
         val targetEndRow = (targetNumCol?.lastRowOneBased ?: lastRow).coerceAtLeast(firstRow)
 
+        // 1. Direct Intent: Insert Rows (Telugu / Tanglish / English)
+        val isInsertRowsIntent = anyKeyword(q, "row", "rows", "రో", "రోలు", "రోస్") &&
+            (anyKeyword(q, "add", "insert", "చేయి", "cheyyi", "పెట్టు", "pettu", "యాడ్", "create", "పెట్టుకో") ||
+                Regex("""\b\d+\s*(?:rows?|రో|రోలు|రోస్)\b""").containsMatchIn(q)) &&
+            !q.contains("formula") && !q.contains("ఫార్ములా") && !q.contains("filter") && !q.contains("ఫిల్టర్")
+        if (isInsertRowsIntent) {
+            val countMatch = Regex("""(\d+)\s*(?:rows?|రో|రోలు|రోస్)""").find(q)
+            val count = countMatch?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""\b(?:add|insert|యాడ్)\s+(\d+)\b""").find(q)?.groupValues?.get(1)?.toIntOrNull()
+                ?: 1
+            val explicitRow = Regex("""(?:at|on|after|row|రో)\s*(\d+)(?:st|nd|rd|th|వ)?""").findAll(q)
+                .mapNotNull { it.groupValues[1].toIntOrNull() }
+                .firstOrNull { it != count || countMatch == null }
+            val targetRow = (explicitRow?.let { it - 1 } ?: (schema.lastRowOneBased - 1)).coerceAtLeast(0)
+            val safeCount = count.coerceIn(1, 50)
+            val action = AiSheetAction.InsertRows(targetRow, safeCount, "Insert $safeCount Rows at Row ${targetRow + 1}")
+            return AiReply(
+                text = "Row ${targetRow + 1} వద్ద $safeCount కొత్త రో(లు) ఇన్సర్ట్ చేయడానికి సిద్ధంగా ఉంది.\nక్రింది '⚡ Execute' బటన్ నొక్కితే నేరుగా షీట్‌లో రోస్ యాడ్ అవుతాయి.",
+                sourceTierLabel = AiTier.ZERO_RAM.label,
+                suggestedAction = action
+            )
+        }
+
+        // 2. Direct Intent: Insert Columns
+        val isInsertColsIntent = anyKeyword(q, "col", "cols", "column", "columns", "కాలమ్", "కాలమ్స్") &&
+            (anyKeyword(q, "add", "insert", "చేయి", "cheyyi", "పెట్టు", "pettu", "యాడ్", "create") ||
+                Regex("""\b\d+\s*(?:cols?|columns?|కాలమ్|కాలమ్స్)\b""").containsMatchIn(q)) &&
+            !q.contains("formula") && !q.contains("ఫార్ములా") && !q.contains("filter") && !q.contains("ఫిల్టర్")
+        if (isInsertColsIntent) {
+            val countMatch = Regex("""(\d+)\s*(?:cols?|columns?|కాలమ్|కాలమ్స్)""").find(q)
+            val count = countMatch?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""\b(?:add|insert|యాడ్)\s+(\d+)\b""").find(q)?.groupValues?.get(1)?.toIntOrNull()
+                ?: 1
+            val safeCount = count.coerceIn(1, 20)
+            val targetCol = (schema.lastColIndex + 1).coerceAtLeast(0)
+            val action = AiSheetAction.InsertCols(targetCol, safeCount, "Insert $safeCount Columns")
+            return AiReply(
+                text = "$safeCount కొత్త కాలమ్(లు) ఇన్సర్ట్ చేయడానికి సిద్ధంగా ఉంది.\nక్రింది '⚡ Execute' బటన్ నొక్కితే నేరుగా కాలమ్స్ యాడ్ అవుతాయి.",
+                sourceTierLabel = AiTier.ZERO_RAM.label,
+                suggestedAction = action
+            )
+        }
+
+        // 3. Direct Intent: AutoFilter Header (e.g., "3rd row lo filter pettu", "filter at 3rd row add cheyyi")
+        val isHeaderFilterIntent = (q.contains("filter") || q.contains("ఫిల్టర్")) &&
+            (anyKeyword(q, "row", "రో", "header", "add", "చేయి", "cheyyi", "పెట్టు", "pettu", "at", "on", "3rd", "2nd", "1st", "4th") ||
+                Regex("""(\d+)(?:st|nd|rd|th|వ)?\s*(?:row|రో)?""").containsMatchIn(q)) &&
+            !anyKeyword(q, "above", "greater", ">", "below", "less", "<", "ekkuva", "filter formula")
+        if (isHeaderFilterIntent) {
+            val rowNum = Regex("""(\d+)""").find(q)?.groupValues?.get(1)?.toIntOrNull() ?: firstRow
+            val target0Idx = (rowNum - 1).coerceAtLeast(0)
+            val action = AiSheetAction.ApplyFilter(target0Idx, "Apply Filter at Row $rowNum")
+            return AiReply(
+                text = "Row $rowNum వద్ద AutoFilter dropdown ఏర్పాటు చేయడానికి సిద్ధం.\nక్రింది '⚡ Execute' బటన్ నొక్కితే వెంటనే షీట్‌లో ఫిల్టర్ యాక్టివేట్ అవుతుంది!",
+                sourceTierLabel = AiTier.ZERO_RAM.label,
+                suggestedAction = action
+            )
+        }
+
+        // 4. Direct Intent: Sort Column
+        if ((anyKeyword(q, "sort", "సార్ట్", "arrange") && anyKeyword(q, "col", "column", "కాలమ్", "రో", "table", "data")) &&
+            !q.contains("formula") && !q.contains("ఫార్ములా")
+        ) {
+            val desc = anyKeyword(q, "desc", "descending", "high", "top", "తగ్గు", "reverse")
+            val colIdx = targetNumCol?.colIndex ?: 0
+            val colName = targetNumCol?.colLetter ?: "A"
+            val action = AiSheetAction.SortColumn(colIdx, !desc, "Sort Column $colName (${if (desc) "Z-A" else "A-Z"})")
+            return AiReply(
+                text = "Column $colName ని ${if (desc) "Descending (Z-A)" else "Ascending (A-Z)"} ఆర్డర్‌లో సార్ట్ చేయడానికి సిద్ధం.\nక్రింది '⚡ Execute' బటన్ నొక్కండి.",
+                sourceTierLabel = AiTier.ZERO_RAM.label,
+                suggestedAction = action
+            )
+        }
+
+        // 5. Direct Intent: AutoFit
+        if (anyKeyword(q, "autofit", "auto fit", "ఆటోఫిట్")) {
+            val isCol = !q.contains("row") && !q.contains("రో")
+            val idx = if (isCol) (targetNumCol?.colIndex ?: 0) else (schema.lastRowOneBased - 1).coerceAtLeast(0)
+            val action = AiSheetAction.AutoFit(isCol, idx, if (isCol) "AutoFit Column ${targetNumCol?.colLetter ?: "A"}" else "AutoFit Row ${idx + 1}")
+            return AiReply(
+                text = "${if (isCol) "Column ${targetNumCol?.colLetter ?: "A"}" else "Row ${idx + 1}"} పరిమాణాన్ని కంటెంట్‌కి తగ్గట్టుగా AutoFit చేయడానికి సిద్ధం.\nక్రింది '⚡ Execute' బటన్ నొక్కండి.",
+                sourceTierLabel = AiTier.ZERO_RAM.label,
+                suggestedAction = action
+            )
+        }
+
+        // 6. Direct Intent: Clear Format
+        if (anyKeyword(q, "clear format", "clear formatting", "ఫార్మాట్ క్లియర్", "ఫార్మాటింగ్ క్లియర్", "format remove")) {
+            val action = AiSheetAction.ClearFormat("Clear Formatting")
+            return AiReply(
+                text = "సెల్స్‌లోని రంగులు, బోర్డర్ల ఫార్మాటింగ్‌ను మాత్రమే క్లియర్ చేసి అసలైన డేటాను భద్రపరచడానికి సిద్ధం.\nక్రింది '⚡ Execute' బటన్ నొక్కండి.",
+                sourceTierLabel = AiTier.ZERO_RAM.label,
+                suggestedAction = action
+            )
+        }
+
         val sampleRange = if (activeRange.contains(":")) {
             activeRange
         } else {
@@ -529,6 +647,43 @@ object AiCopilotEngine {
         val cleanPrompt = prompt.trim()
         val q = cleanPrompt.lowercase(Locale.US)
         val cleanDoc = documentText.trim()
+
+        // 1. Direct Intent: Insert Table
+        if (anyKeyword(q, "table", "టేబుల్", "insert table", "add table")) {
+            val dimensionsMatch = Regex("""(\d+)\s*(?:x|by|\*)\s*(\d+)""", RegexOption.IGNORE_CASE).find(q)
+            val rows = dimensionsMatch?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 20)
+                ?: Regex("""(\d+)\s*(?:rows?|రో|రోలు)""").find(q)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 20)
+                ?: 3
+            val cols = dimensionsMatch?.groupValues?.get(2)?.toIntOrNull()?.coerceIn(1, 10)
+                ?: Regex("""(\d+)\s*(?:cols?|columns?|కాలమ్|కాలమ్స్)""").find(q)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 10)
+                ?: 3
+            val action = AiDocAction.InsertTable(rows, cols, "Insert ${rows}×${cols} Table")
+            return AiReply(
+                text = "${rows}×${cols} టేబుల్‌ను డాక్యుమెంట్‌లో ఇన్సర్ట్ చేయడానికి సిద్ధం.\nక్రింది '⚡ Execute' బటన్ నొక్కండి.",
+                sourceTierLabel = AiTier.ZERO_RAM.label,
+                suggestedDocAction = action
+            )
+        }
+
+        // 2. Direct Intent: Insert Page Break
+        if (anyKeyword(q, "page break", "break", "పేజ్ బ్రేక్", "పేజీ విభజన")) {
+            val action = AiDocAction.InsertPageBreak("Insert Page Break")
+            return AiReply(
+                text = "కొత్త పేజీ విభజన (Page Break) జోడించడానికి సిద్ధం.\nక్రింది '⚡ Execute' బటన్ నొక్కండి.",
+                sourceTierLabel = AiTier.ZERO_RAM.label,
+                suggestedDocAction = action
+            )
+        }
+
+        // 3. Direct Intent: Clear Formatting
+        if (anyKeyword(q, "clear format", "clear formatting", "ఫార్మాట్ క్లియర్")) {
+            val action = AiDocAction.ClearFormatting("Clear Formatting")
+            return AiReply(
+                text = "డాక్యుమెంట్‌లో ఫార్మాటింగ్ క్లియర్ చేయడానికి సిద్ధం.\nక్రింది '⚡ Execute' బటన్ నొక్కండి.",
+                sourceTierLabel = AiTier.ZERO_RAM.label,
+                suggestedDocAction = action
+            )
+        }
 
         val reply = when {
             anyKeyword(q, "summar", "short", "tl;dr", "executive", "సారాంశం") -> {

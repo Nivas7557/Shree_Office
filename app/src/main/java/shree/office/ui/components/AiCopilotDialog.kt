@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -105,6 +107,7 @@ private fun CrystalModalShell(
     subtitle: String,
     accent: Color,
     headerAction: (@Composable () -> Unit)? = null,
+    onMinimize: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     footer: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
@@ -119,9 +122,35 @@ private fun CrystalModalShell(
         if (glassEnabled) crystal.glassPopoverBg else crystal.popoverBg
     }
     val safeAccent = OfficeTokens.adaptiveAccent(accent, crystal.isDark)
+    val scope = rememberCoroutineScope()
+    var isClosing by remember { mutableStateOf(false) }
+
+    val animatedScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isClosing) 0.05f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = 0.82f,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+        ),
+        label = "ai_bubble_scale"
+    )
+    val animatedAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isClosing) 0f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(180),
+        label = "ai_bubble_alpha"
+    )
+
+    fun handleAnimatedDismiss(action: () -> Unit) {
+        if (!isClosing) {
+            isClosing = true
+            scope.launch {
+                kotlinx.coroutines.delay(175)
+                action()
+            }
+        }
+    }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { handleAnimatedDismiss(onDismiss) },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         BoxWithConstraints(
@@ -140,6 +169,12 @@ private fun CrystalModalShell(
                     .fillMaxWidth(0.88f)
                     .widthIn(max = 420.dp)
                     .heightIn(max = maxDialogHeight)
+                    .graphicsLayer {
+                        scaleX = animatedScale
+                        scaleY = animatedScale
+                        alpha = animatedAlpha
+                        transformOrigin = TransformOrigin(0.92f, 0.92f)
+                    }
             ) {
                 Column(
                     modifier = Modifier
@@ -151,7 +186,7 @@ private fun CrystalModalShell(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -168,7 +203,23 @@ private fun CrystalModalShell(
                             Text(subtitle, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = safeAccent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         headerAction?.invoke()
-                        IconButton(onClick = onDismiss) {
+                        if (onMinimize != null) {
+                            IconButton(
+                                onClick = { handleAnimatedDismiss(onMinimize) },
+                                modifier = Modifier.size(36.dp).testTag("ai_dialog_minimize_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Remove,
+                                    contentDescription = "Minimize AI Copilot",
+                                    tint = colors.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { handleAnimatedDismiss(onDismiss) },
+                            modifier = Modifier.size(36.dp).testTag("ai_dialog_close_btn")
+                        ) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
                         }
                     }
@@ -240,14 +291,16 @@ private fun AiFallbackNoticeBanner(
     }
 }
 
-// In-editor Excel AI Copilot panel supporting Telugu, Tanglish & English formula generation + sheet analysis
+// In-editor Excel AI Copilot panel supporting Telugu, Tanglish & English formula generation + sheet analysis + direct action execution
 @Composable
 fun SheetAiCopilotDialog(
     sheet: Worksheet,
     evaluated: Map<String, EvalValue>,
     activeRange: String,
     onInsertFormula: (String) -> Unit,
+    onExecuteAction: ((AiSheetAction) -> Unit)? = null,
     onOpenSettings: () -> Unit,
+    onMinimize: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -260,7 +313,7 @@ fun SheetAiCopilotDialog(
     var reply by remember { mutableStateOf<AiReply?>(null) }
     val activeConfig = remember { AiSettingsStore.load(context) }
 
-    val quickChips = listOf("Analyze sheet", "Unique values", "Filter > 5000", "Sort desc", "SUMIFS", "INDEX/MATCH", "GST 18%", "Loan EMI")
+    val quickChips = listOf("Analyze sheet", "Filter 3rd row", "Add 2 rows", "Sort desc", "AutoFit", "Unique values", "GST 18%", "Loan EMI")
 
     fun runPrompt(text: String) {
         val q = text.trim()
@@ -293,6 +346,7 @@ fun SheetAiCopilotDialog(
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             )
         },
+        onMinimize = onMinimize,
         onDismiss = onDismiss
     ) {
         Row(
@@ -317,7 +371,7 @@ fun SheetAiCopilotDialog(
             value = prompt,
             onValueChange = { prompt = it },
             label = { Text("Ask in English / Telugu / Tanglish") },
-            placeholder = { Text("e.g., total sales, unique values, or mottam sum") },
+            placeholder = { Text("e.g., 3rd row lo filter pettu, add 3 rows, or total sales") },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -382,6 +436,39 @@ fun SheetAiCopilotDialog(
                     )
                 }
                 Text(r.text, fontSize = 12.5.sp, color = colors.onSurface)
+
+                r.suggestedAction?.let { act ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = OfficeTokens.SheetGreen.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, OfficeTokens.SheetGreen.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth().testTag("ai_action_execute_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Bolt, contentDescription = null, tint = OfficeTokens.SheetGreen, modifier = Modifier.size(22.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Ready to Execute", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = OfficeTokens.SheetGreen)
+                                Text(act.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                            }
+                            Button(
+                                onClick = {
+                                    onExecuteAction?.invoke(act)
+                                    onDismiss()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SheetGreen),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("ai_execute_action_btn")
+                            ) {
+                                Text("Execute ⚡", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
                 r.suggestedFormula?.let { f ->
                     Box(
                         modifier = Modifier
@@ -412,7 +499,9 @@ fun DocsAiCopilotDialog(
     onInsertText: (String) -> Unit,
     onReplaceBlock: ((String) -> Unit)? = null,
     onGenerateSlidesDeck: (() -> Unit)? = null,
+    onExecuteDocAction: ((AiDocAction) -> Unit)? = null,
     onOpenSettings: () -> Unit,
+    onMinimize: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -425,7 +514,7 @@ fun DocsAiCopilotDialog(
     var reply by remember { mutableStateOf<AiReply?>(null) }
     val activeConfig = remember { AiSettingsStore.load(context) }
 
-    val quickChips = listOf("Summarize", "Action Items", "Fix Grammar", "Bullet Points", "Make Concise", "Formal Letter")
+    val quickChips = listOf("Summarize", "Insert Table", "Page Break", "Action Items", "Fix Grammar", "Bullet Points", "Make Concise")
 
     fun runPrompt(text: String) {
         val q = text.trim()
@@ -458,6 +547,7 @@ fun DocsAiCopilotDialog(
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             )
         },
+        onMinimize = onMinimize,
         onDismiss = onDismiss
     ) {
         Row(
@@ -499,7 +589,7 @@ fun DocsAiCopilotDialog(
             value = prompt,
             onValueChange = { prompt = it },
             label = { Text("Ask about doc, rewrite, or draft...") },
-            placeholder = { Text("e.g., summarize, extract dates, or draft formal memo") },
+            placeholder = { Text("e.g., summarize, insert 4x3 table, or page break") },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -563,6 +653,39 @@ fun DocsAiCopilotDialog(
                     )
                 }
                 Text(r.text, fontSize = 12.5.sp, color = colors.onSurface)
+
+                r.suggestedDocAction?.let { docAct ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = docAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, docAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth().testTag("ai_doc_action_execute_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Bolt, contentDescription = null, tint = docAccent, modifier = Modifier.size(22.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Ready to Execute", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = docAccent)
+                                Text(docAct.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                            }
+                            Button(
+                                onClick = {
+                                    onExecuteDocAction?.invoke(docAct)
+                                    onDismiss()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = docAccent),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("ai_execute_doc_action_btn")
+                            ) {
+                                Text("Execute ⚡", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

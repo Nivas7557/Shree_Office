@@ -186,6 +186,11 @@ fun DocsEditorScreen(
             }
         }
 
+        // Quick Rich Text Formatting Toolbar (hidden only in distraction-free Read Mode)
+        if (uiState.viewMode != WsWriterViewMode.READ_MODE) {
+            WsRichTextFormattingBar(uiState = scopedUiState)
+        }
+
         // Fixed unscaled bottom status bar
         WsWriterStatusBar(
             currentPage = uiState.currentPage,

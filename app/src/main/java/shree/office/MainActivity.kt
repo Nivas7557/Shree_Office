@@ -1,5 +1,6 @@
 package shree.office
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -10,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -136,6 +138,7 @@ class MainActivity : ComponentActivity() {
             var showLocalShareDialog by remember { mutableStateOf(false) }
             var showRibbonSettings by remember { mutableStateOf(false) }
             var pendingPdfEntry by remember { mutableStateOf<FileEntry?>(null) }
+            var pendingDocExport by remember { mutableStateOf<PendingDocExport?>(null) }
 
             val importLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument()
@@ -150,6 +153,22 @@ class MainActivity : ComponentActivity() {
                 pendingPdfEntry = null
                 if (uri != null && target != null) {
                     vm.saveEntryAsPdfToUri(target, uri)
+                }
+            }
+
+            val saveDocFormatLauncher = rememberLauncherForActivityResult(
+                contract = SaveDocFormatContract()
+            ) { uri ->
+                val req = pendingDocExport
+                pendingDocExport = null
+                if (uri != null && req != null) {
+                    vm.saveEntryAsFormatToUri(
+                        entry = req.entry,
+                        format = req.format,
+                        destinationUri = uri,
+                        includeHeaderFooter = req.includeHeaderFooter,
+                        includeComments = req.includeComments
+                    )
                 }
             }
 
@@ -571,6 +590,18 @@ class MainActivity : ComponentActivity() {
                                                 pendingPdfEntry = tab.fileEntry
                                                 savePdfLauncher.launch("${tab.fileEntry.title}.pdf")
                                             },
+                                            onExportDocFormat = { fmt, incHf, incCmt ->
+                                                vm.exportActiveTab(fmt, incHf, incCmt)
+                                            },
+                                            onSaveDocFormat = { fmt, mime, ext, incHf, incCmt ->
+                                                pendingDocExport = PendingDocExport(
+                                                    entry = tab.fileEntry,
+                                                    format = fmt,
+                                                    includeHeaderFooter = incHf,
+                                                    includeComments = incCmt
+                                                )
+                                                saveDocFormatLauncher.launch("${tab.fileEntry.title}.$ext" to mime)
+                                            },
                                             onUpdateWorkbook = { wb -> vm.updateActiveSheet { wb } },
                                             onUpdateDoc = { doc -> vm.updateActiveDoc { doc } },
                                             onUpdateSlides = { deck -> vm.updateActiveSlides { deck } },
@@ -691,6 +722,27 @@ private fun StudioBottomDockItem(
             color = contentTint,
             maxLines = 1
         )
+    }
+}
+
+private data class PendingDocExport(
+    val entry: FileEntry,
+    val format: String,
+    val includeHeaderFooter: Boolean,
+    val includeComments: Boolean
+)
+
+private class SaveDocFormatContract : ActivityResultContract<Pair<String, String>, Uri?>() {
+    override fun createIntent(context: Context, input: Pair<String, String>): Intent {
+        return Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = input.second
+            putExtra(Intent.EXTRA_TITLE, input.first)
+        }
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+        return if (resultCode == android.app.Activity.RESULT_OK) intent?.data else null
     }
 }
 

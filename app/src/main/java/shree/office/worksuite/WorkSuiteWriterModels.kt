@@ -532,6 +532,228 @@ fun buildStyledBlockAnnotatedString(
     }
 }
 
+// Builds a 1:1 character-aligned AnnotatedString for active BasicTextField VisualTransformation
+// so inline spans and search highlights stay visible while editing without shifting cursor offsets
+fun buildEditableBlockAnnotatedString(
+    block: DocBlock,
+    baseColor: Color,
+    defaultFont: FontFamily,
+    searchQuery: String = "",
+    searchHighlightBg: Color = Color(0xFFFEF08A)
+): AnnotatedString {
+    val raw = block.text
+    return buildAnnotatedString {
+        append(raw)
+        block.inlineSpans.forEach { sp ->
+            val s = sp.start.coerceIn(0, raw.length)
+            val e = sp.end.coerceIn(s, raw.length)
+            if (e > s) {
+                val col = sp.textColorHex?.let { hexToColor(it) }
+                val bg = sp.highlightColorHex?.let { hexToColor(it) }
+                val decoList = mutableListOf<TextDecoration>()
+                if (sp.underline == true) decoList.add(TextDecoration.Underline)
+                if (sp.strikethrough == true) decoList.add(TextDecoration.LineThrough)
+                addStyle(
+                    SpanStyle(
+                        fontWeight = when (sp.bold) { true -> FontWeight.Bold; false -> FontWeight.Normal; null -> null },
+                        fontStyle = when (sp.italic) { true -> FontStyle.Italic; false -> FontStyle.Normal; null -> null },
+                        textDecoration = if (decoList.isNotEmpty()) TextDecoration.combine(decoList) else null,
+                        color = col ?: baseColor,
+                        background = bg ?: Color.Transparent,
+                        fontSize = sp.fontSizeSp?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified,
+                        fontFamily = sp.fontFamily?.let { wsComposeFontFamily(it) } ?: defaultFont,
+                        baselineShift = when {
+                            sp.superscript == true -> BaselineShift.Superscript
+                            sp.subscript == true -> BaselineShift.Subscript
+                            else -> null
+                        }
+                    ),
+                    s,
+                    e
+                )
+            }
+        }
+        if (searchQuery.isNotBlank()) {
+            var idx = raw.indexOf(searchQuery, ignoreCase = true)
+            while (idx >= 0) {
+                addStyle(
+                    SpanStyle(background = searchHighlightBg, color = Color(0xFF111827)),
+                    idx,
+                    (idx + searchQuery.length).coerceAtMost(raw.length)
+                )
+                idx = raw.indexOf(searchQuery, idx + searchQuery.length, ignoreCase = true)
+            }
+        }
+    }
+}
+
+// Resolves effective character style for either a collapsed cursor (paragraph style) or a selected range (inline + paragraph fallback)
+fun resolveEffectiveStyleForSelection(
+    block: DocBlock,
+    selStart: Int,
+    selEnd: Int
+): TextFormatStyle {
+    val base = block.style
+    val s = minOf(selStart, selEnd).coerceIn(0, block.text.length)
+    val e = maxOf(selStart, selEnd).coerceIn(0, block.text.length)
+    if (s >= e || block.inlineSpans.isEmpty()) return base
+    val overlapping = block.inlineSpans.filter { it.end > s && it.start < e }
+    if (overlapping.isEmpty()) return base
+    return base.copy(
+        bold = overlapping.lastOrNull { it.bold != null }?.bold ?: base.bold,
+        italic = overlapping.lastOrNull { it.italic != null }?.italic ?: base.italic,
+        underline = overlapping.lastOrNull { it.underline != null }?.underline ?: base.underline,
+        strikethrough = overlapping.lastOrNull { it.strikethrough != null }?.strikethrough ?: base.strikethrough,
+        textColorHex = overlapping.lastOrNull { it.textColorHex != null }?.textColorHex ?: base.textColorHex,
+        highlightColorHex = overlapping.lastOrNull { it.highlightColorHex != null }?.highlightColorHex ?: base.highlightColorHex,
+        fontSizeSp = overlapping.lastOrNull { it.fontSizeSp != null }?.fontSizeSp ?: base.fontSizeSp,
+        fontFamily = overlapping.lastOrNull { it.fontFamily != null }?.fontFamily ?: base.fontFamily,
+        superscript = overlapping.lastOrNull { it.superscript != null }?.superscript ?: base.superscript,
+        subscript = overlapping.lastOrNull { it.subscript != null }?.subscript ?: base.subscript
+    )
+}
+
+// Applies any character-level TextFormatStyle transformation to the selected range [selStart, selEnd) as persisted InlineSpans
+fun applyStyleDeltaToRange(
+    block: DocBlock,
+    selStart: Int,
+    selEnd: Int,
+    transform: TextFormatStyle.() -> TextFormatStyle
+): DocBlock {
+    val s = minOf(selStart, selEnd).coerceIn(0, block.text.length)
+    val e = maxOf(selStart, selEnd).coerceIn(0, block.text.length)
+    if (s >= e) return block.copy(style = block.style.transform())
+
+    val beforeSeed = resolveEffectiveStyleForSelection(block, s, e)
+    val afterSeed = beforeSeed.transform()
+
+    val newBold = if (afterSeed.bold != beforeSeed.bold) afterSeed.bold else null
+    val newItalic = if (afterSeed.italic != beforeSeed.italic) afterSeed.italic else null
+    val newUnder = if (afterSeed.underline != beforeSeed.underline) afterSeed.underline else null
+    val newStrike = if (afterSeed.strikethrough != beforeSeed.strikethrough) afterSeed.strikethrough else null
+    val newColor = if (afterSeed.textColorHex != beforeSeed.textColorHex) afterSeed.textColorHex else null
+    val newHl = if (afterSeed.highlightColorHex != beforeSeed.highlightColorHex) afterSeed.highlightColorHex else null
+    val newSize = if (afterSeed.fontSizeSp != beforeSeed.fontSizeSp) afterSeed.fontSizeSp else null
+    val newFam = if (afterSeed.fontFamily != beforeSeed.fontFamily) afterSeed.fontFamily else null
+    val newSup = if (afterSeed.superscript != beforeSeed.superscript) afterSeed.superscript else null
+    val newSub = if (afterSeed.subscript != beforeSeed.subscript) afterSeed.subscript else null
+
+    val hasInlineDelta = listOf(newBold, newItalic, newUnder, newStrike, newColor, newHl, newSize, newFam, newSup, newSub).any { it != null }
+    if (!hasInlineDelta) {
+        // Paragraph-only change (e.g., align, lineSpacing, indent) still applies to the block
+        return block.copy(style = block.style.transform())
+    }
+
+    val updated = mutableListOf<InlineSpan>()
+    var matchedExact = false
+    for (sp in block.inlineSpans) {
+        val spS = sp.start.coerceIn(0, block.text.length)
+        val spE = sp.end.coerceIn(spS, block.text.length)
+        if (spE <= spS) continue
+        if (spE <= s || spS >= e) {
+            updated.add(sp.copy(start = spS, end = spE))
+        } else {
+            if (spS < s) updated.add(sp.copy(start = spS, end = s))
+            val ovS = maxOf(spS, s)
+            val ovE = minOf(spE, e)
+            if (ovS == s && ovE == e) matchedExact = true
+            updated.add(
+                sp.copy(
+                    start = ovS,
+                    end = ovE,
+                    bold = newBold ?: sp.bold,
+                    italic = newItalic ?: sp.italic,
+                    underline = newUnder ?: sp.underline,
+                    strikethrough = newStrike ?: sp.strikethrough,
+                    textColorHex = newColor ?: sp.textColorHex,
+                    highlightColorHex = newHl ?: sp.highlightColorHex,
+                    fontSizeSp = newSize ?: sp.fontSizeSp,
+                    fontFamily = newFam ?: sp.fontFamily,
+                    superscript = newSup ?: sp.superscript,
+                    subscript = newSub ?: sp.subscript
+                )
+            )
+            if (spE > e) updated.add(sp.copy(start = e, end = spE))
+        }
+    }
+    if (!matchedExact) {
+        updated.add(
+            InlineSpan(
+                start = s,
+                end = e,
+                bold = newBold,
+                italic = newItalic,
+                underline = newUnder,
+                strikethrough = newStrike,
+                textColorHex = newColor,
+                highlightColorHex = newHl,
+                fontSizeSp = newSize,
+                fontFamily = newFam,
+                superscript = newSup,
+                subscript = newSub
+            )
+        )
+    }
+    return block.copy(inlineSpans = updated.sortedWith(compareBy({ it.start }, { it.end })))
+}
+
+// Removes or trims inline formatting spans intersecting [selStart, selEnd)
+fun clearInlineSpansInRange(
+    block: DocBlock,
+    selStart: Int,
+    selEnd: Int
+): DocBlock {
+    val s = minOf(selStart, selEnd).coerceIn(0, block.text.length)
+    val e = maxOf(selStart, selEnd).coerceIn(0, block.text.length)
+    if (s >= e) return block.copy(style = TextFormatStyle(), inlineSpans = emptyList())
+    val remaining = buildList {
+        for (sp in block.inlineSpans) {
+            if (sp.end <= s || sp.start >= e) {
+                add(sp)
+            } else {
+                if (sp.start < s) add(sp.copy(end = s))
+                if (sp.end > e) add(sp.copy(start = e))
+            }
+        }
+    }
+    return block.copy(inlineSpans = remaining)
+}
+
+// Adjusts persisted InlineSpan offsets cleanly when characters are inserted or deleted in block.text
+fun adjustInlineSpansOnTextEdit(
+    spans: List<InlineSpan>,
+    oldText: String,
+    newText: String
+): List<InlineSpan> {
+    if (spans.isEmpty() || oldText == newText) return spans
+    var prefix = 0
+    val minLen = minOf(oldText.length, newText.length)
+    while (prefix < minLen && oldText[prefix] == newText[prefix]) prefix++
+    var suffix = 0
+    while (
+        suffix < (oldText.length - prefix) &&
+        suffix < (newText.length - prefix) &&
+        oldText[oldText.length - 1 - suffix] == newText[newText.length - 1 - suffix]
+    ) suffix++
+
+    val oldEditEnd = oldText.length - suffix
+    val delta = newText.length - oldText.length
+    return spans.mapNotNull { sp ->
+        val ns = when {
+            sp.start < prefix -> sp.start
+            sp.start >= oldEditEnd && (sp.start > prefix || delta > 0) -> sp.start + delta
+            sp.start <= prefix -> sp.start
+            else -> prefix
+        }.coerceIn(0, newText.length)
+        val ne = when {
+            sp.end <= prefix -> sp.end
+            sp.end >= oldEditEnd -> sp.end + delta
+            else -> prefix + (newText.length - suffix - prefix).coerceAtLeast(0)
+        }.coerceIn(ns, newText.length)
+        if (ne > ns) sp.copy(start = ns, end = ne) else null
+    }
+}
+
 fun wsComposeFontFamily(name: String): FontFamily = when {
     name.contains("Times", true) || name.contains("Georgia", true) || name.contains("Cambria", true) || name.contains("Serif", true) -> FontFamily.Serif
     name.contains("Courier", true) || name.contains("Mono", true) || name.contains("Consolas", true) -> FontFamily.Monospace

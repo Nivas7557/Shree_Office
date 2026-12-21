@@ -678,13 +678,21 @@ class OfficeRepository(private val context: Context) {
         }
     }
 
-    // Exports an open tab to OOXML (.docx/.xlsx/.pptx), CSV, or PDF and opens Android's Share Sheet
-    fun exportAndShare(tab: OpenTab, format: String) {
+    // Exports an open tab to OOXML (.docx/.xlsx/.pptx), CSV, PDF, HTML, Markdown, or Plain Text and opens Android's Share Sheet
+    fun exportAndShare(
+        tab: OpenTab,
+        format: String,
+        includeHeaderFooter: Boolean = true,
+        includeComments: Boolean = false
+    ) {
         val title = sanitizeName(tab.fileEntry.title).ifBlank { "ShreeExport" }
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         pruneExportCache(exportDir)
         val (outFile, mime) = when (format.uppercase()) {
             "DOCX" -> File(exportDir, "$title.docx") to OfficeFileType.DOC.ooxmlMime
+            "HTML" -> File(exportDir, "$title.html") to "text/html"
+            "MD", "MARKDOWN" -> File(exportDir, "$title.md") to "text/markdown"
+            "TXT", "TEXT" -> File(exportDir, "$title.txt") to "text/plain"
             "XLSX" -> File(exportDir, "$title.xlsx") to OfficeFileType.SHEET.ooxmlMime
             "CSV" -> File(exportDir, "$title.csv") to "text/csv"
             "PPTX" -> File(exportDir, "$title.pptx") to OfficeFileType.SLIDE.ooxmlMime
@@ -694,11 +702,29 @@ class OfficeRepository(private val context: Context) {
         try {
             when (format.uppercase()) {
                 "DOCX" -> OoxmlEngine.exportDocx(tab.docDocument ?: DocDocument(), outFile)
+                "HTML" -> outFile.outputStream().use {
+                    OoxmlEngine.exportDocHtml(
+                        doc = tab.docDocument ?: DocDocument(),
+                        title = tab.fileEntry.title,
+                        output = it,
+                        includeHeaderFooter = includeHeaderFooter,
+                        includeComments = includeComments
+                    )
+                }
+                "MD", "MARKDOWN" -> outFile.outputStream().use {
+                    OoxmlEngine.exportDocMarkdown(tab.docDocument ?: DocDocument(), it, includeComments = includeComments)
+                }
+                "TXT", "TEXT" -> outFile.outputStream().use {
+                    OoxmlEngine.exportDocPlainText(tab.docDocument ?: DocDocument(), it, includeComments = includeComments)
+                }
                 "XLSX" -> OoxmlEngine.exportXlsx(tab.sheetWorkbook ?: SheetWorkbook(), outFile)
                 "CSV" -> OoxmlEngine.exportCsv(tab.sheetWorkbook ?: SheetWorkbook(), outFile)
                 "PPTX" -> OoxmlEngine.exportPptx(tab.slideDeck ?: SlideDeck(), outFile)
                 "PDF" -> when (tab.type) {
-                    OfficeFileType.DOC -> OoxmlEngine.exportDocPdf(tab.docDocument ?: DocDocument(), outFile)
+                    OfficeFileType.DOC -> OoxmlEngine.exportDocPdf(
+                        applyExportHeaderFooterFlag(tab.docDocument ?: DocDocument(), includeHeaderFooter),
+                        outFile
+                    )
                     OfficeFileType.SHEET -> OoxmlEngine.exportSheetPdf(tab.sheetWorkbook ?: SheetWorkbook(), outFile)
                     OfficeFileType.SLIDE -> OoxmlEngine.exportSlidesPdf(tab.slideDeck ?: SlideDeck(), outFile)
                     OfficeFileType.PDF -> File(tab.fileEntry.path).copyTo(outFile, overwrite = true)
@@ -721,6 +747,10 @@ class OfficeRepository(private val context: Context) {
         }
         context.startActivity(chooser)
     }
+
+    private fun applyExportHeaderFooterFlag(doc: DocDocument, includeHeaderFooter: Boolean): DocDocument =
+        if (includeHeaderFooter) doc
+        else doc.copy(pageSetup = doc.pageSetup.copy(headerText = "", footerText = "", showPageNumbers = false))
 
     // Converts any workspace FileEntry (Word, Excel, or PowerPoint) directly into a crisp PDF and opens Android Share Sheet
     fun exportFileEntryToPdfShare(entry: FileEntry, openTab: OpenTab? = null) {
@@ -794,6 +824,30 @@ class OfficeRepository(private val context: Context) {
         val type = entry.type ?: return false
         val out = context.contentResolver.openOutputStream(destinationUri) ?: return false
         writePdfToStream(type, File(entry.path), openTab, out)
+        return true
+    }
+
+    // Writes a rich text document in PDF, DOCX, HTML, Markdown, or Plain Text directly to a user-chosen SAF URI
+    fun exportDocumentToUri(
+        entry: FileEntry,
+        format: String,
+        destinationUri: Uri,
+        openTab: OpenTab? = null,
+        includeHeaderFooter: Boolean = true,
+        includeComments: Boolean = false
+    ): Boolean {
+        val doc = openTab?.docDocument ?: loadDoc(File(entry.path))
+        val out = context.contentResolver.openOutputStream(destinationUri) ?: return false
+        out.use { stream ->
+            when (format.uppercase()) {
+                "PDF" -> OoxmlEngine.exportDocPdf(applyExportHeaderFooterFlag(doc, includeHeaderFooter), stream)
+                "DOCX" -> OoxmlEngine.exportDocx(doc, stream)
+                "HTML" -> OoxmlEngine.exportDocHtml(doc, entry.title, stream, includeHeaderFooter, includeComments)
+                "MD", "MARKDOWN" -> OoxmlEngine.exportDocMarkdown(doc, stream, includeComments)
+                "TXT", "TEXT" -> OoxmlEngine.exportDocPlainText(doc, stream, includeComments)
+                else -> return false
+            }
+        }
         return true
     }
 

@@ -1082,19 +1082,59 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Exports and shares the active window in DOCX, XLSX, PPTX, CSV, or PDF format with smooth non-blocking progress
-    fun exportActiveTab(format: String) {
+    // Exports and shares the active window in DOCX, PDF, HTML, MD, TXT, XLSX, PPTX, or CSV format
+    fun exportActiveTab(
+        format: String,
+        includeHeaderFooter: Boolean = true,
+        includeComments: Boolean = false
+    ) {
         val tab = _uiState.value.activeTab ?: return
         pendingSaveJobs.remove(tab.tabId)?.cancel()
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(exportingLabel = "Converting ${tab.fileEntry.title} to ${format.uppercase()}...") }
             try {
                 persistTabSync(tab)
-                repository.exportAndShare(tab, format)
+                repository.exportAndShare(tab, format, includeHeaderFooter, includeComments)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
                 _uiState.update { it.copy(statusBanner = "Export failed: ${e.message}") }
+            } finally {
+                _uiState.update { it.copy(exportingLabel = null) }
+            }
+        }
+    }
+
+    // Saves any rich text document in PDF, DOCX, HTML, MD, or TXT directly to a user-chosen SAF URI
+    fun saveEntryAsFormatToUri(
+        entry: FileEntry,
+        format: String,
+        destinationUri: Uri,
+        includeHeaderFooter: Boolean = true,
+        includeComments: Boolean = false
+    ) {
+        if (entry.isFolder || entry.type == null) return
+        val ext = format.lowercase()
+        val liveTab = _uiState.value.openTabs.find { it.fileEntry.path == entry.path }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(exportingLabel = "Saving ${entry.title}.$ext...") }
+            try {
+                if (liveTab != null) persistTabSync(liveTab)
+                val ok = repository.exportDocumentToUri(
+                    entry = entry,
+                    format = format,
+                    destinationUri = destinationUri,
+                    openTab = liveTab,
+                    includeHeaderFooter = includeHeaderFooter,
+                    includeComments = includeComments
+                )
+                _uiState.update {
+                    it.copy(statusBanner = if (ok) "Saved ${entry.title}.$ext" else "Could not write .$ext file")
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update { it.copy(statusBanner = "Export save failed: ${e.message}") }
             } finally {
                 _uiState.update { it.copy(exportingLabel = null) }
             }

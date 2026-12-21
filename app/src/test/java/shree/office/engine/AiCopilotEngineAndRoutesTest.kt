@@ -204,4 +204,61 @@ class AiCopilotEngineAndRoutesTest {
         assertTrue("Expected SEARCH(\"bhogapuram\", ...) case-insensitive match: ${filterReply.suggestedFormula}", filterReply.suggestedFormula!!.contains("bhogapuram", ignoreCase = true))
         assertTrue("Expected honest Zero-RAM Rule Engine label: ${filterReply.sourceTierLabel}", filterReply.sourceTierLabel.contains("Zero-RAM"))
     }
+
+    @Test
+    fun directAiActionsParsedCorrectlyForSheetsAndDocs() {
+        val sheet = Worksheet(
+            name = "TestSheet",
+            rowCount = 10,
+            colCount = 4,
+            cells = mapOf(
+                "A1" to SheetCell("Item"),
+                "B1" to SheetCell("Qty"),
+                "A2" to SheetCell("Apples"),
+                "B2" to SheetCell("10")
+            )
+        )
+        val eval = mapOf("A1" to EvalValue.Str("Item"), "B1" to EvalValue.Str("Qty"), "A2" to EvalValue.Str("Apples"), "B2" to EvalValue.Num(10.0))
+
+        // 1. Filter at 3rd row (Telugu / Tanglish)
+        val filterReply = AiCopilotEngine.generateZeroRamExcelReply("3rd row lo filter pettu", sheet, eval, "A1")
+        val filterAction = filterReply.suggestedAction as? AiSheetAction.ApplyFilter
+        assertNotNull("Expected ApplyFilter action", filterAction)
+        assertEquals(2, filterAction!!.headerRow)
+
+        // 2. Add 3 rows
+        val addRowsReply = AiCopilotEngine.generateZeroRamExcelReply("add 3 rows", sheet, eval, "A1")
+        val rowsAction = addRowsReply.suggestedAction as? AiSheetAction.InsertRows
+        assertNotNull("Expected InsertRows action", rowsAction)
+        assertEquals(3, rowsAction!!.count)
+
+        // 3. Sort column B
+        val sortReply = AiCopilotEngine.generateZeroRamExcelReply("sort column B desc", sheet, eval, "A1")
+        val sortAction = sortReply.suggestedAction as? AiSheetAction.SortColumn
+        assertNotNull("Expected SortColumn action", sortAction)
+        assertEquals(1, sortAction!!.colIndex)
+        assertEquals(false, sortAction.ascending)
+
+        // 4. AutoFit
+        val autoFitReply = AiCopilotEngine.generateZeroRamExcelReply("autofit", sheet, eval, "A1")
+        val autoFitAction = autoFitReply.suggestedAction as? AiSheetAction.AutoFit
+        assertNotNull("Expected AutoFit action", autoFitAction)
+
+        // 5. Docs Insert Table
+        val tableReply = AiCopilotEngine.generateZeroRamDocsReply("insert 4x3 table", "My Doc")
+        val tableAction = tableReply.suggestedDocAction as? AiDocAction.InsertTable
+        assertNotNull("Expected InsertTable action", tableAction)
+        assertEquals(4, tableAction!!.rows)
+        assertEquals(3, tableAction.cols)
+
+        // 6. Docs Page Break
+        val breakReply = AiCopilotEngine.generateZeroRamDocsReply("page break add cheyyi", "My Doc")
+        val breakAction = breakReply.suggestedDocAction as? AiDocAction.InsertPageBreak
+        assertNotNull("Expected InsertPageBreak action", breakAction)
+
+        // 7. Verify decorative keyboard texture detection
+        val textureSample = "qwertyuiopasdfghjklzxcvbnmqwertyuiopasdfghjklzxcvbnmqwertyuiopasdfghjkl"
+        assertTrue(OoxmlImportFidelity.isDecorativeTextureText(textureSample))
+        assertTrue(!OoxmlImportFidelity.isDecorativeTextureText("This is a clean paragraph about quarterly performance."))
+    }
 }

@@ -41,6 +41,11 @@ object OoxmlEngine {
 
     // Exports a Shree DocDocument into a valid Microsoft Word OOXML (.docx) ZIP archive
     fun exportDocx(doc: DocDocument, outFile: File) {
+        FileOutputStream(outFile).use { exportDocx(doc, it) }
+    }
+
+    // Stream overload enabling direct SAF URI export for .docx files
+    fun exportDocx(doc: DocDocument, output: java.io.OutputStream) {
         fun dpToTwips(dp: Float): Int = ((dp / 0.78f) * 20f).roundToInt().coerceAtLeast(0)
         fun mapExportFont(raw: String): String = when (raw) {
             "JetBrains" -> "Consolas"
@@ -282,7 +287,7 @@ object OoxmlEngine {
   <w:body>$bodyXml<w:sectPr>$sectRefs</w:sectPr></w:body>
 </w:document>"""
 
-        ZipOutputStream(FileOutputStream(outFile)).use { zos ->
+        ZipOutputStream(output).use { zos ->
             writeZipEntry(zos, "[Content_Types].xml", contentTypes)
             writeZipEntry(zos, "_rels/.rels", rels)
             writeZipEntry(zos, "word/document.xml", documentXml)
@@ -290,6 +295,300 @@ object OoxmlEngine {
             if (hasHeader) writeZipEntry(zos, "word/header1.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t xml:space="preserve">${xmlEscape(doc.pageSetup.headerText)}</w:t></w:r></w:p></w:hdr>""")
             if (hasFooter) writeZipEntry(zos, "word/footer1.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t xml:space="preserve">${xmlEscape(doc.pageSetup.footerText)}</w:t></w:r></w:p></w:ftr>""")
         }
+    }
+
+    // Exports a DocDocument as a standalone, print-styled HTML5 file preserving inline spans, alignment, lists & tables
+    fun exportDocHtml(
+        doc: DocDocument,
+        title: String,
+        output: java.io.OutputStream,
+        includeHeaderFooter: Boolean = true,
+        includeComments: Boolean = false
+    ) {
+        fun htmlEsc(s: String): String = s
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("\n", "<br/>")
+
+        fun renderInlineHtml(blk: DocBlock): String {
+            val txt = blk.text
+            if (txt.isEmpty()) return "&nbsp;"
+            if (blk.inlineSpans.isEmpty()) return htmlEsc(txt)
+            val cuts = sortedSetOf(0, txt.length)
+            blk.inlineSpans.forEach { sp ->
+                cuts.add(sp.start.coerceIn(0, txt.length))
+                cuts.add(sp.end.coerceIn(0, txt.length))
+            }
+            val pts = cuts.toList()
+            return buildString {
+                for (i in 0 until pts.lastIndex) {
+                    val a = pts[i]
+                    val b = pts[i + 1]
+                    if (a >= b) continue
+                    val active = blk.inlineSpans.filter { it.start <= a && it.end >= b }
+                    var chunk = htmlEsc(txt.substring(a, b))
+                    if (active.isEmpty()) {
+                        append(chunk)
+                        continue
+                    }
+                    val css = buildString {
+                        active.lastOrNull { !it.textColorHex.isNullOrBlank() }?.textColorHex?.let { append("color:$it;") }
+                        active.lastOrNull { !it.highlightColorHex.isNullOrBlank() }?.highlightColorHex?.let { append("background-color:$it;") }
+                        active.lastOrNull { it.fontSizeSp != null }?.fontSizeSp?.let { append("font-size:${it}pt;") }
+                        active.lastOrNull { !it.fontFamily.isNullOrBlank() }?.fontFamily?.let { append("font-family:'$it',sans-serif;") }
+                    }
+                    if (active.lastOrNull { it.bold != null }?.bold == true) chunk = "<strong>$chunk</strong>"
+                    if (active.lastOrNull { it.italic != null }?.italic == true) chunk = "<em>$chunk</em>"
+                    if (active.lastOrNull { it.underline != null }?.underline == true) chunk = "<u>$chunk</u>"
+                    if (active.lastOrNull { it.strikethrough != null }?.strikethrough == true) chunk = "<s>$chunk</s>"
+                    if (active.lastOrNull { it.superscript != null }?.superscript == true) chunk = "<sup>$chunk</sup>"
+                    else if (active.lastOrNull { it.subscript != null }?.subscript == true) chunk = "<sub>$chunk</sub>"
+                    if (css.isNotEmpty()) append("<span style=\"$css\">$chunk</span>") else append(chunk)
+                }
+            }
+        }
+
+        val setup = doc.pageSetup
+        val (pageBg, pageInk, borderCol) = when (setup.paperTheme) {
+            PaperTheme.SEPIA -> Triple("#FBF3E4", "#3E2723", "#D6C5A9")
+            PaperTheme.SLATE -> Triple("#1E293B", "#F1F5F9", "#334155")
+            PaperTheme.DARK -> Triple("#0F172A", "#E2E8F0", "#1E293B")
+            PaperTheme.CRISP -> Triple("#FFFFFF", "#111827", "#E2E8F0")
+        }
+        val bodyHtml = buildString {
+            var numIdx = 0
+            for (blk in doc.blocks) {
+                if (blk.type == DocBlockType.NUMBERED) numIdx++ else numIdx = 0
+                val st = blk.style
+                val alignCss = when (st.align) {
+                    HorizontalAlign.CENTER -> "center"
+                    HorizontalAlign.RIGHT -> "right"
+                    HorizontalAlign.JUSTIFY -> "justify"
+                    HorizontalAlign.LEFT -> "left"
+                }
+                val styleCss = buildString {
+                    append("text-align:$alignCss;")
+                    append("line-height:${st.lineSpacing.coerceIn(1f, 2.5f)};")
+                    append("margin-top:${st.spaceBeforeDp}px;margin-bottom:${st.spaceAfterDp}px;")
+                    val leftPx = (st.leftIndentDp + st.indentLevel * 18f)
+                    if (leftPx > 0f) append("padding-left:${leftPx.roundToInt()}px;")
+                    if (st.rightIndentDp > 0f) append("padding-right:${st.rightIndentDp.roundToInt()}px;")
+                    if (st.firstLineIndentDp != 0) append("text-indent:${st.firstLineIndentDp}px;")
+                    if (st.fontFamily.isNotBlank()) append("font-family:'${st.fontFamily}',sans-serif;")
+                    append("font-size:${st.fontSizeSp}pt;")
+                    if (st.bold) append("font-weight:700;")
+                    if (st.italic) append("font-style:italic;")
+                    if (st.underline || st.strikethrough) {
+                        val dec = listOfNotNull(
+                            if (st.underline) "underline" else null,
+                            if (st.strikethrough) "line-through" else null
+                        ).joinToString(" ")
+                        append("text-decoration:$dec;")
+                    }
+                    if (st.textColorHex.isNotBlank()) append("color:${st.textColorHex};")
+                    if (st.highlightColorHex.isNotBlank()) append("background-color:${st.highlightColorHex};")
+                    else if (st.paragraphShadingHex.isNotBlank()) append("background-color:${st.paragraphShadingHex};padding:8px 12px;border-radius:6px;")
+                    if (st.paragraphBorder) append("border:1px solid $borderCol;padding:8px 12px;border-radius:6px;")
+                }
+                val inner = renderInlineHtml(blk)
+                val linked = if (!blk.hyperlinkUrl.isNullOrBlank()) {
+                    "$inner <a href=\"${htmlEsc(blk.hyperlinkUrl)}\" style=\"font-size:0.88em;color:#2563EB;\">(${htmlEsc(blk.hyperlinkUrl)})</a>"
+                } else inner
+                when (blk.type) {
+                    DocBlockType.TITLE -> append("<h1 style=\"$styleCss font-size:24pt;margin-bottom:12px;\">$linked</h1>\n")
+                    DocBlockType.SUBTITLE -> append("<p style=\"$styleCss font-size:14pt;opacity:0.75;font-style:italic;\">$linked</p>\n")
+                    DocBlockType.HEADING_1 -> append("<h1 style=\"$styleCss font-size:18pt;\">$linked</h1>\n")
+                    DocBlockType.HEADING_2 -> append("<h2 style=\"$styleCss font-size:15pt;\">$linked</h2>\n")
+                    DocBlockType.HEADING_3 -> append("<h3 style=\"$styleCss font-size:13pt;\">$linked</h3>\n")
+                    DocBlockType.BULLET -> append("<p style=\"$styleCss\">&bull; $linked</p>\n")
+                    DocBlockType.NUMBERED -> append("<p style=\"$styleCss\">$numIdx. $linked</p>\n")
+                    DocBlockType.CHECKLIST -> append("<p style=\"$styleCss\">${if (blk.checked) "&#9745;" else "&#9744;"} $linked</p>\n")
+                    DocBlockType.QUOTE -> append("<blockquote style=\"$styleCss border-left:3px solid #2563EB;padding-left:12px;opacity:0.88;\">$linked</blockquote>\n")
+                    DocBlockType.CALLOUT, DocBlockType.TEXT_BOX -> append("<div style=\"$styleCss background:#EFF6FF;border-left:3px solid #2563EB;padding:10px 14px;border-radius:6px;\">$linked</div>\n")
+                    DocBlockType.CODE_BLOCK -> append("<pre style=\"$styleCss font-family:monospace;background:rgba(100,116,139,0.12);padding:10px 14px;border-radius:6px;overflow-x:auto;\">$inner</pre>\n")
+                    DocBlockType.DIVIDER -> append("<hr style=\"border:none;border-top:1px solid $borderCol;margin:14px 0;\"/>\n")
+                    DocBlockType.PAGE_BREAK -> append("<div style=\"page-break-after:always;border-top:1px dashed $borderCol;margin:18px 0;\"></div>\n")
+                    DocBlockType.TABLE -> {
+                        append("<table style=\"width:100%;border-collapse:collapse;margin:10px 0;\">\n")
+                        blk.tableRows.forEachIndexed { rIdx, row ->
+                            val tag = if (rIdx == 0 && blk.tableHeaderStyled) "th" else "td"
+                            val bg = if (rIdx == 0 && blk.tableHeaderStyled) "background:rgba(37,99,235,0.10);font-weight:700;" else ""
+                            append("<tr>")
+                            row.forEach { cell ->
+                                append("<$tag style=\"border:1px solid $borderCol;padding:6px 10px;text-align:left;$bg\">${htmlEsc(cell)}</$tag>")
+                            }
+                            append("</tr>\n")
+                        }
+                        append("</table>\n")
+                    }
+                    else -> append("<p style=\"$styleCss\">$linked</p>\n")
+                }
+            }
+            if (includeComments && doc.comments.isNotEmpty()) {
+                append("<hr style=\"border:none;border-top:1px solid $borderCol;margin:20px 0 12px;\"/>")
+                append("<h3 style=\"font-size:13pt;margin-bottom:8px;\">Comments</h3><ul style=\"padding-left:18px;\">")
+                doc.comments.forEach { c ->
+                    append("<li><strong>${htmlEsc(c.author)}</strong>: ${htmlEsc(c.message)}</li>")
+                }
+                append("</ul>")
+            }
+        }
+        val hdrHtml = if (includeHeaderFooter && setup.headerText.isNotBlank()) {
+            "<header style=\"font-size:10pt;opacity:0.65;border-bottom:1px solid $borderCol;padding-bottom:8px;margin-bottom:18px;\">${htmlEsc(setup.headerText)}</header>"
+        } else ""
+        val ftrHtml = if (includeHeaderFooter && (setup.footerText.isNotBlank() || setup.showPageNumbers)) {
+            val ftrText = buildString {
+                if (setup.footerText.isNotBlank()) append(htmlEsc(setup.footerText))
+                if (setup.showPageNumbers) {
+                    if (isNotEmpty()) append(" &bull; ")
+                    append("Page 1")
+                }
+            }
+            "<footer style=\"font-size:10pt;opacity:0.65;border-top:1px solid $borderCol;padding-top:8px;margin-top:24px;\">$ftrText</footer>"
+        } else ""
+        val wmHtml = if (setup.watermarkText.isNotBlank()) {
+            "<div style=\"text-align:center;font-size:11pt;letter-spacing:3px;opacity:0.25;text-transform:uppercase;margin-bottom:12px;\">${htmlEsc(setup.watermarkText)}</div>"
+        } else ""
+        val html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>${htmlEsc(title)}</title>
+<style>
+  body { margin:0; padding:24px; background:#E2E8F0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
+  .sheet { max-width:794px; margin:0 auto; background:$pageBg; color:$pageInk; padding:42px 48px; box-shadow:0 8px 28px rgba(15,23,42,0.12); border-radius:4px; }
+  @media print { body { background:#fff; padding:0; } .sheet { box-shadow:none; max-width:none; padding:24px; } }
+</style>
+</head>
+<body>
+  <article class="sheet">
+    $wmHtml$hdrHtml$bodyHtml$ftrHtml
+  </article>
+</body>
+</html>"""
+        output.write(html.toByteArray(Charsets.UTF_8))
+    }
+
+    // Exports a DocDocument as clean GitHub-Flavored Markdown (.md)
+    fun exportDocMarkdown(
+        doc: DocDocument,
+        output: java.io.OutputStream,
+        includeComments: Boolean = false
+    ) {
+        fun renderInlineMd(blk: DocBlock): String {
+            val txt = blk.text
+            if (blk.inlineSpans.isEmpty()) return txt
+            val cuts = sortedSetOf(0, txt.length)
+            blk.inlineSpans.forEach { sp ->
+                cuts.add(sp.start.coerceIn(0, txt.length))
+                cuts.add(sp.end.coerceIn(0, txt.length))
+            }
+            val pts = cuts.toList()
+            return buildString {
+                for (i in 0 until pts.lastIndex) {
+                    val a = pts[i]
+                    val b = pts[i + 1]
+                    if (a >= b) continue
+                    var seg = txt.substring(a, b)
+                    val active = blk.inlineSpans.filter { it.start <= a && it.end >= b }
+                    val isB = active.lastOrNull { it.bold != null }?.bold == true
+                    val isI = active.lastOrNull { it.italic != null }?.italic == true
+                    val isS = active.lastOrNull { it.strikethrough != null }?.strikethrough == true
+                    if (isB && isI) seg = "***$seg***"
+                    else if (isB) seg = "**$seg**"
+                    else if (isI) seg = "*$seg*"
+                    if (isS) seg = "~~$seg~~"
+                    append(seg)
+                }
+            }
+        }
+
+        val sb = StringBuilder()
+        var numIdx = 0
+        for (blk in doc.blocks) {
+            if (blk.type == DocBlockType.NUMBERED) numIdx++ else numIdx = 0
+            val content = renderInlineMd(blk)
+            val withLink = if (!blk.hyperlinkUrl.isNullOrBlank()) "[$content](${blk.hyperlinkUrl})" else content
+            when (blk.type) {
+                DocBlockType.TITLE, DocBlockType.HEADING_1 -> sb.append("# $withLink\n\n")
+                DocBlockType.HEADING_2 -> sb.append("## $withLink\n\n")
+                DocBlockType.HEADING_3, DocBlockType.SUBTITLE -> sb.append("### $withLink\n\n")
+                DocBlockType.BULLET -> {
+                    val pad = "  ".repeat(blk.style.indentLevel.coerceIn(0, 4))
+                    sb.append("$pad- $withLink\n")
+                }
+                DocBlockType.NUMBERED -> sb.append("$numIdx. $withLink\n")
+                DocBlockType.CHECKLIST -> sb.append("- [${if (blk.checked) "x" else " "}] $withLink\n")
+                DocBlockType.QUOTE, DocBlockType.CALLOUT -> {
+                    withLink.lines().forEach { line -> sb.append("> $line\n") }
+                    sb.append("\n")
+                }
+                DocBlockType.CODE_BLOCK -> sb.append("```\n${blk.text}\n```\n\n")
+                DocBlockType.DIVIDER, DocBlockType.PAGE_BREAK -> sb.append("\n---\n\n")
+                DocBlockType.TABLE -> {
+                    blk.tableRows.forEachIndexed { rIdx, row ->
+                        sb.append("| ").append(row.joinToString(" | ")).append(" |\n")
+                        if (rIdx == 0) {
+                            sb.append("| ").append(row.joinToString(" | ") { "---" }).append(" |\n")
+                        }
+                    }
+                    sb.append("\n")
+                }
+                else -> {
+                    if (withLink.isNotEmpty()) sb.append("$withLink\n\n")
+                }
+            }
+        }
+        if (includeComments && doc.comments.isNotEmpty()) {
+            sb.append("\n---\n\n## Comments\n\n")
+            doc.comments.forEach { c ->
+                sb.append("- **${c.author}**: ${c.message}\n")
+            }
+        }
+        output.write(sb.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    // Exports a DocDocument as clean UTF-8 Plain Text (.txt)
+    fun exportDocPlainText(
+        doc: DocDocument,
+        output: java.io.OutputStream,
+        includeComments: Boolean = false
+    ) {
+        val sb = StringBuilder()
+        var numIdx = 0
+        for (blk in doc.blocks) {
+            if (blk.type == DocBlockType.NUMBERED) numIdx++ else numIdx = 0
+            when (blk.type) {
+                DocBlockType.TABLE -> {
+                    blk.tableRows.forEach { row ->
+                        sb.append(row.joinToString("\t")).append("\n")
+                    }
+                    sb.append("\n")
+                }
+                DocBlockType.DIVIDER -> sb.append("----------------------------------------\n\n")
+                DocBlockType.PAGE_BREAK -> sb.append("\n--- PAGE BREAK ---\n\n")
+                DocBlockType.BULLET -> sb.append("• ${blk.text}\n")
+                DocBlockType.NUMBERED -> sb.append("$numIdx. ${blk.text}\n")
+                DocBlockType.CHECKLIST -> sb.append("${if (blk.checked) "[x]" else "[ ]"} ${blk.text}\n")
+                else -> {
+                    if (blk.text.isNotBlank()) {
+                        sb.append(blk.text)
+                        if (!blk.hyperlinkUrl.isNullOrBlank()) sb.append(" (${blk.hyperlinkUrl})")
+                        sb.append("\n\n")
+                    }
+                }
+            }
+        }
+        if (includeComments && doc.comments.isNotEmpty()) {
+            sb.append("\n--- COMMENTS ---\n")
+            doc.comments.forEach { c ->
+                sb.append("${c.author}: ${c.message}\n")
+            }
+        }
+        output.write(sb.toString().toByteArray(Charsets.UTF_8))
     }
 
     // Imports an external .docx ZIP archive preserving exact run-level inline spans, styles.xml inheritance,

@@ -128,21 +128,21 @@ fun WsRibbonCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(102.dp)
+                        .height(90.dp)
                         .horizontalScroll(scrollState)
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (onToggleAll != null) {
                         Column(
                             modifier = Modifier
                                 .widthIn(min = 48.dp, max = 56.dp)
-                                .height(88.dp)
+                                .height(76.dp)
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(p.inputBg.copy(alpha = 0.72f))
                                 .border(0.7.dp, p.ribbonBorder, RoundedCornerShape(9.dp))
                                 .clickable(onClick = onToggleAll)
-                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
                                 .testTag("ws_ribbon_toggle_all_btn"),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
@@ -153,11 +153,11 @@ fun WsRibbonCard(
                                 tint = p.textSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(Modifier.height(3.dp))
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = if (allExpanded) "Compact" else "Expand\nAll",
-                                fontSize = 9.sp,
-                                lineHeight = 10.sp,
+                                fontSize = 8.5.sp,
+                                lineHeight = 9.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = p.textSecondary,
                                 textAlign = TextAlign.Center,
@@ -173,7 +173,7 @@ fun WsRibbonCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .height(82.dp)
+                            .height(72.dp)
                             .width(20.dp)
                             .background(p.ribbonBg.copy(alpha = 0.90f)),
                         contentAlignment = Alignment.Center
@@ -230,12 +230,12 @@ fun WsCollapsibleRibbonGroup(
         Column(
             modifier = Modifier
                 .widthIn(min = if (expanded) 50.dp else 66.dp, max = if (expanded) 64.dp else 88.dp)
-                .height(88.dp)
+                .height(76.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .background(handleBg)
                 .border(0.8.dp, handleBorder, RoundedCornerShape(9.dp))
                 .clickable(onClick = onToggle)
-                .padding(horizontal = 5.dp, vertical = 6.dp)
+                .padding(horizontal = 5.dp, vertical = 4.dp)
                 .testTag("ws_ribbon_group_${title.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -244,20 +244,20 @@ fun WsCollapsibleRibbonGroup(
                 imageVector = icon ?: Icons.Outlined.FolderOpen,
                 contentDescription = if (expanded) "Collapse $title tools" else "Expand $title tools",
                 tint = if (expanded) resolvedAccent else p.iconTint,
-                modifier = Modifier.size(if (expanded) 17.dp else 20.dp)
+                modifier = Modifier.size(if (expanded) 18.dp else 21.dp)
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = title,
-                fontSize = if (expanded) 9.sp else 10.sp,
-                lineHeight = 11.sp,
+                fontSize = if (expanded) 8.5.sp else 9.5.sp,
+                lineHeight = 10.sp,
                 color = if (expanded) resolvedAccent else p.textPrimary,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(1.dp))
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = null,
@@ -283,7 +283,7 @@ fun WsCollapsibleRibbonGroup(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
-                    .height(88.dp)
+                    .height(76.dp)
                     .padding(start = 6.dp),
                 content = content
             )
@@ -307,18 +307,18 @@ fun WsRibbonGroup(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.height(90.dp)
+            modifier = Modifier.height(78.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.height(72.dp),
+                modifier = Modifier.height(62.dp),
                 content = content
             )
             Text(
                 text = title,
-                fontSize = 9.sp,
-                lineHeight = 10.sp,
+                fontSize = 8.5.sp,
+                lineHeight = 9.5.sp,
                 color = p.textMuted,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.2.sp,
@@ -338,9 +338,9 @@ fun WsRibbonDivider() {
     val p = LocalWsPalette.current
     Box(
         modifier = Modifier
-            .padding(horizontal = 7.dp)
+            .padding(horizontal = 6.dp)
             .width(0.75.dp)
-            .height(74.dp)
+            .height(64.dp)
             .background(p.divider)
     )
 }
@@ -365,16 +365,16 @@ fun WsRibbonLargeBtn(
     Box(contentAlignment = Alignment.TopStart) {
         Column(
             modifier = Modifier
-                .height(68.dp)
+                .height(60.dp)
                 .clip(RoundedCornerShape(7.dp))
                 .background(bg)
                 .border(0.8.dp, borderColor, RoundedCornerShape(7.dp))
                 .clickable(onClick = onClick)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 7.dp, vertical = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Box(modifier = Modifier.height(26.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.height(24.dp), contentAlignment = Alignment.Center) {
                 when {
                     customIcon != null -> customIcon()
                     icon != null -> Icon(
@@ -385,15 +385,15 @@ fun WsRibbonLargeBtn(
                     )
                 }
             }
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(1.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = label,
-                    fontSize = 10.5.sp,
-                    lineHeight = 12.sp,
+                    fontSize = 10.sp,
+                    lineHeight = 11.sp,
                     color = if (active) p.sheetsGreen else p.textPrimary,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                     textAlign = TextAlign.Center,
@@ -437,18 +437,18 @@ fun WsRibbonMiniRowBtn(
     val p = LocalWsPalette.current
     Row(
         modifier = Modifier
-            .height(22.dp)
+            .height(24.dp)
             .clip(RoundedCornerShape(4.dp))
             .background(if (active) p.sheetsPillBg else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 5.dp),
+            .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         when {
             leadingText != null -> Text(
                 text = leadingText,
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = leadingColor ?: p.iconTint
             )
@@ -456,7 +456,7 @@ fun WsRibbonMiniRowBtn(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) p.sheetsGreen else (leadingColor ?: p.iconTint),
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
         if (label.isNotEmpty()) {
@@ -479,7 +479,7 @@ fun WsRibbonMiniRowBtn(
     }
 }
 
-// Tiny square icon button (e.g., B, I, U, Align, Cut, Copy)
+// Tiny square icon button (e.g., B, I, U, Align, Cut, Copy) with enlarged icons
 @Composable
 fun WsRibbonTinyIconBtn(
     icon: ImageVector? = null,
@@ -512,7 +512,7 @@ fun WsRibbonTinyIconBtn(
                 }
                 Text(
                     text = glyph,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = if (glyphBold) FontWeight.Bold else FontWeight.Medium,
                     fontStyle = if (glyphItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
                     textDecoration = if (deco.isEmpty()) androidx.compose.ui.text.style.TextDecoration.None else androidx.compose.ui.text.style.TextDecoration.combine(deco),
@@ -523,13 +523,13 @@ fun WsRibbonTinyIconBtn(
                     imageVector = icon,
                     contentDescription = null,
                     tint = if (active) p.sheetsGreen else p.iconTint,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
             if (underlineBarColor != null) {
                 Box(
                     modifier = Modifier
-                        .width(13.dp)
+                        .width(14.dp)
                         .height(3.dp)
                         .background(underlineBarColor)
                 )
@@ -540,7 +540,7 @@ fun WsRibbonTinyIconBtn(
                 imageVector = Icons.Outlined.KeyboardArrowDown,
                 contentDescription = null,
                 tint = p.textMuted,
-                modifier = Modifier.size(11.dp)
+                modifier = Modifier.size(12.dp)
             )
         }
     }
@@ -557,7 +557,7 @@ fun WsRibbonSelectBox(
     Row(
         modifier = Modifier
             .width(widthDp.dp)
-            .height(26.dp)
+            .height(25.dp)
             .clip(RoundedCornerShape(5.dp))
             .background(p.inputBg)
             .border(0.8.dp, p.inputBorder, RoundedCornerShape(5.dp))
@@ -578,7 +578,7 @@ fun WsRibbonSelectBox(
             imageVector = Icons.Outlined.KeyboardArrowDown,
             contentDescription = null,
             tint = p.textMuted,
-            modifier = Modifier.size(13.dp)
+            modifier = Modifier.size(14.dp)
         )
     }
 }

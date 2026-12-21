@@ -242,6 +242,7 @@ internal object OoxmlImportFidelity {
         var marginLeftDp: Float? = null
         var marginRightDp: Float? = null
         var hasPageBorder = false
+        var docxWatermarkText = ""
 
         val p = newParser(docBytes)
         var ev = p.eventType
@@ -285,13 +286,22 @@ internal object OoxmlImportFidelity {
                 return
             }
 
+            val fullRawText = buildString { curRuns.forEach { append(it.text) } }
+            if (fullRawText.isNotEmpty() && isDecorativeTextureText(fullRawText)) {
+                // Word cover page keyboard texture pattern — skip adding as document body block
+                if (docxWatermarkText.isBlank()) {
+                    docxWatermarkText = "DRAFT"
+                }
+                pendingPageBreakInPara = false
+                return
+            }
+
             val (styleRPr, stylePPr) = resolveStyle(curParaProps.styleId)
             val effPPr = stylePPr.merge(curParaProps)
             val styleName = styleDefs[curParaProps.styleId]?.name?.lowercase().orEmpty()
             val sidLow = curParaProps.styleId?.lowercase().orEmpty()
 
             // Horizontal divider paragraph (empty text with bottom border only)
-            val fullRawText = buildString { curRuns.forEach { append(it.text) } }
             if (fullRawText.isBlank() && effPPr.hasBottomBorder == true && effPPr.hasBoxBorder != true) {
                 blocks.add(DocBlock(type = DocBlockType.DIVIDER))
                 return
@@ -626,13 +636,26 @@ internal object OoxmlImportFidelity {
                             }
                             val boxText = txbxParaLines.filter { it.isNotBlank() }.joinToString("\n")
                             if (boxText.isNotEmpty()) {
-                                blocks.add(
-                                    DocBlock(
-                                        type = DocBlockType.TEXT_BOX,
-                                        text = boxText,
-                                        style = TextFormatStyle(align = HorizontalAlign.CENTER, paragraphBorder = true)
+                                if (isDecorativeTextureText(boxText)) {
+                                    // Decorative keyboard texture watermark from Word cover templates — skip foreground block
+                                    if (docxWatermarkText.isBlank()) {
+                                        docxWatermarkText = "DRAFT"
+                                    }
+                                } else {
+                                    val isCoverTitle = blocks.isEmpty() || blocks.all { it.text.isBlank() }
+                                    blocks.add(
+                                        DocBlock(
+                                            type = if (isCoverTitle) DocBlockType.TITLE else DocBlockType.TEXT_BOX,
+                                            text = boxText,
+                                            style = TextFormatStyle(
+                                                align = HorizontalAlign.CENTER,
+                                                bold = isCoverTitle,
+                                                fontSizeSp = if (isCoverTitle) 22f else 11.5f,
+                                                paragraphBorder = isCoverTitle
+                                            )
+                                        )
                                     )
-                                )
+                                }
                             }
                         }
                         ev = p.next()
@@ -701,6 +724,7 @@ internal object OoxmlImportFidelity {
                 isLandscape = isLandscape,
                 paperSize = paperSize,
                 paperTheme = PaperTheme.CRISP,
+                watermarkText = docxWatermarkText,
                 headerText = headerText,
                 footerText = footerText,
                 showPageNumbers = footerText.isBlank(),
@@ -713,6 +737,18 @@ internal object OoxmlImportFidelity {
                 customPageHeightPt = pageHeightPt
             )
         )
+    }
+
+    internal fun isDecorativeTextureText(text: String): Boolean {
+        val clean = text.filter { it.isLetter() }.lowercase(java.util.Locale.US)
+        if (clean.length < 25) return false
+        val keyboardRows = listOf("qwerty", "asdfgh", "zxcvbn", "yuiop", "ghjkl", "cvbnm")
+        var rowHits = 0
+        for (row in keyboardRows) {
+            if (clean.contains(row)) rowHits++
+        }
+        val qwertyCount = clean.windowed(6, 1).count { it == "qwerty" }
+        return rowHits >= 2 || qwertyCount >= 2 || (clean.length >= 40 && clean.contains("qwertyuiop"))
     }
 
     private fun parseDocxStyles(bytes: ByteArray?): Triple<RunProps, ParaProps, Map<String, WordStyleDef>> {

@@ -2,6 +2,7 @@ package shree.office.worksuite
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
 import shree.office.model.DocBlock
 import shree.office.model.DocBlockType
 import shree.office.model.DocDocument
@@ -19,6 +20,9 @@ data class DocsEditorUiState(
     val doc: DocDocument = DocDocument(),
     val documentTitle: String = "Document",
     val activeBlockIndex: Int = 0,
+    val activeSelection: TextRange = TextRange.Zero,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
     val ribbonTab: WsWriterRibbonTab = WsWriterRibbonTab.HOME,
     val wordRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO),
     val ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
@@ -39,6 +43,10 @@ data class DocsEditorUiState(
     val onToggleRibbonDock: () -> Unit = {},
     val onJumpHandled: () -> Unit = {},
     val onSelectBlock: (Int) -> Unit = {},
+    val onSelectionChanged: (Int, TextRange) -> Unit = { _, _ -> },
+    val onUndo: () -> Unit = {},
+    val onRedo: () -> Unit = {},
+    val onOpenExportDialog: () -> Unit = {},
     val onUpdateBlockText: (Int, String) -> Unit = { _, _ -> },
     val onUpdateTableCell: (blockIdx: Int, row: Int, col: Int, value: String) -> Unit = { _, _, _, _ -> },
     val onToggleChecklist: (Int) -> Unit = {},

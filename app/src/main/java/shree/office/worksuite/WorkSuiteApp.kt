@@ -78,6 +78,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -107,6 +108,9 @@ import shree.office.model.SuiteRibbonConfig
 import shree.office.model.TextFormatStyle
 import shree.office.model.WorkspaceRibbonMode
 import shree.office.model.newUid
+import shree.office.engine.AiSheetAction
+import shree.office.engine.AiDocAction
+import shree.office.engine.SpreadsheetUtils
 import shree.office.ui.components.AiEngineInteractivePanel
 import shree.office.ui.components.DocsAiCopilotDialog
 import shree.office.ui.components.MotionTokens
@@ -148,6 +152,12 @@ fun WorkSuiteEditorHost(
     onShare: () -> Unit,
     onShareFile: () -> Unit = onShare,
     onSavePdf: (() -> Unit)? = null,
+    onExportDocFormat: (format: String, includeHeaderFooter: Boolean, includeComments: Boolean) -> Unit = { fmt, _, _ ->
+        if (fmt.equals("PDF", true)) onShare() else onShareFile()
+    },
+    onSaveDocFormat: (format: String, mime: String, ext: String, includeHeaderFooter: Boolean, includeComments: Boolean) -> Unit = { fmt, _, _, _, _ ->
+        if (fmt.equals("PDF", true)) onSavePdf?.invoke()
+    },
     onUpdateWorkbook: (SheetWorkbook) -> Unit,
     onUpdateDoc: (DocDocument) -> Unit,
     onUpdateSlides: (SlideDeck) -> Unit,
@@ -296,7 +306,9 @@ fun WorkSuiteEditorHost(
     var writerFormatPainter by remember(activeTab.tabId) { mutableStateOf<TextFormatStyle?>(null) }
     var writerDialog by remember(activeTab.tabId) { mutableStateOf<String?>(null) }
     var writerClipboardBlock by remember(activeTab.tabId) { mutableStateOf<DocBlock?>(null) }
+    var writerSelection by remember(activeTab.tabId) { mutableStateOf(TextRange.Zero) }
     var showPrintPreview by remember { mutableStateOf(false) }
+    var showDocExportDialog by remember { mutableStateOf(false) }
 
     val safeBlockIdx = activeBlockIndex.coerceIn(0, (docModel.blocks.size - 1).coerceAtLeast(0))
     val activeWriterBlock = docModel.blocks.getOrElse(safeBlockIdx) { DocBlock() }
@@ -689,6 +701,7 @@ fun WorkSuiteEditorHost(
             showAiEngineModal -> showAiEngineModal = false
             showAiCopilot -> showAiCopilot = false
             showMasterCommands -> showMasterCommands = false
+            showDocExportDialog -> showDocExportDialog = false
             showPrintPreview -> showPrintPreview = false
             writerDialog != null -> writerDialog = null
             showSlideshow -> showSlideshow = false
@@ -712,6 +725,9 @@ fun WorkSuiteEditorHost(
         doc = docModel,
         documentTitle = activeTab.fileEntry.title,
         activeBlockIndex = safeBlockIdx,
+        activeSelection = writerSelection,
+        canUndo = activeTab.undoStack.isNotEmpty(),
+        canRedo = activeTab.redoStack.isNotEmpty(),
         ribbonTab = writerTab,
         viewMode = writerViewMode,
         showRuler = writerShowRuler,
@@ -731,7 +747,16 @@ fun WorkSuiteEditorHost(
         onOpenBackstage = { backstageSection = WsBackstageSection.RECENT; showBackstage = true },
         onSelectRibbonTab = { writerTab = it },
         onJumpHandled = { writerJumpPage = null },
-        onSelectBlock = { activeBlockIndex = it },
+        onSelectBlock = { idx ->
+            if (idx != activeBlockIndex) writerSelection = TextRange.Zero
+            activeBlockIndex = idx
+        },
+        onSelectionChanged = { idx, rng ->
+            if (idx == safeBlockIdx) writerSelection = rng
+        },
+        onUndo = { onUndo(); writerSelection = TextRange.Zero },
+        onRedo = { onRedo(); writerSelection = TextRange.Zero },
+        onOpenExportDialog = { showDocExportDialog = true },
         onUpdateBlockText = { idx, txt ->
             if (txt.contains('\n')) {
                 val parts = txt.split('\n', limit = 2)
@@ -739,7 +764,8 @@ fun WorkSuiteEditorHost(
                     val list = d.blocks.toMutableList()
                     if (idx in list.indices) {
                         val cur = list[idx]
-                        list[idx] = cur.copy(text = parts[0])
+                        val adjustedSpans = adjustInlineSpansOnTextEdit(cur.inlineSpans, cur.text, parts[0])
+                        list[idx] = cur.copy(text = parts[0], inlineSpans = adjustedSpans)
                         val nextType = when (cur.type) {
                             DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST -> cur.type
                             else -> DocBlockType.PARAGRAPH
@@ -748,11 +774,16 @@ fun WorkSuiteEditorHost(
                     }
                     d.copy(blocks = list)
                 }
+                writerSelection = TextRange.Zero
                 activeBlockIndex = idx + 1
             } else {
                 mutateDoc { d ->
                     val list = d.blocks.toMutableList()
-                    if (idx in list.indices) list[idx] = list[idx].copy(text = txt)
+                    if (idx in list.indices) {
+                        val cur = list[idx]
+                        val adjustedSpans = adjustInlineSpansOnTextEdit(cur.inlineSpans, cur.text, txt)
+                        list[idx] = cur.copy(text = txt, inlineSpans = adjustedSpans)
+                    }
                     d.copy(blocks = list)
                 }
             }
@@ -799,11 +830,17 @@ fun WorkSuiteEditorHost(
         },
         onPageChanged = { cur, tot -> writerCurrentPage = cur; writerTotalPages = tot },
         onUpdateBlockStyle = { transform ->
-            mutateDoc("Formatted paragraph") { d ->
+            val sel = writerSelection
+            val applyInline = !sel.collapsed && sel.min < activeWriterBlock.text.length
+            mutateDoc(if (applyInline) "Formatted selection" else "Formatted paragraph") { d ->
                 val list = d.blocks.toMutableList()
                 if (list.isEmpty()) list.add(DocBlock())
                 val cur = list[safeBlockIdx]
-                list[safeBlockIdx] = cur.copy(style = cur.style.transform())
+                list[safeBlockIdx] = if (applyInline) {
+                    applyStyleDeltaToRange(cur, sel.min, sel.max, transform)
+                } else {
+                    cur.copy(style = cur.style.transform())
+                }
                 d.copy(blocks = list)
             }
         },
@@ -826,12 +863,21 @@ fun WorkSuiteEditorHost(
             }
         },
         onClearFormatting = {
+            val sel = writerSelection
+            val clearInline = !sel.collapsed && sel.min < activeWriterBlock.text.length
             mutateDoc("Cleared formatting") { d ->
                 val list = d.blocks.toMutableList()
-                if (list.isNotEmpty()) list[safeBlockIdx] = list[safeBlockIdx].copy(style = TextFormatStyle(), inlineSpans = emptyList())
+                if (list.isNotEmpty()) {
+                    val cur = list[safeBlockIdx]
+                    list[safeBlockIdx] = if (clearInline) {
+                        clearInlineSpansInRange(cur, sel.min, sel.max)
+                    } else {
+                        cur.copy(style = TextFormatStyle(), inlineSpans = emptyList())
+                    }
+                }
                 d.copy(blocks = list)
             }
-            toast("Formatting cleared")
+            toast(if (clearInline) "Selection formatting cleared" else "Formatting cleared")
         },
         onChangeCase = { mode ->
             mutateDoc("Changed case") { d ->
@@ -1060,6 +1106,7 @@ fun WorkSuiteEditorHost(
                     onToggleDark = onToggleDark,
                     onShare = onShare,
                     onShareFile = onShareFile,
+                    onOpenExportOptions = if (activeSuite == WsSuiteApp.WRITER) ({ showDocExportDialog = true }) else null,
                     onSearch = {
                         when (activeSuite) {
                             WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
@@ -2773,6 +2820,7 @@ fun WorkSuiteEditorHost(
                         onShareOriginal = onShareFile,
                         onExportPdf = onShare,
                         onSavePdfCopy = onSavePdf,
+                        onOpenExportOptions = if (activeSuite == WsSuiteApp.WRITER) ({ showDocExportDialog = true }) else null,
                         onToggleAutoSave = onToggleAutoSave,
                         onCloseDocument = {
                             showBackstage = false
@@ -3127,6 +3175,17 @@ fun WorkSuiteEditorHost(
                 onDismiss = { showPrintPreview = false }
             )
         }
+        if (showDocExportDialog && activeSuite == WsSuiteApp.WRITER) {
+            WsDocumentExportDialog(
+                doc = docModel,
+                documentTitle = activeTab.fileEntry.title,
+                pageCount = writerTotalPages,
+                onShareFormat = onExportDocFormat,
+                onSaveFormatToDevice = onSaveDocFormat,
+                onOpenPrintPreview = { showPrintPreview = true },
+                onDismiss = { showDocExportDialog = false }
+            )
+        }
         if (showSlideshow) {
             WsSlideshowPlayer(slideItems, slideTransition) { showSlideshow = false }
         }
@@ -3250,7 +3309,63 @@ fun WorkSuiteEditorHost(
                                 toast("Inserted $formula")
                             }
                         },
+                        onExecuteAction = { action ->
+                            if (guardEditable()) {
+                                when (action) {
+                                    is AiSheetAction.ApplyFilter -> {
+                                        mutateSheet {
+                                            it.copy(hasFilter = true, filterHeaderRow = action.headerRow)
+                                        }
+                                        toast("Applied AutoFilter at Row ${action.headerRow + 1} ⚡")
+                                    }
+                                    is AiSheetAction.InsertRows -> {
+                                        mutateSheet {
+                                            it.insertRowsAt(action.atRow, action.count)
+                                        }
+                                        toast("Inserted ${action.count} rows at Row ${action.atRow + 1} ⚡")
+                                    }
+                                    is AiSheetAction.InsertCols -> {
+                                        mutateSheet {
+                                            it.insertColsAt(action.atCol, action.count)
+                                        }
+                                        toast("Inserted ${action.count} columns ⚡")
+                                    }
+                                    is AiSheetAction.DeleteRows -> {
+                                        mutateSheet {
+                                            it.deleteRowRange(action.range)
+                                        }
+                                        toast("Deleted rows ⚡")
+                                    }
+                                    is AiSheetAction.DeleteCols -> {
+                                        mutateSheet {
+                                            it.deleteColRange(action.range)
+                                        }
+                                        toast("Deleted columns ⚡")
+                                    }
+                                    is AiSheetAction.SortColumn -> {
+                                        val colName = SpreadsheetUtils.colIndexToName(action.colIndex)
+                                        mutateSheet {
+                                            it.sortByColumn(action.colIndex, action.ascending)
+                                        }
+                                        toast("Sorted column $colName ⚡")
+                                    }
+                                    is AiSheetAction.AutoFit -> {
+                                        mutateSheet {
+                                            if (action.isCol) it.autoFitCol(action.index) else it.autoFitRow(action.index)
+                                        }
+                                        toast("AutoFit applied ⚡")
+                                    }
+                                    is AiSheetAction.ClearFormat -> {
+                                        mutateSheet {
+                                            it.copy(styles = emptyMap())
+                                        }
+                                        toast("Cleared formatting ⚡")
+                                    }
+                                }
+                            }
+                        },
                         onOpenSettings = { showAiEngineModal = true },
+                        onMinimize = { showAiCopilot = false },
                         onDismiss = { showAiCopilot = false }
                     )
                 }
@@ -3283,7 +3398,38 @@ fun WorkSuiteEditorHost(
                             onCreateSlidesDeck("${activeTab.fileEntry.title} Deck", deck)
                             toast("Generated Slides deck")
                         },
+                        onExecuteDocAction = { docAction ->
+                            when (docAction) {
+                                is AiDocAction.InsertTable -> {
+                                    mutateDoc("Inserted ${docAction.rows}×${docAction.cols} table") { d ->
+                                        val list = d.blocks.toMutableList()
+                                        val emptyTable = List(docAction.rows) { List(docAction.cols) { "" } }
+                                        list.add((safeBlockIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.TABLE, tableRows = emptyTable))
+                                        d.copy(blocks = list)
+                                    }
+                                    activeBlockIndex = safeBlockIdx + 1
+                                    toast("Inserted ${docAction.rows}×${docAction.cols} Table ⚡")
+                                }
+                                is AiDocAction.InsertPageBreak -> {
+                                    mutateDoc("Inserted page break") { d ->
+                                        val list = d.blocks.toMutableList()
+                                        list.add((safeBlockIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.PAGE_BREAK))
+                                        d.copy(blocks = list)
+                                    }
+                                    activeBlockIndex = safeBlockIdx + 1
+                                    toast("Inserted Page Break ⚡")
+                                }
+                                is AiDocAction.ClearFormatting -> {
+                                    mutateDoc("Cleared formatting") { d ->
+                                        val list = d.blocks.map { it.copy(style = TextFormatStyle(), inlineSpans = emptyList()) }
+                                        d.copy(blocks = list)
+                                    }
+                                    toast("Cleared formatting ⚡")
+                                }
+                            }
+                        },
                         onOpenSettings = { showAiEngineModal = true },
+                        onMinimize = { showAiCopilot = false },
                         onDismiss = { showAiCopilot = false }
                     )
                 }

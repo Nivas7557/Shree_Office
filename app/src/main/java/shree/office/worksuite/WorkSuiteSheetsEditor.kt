@@ -104,6 +104,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -979,9 +980,9 @@ fun WsSheetsGrid(
                                                 var resizeAccumPx by remember(r) { mutableFloatStateOf(0f) }
                                                 Box(
                                                     modifier = Modifier
-                                                        .align(Alignment.BottomStart)
+                                                        .align(Alignment.BottomCenter)
                                                         .fillMaxWidth()
-                                                        .height(14.dp)
+                                                        .height(18.dp)
                                                         .combinedClickable(
                                                             onClick = {},
                                                             onDoubleClick = { onRowAction("AUTOFIT_ROW", r) }
@@ -1006,20 +1007,20 @@ fun WsSheetsGrid(
                                                             )
                                                         }
                                                         .testTag("ws_row_resize_arrows_$r"),
-                                                    contentAlignment = Alignment.BottomStart
+                                                    contentAlignment = Alignment.BottomCenter
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .padding(start = 1.dp, bottom = 0.5.dp)
+                                                            .padding(bottom = 1.dp)
                                                             .clip(RoundedCornerShape(4.dp))
                                                             .background(
                                                                 if (isFullBlueRow) Color(0xFF2563EB)
                                                                 else p.sheetsGreen.copy(alpha = 0.88f)
                                                             )
-                                                            .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                                                            .padding(horizontal = 4.dp, vertical = 1.dp)
                                                     ) {
                                                         Text(
-                                                            text = "⇅",
+                                                            text = "˄|˅",
                                                             fontSize = 7.5.sp,
                                                             fontWeight = FontWeight.ExtraBold,
                                                             color = Color.White,
@@ -1309,6 +1310,18 @@ fun WsSheetsGrid(
                                         else -> Modifier
                                     }
 
+                                    val isRowTopEdge = effectiveRowRange != null && r == effectiveRowRange.first
+                                    val isRowBottomEdge = effectiveRowRange != null && r == effectiveRowRange.last
+                                    val isColLeftEdge = effectiveColRange != null && c == effectiveColRange.first
+                                    val isColRightEdge = effectiveColRange != null && c == effectiveColRange.last
+                                    val isRangeTopEdge = inCellRectRange && normCellRange != null && r == normCellRange.startRow
+                                    val isRangeBottomEdge = inCellRectRange && normCellRange != null && r == normCellRange.endRow
+                                    val isRangeLeftEdge = inCellRectRange && normCellRange != null && c == normCellRange.startCol
+                                    val isRangeRightEdge = inCellRectRange && normCellRange != null && c == normCellRange.endCol
+
+                                    val dottedStroke = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f) }
+                                    val guidelineColor = p.sheetsGreen
+
                                     Box(contentAlignment = Alignment.BottomStart) {
                                         Box(
                                             modifier = Modifier
@@ -1316,12 +1329,35 @@ fun WsSheetsGrid(
                                                 .height(rowH)
                                                 .background(cellBg)
                                                 .then(
+                                                    if (inHighlightRange && !isSelected) Modifier.drawBehind {
+                                                        drawRect(p.selectionTint.copy(alpha = 0.22f))
+                                                    } else Modifier
+                                                )
+                                                .then(
                                                     if (dataBarRatio > 0f) Modifier.drawBehind {
                                                         drawRect(Color(0x5510B981), size = androidx.compose.ui.geometry.Size(size.width * dataBarRatio, size.height))
                                                     } else Modifier
                                                 )
                                                 .then(borderMod)
                                                 .then(breakOverlayMod)
+                                                .then(
+                                                    if (isRowTopEdge || isRowBottomEdge || isColLeftEdge || isColRightEdge ||
+                                                        isRangeTopEdge || isRangeBottomEdge || isRangeLeftEdge || isRangeRightEdge
+                                                    ) Modifier.drawBehind {
+                                                        if (isRowTopEdge || isRangeTopEdge) {
+                                                            drawLine(guidelineColor, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 2.2f, pathEffect = dottedStroke)
+                                                        }
+                                                        if (isRowBottomEdge || isRangeBottomEdge) {
+                                                            drawLine(guidelineColor, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2.2f, pathEffect = dottedStroke)
+                                                        }
+                                                        if (isColLeftEdge || isRangeLeftEdge) {
+                                                            drawLine(guidelineColor, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 2.2f, pathEffect = dottedStroke)
+                                                        }
+                                                        if (isColRightEdge || isRangeRightEdge) {
+                                                            drawLine(guidelineColor, Offset(size.width - 1f, 0f), Offset(size.width - 1f, size.height), strokeWidth = 2.2f, pathEffect = dottedStroke)
+                                                        }
+                                                    } else Modifier
+                                                )
                                                 .then(
                                                     if (activeDrawTool == WsDrawTool.SELECT) {
                                                         Modifier.combinedClickable(
