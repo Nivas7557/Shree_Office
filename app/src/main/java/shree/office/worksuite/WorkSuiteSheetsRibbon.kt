@@ -7,8 +7,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Comment
@@ -412,7 +416,9 @@ private fun WsSheetsHomeContent(
                                 )
                                 DropdownMenu(expanded = showFillMenu, onDismissRequest = { showFillMenu = false }, containerColor = p.elevatedBg) {
                                     WsColorSwatchGrid(
-                                        title = "Fill Color",
+                                        title = "Theme Colors",
+                                        clearLabel = "No Fill",
+                                        selectedColor = activeStyle.fillColor,
                                         onPick = { c -> onUpdateStyle { copy(fillColor = c) }; showFillMenu = false }
                                     )
                                 }
@@ -429,7 +435,9 @@ private fun WsSheetsHomeContent(
                                 )
                                 DropdownMenu(expanded = showTextColorMenu, onDismissRequest = { showTextColorMenu = false }, containerColor = p.elevatedBg) {
                                     WsColorSwatchGrid(
-                                        title = "Font Color",
+                                        title = "Theme Colors",
+                                        clearLabel = "Automatic",
+                                        selectedColor = activeStyle.textColor,
                                         onPick = { c -> onUpdateStyle { copy(textColor = c) }; showTextColorMenu = false }
                                     )
                                 }
@@ -851,39 +859,123 @@ private fun WsSheetsDrawContent(
     }
 }
 
+// Excel-style Theme Colors (10x6 tint/shade matrix), Standard Colors row, and clear option
 @Composable
-private fun WsColorSwatchGrid(title: String, onPick: (Color?) -> Unit) {
+private fun WsColorSwatchGrid(
+    title: String,
+    clearLabel: String,
+    selectedColor: Color?,
+    onPick: (Color?) -> Unit
+) {
     val p = LocalWsPalette.current
-    val rows = listOf(
-        listOf(Color(0xFF111827), Color(0xFF4B5563), Color(0xFFDC2626), Color(0xFFEA580C), Color(0xFFCA8A04), Color(0xFF16A34A)),
-        listOf(Color(0xFF0284C7), Color(0xFF2563EB), Color(0xFF7C3AED), Color(0xFFDB2777), Color(0xFFFEF08A), Color(0xFFBBF7D0)),
-        listOf(Color(0xFFBAE6FD), Color(0xFFE0E7FF), Color(0xFFFCE7F3), Color(0xFFF3F4F6), Color(0xFFE5E7EB), Color(0xFFFFFFFF))
+    val themeBases = listOf(
+        Color(0xFFFFFFFF), Color(0xFF000000), Color(0xFFEEECE1), Color(0xFF1F497D), Color(0xFF4F81BD),
+        Color(0xFFC0504D), Color(0xFF9BBB59), Color(0xFF8064A2), Color(0xFF4BACC6), Color(0xFFF79646)
     )
-    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
-        rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                row.forEach { col ->
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(col)
-                            .border(0.7.dp, p.strongDivider, RoundedCornerShape(4.dp))
-                            .clickable { onPick(col) }
-                    )
+    // Generates 5 tint/shade rows beneath the theme base row matching desktop Excel
+    fun tintShade(base: Color, row: Int): Color {
+        val factor = when (row) {
+            0 -> 0.80f
+            1 -> 0.60f
+            2 -> 0.40f
+            3 -> -0.25f
+            else -> -0.50f
+        }
+        return if (base == Color(0xFFFFFFFF)) {
+            val v = (1f - (row + 1) * 0.14f).coerceIn(0.18f, 0.95f)
+            Color(v, v, v)
+        } else if (base == Color(0xFF000000)) {
+            val v = (0.50f - row * 0.09f).coerceIn(0.08f, 0.55f)
+            Color(v, v, v)
+        } else if (factor >= 0f) {
+            Color(
+                red = (base.red + (1f - base.red) * factor).coerceIn(0f, 1f),
+                green = (base.green + (1f - base.green) * factor).coerceIn(0f, 1f),
+                blue = (base.blue + (1f - base.blue) * factor).coerceIn(0f, 1f)
+            )
+        } else {
+            val m = (1f + factor).coerceIn(0f, 1f)
+            Color(
+                red = (base.red * m).coerceIn(0f, 1f),
+                green = (base.green * m).coerceIn(0f, 1f),
+                blue = (base.blue * m).coerceIn(0f, 1f)
+            )
+        }
+    }
+    val standardColors = listOf(
+        Color(0xFFC00000), Color(0xFFFF0000), Color(0xFFFFC000), Color(0xFFFFFF00), Color(0xFF92D050),
+        Color(0xFF00B050), Color(0xFF00B0F0), Color(0xFF0070C0), Color(0xFF002060), Color(0xFF7030A0)
+    )
+
+    Column(modifier = Modifier.width(212.dp).padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(title, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+        // Base theme row
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            themeBases.forEach { col ->
+                val isSel = selectedColor == col
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .background(col, RoundedCornerShape(2.dp))
+                        .border(if (isSel) 1.5.dp else 0.55.dp, if (isSel) p.sheetsGreen else p.strongDivider, RoundedCornerShape(2.dp))
+                        .clickable { onPick(col) }
+                )
+            }
+        }
+        // 5 tint/shade rows grouped tightly without vertical gaps between shades
+        Column(verticalArrangement = Arrangement.spacedBy(1.5.dp)) {
+            (0..4).forEach { r ->
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    themeBases.forEach { base ->
+                        val col = tintShade(base, r)
+                        val isSel = selectedColor == col
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp, 13.dp)
+                                .background(col, RoundedCornerShape(1.5.dp))
+                                .border(if (isSel) 1.4.dp else 0.35.dp, if (isSel) p.sheetsGreen else p.divider, RoundedCornerShape(1.5.dp))
+                                .clickable { onPick(col) }
+                        )
+                    }
                 }
             }
         }
-        HorizontalDivider(color = p.divider)
-        Text(
-            text = "Clear / Automatic",
-            fontSize = 12.sp,
-            color = p.textPrimary,
+        Spacer(Modifier.height(1.dp))
+        Text("Standard Colors", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            standardColors.forEach { col ->
+                val isSel = selectedColor == col
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .background(col, RoundedCornerShape(2.dp))
+                        .border(if (isSel) 1.5.dp else 0.55.dp, if (isSel) p.sheetsGreen else p.strongDivider, RoundedCornerShape(2.dp))
+                        .clickable { onPick(col) }
+                )
+            }
+        }
+        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+        Row(
             modifier = Modifier
+                .fillMaxWidth()
                 .clip(RoundedCornerShape(4.dp))
                 .clickable { onPick(null) }
-                .padding(vertical = 4.dp, horizontal = 2.dp)
-        )
+                .padding(vertical = 4.dp, horizontal = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(15.dp)
+                    .background(if (clearLabel == "No Fill") Color.White else Color(0xFF111827), RoundedCornerShape(2.dp))
+                    .border(0.7.dp, p.strongDivider, RoundedCornerShape(2.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (clearLabel == "No Fill") {
+                    Text("/", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                }
+            }
+            Text(clearLabel, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = p.textPrimary)
+        }
     }
 }

@@ -597,10 +597,28 @@ fun WorkSuiteEditorHost(
         onJumpHandled = { writerJumpPage = null },
         onSelectBlock = { activeBlockIndex = it },
         onUpdateBlockText = { idx, txt ->
-            mutateDoc { d ->
-                val list = d.blocks.toMutableList()
-                if (idx in list.indices) list[idx] = list[idx].copy(text = txt)
-                d.copy(blocks = list)
+            if (txt.contains('\n')) {
+                val parts = txt.split('\n', limit = 2)
+                mutateDoc("New paragraph") { d ->
+                    val list = d.blocks.toMutableList()
+                    if (idx in list.indices) {
+                        val cur = list[idx]
+                        list[idx] = cur.copy(text = parts[0])
+                        val nextType = when (cur.type) {
+                            DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST -> cur.type
+                            else -> DocBlockType.PARAGRAPH
+                        }
+                        list.add(idx + 1, DocBlock(type = nextType, text = parts[1], style = cur.style))
+                    }
+                    d.copy(blocks = list)
+                }
+                activeBlockIndex = idx + 1
+            } else {
+                mutateDoc { d ->
+                    val list = d.blocks.toMutableList()
+                    if (idx in list.indices) list[idx] = list[idx].copy(text = txt)
+                    d.copy(blocks = list)
+                }
             }
         },
         onUpdateTableCell = { blkIdx, r, c, v ->
@@ -978,8 +996,43 @@ fun WorkSuiteEditorHost(
                                             if (!guardEditable()) return@WsSheetsRibbon
                                             mutateSheet { s ->
                                                 val next = s.styles.toMutableMap()
-                                                val cur = next[selectedKey] ?: WsCellStyle()
-                                                next[selectedKey] = cur.transform()
+                                                // Apply formatting across entire row, column, or full sheet when selected
+                                                val targets = when {
+                                                    selectAll -> {
+                                                        val maxR = minOf(maxOf(s.effectiveRowCount(), 45), 80)
+                                                        val maxC = minOf(maxOf(s.effectiveColCount(), 16), 26)
+                                                        buildSet {
+                                                            addAll(s.cells.keys)
+                                                            addAll(s.styles.keys)
+                                                            for (rr in 0 until maxR) {
+                                                                for (cc in 0 until maxC) add(wsCellKey(rr, cc))
+                                                            }
+                                                        }
+                                                    }
+                                                    selectedFullRow != null -> {
+                                                        val rr = selectedFullRow!!
+                                                        val maxC = maxOf(s.effectiveColCount(), 16)
+                                                        buildSet {
+                                                            for (cc in 0 until maxC) add(wsCellKey(rr, cc))
+                                                            s.cells.keys.filter { wsParseCellKey(it)?.first == rr }.forEach(::add)
+                                                            s.styles.keys.filter { wsParseCellKey(it)?.first == rr }.forEach(::add)
+                                                        }
+                                                    }
+                                                    selectedFullCol != null -> {
+                                                        val cc = selectedFullCol!!
+                                                        val maxR = maxOf(s.effectiveRowCount(), 45)
+                                                        buildSet {
+                                                            for (rr in 0 until maxR) add(wsCellKey(rr, cc))
+                                                            s.cells.keys.filter { wsParseCellKey(it)?.second == cc }.forEach(::add)
+                                                            s.styles.keys.filter { wsParseCellKey(it)?.second == cc }.forEach(::add)
+                                                        }
+                                                    }
+                                                    else -> setOf(selectedKey)
+                                                }
+                                                targets.forEach { key ->
+                                                    val cur = next[key] ?: WsCellStyle()
+                                                    next[key] = cur.transform()
+                                                }
                                                 s.copy(styles = next)
                                             }
                                         },
@@ -1222,12 +1275,43 @@ fun WorkSuiteEditorHost(
                                                 "ROW_DELETE" -> { mutateSheet { it.deleteRowAt(selectedRow) }; toast("Deleted row") }
                                                 "COL_INSERT" -> { mutateSheet { it.insertColAt(selectedCol) }; toast("Inserted column") }
                                                 "COL_DELETE" -> { mutateSheet { it.deleteColAt(selectedCol) }; toast("Deleted column") }
-                                                "CLEAR_CELL" -> { mutateSheet { it.copy(cells = it.cells - selectedKey) }; formulaText = "" }
-                                                "CLEAR_FORMAT" -> { mutateSheet { it.copy(styles = it.styles - selectedKey) }; toast("Formatting cleared") }
-                                                "CLEAR_ALL" -> {
-                                                    mutateSheet { it.copy(cells = it.cells - selectedKey, styles = it.styles - selectedKey, comments = it.comments - selectedKey) }
+                                                "CLEAR_CELL" -> {
+                                                    mutateSheet { s ->
+                                                        val targets = when {
+                                                            selectAll -> s.cells.keys
+                                                            selectedFullRow != null -> s.cells.keys.filter { wsParseCellKey(it)?.first == selectedFullRow }.toSet()
+                                                            selectedFullCol != null -> s.cells.keys.filter { wsParseCellKey(it)?.second == selectedFullCol }.toSet()
+                                                            else -> setOf(selectedKey)
+                                                        }
+                                                        s.copy(cells = s.cells - targets)
+                                                    }
                                                     formulaText = ""
-                                                    toast("Cleared cell content, format & note")
+                                                }
+                                                "CLEAR_FORMAT" -> {
+                                                    mutateSheet { s ->
+                                                        val targets = when {
+                                                            selectAll -> s.styles.keys
+                                                            selectedFullRow != null -> s.styles.keys.filter { wsParseCellKey(it)?.first == selectedFullRow }.toSet()
+                                                            selectedFullCol != null -> s.styles.keys.filter { wsParseCellKey(it)?.second == selectedFullCol }.toSet()
+                                                            else -> setOf(selectedKey)
+                                                        }
+                                                        s.copy(styles = s.styles - targets)
+                                                    }
+                                                    toast("Formatting cleared")
+                                                }
+                                                "CLEAR_ALL" -> {
+                                                    mutateSheet { s ->
+                                                        val allKeys = (s.cells.keys + s.styles.keys + s.comments.keys)
+                                                        val targets = when {
+                                                            selectAll -> allKeys
+                                                            selectedFullRow != null -> allKeys.filter { wsParseCellKey(it)?.first == selectedFullRow }.toSet()
+                                                            selectedFullCol != null -> allKeys.filter { wsParseCellKey(it)?.second == selectedFullCol }.toSet()
+                                                            else -> setOf(selectedKey)
+                                                        }
+                                                        s.copy(cells = s.cells - targets, styles = s.styles - targets, comments = s.comments - targets)
+                                                    }
+                                                    formulaText = ""
+                                                    toast("Cleared content, format & notes")
                                                 }
                                                 "SHEET_INSERT" -> {
                                                     val nextIdx = sheets.size + 1
@@ -1606,6 +1690,12 @@ fun WorkSuiteEditorHost(
                                                 formulaText = clipboardVal
                                             }
                                             "CLEAR" -> { mutateSheet { it.copy(cells = it.cells - k) }; formulaText = "" }
+                                            "CLEAR_FORMAT" -> { mutateSheet { it.copy(styles = it.styles - k) }; toast("Formatting cleared") }
+                                            "PAINTER" -> {
+                                                sheetFormatPainterStyle = currentSheet.styles[k] ?: WsCellStyle()
+                                                toast("Format Painter copied from $k")
+                                            }
+                                            "PAGE_SETUP" -> showPageSetupDialog = true
                                             "BOLD" -> mutateSheet { s -> val cur = s.styles[k] ?: WsCellStyle(); s.copy(styles = s.styles + (k to cur.copy(bold = !cur.bold))) }
                                             "WRAP" -> mutateSheet { s -> val cur = s.styles[k] ?: WsCellStyle(); s.copy(styles = s.styles + (k to cur.copy(wrapText = !cur.wrapText))) }
                                         }
@@ -1996,8 +2086,19 @@ fun WorkSuiteEditorHost(
 
         // ---------- All Interactive Desktop Office Dialogs ----------
         if (showPageSetupDialog) {
-            WsPageSetupDialog(pageSetup, { showPageSetupDialog = false }) {
-                mutatePageSetup { _ -> it }; showPageSetupDialog = false; toast("Page Setup applied (${it.marginPreset})")
+            WsPageSetupDialog(
+                initial = pageSetup,
+                onDismiss = { showPageSetupDialog = false },
+                onOpenPrintPreview = {
+                    commitPendingCell()
+                    showPageSetupDialog = false
+                    showPrintPreview = true
+                }
+            ) {
+                mutatePageSetup { _ -> it }
+                mutateSheet { s -> s.copy(headerText = it.headerText, footerText = it.footerText) }
+                showPageSetupDialog = false
+                toast("Page Setup applied (${it.paperSize}, ${it.orientation})")
             }
         }
         if (showFindDialog) {

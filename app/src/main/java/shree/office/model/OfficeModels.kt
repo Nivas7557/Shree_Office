@@ -383,6 +383,8 @@ data class SheetPageSetup(
     val printArea: String? = null, // Optional A1:D20 print area range
     val repeatHeaderRow: Boolean = false, // Print Titles: repeat row 1 across pages
     val repeatHeaderCol: Boolean = false, // Print Titles: repeat col A across wide pages
+    val printTitleRows: String = "", // Custom rows to repeat at top (e.g. "1:1")
+    val printTitleCols: String = "", // Custom columns to repeat at left (e.g. "A:A")
     val fitToOnePage: Boolean = false,
     val printGridlines: Boolean = true,
     val printHeadings: Boolean = false,

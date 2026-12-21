@@ -43,6 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
@@ -228,16 +231,20 @@ fun WsWriterDesktopCanvas(
         val fitScale = (availableWidthDp / metrics.pageWidthDp).coerceIn(0.45f, 1.35f)
         val zoomMultiplier = if (uiState.zoomPercent <= 0) 1f else (uiState.zoomPercent / 100f).coerceIn(0.45f, 1.85f)
         val effectiveScale = (fitScale * zoomMultiplier).coerceIn(0.42f, 2.15f)
-        val scaledPageW = if (uiState.viewMode == WsWriterViewMode.WEB_LAYOUT) availableWidthDp else metrics.pageWidthDp * effectiveScale
-        val scaledPageH = metrics.pageHeightDp * effectiveScale
+        val isWebLayout = uiState.viewMode == WsWriterViewMode.WEB_LAYOUT
+        // Fixed canonical desktop page layout prevents line re-wrapping at any zoom level
+        val canonicalPageW = if (isWebLayout) availableWidthDp else metrics.pageWidthDp
+        val canonicalPageH = metrics.pageHeightDp
+        val scaledPageW = if (isWebLayout) availableWidthDp else canonicalPageW * effectiveScale
         val hScroll = rememberScrollState()
+        val visualZoom = if (isWebLayout) 1f else effectiveScale
         val pageLayout = WsPaperPageLayoutMetrics(
-            pageWidthDp = scaledPageW,
-            minPageHeightDp = if (uiState.viewMode == WsWriterViewMode.WEB_LAYOUT) 420f else scaledPageH,
-            scale = if (uiState.viewMode == WsWriterViewMode.WEB_LAYOUT) 1f else effectiveScale,
-            marginH = metrics.marginHorizontalDp * effectiveScale,
-            marginTop = metrics.marginTopDp * effectiveScale,
-            marginBottom = metrics.marginBottomDp * effectiveScale,
+            pageWidthDp = canonicalPageW,
+            minPageHeightDp = if (isWebLayout) 420f else canonicalPageH,
+            scale = 1f,
+            marginH = metrics.marginHorizontalDp,
+            marginTop = metrics.marginTopDp,
+            marginBottom = metrics.marginBottomDp,
             paperBg = paperBg,
             paperInk = paperInk,
             paperMuted = paperMuted
@@ -335,11 +342,29 @@ fun WsWriterDesktopCanvas(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         items(pages, key = { it.pageNumber }) { page ->
-                            WsPhysicalPaperPage(
-                                page = page,
-                                layout = pageLayout,
-                                uiState = uiState
-                            )
+                            // Scale page visually while reporting exact scaled bounds to scroll containers
+                            Box(
+                                modifier = Modifier
+                                    .layout { measurable, constraints ->
+                                        val placeable = measurable.measure(constraints.copy(maxWidth = androidx.compose.ui.unit.Constraints.Infinity))
+                                        val scaledW = (placeable.width * visualZoom).roundToInt().coerceAtLeast(1)
+                                        val scaledH = (placeable.height * visualZoom).roundToInt().coerceAtLeast(1)
+                                        layout(scaledW, scaledH) {
+                                            placeable.placeRelative(0, 0)
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        scaleX = visualZoom
+                                        scaleY = visualZoom
+                                        transformOrigin = TransformOrigin(0f, 0f)
+                                    }
+                            ) {
+                                WsPhysicalPaperPage(
+                                    page = page,
+                                    layout = pageLayout,
+                                    uiState = uiState
+                                )
+                            }
                         }
                     }
                 }

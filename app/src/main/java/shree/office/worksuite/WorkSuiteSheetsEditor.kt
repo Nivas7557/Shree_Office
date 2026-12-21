@@ -38,16 +38,30 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FilterAlt
+import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FormatPaint
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.InsertPageBreak
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Slideshow
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WrapText
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -349,20 +363,57 @@ fun WsSheetsGrid(
             HorizontalDivider(thickness = 0.6.dp, color = Color(0xFFF59E0B).copy(alpha = 0.4f))
         }
 
-        // Real Page Layout Header banner
+        // Real interactive Page Layout Header banner reflecting live setup & opening Page Setup on tap
         if (viewMode == WsSheetViewMode.PAGE_LAYOUT) {
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(p.surfaceBg)
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center
+                    .clickable { onCellAction("PAGE_SETUP", selectedRow, selectedCol) }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = sheet.headerText.ifBlank { "${sheet.name}  •  ${pageSetup.paperSize} (${pageSetup.orientation}, ${pageSetup.marginPreset} margins)" },
-                    fontSize = 10.5.sp,
-                    color = p.textMuted
+                    text = sheet.headerText.ifBlank {
+                        val scaleLbl = if (pageSetup.fitWidthPages > 0 || pageSetup.fitHeightPages > 0) {
+                            "Fit ${if (pageSetup.fitWidthPages > 0) pageSetup.fitWidthPages else "Auto"}×${if (pageSetup.fitHeightPages > 0) pageSetup.fitHeightPages else "Auto"}"
+                        } else "${pageSetup.fitScalePct}%"
+                        "${sheet.name}  •  ${pageSetup.paperSize} ${pageSetup.orientation}  •  ${pageSetup.marginPreset}  •  $scaleLbl"
+                    },
+                    fontSize = 10.sp,
+                    color = p.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(p.sheetsGreen.copy(alpha = 0.14f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Icon(Icons.Outlined.Tune, contentDescription = "Page Setup", tint = p.sheetsGreen, modifier = Modifier.size(12.dp))
+                    Text("Setup", fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = p.sheetsGreen)
+                }
+            }
+            if (pageSetup.printTitleRows.isNotBlank() || pageSetup.printTitleCols.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(p.sheetsGreen.copy(alpha = 0.08f))
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (pageSetup.printTitleRows.isNotBlank()) {
+                        Text("Repeat Rows: ${pageSetup.printTitleRows}", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = p.sheetsGreen)
+                    }
+                    if (pageSetup.printTitleCols.isNotBlank()) {
+                        Text("Repeat Cols: ${pageSetup.printTitleCols}", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = p.sheetsGreen)
+                    }
+                }
             }
             HorizontalDivider(thickness = 0.6.dp, color = p.divider)
         } else if (viewMode == WsSheetViewMode.PAGE_BREAK) {
@@ -847,25 +898,51 @@ fun WsSheetsGrid(
                                             }
                                         }
 
-                                        // Long-press Cell Context Menu
+                                        // Hybrid icon-strip + icon/label Long-press Cell Context Menu
                                         DropdownMenu(expanded = contextCell == (r to c), onDismissRequest = { contextCell = null }, containerColor = p.elevatedBg) {
-                                            WsMenuItem("Edit Cell", { onStartInlineEdit(r, c); contextCell = null })
-                                            WsMenuItem("Cut", { onCellAction("CUT", r, c); contextCell = null })
-                                            WsMenuItem("Copy", { onCellAction("COPY", r, c); contextCell = null })
-                                            WsMenuItem("Paste", { onCellAction("PASTE", r, c); contextCell = null })
-                                            WsMenuItem("Clear Content", { onCellAction("CLEAR", r, c); contextCell = null })
-                                            HorizontalDivider(color = p.divider)
-                                            WsMenuItem(if (hasComment) "Edit Comment" else "Add Comment", { onOpenComment(r, c); contextCell = null })
-                                            if (!linkUrl.isNullOrBlank()) {
-                                                WsMenuItem("Open Link", { onOpenLink(linkUrl); contextCell = null })
+                                            // Top quick-action icon bar (Cut, Copy, Paste, Format Painter, Clear)
+                                            Row(
+                                                modifier = Modifier
+                                                    .width(214.dp)
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                listOf(
+                                                    Triple(Icons.Outlined.ContentCut, "Cut") { onCellAction("CUT", r, c) },
+                                                    Triple(Icons.Outlined.ContentCopy, "Copy") { onCellAction("COPY", r, c) },
+                                                    Triple(Icons.Outlined.ContentPaste, "Paste") { onCellAction("PASTE", r, c) },
+                                                    Triple(Icons.Outlined.FormatPaint, "Format") { onCellAction("PAINTER", r, c) },
+                                                    Triple(Icons.Outlined.DeleteOutline, "Clear") { onCellAction("CLEAR", r, c) }
+                                                ).forEach { (ico, lbl, act) ->
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .clickable { act(); contextCell = null }
+                                                            .padding(horizontal = 5.dp, vertical = 4.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                                    ) {
+                                                        Icon(ico, contentDescription = lbl, tint = if (lbl == "Clear") Color(0xFFDC2626) else p.textPrimary, modifier = Modifier.size(16.dp))
+                                                        Text(lbl, fontSize = 8.5.sp, color = p.textSecondary, maxLines = 1)
+                                                    }
+                                                }
                                             }
-                                            WsMenuItem("Bold Toggle", { onCellAction("BOLD", r, c); contextCell = null })
-                                            WsMenuItem("Wrap Text", { onCellAction("WRAP", r, c); contextCell = null })
-                                            HorizontalDivider(color = p.divider)
-                                            WsMenuItem("Insert Row Above", { onRowAction("INSERT_ABOVE", r); contextCell = null })
-                                            WsMenuItem("Delete Row", { onRowAction("DELETE", r); contextCell = null })
-                                            WsMenuItem("Insert Column Left", { onColAction("INSERT_LEFT", c); contextCell = null })
-                                            WsMenuItem("Delete Column", { onColAction("DELETE", c); contextCell = null })
+                                            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                                            WsHybridMenuItem(Icons.Outlined.Edit, "Edit Cell", p.sheetsGreen) { onStartInlineEdit(r, c); contextCell = null }
+                                            WsHybridMenuItem(Icons.Outlined.ChatBubbleOutline, if (hasComment) "Edit Comment" else "Add Comment", p.textPrimary) { onOpenComment(r, c); contextCell = null }
+                                            if (!linkUrl.isNullOrBlank()) {
+                                                WsHybridMenuItem(Icons.Outlined.Link, "Open Link", Color(0xFF2563EB)) { onOpenLink(linkUrl); contextCell = null }
+                                            }
+                                            WsHybridMenuItem(Icons.Outlined.FormatBold, "Bold Toggle", p.textPrimary) { onCellAction("BOLD", r, c); contextCell = null }
+                                            WsHybridMenuItem(Icons.Outlined.WrapText, "Wrap Text", p.textPrimary) { onCellAction("WRAP", r, c); contextCell = null }
+                                            WsHybridMenuItem(Icons.Outlined.Tune, "Page Setup...", p.textPrimary) { onCellAction("PAGE_SETUP", r, c); contextCell = null }
+                                            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                                            WsHybridMenuItem(Icons.Outlined.Add, "Insert Row Above", p.sheetsGreen) { onRowAction("INSERT_ABOVE", r); contextCell = null }
+                                            WsHybridMenuItem(Icons.Outlined.Remove, "Delete Row", Color(0xFFDC2626)) { onRowAction("DELETE", r); contextCell = null }
+                                            WsHybridMenuItem(Icons.Outlined.Add, "Insert Col Left", p.sheetsGreen) { onColAction("INSERT_LEFT", c); contextCell = null }
+                                            WsHybridMenuItem(Icons.Outlined.Remove, "Delete Column", Color(0xFFDC2626)) { onColAction("DELETE", c); contextCell = null }
                                         }
                                     }
                                 }
@@ -1250,94 +1327,413 @@ fun WsStatusBar(
 }
 
 @Composable
+private fun WsHybridMenuItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    val p = LocalWsPalette.current
+    Row(
+        modifier = Modifier
+            .width(214.dp)
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+        Text(label, fontSize = 11.5.sp, color = p.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+// Excel-style 4-tab Page Setup dialog: Page, Margins, Header/Footer, Sheet (with Print Titles)
+@Composable
 fun WsPageSetupDialog(
     initial: WsPageSetup,
     onDismiss: () -> Unit,
+    onOpenPrintPreview: (() -> Unit)? = null,
     onApply: (WsPageSetup) -> Unit
 ) {
     val p = LocalWsPalette.current
+    val tabs = listOf("Page", "Margins", "Header/Footer", "Sheet")
+    var activeTab by remember { mutableStateOf(3) } // Default to Sheet when opened for Print Titles or quick tweak
+
+    var orientation by remember { mutableStateOf(initial.orientation) }
+    var paperSize by remember { mutableStateOf(initial.paperSize) }
+    var showPaperMenu by remember { mutableStateOf(false) }
+    var scaleModeFit by remember { mutableStateOf(initial.fitWidthPages > 0 || initial.fitHeightPages > 0 || initial.fitToOnePage) }
+    var scalePctText by remember { mutableStateOf(initial.fitScalePct.toString()) }
+    var fitWText by remember { mutableStateOf((if (initial.fitWidthPages > 0) initial.fitWidthPages else 1).toString()) }
+    var fitHText by remember { mutableStateOf((if (initial.fitHeightPages > 0) initial.fitHeightPages else 1).toString()) }
+
+    var marginPreset by remember { mutableStateOf(initial.marginPreset) }
+    var showMarginMenu by remember { mutableStateOf(false) }
     var left by remember { mutableStateOf(initial.leftIn.toString()) }
     var right by remember { mutableStateOf(initial.rightIn.toString()) }
     var top by remember { mutableStateOf(initial.topIn.toString()) }
     var bottom by remember { mutableStateOf(initial.bottomIn.toString()) }
-    var header by remember { mutableStateOf(initial.headerIn.toString()) }
-    var footer by remember { mutableStateOf(initial.footerIn.toString()) }
+    var headerIn by remember { mutableStateOf(initial.headerIn.toString()) }
+    var footerIn by remember { mutableStateOf(initial.footerIn.toString()) }
+
+    var headerText by remember { mutableStateOf(initial.headerText) }
+    var footerText by remember { mutableStateOf(initial.footerText) }
+
+    var printArea by remember { mutableStateOf(initial.printArea.orEmpty()) }
+    var titleRows by remember { mutableStateOf(initial.printTitleRows.ifBlank { if (initial.repeatHeaderRow) "1:1" else "" }) }
+    var titleCols by remember { mutableStateOf(initial.printTitleCols.ifBlank { if (initial.repeatHeaderCol) "A:A" else "" }) }
+    var printGridlines by remember { mutableStateOf(initial.printGridlines) }
+    var printHeadings by remember { mutableStateOf(initial.printHeadings) }
     var order by remember { mutableStateOf(initial.pageOrder) }
+
+    fun buildResult(): WsPageSetup {
+        val cleanRows = titleRows.trim()
+        val cleanCols = titleCols.trim()
+        return initial.copy(
+            orientation = orientation,
+            paperSize = paperSize,
+            fitToOnePage = scaleModeFit && fitWText.toIntOrNull() == 1 && fitHText.toIntOrNull() == 1,
+            fitScalePct = (scalePctText.toIntOrNull() ?: initial.fitScalePct).coerceIn(10, 400),
+            fitWidthPages = if (scaleModeFit) (fitWText.toIntOrNull() ?: 1).coerceIn(0, 10) else 0,
+            fitHeightPages = if (scaleModeFit) (fitHText.toIntOrNull() ?: 1).coerceIn(0, 10) else 0,
+            marginPreset = marginPreset,
+            leftIn = (left.toFloatOrNull() ?: initial.leftIn).coerceIn(0.1f, 2.5f),
+            rightIn = (right.toFloatOrNull() ?: initial.rightIn).coerceIn(0.1f, 2.5f),
+            topIn = (top.toFloatOrNull() ?: initial.topIn).coerceIn(0.1f, 2.5f),
+            bottomIn = (bottom.toFloatOrNull() ?: initial.bottomIn).coerceIn(0.1f, 2.5f),
+            headerIn = (headerIn.toFloatOrNull() ?: initial.headerIn).coerceIn(0.0f, 1.5f),
+            footerIn = (footerIn.toFloatOrNull() ?: initial.footerIn).coerceIn(0.0f, 1.5f),
+            headerText = headerText,
+            footerText = footerText,
+            printArea = printArea.trim().ifBlank { null },
+            printTitleRows = cleanRows,
+            printTitleCols = cleanCols,
+            repeatHeaderRow = cleanRows.isNotBlank(),
+            repeatHeaderCol = cleanCols.isNotBlank(),
+            printGridlines = printGridlines,
+            printHeadings = printHeadings,
+            pageOrder = order
+        )
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(p.elevatedBg)
-                .border(0.8.dp, p.divider, RoundedCornerShape(12.dp))
-                .padding(18.dp),
+                .border(0.7.dp, p.divider, RoundedCornerShape(14.dp))
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Dialog Title
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Page Setup", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
-                Icon(Icons.Outlined.Close, contentDescription = "Close", tint = p.textMuted, modifier = Modifier.size(20.dp).clickable(onClick = onDismiss))
+                Text("Page Setup", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
+                Icon(Icons.Outlined.Close, contentDescription = "Close", tint = p.textMuted, modifier = Modifier.size(19.dp).clickable(onClick = onDismiss))
             }
-            WsMarginRow("Left margin (in):", left) { left = it }
-            WsMarginRow("Right margin (in):", right) { right = it }
-            WsMarginRow("Top margin (in):", top) { top = it }
-            WsMarginRow("Bottom margin (in):", bottom) { bottom = it }
-            WsMarginRow("Header (in):", header) { header = it }
-            WsMarginRow("Footer (in):", footer) { footer = it }
 
-            Text("Page order", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = p.textSecondary)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { order = WsPageOrder.DOWN_THEN_OVER }) {
-                        RadioButton(selected = order == WsPageOrder.DOWN_THEN_OVER, onClick = { order = WsPageOrder.DOWN_THEN_OVER }, colors = RadioButtonDefaults.colors(selectedColor = p.sheetsGreen))
-                        Text("Down, then over", fontSize = 12.5.sp, color = p.textPrimary)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { order = WsPageOrder.OVER_THEN_DOWN }) {
-                        RadioButton(selected = order == WsPageOrder.OVER_THEN_DOWN, onClick = { order = WsPageOrder.OVER_THEN_DOWN }, colors = RadioButtonDefaults.colors(selectedColor = p.sheetsGreen))
-                        Text("Over, then down", fontSize = 12.5.sp, color = p.textPrimary)
+            // Desktop Excel-style tab strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(p.inputBg)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                tabs.forEachIndexed { idx, label ->
+                    val sel = activeTab == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (sel) p.elevatedBg else Color.Transparent)
+                            .border(if (sel) 0.7.dp else 0.dp, if (sel) p.sheetsGreen.copy(alpha = 0.6f) else Color.Transparent, RoundedCornerShape(6.dp))
+                            .clickable { activeTab = idx }
+                            .padding(vertical = 7.dp)
+                            .testTag("page_setup_tab_$idx"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 10.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) p.sheetsGreen else p.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-                Spacer(Modifier.width(4.dp))
-                WsPageOrderDiagram(downThenOver = order == WsPageOrder.DOWN_THEN_OVER, size = 50.dp)
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(6.dp)) { Text("Cancel", color = p.textPrimary) }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        onApply(
-                            initial.copy(
-                                marginPreset = "Custom",
-                                leftIn = left.toFloatOrNull() ?: initial.leftIn,
-                                rightIn = right.toFloatOrNull() ?: initial.rightIn,
-                                topIn = top.toFloatOrNull() ?: initial.topIn,
-                                bottomIn = bottom.toFloatOrNull() ?: initial.bottomIn,
-                                headerIn = header.toFloatOrNull() ?: initial.headerIn,
-                                footerIn = footer.toFloatOrNull() ?: initial.footerIn,
-                                pageOrder = order
+            // Tab body content
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(255.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                when (activeTab) {
+                    0 -> {
+                        // Page Tab: Orientation, Scaling, Paper Size
+                        Text("Orientation", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf("Portrait", "Landscape").forEach { mode ->
+                                val sel = orientation.equals(mode, ignoreCase = true)
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(if (sel) p.sheetsGreen.copy(alpha = 0.14f) else p.inputBg)
+                                        .border(if (sel) 1.dp else 0.6.dp, if (sel) p.sheetsGreen else p.divider, RoundedCornerShape(7.dp))
+                                        .clickable { orientation = mode }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(if (mode == "Landscape") 18.dp else 12.dp, if (mode == "Landscape") 12.dp else 16.dp)
+                                            .background(Color.White, RoundedCornerShape(1.5.dp))
+                                            .border(1.dp, if (sel) p.sheetsGreen else p.strongDivider, RoundedCornerShape(1.5.dp))
+                                    )
+                                    Text(mode, fontSize = 11.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = p.textPrimary)
+                                }
+                            }
+                        }
+
+                        Text("Paper size", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(p.inputBg)
+                                    .border(0.7.dp, p.divider, RoundedCornerShape(7.dp))
+                                    .clickable { showPaperMenu = true }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(paperSize, fontSize = 12.sp, color = p.textPrimary)
+                                Icon(Icons.Outlined.KeyboardArrowDown, null, tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                            }
+                            DropdownMenu(expanded = showPaperMenu, onDismissRequest = { showPaperMenu = false }, containerColor = p.elevatedBg) {
+                                listOf("A4", "Letter", "Legal", "A5", "A3").forEach { sz ->
+                                    WsMenuItem(sz, { paperSize = sz; showPaperMenu = false }, selected = sz.equals(paperSize, true))
+                                }
+                            }
+                        }
+
+                        Text("Scaling", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { scaleModeFit = false }) {
+                            RadioButton(selected = !scaleModeFit, onClick = { scaleModeFit = false }, colors = RadioButtonDefaults.colors(selectedColor = p.sheetsGreen))
+                            Text("Adjust to", fontSize = 11.5.sp, color = p.textPrimary, modifier = Modifier.width(66.dp))
+                            OutlinedTextField(
+                                value = scalePctText,
+                                onValueChange = { scalePctText = it.filter(Char::isDigit).take(3) },
+                                singleLine = true,
+                                textStyle = TextStyle(fontSize = 11.5.sp, color = p.textPrimary),
+                                modifier = Modifier.width(68.dp).height(48.dp)
                             )
+                            Text(" % normal", fontSize = 11.sp, color = p.textSecondary)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { scaleModeFit = true }) {
+                            RadioButton(selected = scaleModeFit, onClick = { scaleModeFit = true }, colors = RadioButtonDefaults.colors(selectedColor = p.sheetsGreen))
+                            Text("Fit to", fontSize = 11.5.sp, color = p.textPrimary, modifier = Modifier.width(42.dp))
+                            OutlinedTextField(
+                                value = fitWText,
+                                onValueChange = { fitWText = it.filter(Char::isDigit).take(2) },
+                                singleLine = true,
+                                textStyle = TextStyle(fontSize = 11.5.sp, color = p.textPrimary),
+                                modifier = Modifier.width(52.dp).height(48.dp)
+                            )
+                            Text(" W × ", fontSize = 11.sp, color = p.textSecondary)
+                            OutlinedTextField(
+                                value = fitHText,
+                                onValueChange = { fitHText = it.filter(Char::isDigit).take(2) },
+                                singleLine = true,
+                                textStyle = TextStyle(fontSize = 11.5.sp, color = p.textPrimary),
+                                modifier = Modifier.width(52.dp).height(48.dp)
+                            )
+                            Text(" H", fontSize = 11.sp, color = p.textSecondary)
+                        }
+                    }
+
+                    1 -> {
+                        // Margins Tab: Preset dropdown + 6 numeric margin fields
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(p.inputBg)
+                                    .border(0.7.dp, p.divider, RoundedCornerShape(7.dp))
+                                    .clickable { showMarginMenu = true }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Preset: $marginPreset", fontSize = 11.5.sp, color = p.textPrimary)
+                                Icon(Icons.Outlined.KeyboardArrowDown, null, tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                            }
+                            DropdownMenu(expanded = showMarginMenu, onDismissRequest = { showMarginMenu = false }, containerColor = p.elevatedBg) {
+                                listOf(
+                                    "Normal" to listOf("0.7", "0.7", "0.75", "0.75"),
+                                    "Narrow" to listOf("0.25", "0.25", "0.35", "0.35"),
+                                    "Wide" to listOf("1.0", "1.0", "1.0", "1.0")
+                                ).forEach { (preset, vals) ->
+                                    WsMenuItem(preset, {
+                                        marginPreset = preset
+                                        left = vals[0]; right = vals[1]; top = vals[2]; bottom = vals[3]
+                                        showMarginMenu = false
+                                    }, selected = marginPreset == preset)
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                WsMarginRow("Top (in):", top) { top = it; marginPreset = "Custom" }
+                                WsMarginRow("Left (in):", left) { left = it; marginPreset = "Custom" }
+                                WsMarginRow("Header:", headerIn) { headerIn = it }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                WsMarginRow("Bottom:", bottom) { bottom = it; marginPreset = "Custom" }
+                                WsMarginRow("Right:", right) { right = it; marginPreset = "Custom" }
+                                WsMarginRow("Footer:", footerIn) { footerIn = it }
+                            }
+                        }
+                    }
+
+                    2 -> {
+                        // Header / Footer Tab
+                        Text("Custom Header", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+                        OutlinedTextField(
+                            value = headerText,
+                            onValueChange = { headerText = it },
+                            placeholder = { Text("Sheet title, date, or company", fontSize = 11.sp) },
+                            singleLine = true,
+                            textStyle = TextStyle(fontSize = 12.sp, color = p.textPrimary),
+                            modifier = Modifier.fillMaxWidth()
                         )
-                    },
-                    shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = p.sheetsGreen, contentColor = Color.White)
-                ) { Text("OK") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("&Sheet", "&Date", "&Title").forEach { token ->
+                                Text(
+                                    token,
+                                    fontSize = 10.sp,
+                                    color = p.sheetsGreen,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(p.sheetsGreen.copy(alpha = 0.12f))
+                                        .clickable { headerText = (headerText + " $token").trim() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text("Custom Footer", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+                        OutlinedTextField(
+                            value = footerText,
+                            onValueChange = { footerText = it },
+                            placeholder = { Text("Page &P of &N  •  Shree Office", fontSize = 11.sp) },
+                            singleLine = true,
+                            textStyle = TextStyle(fontSize = 12.sp, color = p.textPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    else -> {
+                        // Sheet Tab: Print Area, Print Titles, Print Options, Page Order (matching Excel video)
+                        WsMarginRow("Print area:", printArea, placeholder = "e.g. A1:F20") { printArea = it }
+                        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                        Text("Print titles", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.textSecondary)
+                        WsMarginRow("Rows to repeat at top:", titleRows, placeholder = "e.g. 1:1") { titleRows = it }
+                        WsMarginRow("Columns to repeat at left:", titleCols, placeholder = "e.g. A:A") { titleCols = it }
+                        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                        Text("Print", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.textSecondary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { printGridlines = !printGridlines }) {
+                                Checkbox(checked = printGridlines, onCheckedChange = { printGridlines = it }, colors = CheckboxDefaults.colors(checkedColor = p.sheetsGreen))
+                                Text("Gridlines", fontSize = 11.5.sp, color = p.textPrimary)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { printHeadings = !printHeadings }) {
+                                Checkbox(checked = printHeadings, onCheckedChange = { printHeadings = it }, colors = CheckboxDefaults.colors(checkedColor = p.sheetsGreen))
+                                Text("Row & col headings", fontSize = 11.5.sp, color = p.textPrimary)
+                            }
+                        }
+                        Text("Page order", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.textSecondary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { order = WsPageOrder.DOWN_THEN_OVER }) {
+                                    RadioButton(selected = order == WsPageOrder.DOWN_THEN_OVER, onClick = { order = WsPageOrder.DOWN_THEN_OVER }, colors = RadioButtonDefaults.colors(selectedColor = p.sheetsGreen))
+                                    Text("Down, then over", fontSize = 11.5.sp, color = p.textPrimary)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { order = WsPageOrder.OVER_THEN_DOWN }) {
+                                    RadioButton(selected = order == WsPageOrder.OVER_THEN_DOWN, onClick = { order = WsPageOrder.OVER_THEN_DOWN }, colors = RadioButtonDefaults.colors(selectedColor = p.sheetsGreen))
+                                    Text("Over, then down", fontSize = 11.5.sp, color = p.textPrimary)
+                                }
+                            }
+                            WsPageOrderDiagram(downThenOver = order == WsPageOrder.DOWN_THEN_OVER, size = 44.dp)
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                if (onOpenPrintPreview != null) {
+                    OutlinedButton(
+                        onClick = {
+                            onApply(buildResult())
+                            onOpenPrintPreview()
+                        },
+                        shape = RoundedCornerShape(7.dp),
+                        modifier = Modifier.testTag("page_setup_preview_btn")
+                    ) {
+                        Icon(Icons.Outlined.Print, contentDescription = null, tint = p.sheetsGreen, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Preview", fontSize = 11.5.sp, color = p.textPrimary)
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(7.dp)) {
+                        Text("Cancel", fontSize = 11.5.sp, color = p.textPrimary)
+                    }
+                    Button(
+                        onClick = { onApply(buildResult()) },
+                        shape = RoundedCornerShape(7.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = p.sheetsGreen, contentColor = Color.White),
+                        modifier = Modifier.testTag("page_setup_ok_btn")
+                    ) {
+                        Text("OK", fontSize = 11.5.sp)
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun WsMarginRow(label: String, value: String, onChange: (String) -> Unit) {
+private fun WsMarginRow(
+    label: String,
+    value: String,
+    placeholder: String = "",
+    onChange: (String) -> Unit
+) {
     val p = LocalWsPalette.current
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 12.5.sp, color = p.textSecondary, modifier = Modifier.weight(1f))
+        Text(label, fontSize = 11.sp, color = p.textSecondary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(6.dp))
         OutlinedTextField(
             value = value,
             onValueChange = onChange,
+            placeholder = if (placeholder.isNotBlank()) ({ Text(placeholder, fontSize = 10.sp) }) else null,
             singleLine = true,
-            textStyle = TextStyle(fontSize = 12.5.sp, color = p.textPrimary),
-            modifier = Modifier.width(84.dp).height(48.dp)
+            textStyle = TextStyle(fontSize = 11.5.sp, color = p.textPrimary),
+            modifier = Modifier.width(96.dp).height(48.dp)
         )
     }
 }

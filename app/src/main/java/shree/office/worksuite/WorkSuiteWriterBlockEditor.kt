@@ -1,8 +1,10 @@
 package shree.office.worksuite
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,14 +21,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FormatClear
+import androidx.compose.material.icons.outlined.FormatItalic
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LibraryAdd
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -278,6 +293,7 @@ private fun WsDocTableBlock(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WsDocParagraphBlock(
     block: DocBlock,
@@ -297,20 +313,23 @@ private fun WsDocParagraphBlock(
     val isBold = st.bold || block.type in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3)
     val isItalic = st.italic || block.type in listOf(DocBlockType.QUOTE, DocBlockType.SUBTITLE, DocBlockType.CITATION)
     val effectiveFam = if (block.type == DocBlockType.CODE_BLOCK) FontFamily.Monospace else computed.fontFam
+    var showContextMenu by remember { mutableStateOf(false) }
 
+    // Seamless word-processor paragraph block without selection border box or floating + button
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = computed.indentStart, end = computed.indentEnd, top = computed.spBefore, bottom = computed.spAfter)
-            .then(
-                if (isSelected && !isReadOnly) {
-                    Modifier.border(0.8.dp, p.writerBlue.copy(alpha = 0.45f), RoundedCornerShape(3.dp))
-                } else Modifier
-            )
             .then(if (st.paragraphBorder) Modifier.border(0.8.dp, layout.paperMuted, RoundedCornerShape(3.dp)) else Modifier)
             .background(computed.shadingColor, RoundedCornerShape(3.dp))
             .then(if (isBoxed) Modifier.padding(horizontal = (7f * scale).dp, vertical = (5f * scale).dp) else Modifier)
-            .clickable { uiState.onSelectBlock(blockIndex) }
+            .combinedClickable(
+                onClick = { uiState.onSelectBlock(blockIndex) },
+                onLongClick = {
+                    uiState.onSelectBlock(blockIndex)
+                    showContextMenu = true
+                }
+            )
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             when (block.type) {
@@ -397,18 +416,60 @@ private fun WsDocParagraphBlock(
                     }
                 }
             }
+        }
 
-            if (isSelected && !isReadOnly) {
-                Box(
+        // Hybrid icon-strip + icon/label context menu on paragraph long-press
+        DropdownMenu(
+            expanded = showContextMenu && !isReadOnly,
+            onDismissRequest = { showContextMenu = false },
+            containerColor = p.elevatedBg
+        ) {
+            Row(
+                modifier = Modifier
+                    .width(210.dp)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    Triple(Icons.Outlined.ContentCut, "Cut") { uiState.onClipboard("CUT") },
+                    Triple(Icons.Outlined.ContentCopy, "Copy") { uiState.onClipboard("COPY") },
+                    Triple(Icons.Outlined.ContentPaste, "Paste") { uiState.onClipboard("PASTE") },
+                    Triple(Icons.Outlined.LibraryAdd, "Dup") { uiState.onDuplicateActiveBlock() },
+                    Triple(Icons.Outlined.DeleteOutline, "Del") { uiState.onDeleteActiveBlock() }
+                ).forEach { (ico, lbl, act) ->
+                    Column(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { act(); showContextMenu = false }
+                            .padding(horizontal = 5.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Icon(ico, contentDescription = lbl, tint = if (lbl == "Del") Color(0xFFDC2626) else p.textPrimary, modifier = Modifier.size(16.dp))
+                        Text(lbl, fontSize = 8.5.sp, color = p.textSecondary, maxLines = 1)
+                    }
+                }
+            }
+            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+            listOf(
+                Triple(Icons.Outlined.Add, "New Paragraph Below") { uiState.onAddParagraphAfter(blockIndex) },
+                Triple(Icons.Outlined.FormatBold, "Bold Toggle") { uiState.onUpdateBlockStyle { copy(bold = !bold) } },
+                Triple(Icons.Outlined.FormatItalic, "Italic Toggle") { uiState.onUpdateBlockStyle { copy(italic = !italic) } },
+                Triple(Icons.Outlined.FormatClear, "Clear Formatting") { uiState.onClearFormatting() }
+            ).forEach { (ico, lbl, act) ->
+                Row(
                     modifier = Modifier
-                        .padding(start = 2.dp)
-                        .size(18.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(p.writerPillBg)
-                        .clickable { uiState.onAddParagraphAfter(blockIndex) },
-                    contentAlignment = Alignment.Center
+                        .width(210.dp)
+                        .minimumInteractiveComponentSize()
+                        .clickable { act(); showContextMenu = false }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
-                    Icon(Icons.Outlined.Add, "Add paragraph below", tint = p.writerBlue, modifier = Modifier.size(12.dp))
+                    Icon(ico, contentDescription = null, tint = if (lbl.startsWith("New")) p.writerBlue else p.textPrimary, modifier = Modifier.size(15.dp))
+                    Text(lbl, fontSize = 11.5.sp, color = p.textPrimary)
                 }
             }
         }

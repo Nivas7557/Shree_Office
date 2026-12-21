@@ -19,36 +19,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ViewQuilt
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckBox
-import androidx.compose.material.icons.outlined.ColorLens
-import androidx.compose.material.icons.outlined.Compress
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.FilterNone
-import androidx.compose.material.icons.outlined.FlipToFront
-import androidx.compose.material.icons.outlined.GridOn
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Remove
-import androidx.compose.material.icons.outlined.TableChart
-import androidx.compose.material.icons.outlined.TableRows
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.ViewColumn
-import androidx.compose.material.icons.outlined.ViewHeadline
-import androidx.compose.material.icons.outlined.ZoomOutMap
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +67,7 @@ fun paperDimensionsLabel(size: PrintPaperSize, landscape: Boolean): String {
     return if (landscape) "$hMm×$wMm" else "$wMm×$hMm"
 }
 
+// Interactive Print Studio tab featuring dropdowns, inline switches, and stepper controls
 @Composable
 fun PrintTabContent(
     settings: PrintSettings,
@@ -88,159 +81,147 @@ fun PrintTabContent(
     onToPageChange: (String) -> Unit
 ) {
     val p = LocalWsPalette.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PrintSectionBox("Copies & Collation") {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PrintSectionBox("Copies & Order") {
+            // Sleek inline Copies stepper
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = { onUpdateSettings(settings.copy(copies = (settings.copies - 1).coerceAtLeast(1))) },
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                Text("Copies", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.textPrimary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(p.inputBg)
+                        .border(0.6.dp, p.divider, RoundedCornerShape(10.dp))
                 ) {
-                    Icon(Icons.Outlined.Remove, "Fewer copies", tint = p.textPrimary, modifier = Modifier.size(16.dp))
-                }
-                Text(
-                    "${settings.copies}×",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accent,
-                    textAlign = TextAlign.Center
-                )
-                IconButton(
-                    onClick = { onUpdateSettings(settings.copy(copies = (settings.copies + 1).coerceAtMost(99))) },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(Icons.Outlined.Add, "More copies", tint = p.textPrimary, modifier = Modifier.size(16.dp))
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(1, 2, 5, 10).forEach { q ->
-                    PrintIconChip("${q}×", null, settings.copies == q, accent) {
-                        onUpdateSettings(settings.copy(copies = q))
+                    IconButton(
+                        onClick = { onUpdateSettings(settings.copy(copies = (settings.copies - 1).coerceAtLeast(1))) },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Outlined.Remove, "Fewer copies", tint = p.textPrimary, modifier = Modifier.size(16.dp))
+                    }
+                    Text(
+                        "${settings.copies}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.width(24.dp)
+                    )
+                    IconButton(
+                        onClick = { onUpdateSettings(settings.copy(copies = (settings.copies + 1).coerceAtMost(99))) },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Outlined.Add, "More copies", tint = p.textPrimary, modifier = Modifier.size(16.dp))
                     }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                PrintIconChip(
-                    "Collated",
-                    Icons.Outlined.ContentCopy,
-                    settings.printOrder == PrintOrder.COLLATED,
-                    accent,
-                    Modifier.weight(1f)
-                ) { onUpdateSettings(settings.copy(printOrder = PrintOrder.COLLATED)) }
-                PrintIconChip(
-                    "Uncollated",
-                    Icons.Outlined.FilterNone,
-                    settings.printOrder == PrintOrder.UNCOLLATED,
-                    accent,
-                    Modifier.weight(1f)
-                ) { onUpdateSettings(settings.copy(printOrder = PrintOrder.UNCOLLATED)) }
+            PrintSwitchRow(
+                label = "Collated",
+                subtitle = if (settings.printOrder == PrintOrder.COLLATED) "1,2,3 • 1,2,3" else "1,1 • 2,2 • 3,3",
+                checked = settings.printOrder == PrintOrder.COLLATED,
+                accent = accent
+            ) { on ->
+                onUpdateSettings(settings.copy(printOrder = if (on) PrintOrder.COLLATED else PrintOrder.UNCOLLATED))
             }
         }
 
         PrintSectionBox("Print Scope") {
-            if (isSheet) {
+            val scopeOptions = if (isSheet) {
+                listOf(
+                    PrintRangeMode.SELECTED_SHEET to "Active Sheet",
+                    PrintRangeMode.MULTIPLE_SHEETS to "Selected Sheets",
+                    PrintRangeMode.ENTIRE_WORKBOOK to "Entire Workbook"
+                )
+            } else {
+                listOf(
+                    PrintRangeMode.ALL_PAGES to "All Pages",
+                    PrintRangeMode.CUSTOM_RANGE to "Custom Range"
+                )
+            }
+            val currentScopeLabel = scopeOptions.firstOrNull { it.first == settings.rangeMode }?.second
+                ?: scopeOptions.first().second
+            PrintDropdownRow(
+                label = "Range",
+                valueLabel = currentScopeLabel,
+                options = scopeOptions,
+                selected = settings.rangeMode,
+                accent = accent
+            ) { mode ->
+                onUpdateSettings(settings.copy(rangeMode = mode))
+            }
+
+            if (isSheet && settings.rangeMode == PrintRangeMode.MULTIPLE_SHEETS && sheetNames.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    PrintIconChip("Sheet", Icons.Outlined.TableChart, settings.rangeMode == PrintRangeMode.SELECTED_SHEET, accent) {
-                        onUpdateSettings(settings.copy(rangeMode = PrintRangeMode.SELECTED_SHEET))
-                    }
-                    PrintIconChip("Multi", Icons.Outlined.Layers, settings.rangeMode == PrintRangeMode.MULTIPLE_SHEETS, accent) {
-                        onUpdateSettings(settings.copy(rangeMode = PrintRangeMode.MULTIPLE_SHEETS))
-                    }
-                    PrintIconChip("All", Icons.Outlined.Description, settings.rangeMode == PrintRangeMode.ENTIRE_WORKBOOK, accent) {
-                        onUpdateSettings(settings.copy(rangeMode = PrintRangeMode.ENTIRE_WORKBOOK))
-                    }
-                }
-                if (settings.rangeMode == PrintRangeMode.MULTIPLE_SHEETS && sheetNames.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        sheetNames.forEachIndexed { idx, sName ->
-                            val picked = idx in settings.selectedSheetIndices
-                            PrintIconChip(sName, if (picked) Icons.Outlined.CheckBox else null, picked, accent) {
-                                val next = settings.selectedSheetIndices.toMutableSet()
-                                if (picked && next.size > 1) next.remove(idx) else next.add(idx)
-                                onUpdateSettings(settings.copy(selectedSheetIndices = next))
-                            }
+                    sheetNames.forEachIndexed { idx, sName ->
+                        val picked = idx in settings.selectedSheetIndices
+                        PrintIconChip(sName, if (picked) Icons.Outlined.CheckBox else null, picked, accent) {
+                            val next = settings.selectedSheetIndices.toMutableSet()
+                            if (picked && next.size > 1) next.remove(idx) else next.add(idx)
+                            onUpdateSettings(settings.copy(selectedSheetIndices = next))
                         }
                     }
                 }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PrintIconChip("All", Icons.Outlined.Layers, settings.rangeMode != PrintRangeMode.CUSTOM_RANGE, accent, Modifier.weight(1f)) {
-                        onUpdateSettings(settings.copy(rangeMode = PrintRangeMode.ALL_PAGES))
-                    }
-                    PrintIconChip("Range", Icons.Outlined.Tune, settings.rangeMode == PrintRangeMode.CUSTOM_RANGE, accent, Modifier.weight(1f)) {
-                        onUpdateSettings(settings.copy(rangeMode = PrintRangeMode.CUSTOM_RANGE))
-                    }
-                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                OutlinedTextField(
-                    value = fromPageTxt,
-                    onValueChange = { onFromPageChange(it.filter(Char::isDigit)) },
-                    label = { Text("From", fontSize = 10.sp, maxLines = 1) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = toPageTxt,
-                    onValueChange = { onToPageChange(it.filter(Char::isDigit)) },
-                    label = { Text("To", fontSize = 10.sp, maxLines = 1) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f)
-                )
+
+            if (!isSheet || settings.rangeMode == PrintRangeMode.CUSTOM_RANGE) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = fromPageTxt,
+                        onValueChange = { onFromPageChange(it.filter(Char::isDigit)) },
+                        label = { Text("From", fontSize = 10.sp, maxLines = 1) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = toPageTxt,
+                        onValueChange = { onToPageChange(it.filter(Char::isDigit)) },
+                        label = { Text("To", fontSize = 10.sp, maxLines = 1) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
-        PrintSectionBox("Color, Duplex & N-Up") {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                PrintIconChip("Color", Icons.Outlined.ColorLens, settings.isColor, accent, Modifier.weight(1f)) {
-                    onUpdateSettings(settings.copy(isColor = true))
-                }
-                PrintIconChip("Gray", Icons.Outlined.Palette, !settings.isColor, accent, Modifier.weight(1f)) {
-                    onUpdateSettings(settings.copy(isColor = false))
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                PrintDuplexMode.entries.forEach { d ->
-                    val lbl = when (d) {
-                        PrintDuplexMode.ONE_SIDED -> "One-Sided"
-                        PrintDuplexMode.DUPLEX_LONG -> "Long Edge"
-                        PrintDuplexMode.DUPLEX_SHORT -> "Short Edge"
-                    }
-                    PrintIconChip(lbl, Icons.Outlined.FlipToFront, settings.duplexMode == d, accent) {
-                        onUpdateSettings(settings.copy(duplexMode = d))
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(1, 2, 4, 6, 9).forEach { n ->
-                    PrintIconChip("${n}-Up", Icons.AutoMirrored.Outlined.ViewQuilt, settings.pagesPerSheet == n, accent) {
-                        onUpdateSettings(settings.copy(pagesPerSheet = n))
-                    }
-                }
-            }
+        PrintSectionBox("Output Options") {
+            PrintDropdownRow(
+                label = "Color",
+                valueLabel = if (settings.isColor) "Color" else "Grayscale",
+                options = listOf(true to "Color", false to "Grayscale"),
+                selected = settings.isColor,
+                accent = accent
+            ) { onUpdateSettings(settings.copy(isColor = it)) }
+
+            val duplexOptions = listOf(
+                PrintDuplexMode.ONE_SIDED to "One-Sided",
+                PrintDuplexMode.DUPLEX_LONG to "Two-Sided (Long)",
+                PrintDuplexMode.DUPLEX_SHORT to "Two-Sided (Short)"
+            )
+            PrintDropdownRow(
+                label = "Sides",
+                valueLabel = duplexOptions.first { it.first == settings.duplexMode }.second,
+                options = duplexOptions,
+                selected = settings.duplexMode,
+                accent = accent
+            ) { onUpdateSettings(settings.copy(duplexMode = it)) }
+
+            val nUpOptions = listOf(1, 2, 4, 6, 9).map { it to "$it per sheet" }
+            PrintDropdownRow(
+                label = "Pages/Sheet",
+                valueLabel = "${settings.pagesPerSheet} per sheet",
+                options = nUpOptions,
+                selected = settings.pagesPerSheet,
+                accent = accent
+            ) { onUpdateSettings(settings.copy(pagesPerSheet = it)) }
         }
     }
 }
@@ -252,95 +233,48 @@ fun PageSetupTabContent(
     accent: Color,
     onUpdateSettings: (PrintSettings) -> Unit
 ) {
-    val p = LocalWsPalette.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PrintSectionBox("Orientation") {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                listOf(false to "Portrait", true to "Landscape").forEach { (land, label) ->
-                    val sel = settings.isLandscape == land
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (sel) accent.copy(alpha = 0.16f) else p.inputBg)
-                            .border(if (sel) 1.2.dp else 0.7.dp, if (sel) accent else p.divider, RoundedCornerShape(9.dp))
-                            .clickable { onUpdateSettings(settings.copy(isLandscape = land)) }
-                            .padding(horizontal = 6.dp, vertical = 7.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = if (land) 22.dp else 15.dp, height = if (land) 15.dp else 22.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(Color.White)
-                                .border(1.2.dp, if (sel) accent else p.strongDivider, RoundedCornerShape(2.dp))
-                        )
-                        Text(
-                            label,
-                            fontSize = 10.5.sp,
-                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            color = if (sel) accent else p.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PrintSectionBox("Page Layout") {
+            PrintDropdownRow(
+                label = "Orientation",
+                valueLabel = if (settings.isLandscape) "Landscape" else "Portrait",
+                options = listOf(false to "Portrait", true to "Landscape"),
+                selected = settings.isLandscape,
+                accent = accent
+            ) { onUpdateSettings(settings.copy(isLandscape = it)) }
 
-        PrintSectionBox("Paper Size") {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                PrintPaperSize.entries.forEach { sz ->
-                    val sel = settings.paperSize == sz
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (sel) accent.copy(alpha = 0.15f) else p.inputBg)
-                            .border(if (sel) 1.1.dp else 0.6.dp, if (sel) accent else p.divider, RoundedCornerShape(8.dp))
-                            .clickable { onUpdateSettings(settings.copy(paperSize = sz)) }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Outlined.Description, null, tint = if (sel) accent else p.textSecondary, modifier = Modifier.size(14.dp))
-                            Column {
-                                Text(sz.label, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) accent else p.textPrimary, maxLines = 1)
-                                Text("${paperDimensionsLabel(sz, settings.isLandscape)} mm", fontSize = 9.sp, color = p.textSecondary, maxLines = 1)
-                            }
-                        }
-                        if (sel) Icon(Icons.Outlined.Check, null, tint = accent, modifier = Modifier.size(14.dp))
-                    }
-                }
+            val sizeOptions = PrintPaperSize.entries.map {
+                it to "${it.label} (${paperDimensionsLabel(it, settings.isLandscape)} mm)"
             }
+            PrintDropdownRow(
+                label = "Paper Size",
+                valueLabel = "${settings.paperSize.label} (${paperDimensionsLabel(settings.paperSize, settings.isLandscape)})",
+                options = sizeOptions,
+                selected = settings.paperSize,
+                accent = accent
+            ) { onUpdateSettings(settings.copy(paperSize = it)) }
         }
 
         if (isSheet) {
             PrintSectionBox("Sheet Print Options") {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        PrintIconChip("Gridlines", Icons.Outlined.GridOn, settings.showGridlines, accent, Modifier.weight(1f)) {
-                            onUpdateSettings(settings.copy(showGridlines = !settings.showGridlines))
-                        }
-                        PrintIconChip("Row/Col", Icons.Outlined.TableRows, settings.showRowColHeadings, accent, Modifier.weight(1f)) {
-                            onUpdateSettings(settings.copy(showRowColHeadings = !settings.showRowColHeadings))
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        PrintIconChip("Repeat Hdr", Icons.Outlined.ViewHeadline, settings.repeatHeaders, accent, Modifier.weight(1f)) {
-                            onUpdateSettings(settings.copy(repeatHeaders = !settings.repeatHeaders))
-                        }
-                        PrintIconChip("Shrink Fit", Icons.Outlined.Compress, settings.shrinkToFit, accent, Modifier.weight(1f)) {
-                            onUpdateSettings(settings.copy(shrinkToFit = !settings.shrinkToFit))
-                        }
-                    }
-                    PrintIconChip("Page Breaks", Icons.AutoMirrored.Outlined.ViewQuilt, settings.pageBreakPreview, accent, Modifier.fillMaxWidth()) {
-                        onUpdateSettings(settings.copy(pageBreakPreview = !settings.pageBreakPreview))
-                    }
+                PrintSwitchRow("Gridlines", null, settings.showGridlines, accent) {
+                    onUpdateSettings(settings.copy(showGridlines = it))
+                }
+                HorizontalDivider(color = LocalWsPalette.current.divider, thickness = 0.5.dp)
+                PrintSwitchRow("Row & Column Headings", null, settings.showRowColHeadings, accent) {
+                    onUpdateSettings(settings.copy(showRowColHeadings = it))
+                }
+                HorizontalDivider(color = LocalWsPalette.current.divider, thickness = 0.5.dp)
+                PrintSwitchRow("Repeat Header Row", null, settings.repeatHeaders, accent) {
+                    onUpdateSettings(settings.copy(repeatHeaders = it))
+                }
+                HorizontalDivider(color = LocalWsPalette.current.divider, thickness = 0.5.dp)
+                PrintSwitchRow("Shrink to Fit", null, settings.shrinkToFit, accent) {
+                    onUpdateSettings(settings.copy(shrinkToFit = it))
+                }
+                HorizontalDivider(color = LocalWsPalette.current.divider, thickness = 0.5.dp)
+                PrintSwitchRow("Show Page Breaks", null, settings.pageBreakPreview, accent) {
+                    onUpdateSettings(settings.copy(pageBreakPreview = it))
                 }
             }
         }
@@ -354,53 +288,27 @@ fun MarginsScaleTabContent(
     onUpdateSettings: (PrintSettings) -> Unit
 ) {
     val p = LocalWsPalette.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PrintSectionBox("Margins & Diagram") {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                PrintMarginPreset.entries.forEach { m ->
-                    val sel = settings.marginPreset == m
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (sel) accent.copy(alpha = 0.16f) else p.inputBg)
-                            .border(if (sel) 1.dp else 0.7.dp, if (sel) accent else p.divider, RoundedCornerShape(7.dp))
-                            .clickable {
-                                onUpdateSettings(
-                                    if (m == PrintMarginPreset.CUSTOM) settings.copy(marginPreset = m)
-                                    else settings.copy(
-                                        marginPreset = m,
-                                        marginTopPt = m.topPt,
-                                        marginBottomPt = m.bottomPt,
-                                        marginLeftPt = m.leftPt,
-                                        marginRightPt = m.rightPt
-                                    )
-                                )
-                            }
-                            .padding(vertical = 5.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        val inset = when (m) {
-                            PrintMarginPreset.NARROW -> 2.dp
-                            PrintMarginPreset.NORMAL -> 3.5.dp
-                            PrintMarginPreset.WIDE -> 5.5.dp
-                            PrintMarginPreset.CUSTOM -> 3.dp
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(width = 16.dp, height = 20.dp)
-                                .background(Color.White, RoundedCornerShape(2.dp))
-                                .border(0.8.dp, if (sel) accent else p.strongDivider, RoundedCornerShape(2.dp))
-                                .padding(inset)
-                        ) {
-                            Box(Modifier.fillMaxSize().background(accent.copy(alpha = 0.35f)))
-                        }
-                        Text(m.label.take(4), fontSize = 9.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) accent else p.textPrimary, maxLines = 1)
-                    }
-                }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PrintSectionBox("Margins") {
+            PrintDropdownRow(
+                label = "Preset",
+                valueLabel = settings.marginPreset.label,
+                options = PrintMarginPreset.entries.map { it to it.label },
+                selected = settings.marginPreset,
+                accent = accent
+            ) { m ->
+                onUpdateSettings(
+                    if (m == PrintMarginPreset.CUSTOM) settings.copy(marginPreset = m)
+                    else settings.copy(
+                        marginPreset = m,
+                        marginTopPt = m.topPt,
+                        marginBottomPt = m.bottomPt,
+                        marginLeftPt = m.leftPt,
+                        marginRightPt = m.rightPt
+                    )
+                )
             }
+            // Live miniature page margin diagram reacting smoothly to sliders
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -428,36 +336,30 @@ fun MarginsScaleTabContent(
                 }
             }
             MarginSliderRow("Top", settings.marginTopPt, accent) { onUpdateSettings(settings.copy(marginPreset = PrintMarginPreset.CUSTOM, marginTopPt = it)) }
-            MarginSliderRow("Bot", settings.marginBottomPt, accent) { onUpdateSettings(settings.copy(marginPreset = PrintMarginPreset.CUSTOM, marginBottomPt = it)) }
+            MarginSliderRow("Bottom", settings.marginBottomPt, accent) { onUpdateSettings(settings.copy(marginPreset = PrintMarginPreset.CUSTOM, marginBottomPt = it)) }
             MarginSliderRow("Left", settings.marginLeftPt, accent) { onUpdateSettings(settings.copy(marginPreset = PrintMarginPreset.CUSTOM, marginLeftPt = it)) }
             MarginSliderRow("Right", settings.marginRightPt, accent) { onUpdateSettings(settings.copy(marginPreset = PrintMarginPreset.CUSTOM, marginRightPt = it)) }
         }
 
-        PrintSectionBox("Page Scaling") {
-            val icons = mapOf(
-                PrintScalingMode.NO_SCALING to Icons.Outlined.AspectRatio,
-                PrintScalingMode.FIT_SHEET to Icons.Outlined.ZoomOutMap,
-                PrintScalingMode.FIT_COLUMNS to Icons.Outlined.ViewColumn,
-                PrintScalingMode.FIT_ROWS to Icons.Outlined.ViewHeadline,
-                PrintScalingMode.CUSTOM to Icons.Outlined.Tune
+        PrintSectionBox("Scaling") {
+            val scaleOptions = listOf(
+                PrintScalingMode.NO_SCALING to "No Scaling (100%)",
+                PrintScalingMode.FIT_SHEET to "Fit Sheet on 1 Page",
+                PrintScalingMode.FIT_COLUMNS to "Fit All Columns",
+                PrintScalingMode.FIT_ROWS to "Fit All Rows",
+                PrintScalingMode.CUSTOM to "Custom (${settings.customScalePct}%)"
             )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                PrintScalingMode.entries.forEach { sm ->
-                    val lbl = when (sm) {
-                        PrintScalingMode.NO_SCALING -> "No Scaling (100%)"
-                        PrintScalingMode.FIT_SHEET -> "Fit Sheet on 1 Page"
-                        PrintScalingMode.FIT_COLUMNS -> "Fit All Columns"
-                        PrintScalingMode.FIT_ROWS -> "Fit All Rows"
-                        PrintScalingMode.CUSTOM -> "Custom (${settings.customScalePct}%)"
-                    }
-                    PrintIconChip(lbl, icons[sm], settings.scalingMode == sm, accent, Modifier.fillMaxWidth()) {
-                        onUpdateSettings(settings.copy(scalingMode = sm))
-                    }
-                }
-            }
+            PrintDropdownRow(
+                label = "Mode",
+                valueLabel = scaleOptions.first { it.first == settings.scalingMode }.second,
+                options = scaleOptions,
+                selected = settings.scalingMode,
+                accent = accent
+            ) { onUpdateSettings(settings.copy(scalingMode = it)) }
+
             if (settings.scalingMode == PrintScalingMode.CUSTOM) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${settings.customScalePct}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent, modifier = Modifier.width(36.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${settings.customScalePct}%", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = accent, modifier = Modifier.width(38.dp))
                     Slider(
                         value = settings.customScalePct.toFloat(),
                         onValueChange = { onUpdateSettings(settings.copy(customScalePct = it.roundToInt())) },
@@ -477,18 +379,12 @@ fun HeadersLayoutTabContent(
     accent: Color,
     onUpdateSettings: (PrintSettings) -> Unit
 ) {
-    val p = LocalWsPalette.current
     PrintSectionBox("Header & Footer") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Enable", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
-            Switch(checked = settings.showHeaderFooter, onCheckedChange = { onUpdateSettings(settings.copy(showHeaderFooter = it)) })
+        PrintSwitchRow("Show Header & Footer", null, settings.showHeaderFooter, accent) {
+            onUpdateSettings(settings.copy(showHeaderFooter = it))
         }
         if (settings.showHeaderFooter) {
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 listOf("Confidential", "Draft Copy", "Official").forEach { stamp ->
                     PrintIconChip("+ $stamp", null, false, accent) {
                         val next = if (settings.headerText.isBlank()) stamp else "${settings.headerText} • $stamp"
@@ -520,15 +416,15 @@ private fun PrintSectionBox(title: String, content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(p.elevatedBg)
-            .border(0.55.dp, p.divider, RoundedCornerShape(14.dp))
+            .border(0.55.dp, p.divider, RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = title.uppercase(),
-            fontSize = 10.sp,
+            fontSize = 9.5.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.6.sp,
             color = p.textMuted,
@@ -536,6 +432,115 @@ private fun PrintSectionBox(title: String, content: @Composable () -> Unit) {
             overflow = TextOverflow.Ellipsis
         )
         content()
+    }
+}
+
+// Sleek compact dropdown selector replacing clipped horizontal chip rows
+@Composable
+private fun <T> PrintDropdownRow(
+    label: String,
+    valueLabel: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    accent: Color,
+    onSelect: (T) -> Unit
+) {
+    val p = LocalWsPalette.current
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = p.textSecondary)
+        Box {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(p.inputBg)
+                    .border(0.65.dp, if (expanded) accent else p.divider, RoundedCornerShape(8.dp))
+                    .clickable { expanded = true }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = valueLabel,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = "Choose $label",
+                    tint = if (expanded) accent else p.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                containerColor = p.elevatedBg
+            ) {
+                options.forEach { (value, text) ->
+                    val isSel = value == selected
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = text,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSel) accent else p.textPrimary
+                            )
+                        },
+                        trailingIcon = if (isSel) {
+                            { Icon(Icons.Outlined.Check, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp)) }
+                        } else null,
+                        onClick = {
+                            onSelect(value)
+                            expanded = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrintSwitchRow(
+    label: String,
+    subtitle: String?,
+    checked: Boolean,
+    accent: Color,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val p = LocalWsPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+            Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = p.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, fontSize = 9.5.sp, color = p.textMuted, maxLines = 1)
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = accent
+            )
+        )
     }
 }
 
@@ -552,21 +557,21 @@ fun PrintIconChip(
     Row(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(if (selected) accent.copy(alpha = 0.16f) else p.inputBg)
-            .border(if (selected) 0.85.dp else 0.55.dp, if (selected) accent else p.divider, RoundedCornerShape(10.dp))
+            .border(if (selected) 0.85.dp else 0.55.dp, if (selected) accent else p.divider, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 9.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
         if (icon != null) {
-            Icon(icon, null, tint = if (selected) accent else p.textSecondary, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(5.dp))
+            Icon(icon, null, tint = if (selected) accent else p.textSecondary, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(4.dp))
         }
         Text(
             label,
-            fontSize = 11.5.sp,
+            fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) accent else p.textPrimary,
             maxLines = 1,

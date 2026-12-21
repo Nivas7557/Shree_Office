@@ -60,34 +60,35 @@ fun WsAiFloatingFab(
         onClick = onClick,
         shape = CircleShape,
         color = Color.Transparent,
-        shadowElevation = 6.dp,
+        shadowElevation = 5.dp,
         border = BorderStroke(0.55.dp, Color.White.copy(alpha = if (crystal.isDark) 0.28f else 0.55f)),
         modifier = modifier
             .minimumInteractiveComponentSize()
             .heightIn(min = 48.dp)
             .glossyPill(
                 shape = CircleShape,
-                colors = listOf(accent, secondaryStop),
-                borderColor = Color.White.copy(alpha = if (crystal.isDark) 0.28f else 0.55f),
-                borderWidth = 0.55.dp
+                colors = listOf(accent.copy(alpha = 0.94f), secondaryStop.copy(alpha = 0.92f)),
+                borderColor = Color.White.copy(alpha = if (crystal.isDark) 0.30f else 0.58f),
+                borderWidth = 0.6.dp
             )
             .testTag("worksuite_ai_fab")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.AutoAwesome,
-                contentDescription = "Open AI Copilot",
+                contentDescription = "Open AI Studio",
                 tint = Color.White,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(16.dp)
             )
             Text(
                 text = "AI",
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
+                letterSpacing = 0.3.sp,
                 color = Color.White,
                 maxLines = 1
             )
@@ -720,29 +721,30 @@ fun AiEngineInteractivePanel(
     val dangerAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DangerRed, crystal.isDark)
 
     val tierTabs = listOf("Zero-RAM", "Local", "Private API")
+    val tierIcons = listOf(Icons.Default.Bolt, Icons.Default.Memory, Icons.Default.AutoAwesome)
     val tierColors = listOf(OfficeTokens.SheetGreen, OfficeTokens.DocBlue, OfficeTokens.SlideOrange)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Modern segmented 3-tier pill bar matching Studio Appearance & Home controls
+        // Modern segmented 3-tier pill bar with crisp icons matching AI Studio style
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(
                     if (crystal.isDark) Color.White.copy(alpha = 0.06f)
                     else Color(0xFF0F172A).copy(alpha = 0.05f)
                 )
-                .border(0.55.dp, crystal.hairlineBorder, RoundedCornerShape(16.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .border(0.55.dp, crystal.hairlineBorder, RoundedCornerShape(14.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             tierTabs.forEachIndexed { idx, label ->
                 val active = selectedSection == idx
                 val tint = tierColors[idx]
-                Box(
+                Row(
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
@@ -750,28 +752,36 @@ fun AiEngineInteractivePanel(
                             if (active) {
                                 if (crystal.glossyPolymorphic) {
                                     Modifier.glossyPill(
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(11.dp),
                                         colors = listOf(tint, tint.copy(alpha = 0.80f)),
                                         borderColor = Color.White.copy(alpha = 0.35f),
-                                        borderWidth = 0.65.dp
+                                        borderWidth = 0.6.dp
                                     )
                                 } else {
                                     Modifier
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(11.dp))
                                         .background(tint)
                                 }
                             } else {
-                                Modifier.clip(RoundedCornerShape(12.dp))
+                                Modifier.clip(RoundedCornerShape(11.dp))
                             }
                         )
                         .clickable { selectedSection = idx }
-                        .padding(vertical = 8.dp)
+                        .padding(vertical = 8.dp, horizontal = 4.dp)
                         .testTag("ai_tier_tab_$idx"),
-                    contentAlignment = Alignment.Center
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
                 ) {
+                    Icon(
+                        imageVector = tierIcons[idx],
+                        contentDescription = null,
+                        tint = if (active) Color.White else colors.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = label,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         color = if (active) Color.White else colors.onSurfaceVariant,
                         maxLines = 1
