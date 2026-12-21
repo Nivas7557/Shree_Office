@@ -97,6 +97,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import shree.office.engine.CrashLogger
 import shree.office.engine.PrintEngine
 import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
@@ -205,7 +206,8 @@ fun WsPrintPreviewDialog(
                 PrintEngine.renderConfiguredPdf(context, tab, settings, previewFile)
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Exception) {
+            } catch (t: Throwable) {
+                CrashLogger.recordThrowable(t, isFatal = false, tag = "PrintPreviewRender")
                 0
             }
         }
@@ -238,7 +240,8 @@ fun WsPrintPreviewDialog(
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (t: Throwable) {
+                CrashLogger.recordThrowable(t, isFatal = false, tag = "PrintPreviewBitmap")
                 null
             }
         }

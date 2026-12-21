@@ -56,6 +56,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.google.accompanist.systemuicontroller.rememberSystemUiController
+import shree.office.engine.CrashLogger
 import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
 import shree.office.navigation.AppRoute
@@ -96,6 +97,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashLogger.install(applicationContext)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
@@ -206,7 +208,17 @@ class MainActivity : ComponentActivity() {
                     onDispose { navController.removeOnDestinationChangedListener(listener) }
                 }
 
-                LaunchedEffect(state.isViewingEditor, state.activeTabId, state.selectedHomeTab) {
+                LaunchedEffect(state.isViewingEditor, state.activeTabId, state.selectedHomeTab, state.homeSubView) {
+                    val active = state.activeTab
+                    CrashLogger.setBreadcrumb(
+                        if (state.isViewingEditor && active != null) {
+                            "Editor: ${active.fileEntry.title} (${active.type.shortBadge})"
+                        } else if (state.selectedHomeTab == HomeNavTab.TOOLS) {
+                            "Tools / Settings"
+                        } else {
+                            "Home (${state.homeSubView.name})"
+                        }
+                    )
                     val targetTabId = state.activeTabId
                     if (state.isViewingEditor && targetTabId != null) {
                         val currentEntry = navController.currentBackStackEntry

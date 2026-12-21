@@ -33,11 +33,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import shree.office.data.OfficeTemplateItem
 import shree.office.data.OfficeTemplates
+import shree.office.engine.CrashLogger
 import shree.office.engine.FormulaCatalog
 import shree.office.model.PaperTheme
 import shree.office.ui.components.AiEngineInteractivePanel
+import shree.office.ui.components.CrashLoggerDialog
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.TemplatesGalleryDialog
 import shree.office.ui.components.gpuAcceleratedLayer
@@ -84,6 +87,9 @@ fun ToolsScreen(
     var paletteCategoryGradient by remember(state.themePalette) { mutableStateOf(state.themePalette.isGradient) }
     var showTemplatesSheet by remember { mutableStateOf(false) }
     var showFormulaRefDialog by remember { mutableStateOf(false) }
+    var showCrashLoggerDialog by remember { mutableStateOf(false) }
+
+    val crashLogs by CrashLogger.logs.collectAsStateWithLifecycle()
 
     val totalBytes = remember(state.recentFiles) { state.recentFiles.sumOf { it.sizeBytes } }
     val storageText = remember(totalBytes) {
@@ -137,6 +143,42 @@ fun ToolsScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+
+            if (crashLogs.isNotEmpty()) {
+                val latest = crashLogs.first()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad)
+                        .padding(bottom = 8.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(OfficeTokens.DangerRed.copy(alpha = 0.13f))
+                        .clickable { showCrashLoggerDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .testTag("tools_crash_alert_btn"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Default.BugReport, contentDescription = null, tint = OfficeTokens.DangerRed, modifier = Modifier.size(19.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${crashLogs.size} crash log(s) captured",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = OfficeTokens.DangerRed
+                        )
+                        Text(
+                            text = "${latest.rootCauseClass.substringAfterLast('.')} at ${latest.appLocation}",
+                            fontSize = 11.sp,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text("Inspect", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = OfficeTokens.DangerRed)
                 }
             }
 
@@ -503,7 +545,7 @@ fun ToolsScreen(
                                     if (onOpenRibbonSettings != null) {
                                         HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder.copy(alpha = 0.42f), modifier = Modifier.padding(start = hPad + 52.dp, end = hPad))
                                         OpenDirectoryRow(
-                                            icon = Icons.Default.ViewQuilt,
+                                            icon = Icons.Default.DashboardCustomize,
                                             accent = OfficeTokens.DocBlue,
                                             title = "Ribbon & Dock Layout",
                                             subtitle = "Configure toolbar density, tabs & quick access items",
@@ -512,6 +554,22 @@ fun ToolsScreen(
                                             onClick = onOpenRibbonSettings
                                         )
                                     }
+                                    HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder.copy(alpha = 0.42f), modifier = Modifier.padding(start = hPad + 52.dp, end = hPad))
+                                    val latestCrash = crashLogs.firstOrNull()
+                                    OpenDirectoryRow(
+                                        icon = Icons.Default.BugReport,
+                                        accent = if (crashLogs.isEmpty()) OfficeTokens.SheetGreen else OfficeTokens.DangerRed,
+                                        title = "Crash Logs & Diagnostics",
+                                        subtitle = if (latestCrash == null) {
+                                            "No crashes recorded • tap for device diagnostics"
+                                        } else {
+                                            "Latest: ${latestCrash.rootCauseClass.substringAfterLast('.')} at ${latestCrash.appLocation}"
+                                        },
+                                        trailingBadge = if (crashLogs.isEmpty()) "OK" else "${crashLogs.size}",
+                                        testTag = "tools_crash_logger_row",
+                                        hPad = hPad,
+                                        onClick = { showCrashLoggerDialog = true }
+                                    )
                                 }
                             }
                         }
@@ -538,6 +596,13 @@ fun ToolsScreen(
 
     if (showFormulaRefDialog) {
         FormulaCatalogModal(onDismiss = { showFormulaRefDialog = false })
+    }
+
+    if (showCrashLoggerDialog) {
+        CrashLoggerDialog(
+            openTabCount = state.openTabs.size,
+            onDismiss = { showCrashLoggerDialog = false }
+        )
     }
 }
 
