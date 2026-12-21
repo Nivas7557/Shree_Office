@@ -25,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,26 +47,34 @@ import shree.office.model.DocBlock
 import shree.office.model.DocBlockType
 import shree.office.model.HorizontalAlign
 
+@Immutable
+private data class WsParagraphComputedStyle(
+    val fontFam: FontFamily,
+    val scaledSp: Float,
+    val lineHeightSp: Float,
+    val inkColor: Color,
+    val hlColor: Color,
+    val shadingColor: Color,
+    val textAlign: TextAlign,
+    val deco: TextDecoration,
+    val indentStart: Dp,
+    val indentEnd: Dp,
+    val spBefore: Dp,
+    val spAfter: Dp
+)
+
 @Composable
 fun WsEditableDocBlock(
     block: DocBlock,
     blockIndex: Int,
-    isSelected: Boolean,
-    isReadOnly: Boolean,
-    paperInk: Color,
-    paperMuted: Color,
-    scale: Float,
-    showFormattingMarks: Boolean,
-    searchQuery: String,
-    onSelect: () -> Unit,
-    onTextChange: (String) -> Unit,
-    onTableCellChange: (row: Int, col: Int, value: String) -> Unit,
-    onToggleChecklist: () -> Unit,
-    onAddParagraphAfter: () -> Unit,
+    layout: WsPaperPageLayoutMetrics,
+    uiState: DocsEditorUiState,
     modifier: Modifier = Modifier
 ) {
     val p = LocalWsPalette.current
     val st = block.style
+    val scale = layout.scale
+    val isSelected = blockIndex == uiState.safeActiveBlockIndex
     val fontFam = wsComposeFontFamily(st.fontFamily)
 
     val baseSp = when (block.type) {
@@ -78,12 +87,12 @@ fun WsEditableDocBlock(
         else -> st.fontSizeSp
     }
     val scaledSp = (baseSp * scale).coerceAtLeast(7.5f)
-    val lineHeightSp = (scaledSp * st.lineSpacing.coerceIn(1.0f, 2.5f))
+    val lineHeightSp = scaledSp * st.lineSpacing.coerceIn(1.0f, 2.5f)
     val inkColor = hexToColor(st.textColorHex) ?: when (block.type) {
-        DocBlockType.SUBTITLE, DocBlockType.FOOTNOTE -> paperMuted
-        DocBlockType.HEADING_1 -> if (paperInk.red < 0.5f) Color(0xFF1F4E79) else paperInk
-        DocBlockType.HEADING_2 -> if (paperInk.red < 0.5f) Color(0xFF2E75B6) else paperInk
-        else -> paperInk
+        DocBlockType.SUBTITLE, DocBlockType.FOOTNOTE -> layout.paperMuted
+        DocBlockType.HEADING_1 -> if (layout.paperInk.red < 0.5f) Color(0xFF1F4E79) else layout.paperInk
+        DocBlockType.HEADING_2 -> if (layout.paperInk.red < 0.5f) Color(0xFF2E75B6) else layout.paperInk
+        else -> layout.paperInk
     }
     val hlColor = hexToColor(st.highlightColorHex) ?: Color.Transparent
     val shadingColor = hexToColor(st.paragraphShadingHex) ?: when (block.type) {
@@ -107,16 +116,19 @@ fun WsEditableDocBlock(
             else -> TextDecoration.None
         }
     }
-    val indentStart = ((st.leftIndentDp + st.indentLevel * 16f) * scale).dp
-    val indentEnd = (st.rightIndentDp * scale).dp
     val spBefore = (st.spaceBeforeDp * scale).dp
     val spAfter = (st.spaceAfterDp * scale).dp
 
     when (block.type) {
         DocBlockType.DIVIDER -> {
-            Box(modifier = modifier.fillMaxWidth().padding(vertical = (6f * scale).dp).clickable(onClick = onSelect)) {
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .padding(vertical = (6f * scale).dp)
+                    .clickable { uiState.onSelectBlock(blockIndex) }
+            ) {
                 HorizontalDivider(
-                    color = if (isSelected) p.writerBlue else paperMuted.copy(alpha = 0.45f),
+                    color = if (isSelected) p.writerBlue else layout.paperMuted.copy(alpha = 0.45f),
                     thickness = if (isSelected) 1.5.dp else 0.9.dp
                 )
             }
@@ -128,58 +140,57 @@ fun WsEditableDocBlock(
                     .padding(top = spBefore, bottom = spAfter)
                     .clip(RoundedCornerShape(6.dp))
                     .background(Color(0xFFF1F5F9))
-                    .border(if (isSelected) 1.2.dp else 0.7.dp, if (isSelected) p.writerBlue else paperMuted.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
-                    .clickable(onClick = onSelect)
+                    .border(
+                        if (isSelected) 1.2.dp else 0.7.dp,
+                        if (isSelected) p.writerBlue else layout.paperMuted.copy(alpha = 0.4f),
+                        RoundedCornerShape(6.dp)
+                    )
+                    .clickable { uiState.onSelectBlock(blockIndex) }
                     .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(Icons.Outlined.Image, null, tint = p.writerBlue, modifier = Modifier.size(20.dp))
-                Text(block.text.ifBlank { "Embedded Image (${block.imageUri?.takeLast(20) ?: "photo"})" }, fontSize = (10f * scale).coerceAtLeast(8.5f).sp, color = paperInk)
+                Text(
+                    block.text.ifBlank { "Embedded Image (${block.imageUri?.takeLast(20) ?: "photo"})" },
+                    fontSize = (10f * scale).coerceAtLeast(8.5f).sp,
+                    color = layout.paperInk
+                )
             }
         }
         DocBlockType.TABLE -> {
             WsDocTableBlock(
                 block = block,
-                isSelected = isSelected,
-                isReadOnly = isReadOnly,
+                blockIndex = blockIndex,
                 fontFam = fontFam,
-                paperInk = paperInk,
-                paperMuted = paperMuted,
-                scale = scale,
+                layout = layout,
                 spBefore = spBefore,
                 spAfter = spAfter,
-                onSelect = onSelect,
-                onTableCellChange = onTableCellChange,
+                uiState = uiState,
                 modifier = modifier
             )
         }
         else -> {
-            WsDocParagraphBlock(
-                block = block,
-                blockIndex = blockIndex,
-                isSelected = isSelected,
-                isReadOnly = isReadOnly,
+            val computed = WsParagraphComputedStyle(
                 fontFam = fontFam,
                 scaledSp = scaledSp,
                 lineHeightSp = lineHeightSp,
                 inkColor = inkColor,
-                paperMuted = paperMuted,
                 hlColor = hlColor,
                 shadingColor = shadingColor,
                 textAlign = textAlign,
                 deco = deco,
-                indentStart = indentStart,
-                indentEnd = indentEnd,
+                indentStart = ((st.leftIndentDp + st.indentLevel * 16f) * scale).dp,
+                indentEnd = (st.rightIndentDp * scale).dp,
                 spBefore = spBefore,
-                spAfter = spAfter,
-                scale = scale,
-                showFormattingMarks = showFormattingMarks,
-                searchQuery = searchQuery,
-                onSelect = onSelect,
-                onTextChange = onTextChange,
-                onToggleChecklist = onToggleChecklist,
-                onAddParagraphAfter = onAddParagraphAfter,
+                spAfter = spAfter
+            )
+            WsDocParagraphBlock(
+                block = block,
+                blockIndex = blockIndex,
+                computed = computed,
+                layout = layout,
+                uiState = uiState,
                 modifier = modifier
             )
         }
@@ -189,25 +200,25 @@ fun WsEditableDocBlock(
 @Composable
 private fun WsDocTableBlock(
     block: DocBlock,
-    isSelected: Boolean,
-    isReadOnly: Boolean,
+    blockIndex: Int,
     fontFam: FontFamily,
-    paperInk: Color,
-    paperMuted: Color,
-    scale: Float,
+    layout: WsPaperPageLayoutMetrics,
     spBefore: Dp,
     spAfter: Dp,
-    onSelect: () -> Unit,
-    onTableCellChange: (Int, Int, String) -> Unit,
+    uiState: DocsEditorUiState,
     modifier: Modifier = Modifier
 ) {
     val p = LocalWsPalette.current
+    val isSelected = blockIndex == uiState.safeActiveBlockIndex
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(top = spBefore, bottom = spAfter)
-            .border(if (isSelected) 1.2.dp else 0.7.dp, if (isSelected) p.writerBlue else paperMuted.copy(alpha = 0.55f))
-            .clickable(onClick = onSelect)
+            .border(
+                if (isSelected) 1.2.dp else 0.7.dp,
+                if (isSelected) p.writerBlue else layout.paperMuted.copy(alpha = 0.55f)
+            )
+            .clickable { uiState.onSelectBlock(blockIndex) }
     ) {
         block.tableRows.forEachIndexed { rIdx, row ->
             val isHdr = rIdx == 0 && block.tableHeaderStyled
@@ -225,19 +236,22 @@ private fun WsDocTableBlock(
                 row.forEachIndexed { cIdx, cellVal ->
                     BasicTextField(
                         value = cellVal,
-                        readOnly = isReadOnly,
-                        onValueChange = { onTableCellChange(rIdx, cIdx, it) },
+                        readOnly = uiState.doc.isReadOnly,
+                        onValueChange = { uiState.onUpdateTableCell(blockIndex, rIdx, cIdx, it) },
                         textStyle = TextStyle(
                             fontFamily = fontFam,
-                            fontSize = (9.5f * scale).coerceAtLeast(7.5f).sp,
+                            fontSize = (9.5f * layout.scale).coerceAtLeast(7.5f).sp,
                             fontWeight = if (isHdr) FontWeight.Bold else FontWeight.Normal,
-                            color = paperInk
+                            color = layout.paperInk
                         ),
                         cursorBrush = SolidColor(p.writerBlue),
                         modifier = Modifier
                             .weight(1f)
-                            .border(0.45.dp, paperMuted.copy(alpha = 0.45f))
-                            .padding(horizontal = (4f * scale).coerceAtLeast(3f).dp, vertical = (4f * scale).coerceAtLeast(3f).dp)
+                            .border(0.45.dp, layout.paperMuted.copy(alpha = 0.45f))
+                            .padding(
+                                horizontal = (4f * layout.scale).coerceAtLeast(3f).dp,
+                                vertical = (4f * layout.scale).coerceAtLeast(3f).dp
+                            )
                     )
                 }
             }
@@ -249,51 +263,35 @@ private fun WsDocTableBlock(
 private fun WsDocParagraphBlock(
     block: DocBlock,
     blockIndex: Int,
-    isSelected: Boolean,
-    isReadOnly: Boolean,
-    fontFam: FontFamily,
-    scaledSp: Float,
-    lineHeightSp: Float,
-    inkColor: Color,
-    paperMuted: Color,
-    hlColor: Color,
-    shadingColor: Color,
-    textAlign: TextAlign,
-    deco: TextDecoration,
-    indentStart: Dp,
-    indentEnd: Dp,
-    spBefore: Dp,
-    spAfter: Dp,
-    scale: Float,
-    showFormattingMarks: Boolean,
-    searchQuery: String,
-    onSelect: () -> Unit,
-    onTextChange: (String) -> Unit,
-    onToggleChecklist: () -> Unit,
-    onAddParagraphAfter: () -> Unit,
+    computed: WsParagraphComputedStyle,
+    layout: WsPaperPageLayoutMetrics,
+    uiState: DocsEditorUiState,
     modifier: Modifier = Modifier
 ) {
     val p = LocalWsPalette.current
     val st = block.style
-    val isBoxed = shadingColor != Color.Transparent || st.paragraphBorder ||
+    val scale = layout.scale
+    val isSelected = blockIndex == uiState.safeActiveBlockIndex
+    val isReadOnly = uiState.doc.isReadOnly
+    val isBoxed = computed.shadingColor != Color.Transparent || st.paragraphBorder ||
         block.type in listOf(DocBlockType.QUOTE, DocBlockType.CALLOUT, DocBlockType.TEXT_BOX, DocBlockType.SIGNATURE)
     val isBold = st.bold || block.type in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3)
     val isItalic = st.italic || block.type in listOf(DocBlockType.QUOTE, DocBlockType.SUBTITLE, DocBlockType.CITATION)
-    val effectiveFam = if (block.type == DocBlockType.CODE_BLOCK) FontFamily.Monospace else fontFam
+    val effectiveFam = if (block.type == DocBlockType.CODE_BLOCK) FontFamily.Monospace else computed.fontFam
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = indentStart, end = indentEnd, top = spBefore, bottom = spAfter)
+            .padding(start = computed.indentStart, end = computed.indentEnd, top = computed.spBefore, bottom = computed.spAfter)
             .then(
                 if (isSelected && !isReadOnly) {
                     Modifier.border(0.8.dp, p.writerBlue.copy(alpha = 0.45f), RoundedCornerShape(3.dp))
                 } else Modifier
             )
-            .then(if (st.paragraphBorder) Modifier.border(0.8.dp, paperMuted, RoundedCornerShape(3.dp)) else Modifier)
-            .background(shadingColor, RoundedCornerShape(3.dp))
+            .then(if (st.paragraphBorder) Modifier.border(0.8.dp, layout.paperMuted, RoundedCornerShape(3.dp)) else Modifier)
+            .background(computed.shadingColor, RoundedCornerShape(3.dp))
             .then(if (isBoxed) Modifier.padding(horizontal = (7f * scale).dp, vertical = (5f * scale).dp) else Modifier)
-            .clickable(onClick = onSelect)
+            .clickable { uiState.onSelectBlock(blockIndex) }
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             when (block.type) {
@@ -302,17 +300,20 @@ private fun WsDocParagraphBlock(
                     Spacer(Modifier.width((6f * scale).dp))
                 }
                 DocBlockType.BULLET -> {
-                    Text("•", fontSize = scaledSp.sp, fontWeight = FontWeight.Bold, color = inkColor, modifier = Modifier.padding(end = (5f * scale).dp))
+                    Text("•", fontSize = computed.scaledSp.sp, fontWeight = FontWeight.Bold, color = computed.inkColor, modifier = Modifier.padding(end = (5f * scale).dp))
                 }
                 DocBlockType.NUMBERED -> {
-                    Text("${blockIndex + 1}.", fontSize = scaledSp.sp, fontWeight = FontWeight.SemiBold, color = inkColor, modifier = Modifier.padding(end = (5f * scale).dp))
+                    Text("${blockIndex + 1}.", fontSize = computed.scaledSp.sp, fontWeight = FontWeight.SemiBold, color = computed.inkColor, modifier = Modifier.padding(end = (5f * scale).dp))
                 }
                 DocBlockType.CHECKLIST -> {
                     Icon(
                         if (block.checked) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
                         contentDescription = "Checklist item",
-                        tint = if (block.checked) p.writerBlue else paperMuted,
-                        modifier = Modifier.size((13f * scale).coerceAtLeast(11f).dp).clickable(onClick = onToggleChecklist).padding(end = 3.dp)
+                        tint = if (block.checked) p.writerBlue else layout.paperMuted,
+                        modifier = Modifier
+                            .size((13f * scale).coerceAtLeast(11f).dp)
+                            .clickable { uiState.onToggleChecklist(blockIndex) }
+                            .padding(end = 3.dp)
                     )
                 }
                 else -> if (st.firstLineIndentDp > 0) {
@@ -324,17 +325,17 @@ private fun WsDocParagraphBlock(
                 if (isSelected && !isReadOnly) {
                     BasicTextField(
                         value = block.text,
-                        onValueChange = onTextChange,
+                        onValueChange = { uiState.onUpdateBlockText(blockIndex, it) },
                         textStyle = TextStyle(
                             fontFamily = effectiveFam,
-                            fontSize = scaledSp.sp,
-                            lineHeight = lineHeightSp.sp,
+                            fontSize = computed.scaledSp.sp,
+                            lineHeight = computed.lineHeightSp.sp,
                             fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
                             fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
-                            textDecoration = deco,
-                            textAlign = textAlign,
-                            color = inkColor,
-                            background = hlColor,
+                            textDecoration = computed.deco,
+                            textAlign = computed.textAlign,
+                            color = computed.inkColor,
+                            background = computed.hlColor,
                             baselineShift = when {
                                 st.superscript -> BaselineShift.Superscript
                                 st.subscript -> BaselineShift.Subscript
@@ -345,19 +346,19 @@ private fun WsDocParagraphBlock(
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    val annotated = remember(block, inkColor, fontFam, showFormattingMarks, searchQuery) {
-                        buildStyledBlockAnnotatedString(block, inkColor, fontFam, showFormattingMarks, searchQuery)
+                    val annotated = remember(block, computed.inkColor, computed.fontFam, uiState.showFormattingMarks, uiState.searchQuery) {
+                        buildStyledBlockAnnotatedString(block, computed.inkColor, computed.fontFam, uiState.showFormattingMarks, uiState.searchQuery)
                     }
                     Text(
                         text = annotated,
                         fontFamily = effectiveFam,
-                        fontSize = scaledSp.sp,
-                        lineHeight = lineHeightSp.sp,
+                        fontSize = computed.scaledSp.sp,
+                        lineHeight = computed.lineHeightSp.sp,
                         fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
                         fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
-                        textDecoration = deco,
-                        textAlign = textAlign,
-                        modifier = Modifier.fillMaxWidth().background(hlColor)
+                        textDecoration = computed.deco,
+                        textAlign = computed.textAlign,
+                        modifier = Modifier.fillMaxWidth().background(computed.hlColor)
                     )
                 }
                 if (!block.hyperlinkUrl.isNullOrBlank()) {
@@ -375,7 +376,7 @@ private fun WsDocParagraphBlock(
                         .size(18.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(p.writerPillBg)
-                        .clickable(onClick = onAddParagraphAfter),
+                        .clickable { uiState.onAddParagraphAfter(blockIndex) },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Outlined.Add, "Add paragraph below", tint = p.writerBlue, modifier = Modifier.size(12.dp))

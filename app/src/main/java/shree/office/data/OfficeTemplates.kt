@@ -349,9 +349,9 @@ object OfficeTemplates {
                     speakerNotes = "Highlight our three core performance benchmarks across offline suites.",
                     elements = listOf(
                         SlideElement(kind = SlideElementKind.TEXT, x = 0.06f, y = 0.08f, width = 0.88f, height = 0.14f, text = "Performance Highlights", fontSizeSp = 22f, bold = true, textColorHex = "#F8FAFC"),
-                        SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.06f, y = 0.30f, width = 0.27f, height = 0.45f, text = "70+\nExcel Formulas", fontSizeSp = 15f, bold = true, fillColorHex = "#10B981", textColorHex = "#032116", align = HorizontalAlign.CENTER),
+                        SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.06f, y = 0.30f, width = 0.27f, height = 0.45f, text = "190+\nSheet Formulas", fontSizeSp = 15f, bold = true, fillColorHex = "#10B981", textColorHex = "#032116", align = HorizontalAlign.CENTER),
                         SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.365f, y = 0.30f, width = 0.27f, height = 0.45f, text = "100%\nOffline OOXML", fontSizeSp = 15f, bold = true, fillColorHex = "#3B82F6", textColorHex = "#FFFFFF", align = HorizontalAlign.CENTER),
-                        SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.67f, y = 0.30f, width = 0.27f, height = 0.45f, text = "1-Thumb\nWPS Ribbon", fontSizeSp = 15f, bold = true, fillColorHex = "#F97316", textColorHex = "#FFFFFF", align = HorizontalAlign.CENTER)
+                        SlideElement(kind = SlideElementKind.SHAPE, shapeKind = ShapeKind.ROUNDED_RECT, x = 0.67f, y = 0.30f, width = 0.27f, height = 0.45f, text = "1-Thumb\nDesktop Ribbon", fontSizeSp = 15f, bold = true, fillColorHex = "#F97316", textColorHex = "#FFFFFF", align = HorizontalAlign.CENTER)
                     )
                 ),
                 SlidePage(

@@ -4,9 +4,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,9 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -50,7 +53,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
-// Single command leaf in the nested Master Command Index (Tab -> Group -> Sub-Command)
+// Sub-option chip inside a master command (nested Level 3 -> Level 4 sub-action)
+data class WsSubCommandOption(
+    val label: String,
+    val isActive: Boolean = false,
+    val onExecute: () -> Unit
+)
+
+// Single command leaf in the nested Master Command Index (Tab -> Group -> Sub-Command -> Sub-Options)
 data class WsCommandNode(
     val id: String,
     val tab: String,
@@ -59,7 +69,8 @@ data class WsCommandNode(
     val subtitle: String = "",
     val icon: ImageVector? = null,
     val isActive: Boolean = false,
-    val onExecute: () -> Unit
+    val subOptions: List<WsSubCommandOption> = emptyList(),
+    val onExecute: () -> Unit = {}
 )
 
 // Reusable drill-down back header used inside nested ribbon popovers
@@ -84,8 +95,8 @@ fun WsNestedMenuHeader(
     HorizontalDivider(color = p.divider)
 }
 
-// Searchable 3-level nested Master Command Tree dialog (Tab -> Group -> Action)
-// Ensures every editor command is cleanly discoverable and 100% live-wired.
+// Interactive 3-Level Nested Master Command Browser (Tab Chips -> Group Sections -> Commands & Sub-Option Chips)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WsMasterCommandDialog(
     title: String,
@@ -95,36 +106,38 @@ fun WsMasterCommandDialog(
 ) {
     val p = LocalWsPalette.current
     var query by remember { mutableStateOf("") }
+    var selectedTabFilter by remember { mutableStateOf<String?>(null) }
     val expandedTabs = remember { mutableStateMapOf<String, Boolean>() }
 
-    val filtered = remember(commands, query) {
+    val allTabs = remember(commands) { commands.map { it.tab }.distinct() }
+
+    val filtered = remember(commands, query, selectedTabFilter) {
         val q = query.trim()
-        if (q.isEmpty()) commands
-        else commands.filter {
-            it.label.contains(q, true) ||
-                it.group.contains(q, true) ||
-                it.tab.contains(q, true) ||
-                it.subtitle.contains(q, true)
+        commands.filter { cmd ->
+            val tabOk = selectedTabFilter == null || cmd.tab == selectedTabFilter
+            val queryOk = q.isEmpty() ||
+                cmd.label.contains(q, true) ||
+                cmd.group.contains(q, true) ||
+                cmd.tab.contains(q, true) ||
+                cmd.subtitle.contains(q, true) ||
+                cmd.subOptions.any { it.label.contains(q, true) }
+            tabOk && queryOk
         }
     }
 
-    val groupedByTab = remember(filtered) {
-        filtered.groupBy { it.tab }
-    }
-
-    // Default-expand first tab when browsing without search
+    val groupedByTab = remember(filtered) { filtered.groupBy { it.tab } }
     val tabsList = remember(groupedByTab) { groupedByTab.keys.toList() }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .heightIn(min = 320.dp, max = 640.dp)
+                .fillMaxWidth(0.95f)
+                .heightIn(min = 340.dp, max = 660.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(p.elevatedBg)
                 .border(0.9.dp, p.divider, RoundedCornerShape(18.dp))
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -133,7 +146,7 @@ fun WsMasterCommandDialog(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = p.textPrimary)
-                    Text("${filtered.size} live commands across ${tabsList.size} ribbon tabs", fontSize = 10.5.sp, color = p.textSecondary)
+                    Text("${filtered.size} interactive commands • ${allTabs.size} ribbon tabs", fontSize = 10.5.sp, color = p.textSecondary)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Outlined.Close, "Close command list", tint = p.iconTint)
@@ -157,6 +170,32 @@ fun WsMasterCommandDialog(
                 modifier = Modifier.fillMaxWidth().testTag("master_cmd_search")
             )
 
+            // Interactive Level-1 Tab Filter Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                PrintIconChip(
+                    label = "All",
+                    icon = null,
+                    selected = selectedTabFilter == null,
+                    accent = accent
+                ) { selectedTabFilter = null }
+
+                allTabs.forEach { tabName ->
+                    PrintIconChip(
+                        label = tabName,
+                        icon = null,
+                        selected = selectedTabFilter == tabName,
+                        accent = accent
+                    ) {
+                        selectedTabFilter = if (selectedTabFilter == tabName) null else tabName
+                    }
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier.weight(1f, fill = false),
                 contentPadding = PaddingValues(vertical = 2.dp),
@@ -172,7 +211,7 @@ fun WsMasterCommandDialog(
                     items(tabsList, key = { it }) { tabName ->
                         val tabCmds = groupedByTab[tabName].orEmpty()
                         val byGroup = tabCmds.groupBy { it.group }
-                        val isOpen = query.isNotBlank() || (expandedTabs[tabName] ?: (tabsList.firstOrNull() == tabName))
+                        val isOpen = query.isNotBlank() || selectedTabFilter == tabName || (expandedTabs[tabName] ?: (tabsList.firstOrNull() == tabName))
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -185,7 +224,7 @@ fun WsMasterCommandDialog(
                                     .fillMaxWidth()
                                     .minimumInteractiveComponentSize()
                                     .clickable { expandedTabs[tabName] = !isOpen }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -224,38 +263,75 @@ fun WsMasterCommandDialog(
                                             modifier = Modifier.padding(start = 4.dp, top = 2.dp)
                                         )
                                         leafCmds.forEach { cmd ->
-                                            Row(
+                                            Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .minimumInteractiveComponentSize()
                                                     .clip(RoundedCornerShape(8.dp))
-                                                    .background(if (cmd.isActive) accent.copy(alpha = 0.14f) else Color.Transparent)
+                                                    .background(if (cmd.isActive) accent.copy(alpha = 0.13f) else Color.Transparent)
                                                     .clickable {
-                                                        onDismiss()
-                                                        cmd.onExecute()
+                                                        if (cmd.subOptions.isEmpty()) {
+                                                            onDismiss()
+                                                            cmd.onExecute()
+                                                        } else {
+                                                            cmd.onExecute()
+                                                        }
                                                     }
-                                                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
                                             ) {
-                                                if (cmd.icon != null) {
-                                                    Icon(cmd.icon, null, tint = if (cmd.isActive) accent else p.textSecondary, modifier = Modifier.size(16.dp))
-                                                }
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        cmd.label,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = if (cmd.isActive) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (cmd.isActive) accent else p.textPrimary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    if (cmd.subtitle.isNotBlank()) {
-                                                        Text(cmd.subtitle, fontSize = 10.sp, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    if (cmd.icon != null) {
+                                                        Icon(cmd.icon, null, tint = if (cmd.isActive) accent else p.textSecondary, modifier = Modifier.size(16.dp))
+                                                    }
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            cmd.label,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = if (cmd.isActive) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (cmd.isActive) accent else p.textPrimary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        if (cmd.subtitle.isNotBlank()) {
+                                                            Text(cmd.subtitle, fontSize = 10.sp, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        }
+                                                    }
+                                                    if (cmd.isActive) {
+                                                        Text("ON", fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, color = accent)
                                                     }
                                                 }
-                                                if (cmd.isActive) {
-                                                    Text("ON", fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, color = accent)
+                                                if (cmd.subOptions.isNotEmpty()) {
+                                                    FlowRow(
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        cmd.subOptions.forEach { sub ->
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .minimumInteractiveComponentSize()
+                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                    .background(if (sub.isActive) accent.copy(alpha = 0.18f) else p.inputBg)
+                                                                    .border(if (sub.isActive) 1.dp else 0.6.dp, if (sub.isActive) accent else p.divider, RoundedCornerShape(6.dp))
+                                                                    .clickable {
+                                                                        onDismiss()
+                                                                        sub.onExecute()
+                                                                    }
+                                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Text(
+                                                                    sub.label,
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = if (sub.isActive) FontWeight.Bold else FontWeight.Medium,
+                                                                    color = if (sub.isActive) accent else p.textPrimary
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
