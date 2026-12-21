@@ -133,12 +133,13 @@ fun ContextualBubbleMenu(
     }
 
     val crystal = LocalCrystalTheme.current
+    val glassEnabled = LocalGlassPopupsEnabled.current
+    val springEnabled = LocalSpringMotionEnabled.current
     val resolvedAccent = shree.office.ui.theme.rememberAdaptiveAccent(accentColor)
-    // Crisp high-opacity frosted surface matching active theme palette so underlying text never bleeds through
-    val cardBg = crystal.popoverBg
-    val tileBg = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.05f)
-    val rimColor = crystal.hairlineBorder.copy(alpha = if (isDark) 0.85f else 0.75f)
-    val shape = RoundedCornerShape(14.dp)
+    val cardBg = if (glassEnabled) crystal.glassPopoverBg else crystal.popoverBg
+    val tileBg = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFF0F172A).copy(alpha = 0.055f)
+    val rimColor = if (glassEnabled) crystal.glassRimColor else crystal.hairlineBorder.copy(alpha = if (isDark) 0.85f else 0.75f)
+    val shape = RoundedCornerShape(18.dp)
 
     Popup(
         popupPositionProvider = provider,
@@ -147,16 +148,20 @@ fun ContextualBubbleMenu(
     ) {
         AnimatedVisibility(
             visibleState = transitionState,
-            enter = scaleIn(
-                animationSpec = MotionTokens.FloatingPillSpring,
-                initialScale = 0.88f,
-                transformOrigin = TransformOrigin(0.5f, if (placedAbove) 1f else 0f)
-            ) + slideInVertically(
-                animationSpec = MotionTokens.RibbonSlideSpring,
-                initialOffsetY = { if (placedAbove) it / 6 else -it / 6 }
-            ) + fadeIn(animationSpec = MotionTokens.RibbonFadeSpring),
-            exit = scaleOut(animationSpec = tween(100), targetScale = 0.94f) +
-                slideOutVertically(animationSpec = tween(100)) { if (placedAbove) it / 6 else -it / 6 } +
+            enter = if (springEnabled) {
+                scaleIn(
+                    animationSpec = MotionTokens.PressScaleSpring,
+                    initialScale = 0.95f,
+                    transformOrigin = TransformOrigin(0.5f, if (placedAbove) 1f else 0f)
+                ) + slideInVertically(
+                    animationSpec = MotionTokens.RibbonSlideSpring,
+                    initialOffsetY = { if (placedAbove) it / 8 else -it / 8 }
+                ) + fadeIn(animationSpec = MotionTokens.RibbonFadeSpring)
+            } else {
+                fadeIn(animationSpec = tween(90))
+            },
+            exit = scaleOut(animationSpec = tween(100), targetScale = 0.95f) +
+                slideOutVertically(animationSpec = tween(100)) { if (placedAbove) it / 8 else -it / 8 } +
                 fadeOut(animationSpec = tween(90)),
             modifier = Modifier.gpuAcceleratedLayer()
         ) {
@@ -170,19 +175,36 @@ fun ContextualBubbleMenu(
                         .shadow(elevation = 14.dp, shape = shape, clip = false)
                         .clip(shape)
                         .background(cardBg)
-                        .border(1.1.dp, rimColor, shape)
+                        .then(
+                            if (glassEnabled) {
+                                Modifier
+                                    .background(crystal.cardGradient)
+                                    .border(1.dp, crystal.specularRim, shape)
+                            } else {
+                                Modifier.border(1.1.dp, rimColor, shape)
+                            }
+                        )
                         .padding(
                             horizontal = if (layoutMode == BubbleLayoutMode.COMPACT_LIST) 0.dp else 6.dp,
                             vertical = if (layoutMode == BubbleLayoutMode.COMPACT_LIST) 4.dp else 6.dp
                         )
                         .then(
                             when (layoutMode) {
-                                BubbleLayoutMode.ICON_STRIP -> Modifier.widthIn(min = 148.dp, max = 300.dp)
+                                BubbleLayoutMode.ICON_STRIP -> Modifier.widthIn(min = 140.dp, max = 264.dp)
                                 BubbleLayoutMode.ICON_GRID -> Modifier.width(214.dp)
-                                BubbleLayoutMode.COMPACT_LIST -> Modifier.widthIn(min = 166.dp, max = 236.dp).heightIn(max = 276.dp)
+                                BubbleLayoutMode.COMPACT_LIST -> Modifier.widthIn(min = 156.dp, max = 228.dp).heightIn(max = 268.dp)
                             }
                         )
                 ) {
+                    if (glassEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .height(1.dp)
+                                .background(crystal.glossTopHighlight)
+                        )
+                    }
                     if (!title.isNullOrBlank()) {
                         Text(
                             text = title.uppercase(),
@@ -267,6 +289,7 @@ fun ContextualBubbleMenu(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .minimumInteractiveComponentSize()
+                                            .springPressScale()
                                             .background(if (opt.selected) rowAccent.copy(alpha = 0.18f) else Color.Transparent)
                                             .clickable {
                                                 opt.onClick()
@@ -332,12 +355,13 @@ private fun CompactIconBubbleTile(
     Column(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
+            .springPressScale()
+            .clip(RoundedCornerShape(12.dp))
             .background(if (opt.selected) itemAccent.copy(alpha = 0.22f) else baseTileBg)
             .border(
                 width = if (opt.selected) 1.3.dp else 0.7.dp,
                 color = if (opt.selected) itemAccent else colors.outline.copy(alpha = 0.28f),
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .clickable {
                 opt.onClick()
@@ -425,3 +449,94 @@ private fun BubblePointerTail(pointUp: Boolean, fill: Color, stroke: Color) {
         )
     }
 }
+
+// Reusable translucent Crystal Glass rounded popup shell replacing opaque DropdownMenus across workspaces
+@Composable
+fun CrystalFloatingPopup(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    direction: BubbleDirection = BubbleDirection.AUTO,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(18.dp),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    if (!expanded) return
+
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+    val density = LocalDensity.current
+    val marginPx = with(density) { 8.dp.roundToPx() }
+    var placedAbove by remember { mutableStateOf(direction != BubbleDirection.ROLL_DOWN) }
+
+    val transitionState = remember {
+        MutableTransitionState(false).apply { targetState = true }
+    }
+
+    val provider = remember(direction, marginPx) {
+        DynamicBubblePositionProvider(direction, marginPx) { isAbove ->
+            if (placedAbove != isAbove) placedAbove = isAbove
+        }
+    }
+
+    val crystal = LocalCrystalTheme.current
+    val glassEnabled = LocalGlassPopupsEnabled.current
+    val springEnabled = LocalSpringMotionEnabled.current
+    val cardBg = if (glassEnabled) crystal.glassPopoverBg else crystal.popoverBg
+    val rimColor = if (glassEnabled) crystal.glassRimColor else crystal.hairlineBorder.copy(alpha = if (isDark) 0.85f else 0.75f)
+
+    Popup(
+        popupPositionProvider = provider,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)
+    ) {
+        AnimatedVisibility(
+            visibleState = transitionState,
+            enter = if (springEnabled) {
+                scaleIn(
+                    animationSpec = MotionTokens.PressScaleSpring,
+                    initialScale = 0.95f,
+                    transformOrigin = TransformOrigin(0.5f, if (placedAbove) 1f else 0f)
+                ) + slideInVertically(
+                    animationSpec = MotionTokens.RibbonSlideSpring,
+                    initialOffsetY = { if (placedAbove) it / 8 else -it / 8 }
+                ) + fadeIn(animationSpec = MotionTokens.RibbonFadeSpring)
+            } else {
+                fadeIn(animationSpec = tween(90))
+            },
+            exit = scaleOut(animationSpec = tween(100), targetScale = 0.95f) +
+                slideOutVertically(animationSpec = tween(100)) { if (placedAbove) it / 8 else -it / 8 } +
+                fadeOut(animationSpec = tween(90)),
+            modifier = Modifier.gpuAcceleratedLayer()
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 132.dp, max = 256.dp)
+                    .heightIn(max = 360.dp)
+                    .shadow(elevation = 14.dp, shape = shape, clip = false)
+                    .clip(shape)
+                    .background(cardBg)
+                    .then(
+                        if (glassEnabled) {
+                            Modifier
+                                .background(crystal.cardGradient)
+                                .border(1.dp, crystal.specularRim, shape)
+                        } else {
+                            Modifier.border(1.dp, rimColor, shape)
+                        }
+                    )
+                    .padding(vertical = 4.dp)
+            ) {
+                if (glassEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
+                            .height(1.dp)
+                            .background(crystal.glossTopHighlight)
+                    )
+                }
+                content()
+            }
+        }
+    }
+}
+

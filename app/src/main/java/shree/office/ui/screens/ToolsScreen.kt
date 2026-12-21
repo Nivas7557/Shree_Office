@@ -48,6 +48,7 @@ import shree.office.ui.components.CrashLoggerDialog
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.TemplatesGalleryDialog
 import shree.office.ui.components.gpuAcceleratedLayer
+import shree.office.ui.components.springPressScale
 import shree.office.ui.components.suiteAccentColor
 import shree.office.ui.components.suiteIcon
 import shree.office.ui.theme.AppThemePalette
@@ -88,7 +89,10 @@ fun ToolsScreen(
     onCloseOpenTab: (String) -> Unit,
     onCloseAllTabs: () -> Unit,
     onOpenLocalShare: (() -> Unit)? = null,
-    onOpenRibbonSettings: (() -> Unit)? = null
+    onOpenRibbonSettings: (() -> Unit)? = null,
+    onSetSpringAnimations: (Boolean) -> Unit = {},
+    onSetGlassPopups: (Boolean) -> Unit = {},
+    onSetTapAgainContext: (Boolean) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -298,6 +302,41 @@ fun ToolsScreen(
                                         onSelectInterval = onSetAutoSaveIntervalSec,
                                         onSetSaveOnTabSwitch = onSetAutoSaveOnTabSwitch,
                                         onSetAiAutoNaming = onSetAiAutoNamingEnabled
+                                    )
+                                    Text(
+                                        text = "MOTION & INTERACTION",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.9.sp,
+                                        color = colors.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                                    )
+                                    OpenPreferenceSwitchRow(
+                                        icon = Icons.Default.Animation,
+                                        accent = colors.primary,
+                                        title = "Spring Micro-Animations",
+                                        subtitle = "Smooth 0.95→1.0 tactile press bounce (no vibration)",
+                                        checked = state.springAnimationsEnabled,
+                                        switchTag = "settings_spring_anim_switch",
+                                        onToggle = { onSetSpringAnimations(!state.springAnimationsEnabled) }
+                                    )
+                                    OpenPreferenceSwitchRow(
+                                        icon = Icons.Default.BlurOn,
+                                        accent = OfficeTokens.AccentCyan,
+                                        title = "Crystal Glass Popups",
+                                        subtitle = "Frosted translucent rounded menus with hairline rim",
+                                        checked = state.glassPopupsEnabled,
+                                        switchTag = "settings_glass_popups_switch",
+                                        onToggle = { onSetGlassPopups(!state.glassPopupsEnabled) }
+                                    )
+                                    OpenPreferenceSwitchRow(
+                                        icon = Icons.Default.TouchApp,
+                                        accent = OfficeTokens.SheetGreen,
+                                        title = "Tap-Again Quick Menu",
+                                        subtitle = "Tap selected cell/header again to open quick bubble",
+                                        checked = state.tapAgainContextMenuEnabled,
+                                        switchTag = "settings_tap_again_ctx_switch",
+                                        onToggle = { onSetTapAgainContext(!state.tapAgainContextMenuEnabled) }
                                     )
                                     Text(
                                         text = "SUITE UTILITIES",
@@ -1013,6 +1052,7 @@ private fun SurfaceSliderPill(
     Column(
         modifier = modifier
             .minimumInteractiveComponentSize()
+            .springPressScale()
             .crystalAuraSurface(shape = RoundedCornerShape(15.dp), accent = accent, selected = enabled)
             .clickable(onClick = onToggle)
             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -1238,6 +1278,7 @@ private fun PaletteSwatchCard(
         modifier = Modifier
             .width(68.dp)
             .minimumInteractiveComponentSize()
+            .springPressScale()
             .crystalAuraSurface(shape = RoundedCornerShape(16.dp), accent = accent, selected = selected)
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp, horizontal = 6.dp)
@@ -1347,6 +1388,7 @@ private fun StudioBentoTile(
     Column(
         modifier = modifier
             .minimumInteractiveComponentSize()
+            .springPressScale()
             .crystalAuraSurface(shape = RoundedCornerShape(18.dp), accent = resolvedAccent, selected = false)
             .clickable(onClick = onClick)
             .padding(13.dp)
@@ -1402,6 +1444,7 @@ private fun OpenDirectoryCardRow(
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
+            .springPressScale()
             .crystalSurface(shape = RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 12.dp)
@@ -1455,6 +1498,7 @@ private fun OpenPreferenceSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
+            .springPressScale()
             .crystalSurface(shape = RoundedCornerShape(18.dp))
             .clickable(onClick = onToggle)
             .padding(horizontal = 13.dp, vertical = 10.dp),

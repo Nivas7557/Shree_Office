@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,14 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.InsertPageBreak
-import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -48,6 +45,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -56,7 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.model.DocBlockType
 import shree.office.model.DocDocument
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 @Composable
 fun WsHorizontalRuler(
@@ -66,18 +65,22 @@ fun WsHorizontalRuler(
     activeLeftIndentDp: Float,
     activeFirstLineDp: Float,
     leftSpacerDp: Float,
-    hScrollOffset: Int
+    hScrollOffset: Int,
+    onAdjustIndentDp: ((Float) -> Unit)? = null,
+    onAdjustMarginDp: ((Float) -> Unit)? = null
 ) {
     val p = LocalWsPalette.current
+    val density = LocalDensity.current
     val bg = if (p.isDark) Color(0xFF1E2430) else Color(0xFFF1F5F9)
     val marginShade = if (p.isDark) Color(0xFF334155) else Color(0xFFDCE3EC)
     val tickCol = if (p.isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
     val accent = p.writerBlue
+    val isInteractive = onAdjustIndentDp != null || onAdjustMarginDp != null
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(20.dp)
+            .height(22.dp)
             .background(bg)
             .border(0.5.dp, p.divider)
     ) {
@@ -94,6 +97,30 @@ fun WsHorizontalRuler(
                     .width(pageWidthDp.dp)
                     .fillMaxHeight()
                     .graphicsLayer { translationX = -hScrollOffset.toFloat() }
+                    .then(
+                        if (isInteractive) Modifier.pointerInput(pageWidthDp, marginLeftDp, activeLeftIndentDp) {
+                            var dragTargetIndent = true
+                            detectHorizontalDragGestures(
+                                onDragStart = { startOffset ->
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    val mlPx = (marginLeftDp / pageWidthDp.coerceAtLeast(1f)) * w
+                                    val indentPx = mlPx + (activeLeftIndentDp / pageWidthDp.coerceAtLeast(1f)) * w
+                                    dragTargetIndent = onAdjustMarginDp == null ||
+                                        abs(startOffset.x - indentPx) <= abs(startOffset.x - mlPx) + 8f
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val dpDelta = with(density) { dragAmount.toDp().value }
+                                    if (dragTargetIndent) {
+                                        onAdjustIndentDp?.invoke(dpDelta)
+                                    } else {
+                                        onAdjustMarginDp?.invoke(dpDelta)
+                                    }
+                                }
+                            )
+                        } else Modifier
+                    )
+                    .testTag("ws_writer_horizontal_ruler")
             ) {
                 val w = size.width
                 val h = size.height
@@ -118,16 +145,19 @@ fun WsHorizontalRuler(
                     drawLine(tickCol, Offset(x, h - tickH), Offset(x, h), strokeWidth = 1f)
                 }
 
+                // Subtle margin divider line for easy drag grabbing
+                drawLine(accent.copy(alpha = 0.45f), Offset(ml, 2f), Offset(ml, h - 2f), strokeWidth = 1.2f)
+
                 val leftMarkerX = (ml + (activeLeftIndentDp / pageWidthDp.coerceAtLeast(1f)) * w).coerceIn(0f, w)
                 val firstMarkerX = (leftMarkerX + (activeFirstLineDp / pageWidthDp.coerceAtLeast(1f)) * w).coerceIn(0f, w)
                 val triTop = Path().apply {
-                    moveTo(firstMarkerX - 4f, 1f)
-                    lineTo(firstMarkerX + 4f, 1f)
-                    lineTo(firstMarkerX, 7f)
+                    moveTo(firstMarkerX - 4.5f, 1f)
+                    lineTo(firstMarkerX + 4.5f, 1f)
+                    lineTo(firstMarkerX, 8f)
                     close()
                 }
                 drawPath(triTop, accent)
-                drawRect(accent, Offset(leftMarkerX - 3f, h - 6f), Size(6f, 5f))
+                drawRect(accent, Offset(leftMarkerX - 3.5f, h - 7f), Size(7f, 6f))
             }
         }
     }
@@ -246,7 +276,6 @@ fun WsWriterStatusBar(
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        val showSlider = maxWidth >= 460.dp || !isOutOfResetRange
         Row(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically
@@ -344,50 +373,19 @@ fun WsWriterStatusBar(
                 ) {
                     Icon(Icons.Outlined.InsertPageBreak, "Page Break View", tint = if (viewMode == WsWriterViewMode.PAGE_BREAK) p.writerBlue else p.textMuted, modifier = Modifier.size(14.dp))
                 }
-                Spacer(Modifier.width(2.dp))
-                if (showSlider) {
-                    Slider(
-                        value = normalizedZoom.toFloat().coerceIn(50f, 180f),
-                        onValueChange = { onZoomChange(it.roundToInt()) },
-                        valueRange = 50f..180f,
-                        colors = SliderDefaults.colors(thumbColor = p.writerBlue, activeTrackColor = p.writerBlue),
-                        modifier = Modifier.width(64.dp).height(18.dp)
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .clickable { onZoomChange((normalizedZoom - 10).coerceAtLeast(50)) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.Remove, "Zoom out", tint = p.textSecondary, modifier = Modifier.size(13.dp))
-                    }
-                }
+                Spacer(Modifier.width(4.dp))
+                // Compact read-only zoom % badge (pinch-to-zoom handles zooming; centered pill resets to 100%)
                 Text(
                     text = "$normalizedZoom%",
                     fontSize = 10.sp,
-                    color = p.textSecondary,
+                    color = if (isOutOfResetRange) p.writerBlue else p.textSecondary,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(4.dp))
-                        .clickable { onZoomChange(100) }
-                        .padding(horizontal = 3.dp, vertical = 2.dp)
+                        .clickable { if (isOutOfResetRange) onZoomChange(100) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
-                if (!showSlider) {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .clickable { onZoomChange((normalizedZoom + 10).coerceAtMost(180)) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.Add, "Zoom in", tint = p.textSecondary, modifier = Modifier.size(13.dp))
-                    }
-                }
             }
         }
     }

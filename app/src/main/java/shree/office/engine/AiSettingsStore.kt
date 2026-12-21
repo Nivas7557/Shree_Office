@@ -40,11 +40,28 @@ enum class AiTier(val label: String, val badge: String, val description: String)
         "~105 MB • Local",
         "Compact HuggingFace Q4 GGUF model downloaded once or uploaded locally for offline drafting & summarization."
     ),
+    LOCAL_QWEN_SMALL(
+        "Qwen2.5-0.5B (Open-Source)",
+        "~390 MB • Local",
+        "Apache-2.0 multilingual Q4 GGUF model for sharper spreadsheet formulas, clean rewrites, and bilingual assistance."
+    ),
+    LOCAL_LLAMA_1B(
+        "Llama-3.2-1B (Open-Source)",
+        "~770 MB • Local",
+        "Meta Llama-3.2 1B Q4_K_M open-weight model for rich structured reports, slide decks, and long-document Q&A."
+    ),
     CUSTOM_API(
         "Custom Private AI (API)",
         "BYOK • Cloud/LAN",
         "Connect Gemini, Groq, OpenAI, DeepSeek, OpenRouter, or your home Ollama server."
     )
+}
+
+enum class AiResponseStyle(val label: String, val hint: String) {
+    PRECISE("Precise", "Deterministic formulas & factual answers"),
+    CONCISE("Concise", "Short bullets & ready-to-paste lines"),
+    BALANCED("Balanced", "Clear explanation + direct output"),
+    DETAILED("Detailed", "Thorough breakdowns & extra context")
 }
 
 enum class CustomApiPreset(
@@ -116,7 +133,9 @@ data class LocalModelSpec(
     val displayName: String,
     val approxSizeLabel: String,
     val downloadUrl: String,
-    val instructions: String
+    val instructions: String,
+    val noteSummary: String = "",
+    val capabilityNotes: List<String> = emptyList()
 )
 
 data class AiConfig(
@@ -124,7 +143,9 @@ data class AiConfig(
     val preset: CustomApiPreset = CustomApiPreset.GEMINI,
     val apiBaseUrl: String = CustomApiPreset.GEMINI.baseUrl,
     val apiKey: String = "",
-    val modelId: String = CustomApiPreset.GEMINI.defaultModel
+    val modelId: String = CustomApiPreset.GEMINI.defaultModel,
+    val responseStyle: AiResponseStyle = AiResponseStyle.BALANCED,
+    val preciseFormulaMode: Boolean = true
 )
 
 object AiSettingsStore {
@@ -134,6 +155,8 @@ object AiSettingsStore {
     private const val K_URL = "api_base_url"
     private const val K_KEY = "api_key"
     private const val K_MODEL = "api_model"
+    private const val K_STYLE = "response_style"
+    private const val K_PRECISE_FORMULA = "precise_formula_mode"
 
     val LOCAL_MODELS = listOf(
         LocalModelSpec(
@@ -142,7 +165,13 @@ object AiSettingsStore {
             displayName = "All-MiniLM-L6-v2 (ONNX Q8)",
             approxSizeLabel = "~23 MB",
             downloadUrl = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model_quantized.onnx",
-            instructions = "One-time Wi-Fi download or local ONNX upload stored privately in app files for deeper offline semantic matching."
+            instructions = "Ultra-light ONNX pack stored privately in app files for fast offline semantic search.",
+            noteSummary = "Best for low-RAM devices — instant document Q&A, keyword search, and duplicate matching.",
+            capabilityNotes = listOf(
+                "Word Q&A & sentence similarity matching",
+                "Smart file & header column detection",
+                "Zero battery drain (< 60 MB RAM)"
+            )
         ),
         LocalModelSpec(
             tier = AiTier.LOCAL_MICRO_LLM,
@@ -150,27 +179,65 @@ object AiSettingsStore {
             displayName = "SmolLM2-135M-Instruct (GGUF)",
             approxSizeLabel = "~105 MB",
             downloadUrl = "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf",
-            instructions = "Open-source Apache-2.0 micro LLM. Download online (supports Pause/Resume) or upload a local .gguf file."
+            instructions = "Open-source Apache-2.0 micro LLM (supports Pause/Resume or local .gguf file upload).",
+            noteSummary = "Fast starter offline model for quick formulas, bullet tightening, and short summaries.",
+            capabilityNotes = listOf(
+                "Excel formula & SUMIF/XLOOKUP suggestions",
+                "Concise paragraph rewriting & slide bullets",
+                "Runs comfortably on 3 GB+ RAM devices"
+            )
+        ),
+        LocalModelSpec(
+            tier = AiTier.LOCAL_QWEN_SMALL,
+            fileName = "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            displayName = "Qwen2.5-0.5B-Instruct (GGUF Q4)",
+            approxSizeLabel = "~390 MB",
+            downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            instructions = "Open-source Apache-2.0 Qwen2.5 quantized weights (Pause/Resume or local .gguf import).",
+            noteSummary = "Precision powerhouse for complex Excel formulas, bilingual prompts, and clean grammar repair.",
+            capabilityNotes = listOf(
+                "Multi-condition SUMIFS, COUNTIFS & INDEX/MATCH formulas",
+                "Formal letters, executive summaries & action extraction",
+                "Clean structured slide deck drafts (4 GB+ RAM)"
+            )
+        ),
+        LocalModelSpec(
+            tier = AiTier.LOCAL_LLAMA_1B,
+            fileName = "llama-3.2-1b-instruct-q4_k_m.gguf",
+            displayName = "Llama-3.2-1B-Instruct (GGUF Q4)",
+            approxSizeLabel = "~770 MB",
+            downloadUrl = "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+            instructions = "Meta Llama 3.2 1B quantized GGUF (download on Wi-Fi or upload a local .gguf file).",
+            noteSummary = "Full-featured offline assistant for long documents, deep sheet audits, and speaker scripts.",
+            capabilityNotes = listOf(
+                "Long-document executive briefings & multi-step reasoning",
+                "Full presentation speaker notes & deck audits",
+                "Recommended on 6 GB+ RAM devices"
+            )
         )
     )
 
-    // Loads persisted AI tier and BYOK API preferences
+    // Loads persisted AI tier, BYOK API, and precision/style preferences
     fun load(context: Context): AiConfig {
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val tier = runCatching { AiTier.valueOf(sp.getString(K_TIER, AiTier.ZERO_RAM.name) ?: AiTier.ZERO_RAM.name) }
             .getOrDefault(AiTier.ZERO_RAM)
         val preset = runCatching { CustomApiPreset.valueOf(sp.getString(K_PRESET, CustomApiPreset.GEMINI.name) ?: CustomApiPreset.GEMINI.name) }
             .getOrDefault(CustomApiPreset.GEMINI)
+        val style = runCatching { AiResponseStyle.valueOf(sp.getString(K_STYLE, AiResponseStyle.BALANCED.name) ?: AiResponseStyle.BALANCED.name) }
+            .getOrDefault(AiResponseStyle.BALANCED)
         return AiConfig(
             activeTier = tier,
             preset = preset,
             apiBaseUrl = sp.getString(K_URL, preset.baseUrl).orEmpty().ifBlank { preset.baseUrl },
             apiKey = sp.getString(K_KEY, "").orEmpty(),
-            modelId = sp.getString(K_MODEL, preset.defaultModel).orEmpty().ifBlank { preset.defaultModel }
+            modelId = sp.getString(K_MODEL, preset.defaultModel).orEmpty().ifBlank { preset.defaultModel },
+            responseStyle = style,
+            preciseFormulaMode = sp.getBoolean(K_PRECISE_FORMULA, true)
         )
     }
 
-    // Persists active AI tier and private API configuration
+    // Persists active AI tier, private API, and precision/style configuration
     fun save(context: Context, config: AiConfig) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(K_TIER, config.activeTier.name)
@@ -178,6 +245,8 @@ object AiSettingsStore {
             .putString(K_URL, config.apiBaseUrl.trim())
             .putString(K_KEY, config.apiKey.trim())
             .putString(K_MODEL, config.modelId.trim())
+            .putString(K_STYLE, config.responseStyle.name)
+            .putBoolean(K_PRECISE_FORMULA, config.preciseFormulaMode)
             .apply()
     }
 

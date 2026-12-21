@@ -4,10 +4,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import shree.office.R
 import shree.office.engine.GlobalSearchHit
 import shree.office.engine.SearchEngine
@@ -45,9 +48,11 @@ import shree.office.model.OfficeFileType
 import shree.office.ui.components.BubbleDirection
 import shree.office.ui.components.BubbleOption
 import shree.office.ui.components.ContextualBubbleMenu
+import shree.office.ui.components.LocalGlassPopupsEnabled
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.gpu120HzScrollLayer
 import shree.office.ui.components.gpuAcceleratedLayer
+import shree.office.ui.components.springPressScale
 import shree.office.ui.components.suiteAccentColor
 import shree.office.ui.components.suiteIcon
 import shree.office.ui.theme.JetBrainsMonoFamily
@@ -639,6 +644,7 @@ fun HomeScreen(
 }
 
 // Modern frosted file card shared across HomeScreen & FileManagerScreen with 48dp touch targets
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OfficeFileRowCard(
     entry: FileEntry,
@@ -653,7 +659,9 @@ fun OfficeFileRowCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
+    val glassEnabled = LocalGlassPopupsEnabled.current
     var menuOpen by remember { mutableStateOf(false) }
+    var quickGlanceOpen by remember { mutableStateOf(false) }
     val dateStr = remember(entry.lastModified) {
         SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(entry.lastModified))
     }
@@ -669,12 +677,16 @@ fun OfficeFileRowCard(
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
+            .springPressScale()
             .crystalSurface(
                 shape = RoundedCornerShape(18.dp),
                 elevated = entry.isPinned,
                 accentTint = if (entry.isPinned) accent else null
             )
-            .clickable(onClick = onOpen)
+            .combinedClickable(
+                onClick = onOpen,
+                onLongClick = { quickGlanceOpen = true }
+            )
             .padding(start = 12.dp, end = 4.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -789,6 +801,133 @@ fun OfficeFileRowCard(
             }
         }
     }
+
+    if (quickGlanceOpen) {
+        val cardShape = RoundedCornerShape(20.dp)
+        val popupFill = if (glassEnabled) crystal.glassPopoverBg else crystal.popoverBg
+        val rimBrush = if (glassEnabled) crystal.specularRim else SolidColor(crystal.hairlineBorder)
+        Dialog(onDismissRequest = { quickGlanceOpen = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(popupFill)
+                    .border(0.85.dp, rimBrush, cardShape)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(accent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = entry.title, tint = accent, modifier = Modifier.size(24.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = entry.title,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${entry.type?.shortBadge ?: "Folder"} • ${entry.relativeFolder} • $sizeStr",
+                            fontSize = 11.5.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Modified $dateStr",
+                            fontSize = 10.5.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder.copy(alpha = 0.5f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QuickGlancePill(
+                        label = "Open",
+                        icon = Icons.Default.OpenInNew,
+                        accent = accent,
+                        modifier = Modifier.weight(1f),
+                        onClick = { quickGlanceOpen = false; onOpen() }
+                    )
+                    if (!entry.isFolder) {
+                        QuickGlancePill(
+                            label = if (entry.isPinned) "Unpin" else "Pin",
+                            icon = Icons.Default.PushPin,
+                            accent = colors.primary,
+                            modifier = Modifier.weight(1f),
+                            onClick = { quickGlanceOpen = false; onTogglePin() }
+                        )
+                    }
+                    if (!entry.isFolder && entry.type != OfficeFileType.PDF && onExportPdfShare != null) {
+                        QuickGlancePill(
+                            label = "PDF",
+                            icon = Icons.Default.PictureAsPdf,
+                            accent = OfficeTokens.DangerRed,
+                            modifier = Modifier.weight(1f),
+                            onClick = { quickGlanceOpen = false; onExportPdfShare() }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QuickGlancePill(
+                        label = "Rename",
+                        icon = Icons.Default.Edit,
+                        accent = colors.onSurface,
+                        modifier = Modifier.weight(1f),
+                        onClick = { quickGlanceOpen = false; onRename() }
+                    )
+                    QuickGlancePill(
+                        label = "Delete",
+                        icon = Icons.Default.DeleteOutline,
+                        accent = OfficeTokens.DangerRed,
+                        modifier = Modifier.weight(1f),
+                        onClick = { quickGlanceOpen = false; onDelete() }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickGlancePill(
+    label: String,
+    icon: ImageVector,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .springPressScale()
+            .clip(RoundedCornerShape(13.dp))
+            .background(accent.copy(alpha = 0.13f))
+            .border(0.65.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(13.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(17.dp))
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+    }
 }
 
 @Composable
@@ -833,6 +972,7 @@ private fun HomeEditorialFilterPill(
     Row(
         modifier = Modifier
             .minimumInteractiveComponentSize()
+            .springPressScale()
             .crystalAuraSurface(shape = CircleShape, accent = accent, selected = selected)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),

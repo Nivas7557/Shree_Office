@@ -16,12 +16,29 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+
+// Global user toggles controlling spring micro-animations, crystal translucent popups, and Sheets tap-again quick menus
+val LocalSpringMotionEnabled = compositionLocalOf { true }
+val LocalGlassPopupsEnabled = compositionLocalOf { true }
+val LocalTapAgainContextEnabled = compositionLocalOf { true }
 
 // Centralized spring physics and GPU-accelerated transitions for fluid 60/120Hz navigation and overlays
 object MotionTokens {
@@ -46,6 +63,12 @@ object MotionTokens {
     val FloatingPillSpring: FiniteAnimationSpec<Float> = spring(
         dampingRatio = 0.78f,
         stiffness = 520f
+    )
+
+    // Tactile micro-interaction spring scaling pressed buttons smoothly from 0.95 -> 1.0 (zero haptics)
+    val PressScaleSpring: FiniteAnimationSpec<Float> = spring(
+        dampingRatio = 0.72f,
+        stiffness = 560f
     )
 
     // Smooth vertical expand/collapse spring for keyboard-aware bottom dock tucking
@@ -122,6 +145,34 @@ object MotionTokens {
 
     fun dockExit(): ExitTransition =
         shrinkVertically(animationSpec = tween(140)) + fadeOut(animationSpec = tween(110))
+}
+
+// Passively observes touch down/up to apply a smooth 0.95 -> 1.0 spring press scale without consuming child click/drag gestures or triggering haptics
+fun Modifier.springPressScale(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.95f
+): Modifier = composed {
+    val active = enabled && LocalSpringMotionEnabled.current
+    if (!active) return@composed this
+    var isPressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = MotionTokens.PressScaleSpring,
+        label = "spring_press_scale"
+    )
+    this
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                isPressed = true
+                waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                isPressed = false
+            }
+        }
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
 }
 
 // Promotes a composable subtree onto a dedicated GPU hardware texture layer to eliminate animation flicker

@@ -23,8 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -109,6 +111,9 @@ private fun CrystalModalShell(
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
+    val glassEnabled = LocalGlassPopupsEnabled.current
+    val modalShape = RoundedCornerShape(20.dp)
+    val modalBg = if (glassEnabled) crystal.glassPopoverBg else crystal.popoverBg
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -118,22 +123,23 @@ private fun CrystalModalShell(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
-            val maxDialogHeight = maxHeight * 0.84f
+            val maxDialogHeight = maxHeight * 0.78f
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = crystal.popoverBg,
+                shape = modalShape,
+                color = modalBg,
                 shadowElevation = 14.dp,
-                border = BorderStroke(0.55.dp, crystal.hairlineBorder),
+                border = BorderStroke(if (glassEnabled) 1.dp else 0.7.dp, if (glassEnabled) crystal.glassRimColor else crystal.hairlineBorder),
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 520.dp)
+                    .fillMaxWidth(0.88f)
+                    .widthIn(max = 420.dp)
                     .heightIn(max = maxDialogHeight)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -238,6 +244,7 @@ fun SheetAiCopilotDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
@@ -246,7 +253,7 @@ fun SheetAiCopilotDialog(
     var reply by remember { mutableStateOf<AiReply?>(null) }
     val activeConfig = remember { AiSettingsStore.load(context) }
 
-    val quickChips = listOf("Analyze sheet", "Unique values", "Filter > 5000", "Sort desc", "GST 18%", "Loan EMI")
+    val quickChips = listOf("Analyze sheet", "Unique values", "Filter > 5000", "Sort desc", "SUMIFS", "INDEX/MATCH", "GST 18%", "Loan EMI")
 
     fun runPrompt(text: String) {
         val q = text.trim()
@@ -337,7 +344,29 @@ fun SheetAiCopilotDialog(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = OfficeTokens.SheetGreen)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = OfficeTokens.SheetGreen, modifier = Modifier.weight(1f))
+                    Text(
+                        text = "Copy",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OfficeTokens.SheetGreen,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .springPressScale()
+                            .clip(CircleShape)
+                            .background(OfficeTokens.SheetGreen.copy(alpha = 0.14f))
+                            .clickable {
+                                clipboard.setText(AnnotatedString(r.suggestedFormula ?: r.text))
+                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
                 Text(r.text, fontSize = 12.5.sp, color = colors.onSurface)
                 r.suggestedFormula?.let { f ->
                     Box(
@@ -373,6 +402,7 @@ fun DocsAiCopilotDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
@@ -488,7 +518,29 @@ fun DocsAiCopilotDialog(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = docAccent)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = docAccent, modifier = Modifier.weight(1f))
+                    Text(
+                        text = "Copy",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = docAccent,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .springPressScale()
+                            .clip(CircleShape)
+                            .background(docAccent.copy(alpha = 0.14f))
+                            .clickable {
+                                clipboard.setText(AnnotatedString(r.text))
+                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
                 Text(r.text, fontSize = 12.5.sp, color = colors.onSurface)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -524,6 +576,7 @@ fun SlidesAiCopilotDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
@@ -623,7 +676,29 @@ fun SlidesAiCopilotDialog(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = slideAccent)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = slideAccent, modifier = Modifier.weight(1f))
+                    Text(
+                        text = "Copy",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = slideAccent,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .springPressScale()
+                            .clip(CircleShape)
+                            .background(slideAccent.copy(alpha = 0.14f))
+                            .clickable {
+                                clipboard.setText(AnnotatedString(r.text))
+                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
                 Text(r.text, fontSize = 12.5.sp, color = colors.onSurface)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -728,6 +803,53 @@ fun AiEngineInteractivePanel(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Precision & Response Style configuration (applies across Zero-RAM, Local & Private API)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .crystalSurface(shape = RoundedCornerShape(16.dp), accentTint = OfficeTokens.AccentViolet)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Response Precision & Style", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
+                    Text(config.responseStyle.hint, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Switch(
+                    checked = config.preciseFormulaMode,
+                    onCheckedChange = { persist(config.copy(preciseFormulaMode = it)) }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AiResponseStyle.entries.forEach { st ->
+                    val picked = config.responseStyle == st
+                    val styleAccent = OfficeTokens.adaptiveAccent(OfficeTokens.AccentViolet, crystal.isDark)
+                    Text(
+                        text = st.label,
+                        fontSize = 11.sp,
+                        fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                        color = if (picked) styleAccent else colors.onSurfaceVariant,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .springPressScale()
+                            .clip(CircleShape)
+                            .background(if (picked) styleAccent.copy(alpha = 0.16f) else Color.Transparent)
+                            .border(0.6.dp, if (picked) styleAccent else crystal.hairlineBorder, CircleShape)
+                            .clickable { persist(config.copy(responseStyle = st)) }
+                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
         // Modern segmented 3-tier pill bar with crisp icons matching AI Studio style
         Row(
             modifier = Modifier
@@ -748,6 +870,7 @@ fun AiEngineInteractivePanel(
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
+                        .springPressScale()
                         .then(
                             if (active) {
                                 if (crystal.glossyPolymorphic) {
@@ -902,6 +1025,37 @@ fun AiEngineInteractivePanel(
                                     }
                                 }
                                 Text(spec.instructions, fontSize = 11.5.sp, color = colors.onSurfaceVariant, lineHeight = 16.sp)
+
+                                // Pre-download model capabilities & notes card so users know exact model strengths first
+                                if (spec.noteSummary.isNotBlank() || spec.capabilityNotes.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(docAccent.copy(alpha = if (crystal.isDark) 0.14f else 0.08f))
+                                            .border(0.5.dp, docAccent.copy(alpha = 0.25f), RoundedCornerShape(11.dp))
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        if (spec.noteSummary.isNotBlank()) {
+                                            Text(
+                                                text = spec.noteSummary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.onSurface,
+                                                lineHeight = 15.sp
+                                            )
+                                        }
+                                        spec.capabilityNotes.forEach { cap ->
+                                            Text(
+                                                text = "• $cap",
+                                                fontSize = 10.5.sp,
+                                                color = colors.onSurfaceVariant,
+                                                lineHeight = 14.sp
+                                            )
+                                        }
+                                    }
+                                }
 
                                 // Live progress indicator for active, paused, or verifying transfers
                                 if (isDownloading || isPaused || isVerifying) {

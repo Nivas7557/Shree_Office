@@ -21,13 +21,17 @@ data class WsPalette(
     val activeTabBg: Color = Color(0xFFE5E7EB),
     val surfaceBg: Color = Color(0xFFFFFFFF),
     val elevatedBg: Color = Color(0xFFFFFFFF),
+    val glassPopoverBg: Color = Color(0xDCFFFFFF),
+    val glassRimColor: Color = Color(0x4594A3B8),
     val divider: Color = Color(0xFFE5E7EB),
     val strongDivider: Color = Color(0xFFD1D5DB),
-    // Grid (always razor-sharp readable paper/dark slate)
+    // Grid workspace paper tokens (kept crisp readable paper independent of chrome Dark Mode)
     val gridBg: Color = Color(0xFFFFFFFF),
-    val gridHeaderBg: Color = Color(0xFFF8F9FA),
+    val gridHeaderBg: Color = Color(0xFFF3F4F6),
     val gridHeaderSelectedBg: Color = Color(0xFFE8F5E9),
-    val gridLine: Color = Color(0xFFE5E7EB),
+    val gridLine: Color = Color(0xFFE2E8F0),
+    val gridTextPrimary: Color = Color(0xFF111827),
+    val gridTextSecondary: Color = Color(0xFF475569),
     val selectionTint: Color = Color(0x18107C41),
     // Text & icons
     val textPrimary: Color = Color(0xFF1F2937),
@@ -68,13 +72,17 @@ val DarkWsPalette = WsPalette(
     activeTabBg = Color(0xFF2C3240),
     surfaceBg = Color(0xFF1A1D25),
     elevatedBg = Color(0xFF222630),
+    glassPopoverBg = Color(0xD8141B29),
+    glassRimColor = Color(0x3DFFFFFF),
     divider = Color(0xFF2B303C),
     strongDivider = Color(0xFF3C4352),
-    gridBg = Color(0xFF14171D),
-    gridHeaderBg = Color(0xFF1C2029),
-    gridHeaderSelectedBg = Color(0xFF183827),
-    gridLine = Color(0xFF262B35),
-    selectionTint = Color(0x2822C55E),
+    gridBg = Color(0xFFFFFFFF),
+    gridHeaderBg = Color(0xFFF1F5F9),
+    gridHeaderSelectedBg = Color(0xFFDCFCE7),
+    gridLine = Color(0xFFE2E8F0),
+    gridTextPrimary = Color(0xFF111827),
+    gridTextSecondary = Color(0xFF475569),
+    selectionTint = Color(0x1F107C41),
     textPrimary = Color(0xFFF3F4F6),
     textSecondary = Color(0xFFD1D5DB),
     textMuted = Color(0xFF9CA3AF),
@@ -107,8 +115,16 @@ fun wsPaletteFromCrystal(crystal: CrystalPaletteTokens): WsPalette {
     val endTint = stops.lastOrNull() ?: accent
 
     if (!glossy) {
-        return if (isDark) DarkWsPalette.copy(themeAccent = accent)
-        else LightWsPalette.copy(themeAccent = accent)
+        return if (isDark) DarkWsPalette.copy(
+            themeAccent = accent,
+            glassPopoverBg = crystal.glassPopoverBg,
+            glassRimColor = crystal.glassRimColor
+        )
+        else LightWsPalette.copy(
+            themeAccent = accent,
+            glassPopoverBg = crystal.glassPopoverBg,
+            glassRimColor = crystal.glassRimColor
+        )
     }
 
     return if (isDark) {
@@ -128,13 +144,17 @@ fun wsPaletteFromCrystal(crystal: CrystalPaletteTokens): WsPalette {
             activeTabBg = accent.copy(alpha = 0.26f),
             surfaceBg = lerp(Color(0xFF121826), startTint, 0.12f),
             elevatedBg = lerp(Color(0xFF161F30), startTint, 0.14f).copy(alpha = 0.98f),
+            glassPopoverBg = crystal.glassPopoverBg,
+            glassRimColor = crystal.glassRimColor,
             divider = Color.White.copy(alpha = 0.11f),
             strongDivider = Color.White.copy(alpha = 0.20f),
-            gridBg = Color(0xFF12161E),
-            gridHeaderBg = lerp(Color(0xFF19202D), startTint, 0.10f),
-            gridHeaderSelectedBg = accent.copy(alpha = 0.22f),
-            gridLine = Color.White.copy(alpha = 0.08f),
-            selectionTint = accent.copy(alpha = 0.18f),
+            gridBg = Color(0xFFFFFFFF),
+            gridHeaderBg = lerp(Color(0xFFF1F5F9), startTint, 0.05f),
+            gridHeaderSelectedBg = accent.copy(alpha = 0.16f),
+            gridLine = Color(0xFFE2E8F0),
+            gridTextPrimary = Color(0xFF111827),
+            gridTextSecondary = Color(0xFF475569),
+            selectionTint = accent.copy(alpha = 0.14f),
             inputBg = Color(0xFF0E131D).copy(alpha = 0.86f),
             inputBorder = Color.White.copy(alpha = 0.16f),
             statusBarBg = chromeBot
@@ -156,6 +176,8 @@ fun wsPaletteFromCrystal(crystal: CrystalPaletteTokens): WsPalette {
             activeTabBg = accent.copy(alpha = 0.16f),
             surfaceBg = lerp(Color(0xFFF8FAFC), startTint, 0.07f),
             elevatedBg = Color.White.copy(alpha = 0.98f),
+            glassPopoverBg = crystal.glassPopoverBg,
+            glassRimColor = crystal.glassRimColor,
             divider = lerp(Color(0xFFE2E8F0), accent, 0.14f),
             strongDivider = lerp(Color(0xFFCBD5E1), accent, 0.18f),
             gridBg = Color(0xFFFFFFFF),

@@ -435,7 +435,8 @@ data class Worksheet(
     val charts: List<SheetChart> = emptyList(),
     val pageSetup: SheetPageSetup = SheetPageSetup(),
     val groupedRows: Set<Int> = emptySet(),
-    val collapsedGroups: Boolean = false
+    val collapsedGroups: Boolean = false,
+    val tabColorHex: Long? = null
 )
 
 // Root serializable container for a Shree Sheets workbook (.omnixl)

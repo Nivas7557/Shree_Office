@@ -1,0 +1,21 @@
+# Android & Gradle build outputs
+build/
+*/build/
+.gradle/
+.kotlin/
+.build-outputs/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local IDE / SDK / Secrets
+local.properties
+.idea/
+*.iml
+.cxx/
+.externalNativeBuild/
+
+# AI Studio temporary artifacts & chat attachments
+.aistudio/
+public/assets/

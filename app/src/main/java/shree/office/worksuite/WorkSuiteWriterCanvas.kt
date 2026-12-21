@@ -318,7 +318,9 @@ fun WsWriterDesktopCanvas(
                     activeLeftIndentDp = (doc.blocks.getOrNull(uiState.safeActiveBlockIndex)?.style?.leftIndentDp ?: 0f) * effectiveScale,
                     activeFirstLineDp = (doc.blocks.getOrNull(uiState.safeActiveBlockIndex)?.style?.firstLineIndentDp ?: 0) * effectiveScale,
                     leftSpacerDp = 18f,
-                    hScrollOffset = hScroll.value
+                    hScrollOffset = hScroll.value,
+                    onAdjustIndentDp = uiState.onAdjustIndentDp,
+                    onAdjustMarginDp = uiState.onAdjustMarginDp
                 )
             }
 

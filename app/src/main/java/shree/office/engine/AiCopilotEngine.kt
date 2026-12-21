@@ -80,8 +80,36 @@ object AiCopilotEngine {
         "my", "our", "your", "their", "give", "show", "tell", "find", "make", "write", "create"
     )
 
+    private fun styleInstruction(cfg: AiConfig, isSheets: Boolean = false): String {
+        val base = when (cfg.responseStyle) {
+            AiResponseStyle.PRECISE -> "Be strictly factual, deterministic, and concise. Avoid filler or speculation."
+            AiResponseStyle.CONCISE -> "Keep the response crisp, short, and immediately pasteable (prefer compact bullets)."
+            AiResponseStyle.BALANCED -> "Provide a clear direct answer followed by a concise helpful summary."
+            AiResponseStyle.DETAILED -> "Provide a well-structured, thorough breakdown covering edge cases and next steps."
+        }
+        return if (isSheets && cfg.preciseFormulaMode) {
+            "$base Prefer exact single-line Excel-compatible formulas starting with '=' and double-check cell ranges."
+        } else base
+    }
+
+    private fun resolveTemperature(cfg: AiConfig, isSheets: Boolean = false): Double {
+        if (isSheets && cfg.preciseFormulaMode) return 0.15
+        return when (cfg.responseStyle) {
+            AiResponseStyle.PRECISE -> 0.15
+            AiResponseStyle.CONCISE -> 0.25
+            AiResponseStyle.BALANCED -> 0.40
+            AiResponseStyle.DETAILED -> 0.55
+        }
+    }
+
     private fun resolveOfflineTierMeta(context: Context, cfg: AiConfig): Pair<String, String?> {
-        if (cfg.activeTier == AiTier.LOCAL_TINY_NLP || cfg.activeTier == AiTier.LOCAL_MICRO_LLM) {
+        if (cfg.activeTier in setOf(
+                AiTier.LOCAL_TINY_NLP,
+                AiTier.LOCAL_MICRO_LLM,
+                AiTier.LOCAL_QWEN_SMALL,
+                AiTier.LOCAL_LLAMA_1B
+            )
+        ) {
             val spec = AiSettingsStore.LOCAL_MODELS.firstOrNull { it.tier == cfg.activeTier }
             if (spec != null && AiSettingsStore.isModelDownloaded(context, spec)) {
                 return "${spec.displayName} • Offline Semantic" to null
@@ -114,8 +142,8 @@ object AiCopilotEngine {
                 val colsSummary = schema.columns.take(8).joinToString(", ") {
                     "${it.colLetter} (${it.header}${if (it.numericValues.isNotEmpty()) ", numeric" else ""})"
                 }
-                val sysPrompt = "You are Shree Office Sheets Copilot. Return one crisp working spreadsheet formula starting with '=' if appropriate, followed by a brief 1-2 line explanation. Sheet: ${sheet.name}, Selected: $activeRange, Rows: 1..${schema.lastRowOneBased}, Columns: $colsSummary."
-                val remote = callOpenAiCompatibleApi(cfg, sysPrompt, prompt)
+                val sysPrompt = "You are Shree Office Sheets Copilot. Return one crisp working spreadsheet formula starting with '=' if appropriate, followed by a brief explanation. ${styleInstruction(cfg, isSheets = true)} Sheet: ${sheet.name}, Selected: $activeRange, Rows: 1..${schema.lastRowOneBased}, Columns: $colsSummary."
+                val remote = callOpenAiCompatibleApi(cfg, sysPrompt, prompt, temperature = resolveTemperature(cfg, isSheets = true))
                 if (remote.isSuccess) {
                     val replyText = remote.getOrThrow()
                     val extractedFormula = Regex("""(=[A-Za-z][A-Za-z0-9_.]*\([^\n`]*\))""").find(replyText)?.groupValues?.get(1)
@@ -156,9 +184,9 @@ object AiCopilotEngine {
                 fallbackNotice = "No API key saved for ${cfg.preset.displayName}. Tap Engine to add your key (using offline AI for now)."
                 fallbackTierLabel = "${AiTier.ZERO_RAM.label} (Offline Fallback)"
             } else {
-                val sysPrompt = "You are Shree Office Writer Copilot. Respond concisely and cleanly with ready-to-insert document text. Match the user's language (English, Telugu, or Tanglish)."
+                val sysPrompt = "You are Shree Office Writer Copilot. Respond cleanly with ready-to-insert document text matching the user's language (English, Telugu, or Tanglish). ${styleInstruction(cfg)}"
                 val fullPrompt = if (documentText.isBlank()) prompt else "$prompt\n\nDocument:\n${documentText.take(6500)}"
-                val remote = callOpenAiCompatibleApi(cfg, sysPrompt, fullPrompt)
+                val remote = callOpenAiCompatibleApi(cfg, sysPrompt, fullPrompt, temperature = resolveTemperature(cfg))
                 if (remote.isSuccess) {
                     return AiReply(
                         text = remote.getOrThrow(),
@@ -204,9 +232,9 @@ object AiCopilotEngine {
                     val heading = s.elements.firstOrNull { it.text.isNotBlank() }?.text?.lines()?.firstOrNull()?.take(60) ?: "Untitled Slide"
                     "Slide ${idx + 1}: $heading"
                 }.joinToString("\n")
-                val sysPrompt = "You are Shree Office Slides Copilot. Keep responses crisp, presentation-ready (max 5 bullets per slide, under 12 words per bullet). If asked to create a slide, format line 1 as 'Title: <title>' followed by bullet points starting with '• '."
+                val sysPrompt = "You are Shree Office Slides Copilot. Keep responses presentation-ready (max 5 bullets per slide, under 12 words per bullet). If asked to create a slide, format line 1 as 'Title: <title>' followed by bullet points starting with '• '. ${styleInstruction(cfg)}"
                 val fullPrompt = "Request: $prompt\n\nActive Slide (${safeIdx + 1}/${deck.slides.size}):\n$slideText\n\nSpeaker Notes:\n${activeSlide.speakerNotes}\n\nDeck Outline:\n$deckOutline"
-                val remote = callOpenAiCompatibleApi(cfg, sysPrompt, fullPrompt)
+                val remote = callOpenAiCompatibleApi(cfg, sysPrompt, fullPrompt, temperature = resolveTemperature(cfg))
                 if (remote.isSuccess) {
                     val replyText = remote.getOrThrow()
                     val q = prompt.lowercase(Locale.US)
@@ -371,8 +399,18 @@ object AiCopilotEngine {
                 "=SORT($tableRange, $sortColIndex, ${if (desc) -1 else 1})" to "Sorts $tableRange dynamically by column $sortColIndex (${if (desc) "highest first" else "lowest first"})."
             }
             anyKeyword(q, "filter", "above", "greater", "ekkuva", "ఎక్కువ", "ఫిల్టర్") -> {
+                val isHeaderFilterRequest = Regex("""\b(at|on|row|header|add\s+filter|enable\s+filter|turn\s+on\s+filter)\b""").containsMatchIn(q) &&
+                    !anyKeyword(q, "above", "greater", ">", "below", "less", "<", "ekkuva")
+                if (isHeaderFilterRequest) {
+                    val rowNum = Regex("""(\d+)""").find(q)?.groupValues?.get(1) ?: "3"
+                    return AiReply(
+                        "To add AutoFilter arrows on Row $rowNum without causing #SPILL!, tap any cell in Row $rowNum (e.g. A$rowNum) and tap Data → Filter. All rows above Row $rowNum stay locked as title rows.",
+                        null,
+                        AiTier.ZERO_RAM.label
+                    )
+                }
                 val threshold = Regex("""(\d+(?:\.\d+)?)""").find(q)?.groupValues?.get(1) ?: "5000"
-                "=FILTER($tableRange, $sampleRange>$threshold, \"No Match\")" to "Dynamically spills every row from $tableRange where $sampleRange exceeds $threshold."
+                "=FILTER($tableRange, $sampleRange>$threshold, \"No Match\")" to "Dynamically spills every row from $tableRange where $sampleRange exceeds $threshold. Insert into an empty cell to avoid #SPILL!."
             }
             anyKeyword(q, "sequence", "serial", "1 to", "number list", "సీక్వెన్స్") -> {
                 val count = Regex("""(\d+)""").find(q)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 50) ?: 10
@@ -386,8 +424,24 @@ object AiCopilotEngine {
                 val half = ((firstRow + lastRow) / 2).coerceAtLeast(firstRow + 1)
                 "=VSTACK(A$firstRow:$tableEndCol$half, A${half + 1}:$tableEndCol$lastRow)" to "Stacks two table ranges vertically into one dynamic spilled range."
             }
+            anyKeyword(q, "index", "match", "two way", "reverse lookup") ->
+                "=INDEX($sampleRange, MATCH(\"$sampleCategory\", $textRange, 0))" to "Precision INDEX/MATCH lookup finding \"$sampleCategory\" in $textRange and returning the matching cell from $sampleRange."
             anyKeyword(q, "xlookup", "vlookup", "lookup", "search", "వెతుకు", "కనుక్కో") ->
                 "=XLOOKUP(\"$sampleCategory\", $textRange, $sampleRange, \"Not Found\")" to "Exact modern lookup finding \"$sampleCategory\" in $textRange and returning $sampleRange."
+            anyKeyword(q, "cagr", "growth rate", "annual growth") -> {
+                val firstCell = "$targetColLetter$firstRow"
+                val lastCell = "$targetColLetter$targetEndRow"
+                val periods = (targetEndRow - firstRow).coerceAtLeast(1)
+                "=ROUND((POWER($lastCell/$firstCell, 1/$periods)-1)*100, 2)" to "Calculates Compound Annual Growth Rate (%) between $firstCell and $lastCell over $periods period(s)."
+            }
+            anyKeyword(q, "datedif", "days between", "age", "tenure", "duration") -> {
+                val ref = activeRange.substringBefore(":")
+                "=DATEDIF($ref, TODAY(), \"D\")" to "Calculates exact elapsed days between $ref and today's date."
+            }
+            anyKeyword(q, "clean text", "trim", "proper", "capitalize") -> {
+                val ref = activeRange.substringBefore(":")
+                "=PROPER(TRIM($ref))" to "Trims extra whitespace and applies Title Case formatting to $ref."
+            }
             anyKeyword(q, "gst", "tax", "18%", "జీఎస్టీ") -> {
                 val rate = Regex("""(\d{1,2})\s*%""").find(q)?.groupValues?.get(1)?.toDoubleOrNull()?.div(100.0) ?: 0.18
                 val ref = activeRange.substringBefore(":")
@@ -395,10 +449,18 @@ object AiCopilotEngine {
             }
             anyKeyword(q, "emi", "loan", "pmt", "లోన్", "వడ్డీ") ->
                 "=ROUND(ABS(PMT(0.095/12, 60, 500000)), 2)" to "Monthly loan EMI for ₹5,00,000 at 9.5% p.a. over 60 months."
+            anyKeyword(q, "countifs", "multi count") ->
+                "=COUNTIFS($textRange, \"$sampleCategory\", $sampleRange, \">0\")" to "Counts rows where $textRange matches \"$sampleCategory\" and $sampleRange is positive."
             anyKeyword(q, "countif", "how many", "frequency", "occurrences") ->
                 "=COUNTIF($textRange, \"$sampleCategory\")" to "Counts rows in $textRange matching \"$sampleCategory\"."
+            anyKeyword(q, "sumifs", "multi sum") ->
+                "=SUMIFS($sampleRange, $textRange, \"$sampleCategory\", $sampleRange, \">0\")" to "Sums positive values in $sampleRange where $textRange matches \"$sampleCategory\"."
             anyKeyword(q, "sumif", "condition sum", "if total", "category total") ->
                 "=SUMIF($textRange, \"$sampleCategory\", $sampleRange)" to "Sums $sampleRange where $textRange equals \"$sampleCategory\"."
+            anyKeyword(q, "if condition", "pass fail", "check status", "grade") -> {
+                val ref = activeRange.substringBefore(":")
+                "=IF($ref>=50, \"Pass\", \"Review\")" to "Returns \"Pass\" when $ref is 50 or more, otherwise \"Review\"."
+            }
             anyKeyword(q, "sum", "total", "add", "mottam", "మొత్తం", "కూడు") -> {
                 val extra = if (liveTotal != null) " (Current value: $liveTotal)" else ""
                 "=SUM($sampleRange)" to "Adds all numeric values inside $sampleRange$extra."
@@ -888,7 +950,8 @@ object AiCopilotEngine {
     suspend fun callOpenAiCompatibleApi(
         config: AiConfig,
         systemPrompt: String,
-        userPrompt: String
+        userPrompt: String,
+        temperature: Double = 0.3
     ): Result<String> = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
@@ -938,13 +1001,13 @@ object AiCopilotEngine {
                         })
                     })
                     put("generationConfig", buildJsonObject {
-                        put("temperature", 0.3)
+                        put("temperature", temperature)
                     })
                 }.toString()
             } else {
                 buildJsonObject {
                     put("model", modelId)
-                    put("temperature", 0.3)
+                    put("temperature", temperature)
                     put("messages", buildJsonArray {
                         add(buildJsonObject {
                             put("role", "system")

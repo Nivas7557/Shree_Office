@@ -271,52 +271,37 @@ fun WsPrintPreviewDialog(
     val scaleSummary = if (settings.scalingMode == PrintScalingMode.CUSTOM) "${settings.customScalePct}%" else settings.scalingMode.label
 
     val settingsScrollContent: @Composable (Modifier) -> Unit = { mod ->
-        LazyColumn(
-            modifier = mod.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            modifier = mod
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 4.dp)
         ) {
-            item(key = "print") {
-                PrintTabContent(
-                    settings = settings,
-                    isSheet = isSheet,
-                    sheetNames = sheetNames,
-                    fromPageTxt = fromPageTxt,
-                    toPageTxt = toPageTxt,
-                    accent = accent,
-                    onUpdateSettings = { settings = it },
-                    onFromPageChange = { clean ->
-                        fromPageTxt = clean
-                        settings = settings.copy(pageRangeFrom = clean.toIntOrNull() ?: 1)
-                    },
-                    onToPageChange = { clean ->
-                        toPageTxt = clean
-                        settings = settings.copy(pageRangeTo = clean.toIntOrNull() ?: 0)
+            CompactPrintSettingsForm(
+                settings = settings,
+                isSheet = isSheet,
+                sheetNames = sheetNames,
+                printerTargets = printerTargets,
+                selectedPrinter = selectedPrinter,
+                fromPageTxt = fromPageTxt,
+                toPageTxt = toPageTxt,
+                accent = accent,
+                onSelectPrinter = { selectedPrinter = it },
+                onOpenAdvancedPageSetup = {
+                    if (previewFile.exists() && previewFile.length() > 0L) {
+                        PrintEngine.printWithSystemManager(context, tab.fileEntry.title, previewFile, settings)
                     }
-                )
-            }
-            item(key = "setup") {
-                PageSetupTabContent(
-                    settings = settings,
-                    isSheet = isSheet,
-                    accent = accent,
-                    onUpdateSettings = { settings = it }
-                )
-            }
-            item(key = "margins") {
-                MarginsScaleTabContent(
-                    settings = settings,
-                    accent = accent,
-                    onUpdateSettings = { settings = it }
-                )
-            }
-            item(key = "headers") {
-                HeadersLayoutTabContent(
-                    settings = settings,
-                    accent = accent,
-                    onUpdateSettings = { settings = it }
-                )
-            }
+                },
+                onUpdateSettings = { settings = it },
+                onFromPageChange = { clean ->
+                    fromPageTxt = clean
+                    settings = settings.copy(pageRangeFrom = clean.toIntOrNull() ?: 1)
+                },
+                onToPageChange = { clean ->
+                    toPageTxt = clean
+                    settings = settings.copy(pageRangeTo = clean.toIntOrNull() ?: 0)
+                }
+            )
         }
     }
 
@@ -591,40 +576,45 @@ fun WsPrintPreviewDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(p.elevatedBg)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Printer selector + Share + Primary Print action in one clean responsive block
+                // Sleek printer selector + Share + Primary Print pill action
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(CircleShape)
                                 .background(p.inputBg)
-                                .border(0.55.dp, p.divider, RoundedCornerShape(12.dp))
+                                .border(0.55.dp, p.divider, CircleShape)
                                 .clickable { showPrinterMenu = true }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .testTag("print_printer_dropdown"),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
                                 if (selectedPrinter.isSavePdf) Icons.Outlined.PictureAsPdf else Icons.Outlined.Print,
                                 null,
                                 tint = if (selectedPrinter.isSavePdf) Color(0xFFDC2626) else accent,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(selectedPrinter.label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(selectedPrinter.subtitle, fontSize = 9.5.sp, color = p.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Icon(Icons.Outlined.KeyboardArrowDown, "Choose printer", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                            Text(
+                                selectedPrinter.label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(Icons.Outlined.KeyboardArrowDown, "Choose printer", tint = p.textSecondary, modifier = Modifier.size(15.dp))
                         }
                         DropdownMenu(
                             expanded = showPrinterMenu,
@@ -643,7 +633,7 @@ fun WsPrintPreviewDialog(
                                             if (target.isSavePdf) Icons.Outlined.PictureAsPdf else Icons.Outlined.Print,
                                             null,
                                             tint = if (target.isSavePdf) Color(0xFFDC2626) else accent,
-                                            modifier = Modifier.size(17.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     },
                                     selected = selectedPrinter.id == target.id,
@@ -654,14 +644,18 @@ fun WsPrintPreviewDialog(
                     }
 
                     Box {
-                        OutlinedButton(
-                            onClick = { showShareMenu = true },
-                            shape = RoundedCornerShape(12.dp),
-                            border = androidx.compose.foundation.BorderStroke(0.55.dp, p.divider),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier.height(48.dp).testTag("print_share_menu_btn")
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .background(p.inputBg)
+                                .border(0.55.dp, p.divider, CircleShape)
+                                .clickable { showShareMenu = true }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("print_share_menu_btn"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Outlined.IosShare, "Share", tint = p.iconTint, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Outlined.IosShare, "Share", tint = p.iconTint, modifier = Modifier.size(16.dp))
                         }
                         DropdownMenu(
                             expanded = showShareMenu,
@@ -675,7 +669,7 @@ fun WsPrintPreviewDialog(
                                     onDismiss()
                                     onShareFile()
                                 },
-                                leading = { Icon(Icons.Outlined.Description, null, tint = accent, modifier = Modifier.size(17.dp)) },
+                                leading = { Icon(Icons.Outlined.Description, null, tint = accent, modifier = Modifier.size(16.dp)) },
                                 subtitle = tab.type.displayName
                             )
                             WsMenuItem(
@@ -685,29 +679,34 @@ fun WsPrintPreviewDialog(
                                     onDismiss()
                                     onSharePdf()
                                 },
-                                leading = { Icon(Icons.Outlined.PictureAsPdf, null, tint = Color(0xFFDC2626), modifier = Modifier.size(17.dp)) },
+                                leading = { Icon(Icons.Outlined.PictureAsPdf, null, tint = Color(0xFFDC2626), modifier = Modifier.size(16.dp)) },
                                 subtitle = "Export & send rendered PDF"
                             )
                         }
                     }
 
-                    Button(
-                        onClick = { executePrintOrSavePdf() },
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        modifier = Modifier.height(48.dp).testTag("print_confirm_btn")
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(accent)
+                            .clickable { executePrintOrSavePdf() }
+                            .padding(horizontal = 13.dp, vertical = 8.dp)
+                            .testTag("print_confirm_btn"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             if (selectedPrinter.isSavePdf) Icons.Outlined.PictureAsPdf else Icons.Outlined.Print,
                             null,
-                            modifier = Modifier.size(17.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
                         Text(
                             if (selectedPrinter.isSavePdf) "Save PDF" else "Print (${settings.copies}×)",
-                            fontSize = 12.5.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
+                            color = Color.White,
                             maxLines = 1
                         )
                     }

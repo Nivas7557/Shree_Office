@@ -31,11 +31,12 @@ import androidx.compose.material.icons.outlined.FormatItalic
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LibraryAdd
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import shree.office.ui.components.CrystalFloatingPopup
+import shree.office.ui.components.springPressScale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
@@ -364,9 +366,17 @@ private fun WsDocParagraphBlock(
                             .padding(end = 3.dp)
                     )
                 }
-                else -> if (st.firstLineIndentDp > 0) {
-                    Spacer(Modifier.width((st.firstLineIndentDp * scale).dp))
-                }
+                else -> Unit
+            }
+
+            // Apply true first-line-only paragraph indent (lines 2+ wrap back to left margin like MS Word / OnlyOffice)
+            val useFirstLineIndent = block.type !in listOf(
+                DocBlockType.QUOTE, DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST
+            ) && st.firstLineIndentDp > 0f
+            val firstLineTextIndent = if (useFirstLineIndent) {
+                TextIndent(firstLine = (st.firstLineIndentDp * scale).sp)
+            } else {
+                TextIndent.None
             }
 
             Column(modifier = Modifier.weight(1f)) {
@@ -382,6 +392,7 @@ private fun WsDocParagraphBlock(
                             fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
                             textDecoration = computed.deco,
                             textAlign = computed.textAlign,
+                            textIndent = firstLineTextIndent,
                             color = computed.inkColor,
                             background = computed.hlColor,
                             baselineShift = when {
@@ -399,13 +410,16 @@ private fun WsDocParagraphBlock(
                     }
                     Text(
                         text = annotated,
-                        fontFamily = effectiveFam,
-                        fontSize = computed.scaledSp.sp,
-                        lineHeight = computed.lineHeightSp.sp,
-                        fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
-                        fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
-                        textDecoration = computed.deco,
-                        textAlign = computed.textAlign,
+                        style = TextStyle(
+                            fontFamily = effectiveFam,
+                            fontSize = computed.scaledSp.sp,
+                            lineHeight = computed.lineHeightSp.sp,
+                            fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
+                            fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
+                            textDecoration = computed.deco,
+                            textAlign = computed.textAlign,
+                            textIndent = firstLineTextIndent
+                        ),
                         modifier = Modifier.fillMaxWidth().background(computed.hlColor)
                     )
                 }
@@ -418,15 +432,14 @@ private fun WsDocParagraphBlock(
             }
         }
 
-        // Hybrid icon-strip + icon/label context menu on paragraph long-press
-        DropdownMenu(
+        // Crystal glass rounded hybrid context bubble: top icon+label strip + bottom formatting icons
+        CrystalFloatingPopup(
             expanded = showContextMenu && !isReadOnly,
-            onDismissRequest = { showContextMenu = false },
-            containerColor = p.elevatedBg
+            onDismissRequest = { showContextMenu = false }
         ) {
             Row(
                 modifier = Modifier
-                    .width(210.dp)
+                    .width(220.dp)
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -441,7 +454,8 @@ private fun WsDocParagraphBlock(
                     Column(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(6.dp))
+                            .springPressScale()
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable { act(); showContextMenu = false }
                             .padding(horizontal = 5.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -453,23 +467,37 @@ private fun WsDocParagraphBlock(
                 }
             }
             HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-            listOf(
-                Triple(Icons.Outlined.Add, "New Paragraph Below") { uiState.onAddParagraphAfter(blockIndex) },
-                Triple(Icons.Outlined.FormatBold, "Bold Toggle") { uiState.onUpdateBlockStyle { copy(bold = !bold) } },
-                Triple(Icons.Outlined.FormatItalic, "Italic Toggle") { uiState.onUpdateBlockStyle { copy(italic = !italic) } },
-                Triple(Icons.Outlined.FormatClear, "Clear Formatting") { uiState.onClearFormatting() }
-            ).forEach { (ico, lbl, act) ->
-                Row(
-                    modifier = Modifier
-                        .width(210.dp)
-                        .minimumInteractiveComponentSize()
-                        .clickable { act(); showContextMenu = false }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    Icon(ico, contentDescription = null, tint = if (lbl.startsWith("New")) p.writerBlue else p.textPrimary, modifier = Modifier.size(15.dp))
-                    Text(lbl, fontSize = 11.5.sp, color = p.textPrimary)
+            Row(
+                modifier = Modifier
+                    .width(220.dp)
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    Triple(Icons.Outlined.FormatBold, "Bold", st.bold) to { uiState.onUpdateBlockStyle { copy(bold = !bold) } },
+                    Triple(Icons.Outlined.FormatItalic, "Italic", st.italic) to { uiState.onUpdateBlockStyle { copy(italic = !italic) } },
+                    Triple(Icons.Outlined.FormatClear, "Clear Formatting", false) to { uiState.onClearFormatting() },
+                    Triple(Icons.Outlined.Add, "New Paragraph Below", false) to { uiState.onAddParagraphAfter(blockIndex) }
+                ).forEach { (meta, act) ->
+                    val (ico, desc, active) = meta
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(34.dp)
+                            .springPressScale()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) p.writerBlue.copy(alpha = 0.16f) else Color.Transparent)
+                            .clickable { act(); showContextMenu = false },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            ico,
+                            contentDescription = desc,
+                            tint = if (active || desc.startsWith("New")) p.writerBlue else p.textPrimary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                 }
             }
         }

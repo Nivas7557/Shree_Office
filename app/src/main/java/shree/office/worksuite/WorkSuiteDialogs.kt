@@ -49,7 +49,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Switch
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import shree.office.ui.components.LocalGlassPopupsEnabled
+import shree.office.ui.theme.LocalCrystalTheme
 
 // ---------- Shared Dialog Frame ----------
 @Composable
@@ -60,31 +66,57 @@ fun WsDialogShell(
     content: @Composable () -> Unit
 ) {
     val p = LocalWsPalette.current
-    Dialog(onDismissRequest = onDismiss) {
+    val crystal = LocalCrystalTheme.current
+    val glassEnabled = LocalGlassPopupsEnabled.current
+    val shape = RoundedCornerShape(18.dp)
+    val bgColor = if (glassEnabled) p.glassPopoverBg else p.elevatedBg
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 540.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(p.elevatedBg)
-                .border(0.8.dp, p.divider, RoundedCornerShape(14.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .fillMaxWidth(0.86f)
+                .widthIn(max = 340.dp)
+                .heightIn(max = 480.dp)
+                .shadow(14.dp, shape, clip = false)
+                .clip(shape)
+                .background(bgColor)
+                .then(
+                    if (glassEnabled) {
+                        Modifier
+                            .background(crystal.cardGradient)
+                            .border(1.dp, crystal.specularRim, shape)
+                    } else {
+                        Modifier.border(0.9.dp, p.divider, shape)
+                    }
+                )
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = accent ?: p.textPrimary)
-                Icon(
-                    Icons.Outlined.Close,
-                    contentDescription = "Close",
-                    tint = p.textMuted,
-                    modifier = Modifier.size(20.dp).clickable(onClick = onDismiss)
-                )
+                Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = accent ?: p.textPrimary)
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        tint = p.textMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
-            HorizontalDivider(color = p.divider)
+            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -728,3 +760,154 @@ fun WsChartCard(
         }
     }
 }
+
+// Compact Crystal Glass Format Cells Dialog launched from Hybrid Cell Menu
+@Composable
+fun WsFormatCellsDialog(
+    cellKey: String,
+    initial: WsCellStyle,
+    onDismiss: () -> Unit,
+    onApply: (WsCellStyle) -> Unit
+) {
+    val p = LocalWsPalette.current
+    var numberFormat by remember { mutableStateOf(initial.numberFormat) }
+    var hAlign by remember { mutableStateOf(initial.hAlign) }
+    var vAlign by remember { mutableStateOf(initial.vAlign) }
+    var borderMode by remember { mutableStateOf(initial.borderMode) }
+    var wrapText by remember { mutableStateOf(initial.wrapText) }
+    var fontSize by remember { mutableStateOf(initial.fontSize) }
+
+    WsDialogShell("Format Cells — $cellKey", onDismiss, accent = p.sheetsGreen) {
+        Text("Number Format", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            listOf("General", "Number", "Currency", "Percent", "Date").forEach { fmt ->
+                val sel = numberFormat.equals(fmt, ignoreCase = true)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (sel) p.sheetsGreen.copy(alpha = 0.16f) else p.inputBg)
+                        .border(0.7.dp, if (sel) p.sheetsGreen else p.divider, RoundedCornerShape(7.dp))
+                        .clickable { numberFormat = fmt }
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                ) {
+                    Text(fmt, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) p.sheetsGreen else p.textPrimary)
+                }
+            }
+        }
+
+        Text("Horizontal Alignment", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            listOf(WsHAlign.LEFT to "Left", WsHAlign.CENTER to "Center", WsHAlign.RIGHT to "Right").forEach { (al, lbl) ->
+                val sel = hAlign == al
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (sel) p.sheetsGreen.copy(alpha = 0.16f) else p.inputBg)
+                        .border(0.7.dp, if (sel) p.sheetsGreen else p.divider, RoundedCornerShape(7.dp))
+                        .clickable { hAlign = al }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(lbl, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) p.sheetsGreen else p.textPrimary)
+                }
+            }
+        }
+
+        Text("Vertical Alignment", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            listOf(WsVAlign.TOP to "Top", WsVAlign.MIDDLE to "Middle", WsVAlign.BOTTOM to "Bottom").forEach { (al, lbl) ->
+                val sel = vAlign == al
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (sel) p.sheetsGreen.copy(alpha = 0.16f) else p.inputBg)
+                        .border(0.7.dp, if (sel) p.sheetsGreen else p.divider, RoundedCornerShape(7.dp))
+                        .clickable { vAlign = al }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(lbl, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) p.sheetsGreen else p.textPrimary)
+                }
+            }
+        }
+
+        Text("Borders", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            listOf(
+                WsBorderMode.NONE to "None",
+                WsBorderMode.ALL to "All",
+                WsBorderMode.THICK_BOX to "Box",
+                WsBorderMode.BOTTOM to "Bottom"
+            ).forEach { (bm, lbl) ->
+                val sel = borderMode == bm
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (sel) p.sheetsGreen.copy(alpha = 0.16f) else p.inputBg)
+                        .border(0.7.dp, if (sel) p.sheetsGreen else p.divider, RoundedCornerShape(7.dp))
+                        .clickable { borderMode = bm }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(lbl, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) p.sheetsGreen else p.textPrimary)
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Size:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+                listOf(10, 11, 12, 14, 16).forEach { sz ->
+                    val sel = fontSize == sz
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(if (sel) p.sheetsGreen.copy(alpha = 0.16f) else p.inputBg)
+                            .border(0.6.dp, if (sel) p.sheetsGreen else p.divider, RoundedCornerShape(5.dp))
+                            .clickable { fontSize = sz }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Text("$sz", fontSize = 10.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) p.sheetsGreen else p.textPrimary)
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Wrap", fontSize = 11.sp, color = p.textPrimary)
+                Switch(checked = wrapText, onCheckedChange = { wrapText = it })
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            OutlinedButton(onClick = onDismiss) { Text("Cancel", color = p.textPrimary) }
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    onApply(
+                        initial.copy(
+                            numberFormat = numberFormat,
+                            hAlign = hAlign,
+                            vAlign = vAlign,
+                            borderMode = borderMode,
+                            borderAll = borderMode == WsBorderMode.ALL,
+                            wrapText = wrapText,
+                            fontSize = fontSize
+                        )
+                    )
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = p.sheetsGreen, contentColor = Color.White)
+            ) { Text("Apply") }
+        }
+    }
+}
+

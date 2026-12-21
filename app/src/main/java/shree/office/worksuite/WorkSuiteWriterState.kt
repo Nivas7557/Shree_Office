@@ -81,6 +81,8 @@ data class DocsEditorUiState(
     val onInsertToc: () -> Unit = {},
     val onOpenAiStudio: () -> Unit = {},
     val onAdjustPageHeightPt: (Float) -> Unit = {},
+    val onAdjustIndentDp: ((Float) -> Unit)? = null,
+    val onAdjustMarginDp: ((Float) -> Unit)? = null,
     val onOpenMasterCommands: () -> Unit = {},
     val onCommandExecuted: () -> Unit = {}
 ) {

@@ -55,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,8 +66,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +87,7 @@ import android.speech.tts.TextToSpeech
 import androidx.compose.runtime.DisposableEffect
 import shree.office.engine.AiCopilotEngine
 import shree.office.engine.FormulaEngine
+import shree.office.engine.PrintEngine
 import shree.office.model.DocBlock
 import shree.office.model.DocBlockType
 import shree.office.model.DocComment
@@ -109,6 +115,7 @@ import kotlin.math.roundToInt
 
 // Complete, zero-dummy WorkSuite Desktop Editor Host connected to Shree Office's
 // 190+ FormulaEngine, live file persistence, Undo/Redo, Photo Picker, and Glossy themes!
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkSuiteEditorHost(
     openTabs: List<OpenTab>,
@@ -140,6 +147,8 @@ fun WorkSuiteEditorHost(
 ) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val isImeOpen = WindowInsets.isImeVisible
     val crystal = LocalCrystalTheme.current
     val palette = remember(crystal) { wsPaletteFromCrystal(crystal) }
 
@@ -175,8 +184,10 @@ fun WorkSuiteEditorHost(
     }
     var selectedRow by remember(activeTab.tabId) { mutableIntStateOf(0) }
     var selectedCol by remember(activeTab.tabId) { mutableIntStateOf(0) }
-    var selectedFullRow by remember(activeTab.tabId) { mutableStateOf<Int?>(null) }
-    var selectedFullCol by remember(activeTab.tabId) { mutableStateOf<Int?>(null) }
+    var selectedRowRange by remember(activeTab.tabId) { mutableStateOf<IntRange?>(null) }
+    var selectedColRange by remember(activeTab.tabId) { mutableStateOf<IntRange?>(null) }
+    val selectedFullRow = selectedRowRange?.first
+    val selectedFullCol = selectedColRange?.first
     var selectAll by remember(activeTab.tabId) { mutableStateOf(false) }
     var isInlineEditing by remember(activeTab.tabId) { mutableStateOf(false) }
 
@@ -221,6 +232,9 @@ fun WorkSuiteEditorHost(
     var clipboardComputed by remember { mutableStateOf("") }
     var clipboardStyle by remember { mutableStateOf<WsCellStyle?>(null) }
     var sheetFormatPainterStyle by remember(activeTab.tabId) { mutableStateOf<WsCellStyle?>(null) }
+    // Remember the last inserted row/column count independently for each sheet tab
+    val lastInsertRowCounts = remember(activeTab.tabId) { mutableStateMapOf<String, Int>() }
+    val lastInsertColCounts = remember(activeTab.tabId) { mutableStateMapOf<String, Int>() }
 
     var activeDrawTool by remember { mutableStateOf(WsDrawTool.SELECT) }
     var viewMode by remember { mutableStateOf(WsSheetViewMode.NORMAL) }
@@ -240,6 +254,12 @@ fun WorkSuiteEditorHost(
     var showCommentDialog by remember { mutableStateOf(false) }
     var commentTargetKey by remember { mutableStateOf("A1") }
     var showLinkDialog by remember { mutableStateOf(false) }
+    var linkTargetKey by remember { mutableStateOf<String?>(null) }
+    var showFormatCellsDialog by remember { mutableStateOf(false) }
+    var formatCellsTarget by remember { mutableStateOf(0 to 0) }
+    var escDismissSignal by remember { mutableIntStateOf(0) }
+    var isSheetContextMenuOpen by remember { mutableStateOf(false) }
+    var isFormulaBarFocused by remember { mutableStateOf(false) }
     var showRowHeightDialog by remember { mutableStateOf(false) }
     var showColWidthDialog by remember { mutableStateOf(false) }
     var showValidationDialog by remember { mutableStateOf(false) }
@@ -439,8 +459,8 @@ fun WorkSuiteEditorHost(
         val maxC = (latest.effectiveColCount() - 1).coerceAtLeast(0)
         selectedRow = r.coerceIn(0, maxR)
         selectedCol = c.coerceIn(0, maxC)
-        selectedFullRow = null
-        selectedFullCol = null
+        selectedRowRange = null
+        selectedColRange = null
         selectAll = false
         customStatusMsg = null
         val targetKey = wsCellKey(selectedRow, selectedCol)
@@ -452,6 +472,38 @@ fun WorkSuiteEditorHost(
             toast("Applied format to $targetKey")
         }
         formulaText = latest.cells[targetKey].orEmpty()
+    }
+
+    fun performEscKey() {
+        escDismissSignal++
+        if (isInlineEditing || isFormulaBarFocused || formulaText != currentSheet.cells[selectedKey].orEmpty()) {
+            formulaText = currentSheet.cells[selectedKey].orEmpty()
+            isInlineEditing = false
+        }
+        selectedRowRange = null
+        selectedColRange = null
+        selectAll = false
+        sheetFormatPainterStyle = null
+        isFormulaBarFocused = false
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+    }
+
+    fun performTabKey() {
+        val keepInlineEdit = isInlineEditing
+        escDismissSignal++
+        commitPendingCell()
+        val maxC = (currentSheet.effectiveColCount() - 1).coerceAtLeast(0)
+        val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
+        val (nextR, nextC) = if (selectedCol < maxC) {
+            selectedRow to (selectedCol + 1)
+        } else {
+            (selectedRow + 1).coerceAtMost(maxR) to 0
+        }
+        selectCell(nextR, nextC)
+        if (keepInlineEdit && !currentSheet.isProtected) {
+            isInlineEditing = true
+        }
     }
 
     fun insertFormulaHelper(rawFn: String) {
@@ -482,8 +534,17 @@ fun WorkSuiteEditorHost(
         }
     }
 
-    val liveSelectionStatus = remember(currentSheet, selectedRow, selectedCol, selectedFullRow, selectedFullCol, selectAll, evaluatedValues, customStatusMsg) {
-        customStatusMsg ?: currentSheet.computeSelectionStatus(selectedRow, selectedCol, selectedFullRow, selectedFullCol, selectAll, evaluatedValues)
+    val liveSelectionStatus = remember(currentSheet, selectedRow, selectedCol, selectedRowRange, selectedColRange, selectAll, evaluatedValues, customStatusMsg) {
+        customStatusMsg ?: currentSheet.computeSelectionStatus(
+            selectedRow = selectedRow,
+            selectedCol = selectedCol,
+            selectedFullRow = selectedFullRow,
+            selectedFullCol = selectedFullCol,
+            selectAll = selectAll,
+            evaluated = evaluatedValues,
+            selectedRowRange = selectedRowRange,
+            selectedColRange = selectedColRange
+        )
     }
 
     // Build suite-filtered recent files list combining active tabs and saved disk entries
@@ -866,6 +927,24 @@ fun WorkSuiteEditorHost(
             mutateDoc { d ->
                 d.copy(pageSetup = d.pageSetup.copy(customPageHeightPt = if (pt <= 0f) null else pt))
             }
+        },
+        onAdjustIndentDp = { deltaDp ->
+            mutateDoc("Adjusted indent") { d ->
+                val list = d.blocks.toMutableList()
+                if (list.isNotEmpty()) {
+                    val cur = list[safeBlockIdx]
+                    val nextIndent = (cur.style.leftIndentDp + deltaDp).coerceIn(0f, 120f)
+                    list[safeBlockIdx] = cur.copy(style = cur.style.copy(leftIndentDp = nextIndent))
+                }
+                d.copy(blocks = list)
+            }
+        },
+        onAdjustMarginDp = { deltaDp ->
+            mutateDoc("Adjusted margin") { d ->
+                val curM = d.pageSetup.customMarginLeftDp ?: d.pageSetup.margin.dpValue.toFloat()
+                val nextM = (curM + deltaDp).coerceIn(10f, 64f)
+                d.copy(pageSetup = d.pageSetup.copy(customMarginLeftDp = nextM, customMarginRightDp = nextM))
+            }
         }
     )
 
@@ -1009,22 +1088,26 @@ fun WorkSuiteEditorHost(
                                                             }
                                                         }
                                                     }
-                                                    selectedFullRow != null -> {
-                                                        val rr = selectedFullRow!!
+                                                    selectedRowRange != null -> {
+                                                        val rRange = selectedRowRange!!
                                                         val maxC = maxOf(s.effectiveColCount(), 16)
                                                         buildSet {
-                                                            for (cc in 0 until maxC) add(wsCellKey(rr, cc))
-                                                            s.cells.keys.filter { wsParseCellKey(it)?.first == rr }.forEach(::add)
-                                                            s.styles.keys.filter { wsParseCellKey(it)?.first == rr }.forEach(::add)
+                                                            for (rr in rRange) {
+                                                                for (cc in 0 until maxC) add(wsCellKey(rr, cc))
+                                                            }
+                                                            s.cells.keys.filter { (wsParseCellKey(it)?.first ?: -1) in rRange }.forEach(::add)
+                                                            s.styles.keys.filter { (wsParseCellKey(it)?.first ?: -1) in rRange }.forEach(::add)
                                                         }
                                                     }
-                                                    selectedFullCol != null -> {
-                                                        val cc = selectedFullCol!!
+                                                    selectedColRange != null -> {
+                                                        val cRange = selectedColRange!!
                                                         val maxR = maxOf(s.effectiveRowCount(), 45)
                                                         buildSet {
-                                                            for (rr in 0 until maxR) add(wsCellKey(rr, cc))
-                                                            s.cells.keys.filter { wsParseCellKey(it)?.second == cc }.forEach(::add)
-                                                            s.styles.keys.filter { wsParseCellKey(it)?.second == cc }.forEach(::add)
+                                                            for (cc in cRange) {
+                                                                for (rr in 0 until maxR) add(wsCellKey(rr, cc))
+                                                            }
+                                                            s.cells.keys.filter { (wsParseCellKey(it)?.second ?: -1) in cRange }.forEach(::add)
+                                                            s.styles.keys.filter { (wsParseCellKey(it)?.second ?: -1) in cRange }.forEach(::add)
                                                         }
                                                     }
                                                     else -> setOf(selectedKey)
@@ -1206,7 +1289,19 @@ fun WorkSuiteEditorHost(
                                             toast(if (asc) "Sorted ${wsColLetter(selectedCol)} A–Z" else "Sorted ${wsColLetter(selectedCol)} Z–A")
                                         },
                                         onToggleFilter = {
-                                            mutateSheet { it.copy(hasFilter = !it.hasFilter, filterColumn = null, filterValue = null, filterQuery = null) }
+                                            mutateSheet { s ->
+                                                val enabling = !s.hasFilter
+                                                s.copy(
+                                                    hasFilter = enabling,
+                                                    filterHeaderRow = if (enabling) selectedRow else 0,
+                                                    filterColumn = null,
+                                                    filterValue = null,
+                                                    filterQuery = null
+                                                )
+                                            }
+                                            if (!currentSheet.hasFilter) {
+                                                toast("AutoFilter added on Row ${selectedRow + 1}")
+                                            }
                                         },
                                         onDataAction = { act ->
                                             when (act) {
@@ -1272,15 +1367,25 @@ fun WorkSuiteEditorHost(
                                             if (op != "SHEET_INSERT" && !guardEditable()) return@WsSheetsRibbon
                                             when (op) {
                                                 "ROW_INSERT" -> { mutateSheet { it.insertRowAt(selectedRow) }; toast("Inserted row") }
-                                                "ROW_DELETE" -> { mutateSheet { it.deleteRowAt(selectedRow) }; toast("Deleted row") }
+                                                "ROW_DELETE" -> {
+                                                    val rRng = selectedRowRange ?: (selectedRow..selectedRow)
+                                                    mutateSheet { it.deleteRowRange(rRng) }
+                                                    selectedRowRange = null
+                                                    toast("Deleted row(s)")
+                                                }
                                                 "COL_INSERT" -> { mutateSheet { it.insertColAt(selectedCol) }; toast("Inserted column") }
-                                                "COL_DELETE" -> { mutateSheet { it.deleteColAt(selectedCol) }; toast("Deleted column") }
+                                                "COL_DELETE" -> {
+                                                    val cRng = selectedColRange ?: (selectedCol..selectedCol)
+                                                    mutateSheet { it.deleteColRange(cRng) }
+                                                    selectedColRange = null
+                                                    toast("Deleted column(s)")
+                                                }
                                                 "CLEAR_CELL" -> {
                                                     mutateSheet { s ->
                                                         val targets = when {
                                                             selectAll -> s.cells.keys
-                                                            selectedFullRow != null -> s.cells.keys.filter { wsParseCellKey(it)?.first == selectedFullRow }.toSet()
-                                                            selectedFullCol != null -> s.cells.keys.filter { wsParseCellKey(it)?.second == selectedFullCol }.toSet()
+                                                            selectedRowRange != null -> s.cells.keys.filter { (wsParseCellKey(it)?.first ?: -1) in selectedRowRange!! }.toSet()
+                                                            selectedColRange != null -> s.cells.keys.filter { (wsParseCellKey(it)?.second ?: -1) in selectedColRange!! }.toSet()
                                                             else -> setOf(selectedKey)
                                                         }
                                                         s.copy(cells = s.cells - targets)
@@ -1291,8 +1396,8 @@ fun WorkSuiteEditorHost(
                                                     mutateSheet { s ->
                                                         val targets = when {
                                                             selectAll -> s.styles.keys
-                                                            selectedFullRow != null -> s.styles.keys.filter { wsParseCellKey(it)?.first == selectedFullRow }.toSet()
-                                                            selectedFullCol != null -> s.styles.keys.filter { wsParseCellKey(it)?.second == selectedFullCol }.toSet()
+                                                            selectedRowRange != null -> s.styles.keys.filter { (wsParseCellKey(it)?.first ?: -1) in selectedRowRange!! }.toSet()
+                                                            selectedColRange != null -> s.styles.keys.filter { (wsParseCellKey(it)?.second ?: -1) in selectedColRange!! }.toSet()
                                                             else -> setOf(selectedKey)
                                                         }
                                                         s.copy(styles = s.styles - targets)
@@ -1304,8 +1409,8 @@ fun WorkSuiteEditorHost(
                                                         val allKeys = (s.cells.keys + s.styles.keys + s.comments.keys)
                                                         val targets = when {
                                                             selectAll -> allKeys
-                                                            selectedFullRow != null -> allKeys.filter { wsParseCellKey(it)?.first == selectedFullRow }.toSet()
-                                                            selectedFullCol != null -> allKeys.filter { wsParseCellKey(it)?.second == selectedFullCol }.toSet()
+                                                            selectedRowRange != null -> allKeys.filter { (wsParseCellKey(it)?.first ?: -1) in selectedRowRange!! }.toSet()
+                                                            selectedColRange != null -> allKeys.filter { (wsParseCellKey(it)?.second ?: -1) in selectedColRange!! }.toSet()
                                                             else -> setOf(selectedKey)
                                                         }
                                                         s.copy(cells = s.cells - targets, styles = s.styles - targets, comments = s.comments - targets)
@@ -1461,12 +1566,15 @@ fun WorkSuiteEditorHost(
                                     cellAddress = selectedKey,
                                     formulaText = formulaText,
                                     onFormulaChange = { formulaText = it },
-                                    onCommit = { commitPendingCell(); keyboard?.hide() },
-                                    onCancel = { formulaText = currentSheet.cells[selectedKey].orEmpty(); isInlineEditing = false; keyboard?.hide() },
+                                    onCommit = { commitPendingCell(); focusManager.clearFocus(); keyboard?.hide() },
+                                    onCancel = { performEscKey() },
                                     onInsertFx = { showFunctionPicker = true },
                                     onJumpToCell = { addr ->
                                         wsParseCellKey(addr)?.let { (r, c) -> selectCell(r, c) }
-                                    }
+                                    },
+                                    onFocusChanged = { isFormulaBarFocused = it },
+                                    onEscKey = { performEscKey() },
+                                    onTabKey = { performTabKey() }
                                 )
 
                                 // Interactive Slicer Chip Bar (real live filtering!)
@@ -1631,6 +1739,8 @@ fun WorkSuiteEditorHost(
                                     selectedCol = selectedCol,
                                     selectedFullRow = selectedFullRow,
                                     selectedFullCol = selectedFullCol,
+                                    selectedRowRange = selectedRowRange,
+                                    selectedColRange = selectedColRange,
                                     selectAll = selectAll,
                                     precedents = tracePrecedents,
                                     dependents = traceDependents,
@@ -1662,9 +1772,11 @@ fun WorkSuiteEditorHost(
                                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                         } catch (_: Exception) { toast("Invalid URL: $url") }
                                     },
-                                    onSelectRow = { r -> commitPendingCell(); selectedRow = r; selectedFullRow = r; selectedFullCol = null; selectAll = false; customStatusMsg = null },
-                                    onSelectCol = { c -> commitPendingCell(); selectedCol = c; selectedFullCol = c; selectedFullRow = null; selectAll = false; customStatusMsg = null },
-                                    onSelectAll = { commitPendingCell(); selectAll = !selectAll; selectedFullRow = null; selectedFullCol = null; customStatusMsg = null },
+                                    onSelectRow = { r -> commitPendingCell(); selectedRow = r; selectedRowRange = r..r; selectedColRange = null; selectAll = false; customStatusMsg = null },
+                                    onSelectCol = { c -> commitPendingCell(); selectedCol = c; selectedColRange = c..c; selectedRowRange = null; selectAll = false; customStatusMsg = null },
+                                    onSelectRowRange = { rng -> selectedRow = rng.first; selectedRowRange = rng; selectedColRange = null; selectAll = false; customStatusMsg = null },
+                                    onSelectColRange = { rng -> selectedCol = rng.first; selectedColRange = rng; selectedRowRange = null; selectAll = false; customStatusMsg = null },
+                                    onSelectAll = { commitPendingCell(); selectAll = !selectAll; selectedRowRange = null; selectedColRange = null; customStatusMsg = null },
                                     onCellAction = { action, r, c ->
                                         if (action != "COPY" && !guardEditable()) return@WsSheetsGrid
                                         val k = wsCellKey(r, c)
@@ -1697,13 +1809,31 @@ fun WorkSuiteEditorHost(
                                             }
                                             "PAGE_SETUP" -> showPageSetupDialog = true
                                             "BOLD" -> mutateSheet { s -> val cur = s.styles[k] ?: WsCellStyle(); s.copy(styles = s.styles + (k to cur.copy(bold = !cur.bold))) }
+                                            "ITALIC" -> mutateSheet { s -> val cur = s.styles[k] ?: WsCellStyle(); s.copy(styles = s.styles + (k to cur.copy(italic = !cur.italic))) }
                                             "WRAP" -> mutateSheet { s -> val cur = s.styles[k] ?: WsCellStyle(); s.copy(styles = s.styles + (k to cur.copy(wrapText = !cur.wrapText))) }
                                         }
                                     },
                                     onRowAction = { action, r ->
                                         if (!guardEditable()) return@WsSheetsGrid
                                         when (action) {
+                                            "PASTE_ROW" -> {
+                                                if (clipboardVal.isEmpty() && clipboardStyle == null) return@WsSheetsGrid
+                                                mutateSheet { s ->
+                                                    val nc = s.cells.toMutableMap()
+                                                    val ns = s.styles.toMutableMap()
+                                                    val cols = s.effectiveColCount().coerceAtMost(20)
+                                                    for (cc in 0 until cols) {
+                                                        val kk = wsCellKey(r, cc)
+                                                        if (clipboardVal.isNotEmpty()) nc[kk] = clipboardVal
+                                                        clipboardStyle?.let { ns[kk] = it }
+                                                    }
+                                                    s.copy(cells = nc, styles = ns)
+                                                }
+                                                toast("Pasted into Row ${r + 1}")
+                                            }
                                             "INSERT_ABOVE" -> { mutateSheet { it.insertRowAt(r) }; toast("Row inserted") }
+                                            "INSERT_ABOVE_3" -> { mutateSheet { it.insertRowsAt(r, 3) }; toast("3 rows inserted") }
+                                            "INSERT_ABOVE_5" -> { mutateSheet { it.insertRowsAt(r, 5) }; toast("5 rows inserted") }
                                             "INSERT_BELOW" -> { mutateSheet { it.insertRowAt(r + 1) }; toast("Row inserted below") }
                                             "DELETE" -> { mutateSheet { it.deleteRowAt(r) }; toast("Row ${r + 1} deleted") }
                                             "CLEAR" -> { mutateSheet { it.clearRowAt(r) }; formulaText = ""; toast("Row ${r + 1} cleared") }
@@ -1714,7 +1844,24 @@ fun WorkSuiteEditorHost(
                                     onColAction = { action, c ->
                                         if (!guardEditable()) return@WsSheetsGrid
                                         when (action) {
+                                            "PASTE_COL" -> {
+                                                if (clipboardVal.isEmpty() && clipboardStyle == null) return@WsSheetsGrid
+                                                mutateSheet { s ->
+                                                    val nc = s.cells.toMutableMap()
+                                                    val ns = s.styles.toMutableMap()
+                                                    val rows = s.effectiveRowCount().coerceAtMost(40)
+                                                    for (rr in 0 until rows) {
+                                                        val kk = wsCellKey(rr, c)
+                                                        if (clipboardVal.isNotEmpty()) nc[kk] = clipboardVal
+                                                        clipboardStyle?.let { ns[kk] = it }
+                                                    }
+                                                    s.copy(cells = nc, styles = ns)
+                                                }
+                                                toast("Pasted into Column ${wsColLetter(c)}")
+                                            }
                                             "INSERT_LEFT" -> { mutateSheet { it.insertColAt(c) }; toast("Column inserted") }
+                                            "INSERT_LEFT_3" -> { mutateSheet { it.insertColsAt(c, 3) }; toast("3 columns inserted") }
+                                            "INSERT_LEFT_5" -> { mutateSheet { it.insertColsAt(c, 5) }; toast("5 columns inserted") }
                                             "INSERT_RIGHT" -> { mutateSheet { it.insertColAt(c + 1) }; toast("Column inserted right") }
                                             "DELETE" -> { mutateSheet { it.deleteColAt(c) }; toast("Column deleted") }
                                             "CLEAR" -> { mutateSheet { it.clearColAt(c) }; formulaText = ""; toast("Column cleared") }
@@ -1735,6 +1882,105 @@ fun WorkSuiteEditorHost(
                                     onZoomFactor = { factor ->
                                         zoomPercent = (zoomPercent * factor).roundToInt().coerceIn(50, 200)
                                     },
+                                    hasClipboard = clipboardVal.isNotEmpty() || clipboardStyle != null,
+                                    onUpdatePageBreak = { isRow, fromIdx, toIdx ->
+                                        mutatePageSetup { ps ->
+                                            if (isRow) {
+                                                ps.copy(pageBreaks = (ps.pageBreaks - fromIdx) + toIdx)
+                                            } else {
+                                                ps.copy(colPageBreaks = (ps.colPageBreaks - fromIdx) + toIdx)
+                                            }
+                                        }
+                                        toast(if (isRow) "Row break moved to Row ${toIdx + 1}" else "Col break moved to ${wsColLetter(toIdx)}")
+                                    },
+                                    onAddPageBreakAt = { isRow, idx ->
+                                        mutatePageSetup { ps ->
+                                            if (isRow) {
+                                                ps.copy(pageBreaks = if (idx in ps.pageBreaks) ps.pageBreaks - idx else ps.pageBreaks + idx)
+                                            } else {
+                                                ps.copy(colPageBreaks = if (idx in ps.colPageBreaks) ps.colPageBreaks - idx else ps.colPageBreaks + idx)
+                                            }
+                                        }
+                                        toast(if (isRow) "Toggled row break at Row ${idx + 1}" else "Toggled col break at ${wsColLetter(idx)}")
+                                    },
+                                    onResetPageBreaks = {
+                                        mutatePageSetup { it.copy(pageBreaks = emptySet(), colPageBreaks = emptySet()) }
+                                        toast("All page breaks reset")
+                                    },
+                                    onClearSelection = {
+                                        selectedRowRange = null
+                                        selectedColRange = null
+                                        selectAll = false
+                                    },
+                                    lastInsertRowCount = lastInsertRowCounts[currentSheet.id] ?: 1,
+                                    lastInsertColCount = lastInsertColCounts[currentSheet.id] ?: 1,
+                                    onInsertRowsCount = { r, cnt ->
+                                        if (guardEditable()) {
+                                            val safe = cnt.coerceIn(1, 99)
+                                            lastInsertRowCounts[currentSheet.id] = safe
+                                            mutateSheet { it.insertRowsAt(r, safe) }
+                                            toast("Inserted $safe row(s)")
+                                        }
+                                    },
+                                    onInsertColsCount = { c, cnt ->
+                                        if (guardEditable()) {
+                                            val safe = cnt.coerceIn(1, 99)
+                                            lastInsertColCounts[currentSheet.id] = safe
+                                            mutateSheet { it.insertColsAt(c, safe) }
+                                            toast("Inserted $safe column(s)")
+                                        }
+                                    },
+                                    onSetRowHeight = { r, h ->
+                                        if (guardEditable()) {
+                                            mutateSheet { s -> s.copy(rowHeightsDp = s.rowHeightsDp + (r to h.coerceIn(16f, 140f))) }
+                                        }
+                                    },
+                                    onSetColWidth = { c, w ->
+                                        if (guardEditable()) {
+                                            mutateSheet { s -> s.copy(colWidthsDp = s.colWidthsDp + (c to w.coerceIn(36f, 280f))) }
+                                        }
+                                    },
+                                    onSetCellFillColor = { r, c, col ->
+                                        if (guardEditable()) {
+                                            val k = wsCellKey(r, c)
+                                            mutateSheet { s ->
+                                                val cur = s.styles[k] ?: WsCellStyle()
+                                                s.copy(styles = s.styles + (k to cur.copy(fillColor = col)))
+                                            }
+                                        }
+                                    },
+                                    onSetCellTextColor = { r, c, col ->
+                                        if (guardEditable()) {
+                                            val k = wsCellKey(r, c)
+                                            mutateSheet { s ->
+                                                val cur = s.styles[k] ?: WsCellStyle()
+                                                s.copy(styles = s.styles + (k to cur.copy(textColor = col)))
+                                            }
+                                        }
+                                    },
+                                    onOpenFormatCells = { r, c ->
+                                        if (guardEditable()) {
+                                            selectCell(r, c)
+                                            formatCellsTarget = r to c
+                                            showFormatCellsDialog = true
+                                        }
+                                    },
+                                    onOpenHyperlink = { r, c ->
+                                        if (guardEditable()) {
+                                            selectCell(r, c)
+                                            linkTargetKey = wsCellKey(r, c)
+                                            showLinkDialog = true
+                                        }
+                                    },
+                                    onUpdatePrintAreaBounds = { minR, maxR, minC, maxC ->
+                                        val area = PrintEngine.formatPrintAreaBounds(minR, maxR, minC, maxC)
+                                        mutatePageSetup { it.copy(printArea = area) }
+                                        toast("Print Area: $area")
+                                    },
+                                    escDismissSignal = escDismissSignal,
+                                    onContextMenuOpenChanged = { isSheetContextMenuOpen = it },
+                                    onEscKey = { performEscKey() },
+                                    onTabKey = { performTabKey() },
                                     modifier = Modifier.weight(1f).fillMaxWidth()
                                 )
 
@@ -1765,6 +2011,130 @@ fun WorkSuiteEditorHost(
                                     }
                                 }
 
+                                // Smart Thumb-Zone Contextual Bar (Live Math Stats, Insert Row/Col Stepper, Height/Width)
+                                WsSelectionContextualBar(
+                                    sheet = currentSheet,
+                                    evaluatedValues = evaluatedValues,
+                                    selectedRowRange = selectedRowRange,
+                                    selectedColRange = selectedColRange,
+                                    selectAll = selectAll,
+                                    lastInsertRowCount = lastInsertRowCounts[currentSheet.id] ?: 1,
+                                    lastInsertColCount = lastInsertColCounts[currentSheet.id] ?: 1,
+                                    hasClipboard = clipboardVal.isNotEmpty() || clipboardStyle != null,
+                                    onInsertRowsCount = { rng, cnt ->
+                                        if (guardEditable()) {
+                                            val safe = cnt.coerceIn(1, 99)
+                                            lastInsertRowCounts[currentSheet.id] = safe
+                                            mutateSheet { it.insertRowsAt(rng.first, safe) }
+                                            toast("Inserted $safe row(s)")
+                                        }
+                                    },
+                                    onInsertColsCount = { rng, cnt ->
+                                        if (guardEditable()) {
+                                            val safe = cnt.coerceIn(1, 99)
+                                            lastInsertColCounts[currentSheet.id] = safe
+                                            mutateSheet { it.insertColsAt(rng.first, safe) }
+                                            toast("Inserted $safe column(s)")
+                                        }
+                                    },
+                                    onSetRowHeightRange = { rng, h ->
+                                        if (guardEditable()) {
+                                            val safeH = h.coerceIn(16f, 140f)
+                                            mutateSheet { s ->
+                                                val updates = rng.associateWith { safeH }
+                                                s.copy(rowHeightsDp = s.rowHeightsDp + updates)
+                                            }
+                                        }
+                                    },
+                                    onSetColWidthRange = { rng, w ->
+                                        if (guardEditable()) {
+                                            val safeW = w.coerceIn(36f, 280f)
+                                            mutateSheet { s ->
+                                                val updates = rng.associateWith { safeW }
+                                                s.copy(colWidthsDp = s.colWidthsDp + updates)
+                                            }
+                                        }
+                                    },
+                                    onAutoFitColRange = { rng ->
+                                        if (guardEditable()) {
+                                            mutateSheet { s ->
+                                                var next = s
+                                                for (cc in rng) next = next.autoFitCol(cc)
+                                                next
+                                            }
+                                            toast("Auto-fitted column(s)")
+                                        }
+                                    },
+                                    onSortCol = { col, asc ->
+                                        if (guardEditable()) {
+                                            mutateSheet { it.sortByColumn(col, asc) }
+                                            toast(if (asc) "Sorted ${wsColLetter(col)} A–Z" else "Sorted ${wsColLetter(col)} Z–A")
+                                        }
+                                    },
+                                    onPasteSelection = {
+                                        if (guardEditable()) {
+                                            mutateSheet { s ->
+                                                val nc = s.cells.toMutableMap()
+                                                val ns = s.styles.toMutableMap()
+                                                selectedRowRange?.forEach { rr ->
+                                                    for (cc in 0 until s.effectiveColCount().coerceAtMost(20)) {
+                                                        val k = wsCellKey(rr, cc)
+                                                        if (clipboardVal.isNotEmpty()) nc[k] = clipboardVal
+                                                        clipboardStyle?.let { ns[k] = it }
+                                                    }
+                                                }
+                                                selectedColRange?.forEach { cc ->
+                                                    for (rr in 0 until s.effectiveRowCount().coerceAtMost(40)) {
+                                                        val k = wsCellKey(rr, cc)
+                                                        if (clipboardVal.isNotEmpty()) nc[k] = clipboardVal
+                                                        clipboardStyle?.let { ns[k] = it }
+                                                    }
+                                                }
+                                                s.copy(cells = nc, styles = ns)
+                                            }
+                                            toast("Pasted across selection")
+                                        }
+                                    },
+                                    onClearSelectionCells = {
+                                        if (guardEditable()) {
+                                            mutateSheet { s ->
+                                                when {
+                                                    selectAll -> s.copy(cells = emptyMap())
+                                                    selectedRowRange != null -> s.clearRowRange(selectedRowRange!!)
+                                                    selectedColRange != null -> s.clearColRange(selectedColRange!!)
+                                                    else -> s
+                                                }
+                                            }
+                                            formulaText = ""
+                                            toast("Cleared selection")
+                                        }
+                                    },
+                                    onDeleteSelectionRange = {
+                                        if (guardEditable()) {
+                                            when {
+                                                selectedRowRange != null -> {
+                                                    val rng = selectedRowRange!!
+                                                    mutateSheet { it.deleteRowRange(rng) }
+                                                    selectedRowRange = null
+                                                    toast("Deleted selected row(s)")
+                                                }
+                                                selectedColRange != null -> {
+                                                    val rng = selectedColRange!!
+                                                    mutateSheet { it.deleteColRange(rng) }
+                                                    selectedColRange = null
+                                                    toast("Deleted selected column(s)")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onClearSelectionMode = {
+                                        selectedRowRange = null
+                                        selectedColRange = null
+                                        selectAll = false
+                                    },
+                                    onToast = ::toast
+                                )
+
                                 // Fixed unscaled sheet tab strip & bottom status bar
                                 WsSheetTabStrip(
                                     sheets = sheets,
@@ -1772,6 +2142,9 @@ fun WorkSuiteEditorHost(
                                     onSelectSheet = {
                                         commitPendingCell()
                                         activeSheetIndex = it
+                                        selectedRowRange = null
+                                        selectedColRange = null
+                                        selectAll = false
                                         formulaText = sheets[it].cells[selectedKey].orEmpty()
                                         pushWorkbook()
                                     },
@@ -1780,6 +2153,9 @@ fun WorkSuiteEditorHost(
                                         val nextNum = sheets.size + 1
                                         sheets.add(WsSheetData("s_$nextNum", "Sheet$nextNum"))
                                         activeSheetIndex = sheets.lastIndex
+                                        selectedRowRange = null
+                                        selectedColRange = null
+                                        selectAll = false
                                         formulaText = ""
                                         pushWorkbook()
                                     },
@@ -1796,15 +2172,41 @@ fun WorkSuiteEditorHost(
                                             activeSheetIndex = idx.coerceAtMost(sheets.lastIndex)
                                             pushWorkbook()
                                         }
+                                    },
+                                    onSetSheetTabColor = { idx, hex ->
+                                        sheets[idx] = sheets[idx].copy(tabColorHex = hex)
+                                        pushWorkbook()
+                                        toast(if (hex == null) "Tab color reset" else "Tab color updated")
+                                    },
+                                    onMoveSheet = { fromIdx, toIdx ->
+                                        if (fromIdx in sheets.indices && toIdx in sheets.indices && fromIdx != toIdx) {
+                                            val curId = sheets[activeSheetIndex].id
+                                            val moved = sheets.removeAt(fromIdx)
+                                            sheets.add(toIdx, moved)
+                                            activeSheetIndex = sheets.indexOfFirst { it.id == curId }.coerceAtLeast(0)
+                                            pushWorkbook()
+                                        }
                                     }
                                 )
 
+                                val sheetsShowEditKeys = isInlineEditing ||
+                                    isFormulaBarFocused ||
+                                    isImeOpen ||
+                                    formulaText != currentSheet.cells[selectedKey].orEmpty() ||
+                                    selectedRowRange != null ||
+                                    selectedColRange != null ||
+                                    selectAll ||
+                                    sheetFormatPainterStyle != null ||
+                                    isSheetContextMenuOpen
                                 WsStatusBar(
                                     statusText = liveSelectionStatus,
                                     viewMode = viewMode,
                                     zoomPercent = zoomPercent,
                                     onSetViewMode = { viewMode = it },
-                                    onZoomChange = { zoomPercent = it }
+                                    onZoomChange = { zoomPercent = it },
+                                    showEditKeys = sheetsShowEditKeys,
+                                    onEscKey = { performEscKey() },
+                                    onTabKey = { performTabKey() }
                                 )
                             }
 
@@ -1933,6 +2335,14 @@ fun WorkSuiteEditorHost(
                                                 }
                                             },
                                             onSelectSlide = { activeSlideIndex = it },
+                                            onMoveSlide = { fromIdx, toIdx ->
+                                                if (fromIdx in slideItems.indices && toIdx in slideItems.indices && fromIdx != toIdx) {
+                                                    val moved = slideItems.removeAt(fromIdx)
+                                                    slideItems.add(toIdx, moved)
+                                                    activeSlideIndex = toIdx
+                                                    onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                                                }
+                                            },
                                             onUpdateTitle = {
                                                 slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(title = it)
                                                 onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
@@ -2151,14 +2561,28 @@ fun WorkSuiteEditorHost(
             )
         }
         if (showLinkDialog) {
+            val tgtKey = linkTargetKey ?: selectedKey
             WsHyperlinkDialog(
-                cellKey = selectedKey,
-                initialText = currentSheet.cells[selectedKey].orEmpty(),
-                initialUrl = currentSheet.links[selectedKey].orEmpty(),
-                onDismiss = { showLinkDialog = false },
+                cellKey = tgtKey,
+                initialText = currentSheet.cells[tgtKey].orEmpty(),
+                initialUrl = currentSheet.links[tgtKey].orEmpty(),
+                onDismiss = { showLinkDialog = false; linkTargetKey = null },
                 onSave = { lbl, url ->
-                    mutateSheet { s -> s.copy(cells = s.cells + (selectedKey to lbl), links = s.links + (selectedKey to url)) }
-                    formulaText = lbl
+                    mutateSheet { s -> s.copy(cells = s.cells + (tgtKey to lbl), links = s.links + (tgtKey to url)) }
+                    if (tgtKey == selectedKey) formulaText = lbl
+                    linkTargetKey = null
+                }
+            )
+        }
+        if (showFormatCellsDialog) {
+            val tgtKey = wsCellKey(formatCellsTarget.first, formatCellsTarget.second)
+            WsFormatCellsDialog(
+                cellKey = tgtKey,
+                initial = currentSheet.styles[tgtKey] ?: WsCellStyle(),
+                onDismiss = { showFormatCellsDialog = false },
+                onApply = { updatedStyle ->
+                    mutateSheet { s -> s.copy(styles = s.styles + (tgtKey to updatedStyle)) }
+                    toast("Formatted $tgtKey")
                 }
             )
         }

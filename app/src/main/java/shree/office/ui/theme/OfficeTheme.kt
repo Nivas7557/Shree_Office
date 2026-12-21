@@ -139,42 +139,42 @@ enum class AppThemePalette(
         swatchStops = listOf(Color(0xFFFB923C), Color(0xFFC2410C))
     ),
 
-    // --- 4 Gradient Crystal Palettes ---
+    // --- 4 Fresh Modern Gradient Crystal Palettes ---
     AURORA_MIST(
-        label = "Aurora",
+        label = "Aurora Borealis",
         isGradient = true,
-        previewColorsDark = listOf(Color(0xFF07191A), Color(0xFF0E2235), Color(0xFF181432)),
-        previewColorsLight = listOf(Color(0xFFE6FAF5), Color(0xFFEAF4FF), Color(0xFFF3EEFF)),
-        accentDark = Color(0xFF2DD4BF),
-        accentLight = Color(0xFF0F766E),
-        swatchStops = listOf(Color(0xFF14B8A6), Color(0xFF2563EB), Color(0xFF6D28D9))
+        previewColorsDark = listOf(Color(0xFF061C1B), Color(0xFF0A2438), Color(0xFF1A1238)),
+        previewColorsLight = listOf(Color(0xFFE0FBF3), Color(0xFFE6F2FF), Color(0xFFF2EBFF)),
+        accentDark = Color(0xFF2EE6C5),
+        accentLight = Color(0xFF0D7A6E),
+        swatchStops = listOf(Color(0xFF10D9B5), Color(0xFF3B82F6), Color(0xFF8B5CF6))
     ),
     OCEAN_TWILIGHT(
-        label = "Ocean",
+        label = "Deep Lagoon",
         isGradient = true,
-        previewColorsDark = listOf(Color(0xFF071525), Color(0xFF0C2338), Color(0xFF0B1120)),
-        previewColorsLight = listOf(Color(0xFFE3F4FF), Color(0xFFEDF4FF), Color(0xFFE4ECFA)),
+        previewColorsDark = listOf(Color(0xFF051829), Color(0xFF0B2942), Color(0xFF0E1730)),
+        previewColorsLight = listOf(Color(0xFFDCF3FF), Color(0xFFE6F0FF), Color(0xFFE8EDFC)),
         accentDark = Color(0xFF38BDF8),
         accentLight = Color(0xFF0369A1),
-        swatchStops = listOf(Color(0xFF38BDF8), Color(0xFF0284C7), Color(0xFF1E3A8A))
+        swatchStops = listOf(Color(0xFF06B6D4), Color(0xFF2563EB), Color(0xFF3730A3))
     ),
     SUNSET_PRISM(
-        label = "Sunset",
+        label = "Solar Coral",
         isGradient = true,
-        previewColorsDark = listOf(Color(0xFF231018), Color(0xFF1E132B), Color(0xFF12101F)),
-        previewColorsLight = listOf(Color(0xFFFFEDE6), Color(0xFFFCEEF6), Color(0xFFF1EFFE)),
-        accentDark = Color(0xFFFB7185),
-        accentLight = Color(0xFFBE123C),
-        swatchStops = listOf(Color(0xFFFB7185), Color(0xFFE11D48), Color(0xFF6B21A8))
+        previewColorsDark = listOf(Color(0xFF241016), Color(0xFF23132E), Color(0xFF121024)),
+        previewColorsLight = listOf(Color(0xFFFFEAE2), Color(0xFFFEEAF4), Color(0xFFF1EBFE)),
+        accentDark = Color(0xFFFF7A90),
+        accentLight = Color(0xFFC81E4C),
+        swatchStops = listOf(Color(0xFFFB923C), Color(0xFFF43F5E), Color(0xFF9333EA))
     ),
     COSMIC_MINT(
-        label = "Cosmic Mint",
+        label = "Jade Horizon",
         isGradient = true,
-        previewColorsDark = listOf(Color(0xFF071B18), Color(0xFF0D202F), Color(0xFF13132B)),
-        previewColorsLight = listOf(Color(0xFFE4FBEF), Color(0xFFE6F6FB), Color(0xFFEEF0FE)),
-        accentDark = Color(0xFF34D399),
+        previewColorsDark = listOf(Color(0xFF061E19), Color(0xFF0B262B), Color(0xFF141833)),
+        previewColorsLight = listOf(Color(0xFFDDFBEA), Color(0xFFE2F7F6), Color(0xFFECEFFD)),
+        accentDark = Color(0xFF4ADE80),
         accentLight = Color(0xFF047857),
-        swatchStops = listOf(Color(0xFF34D399), Color(0xFF0EA5E9), Color(0xFF4338CA))
+        swatchStops = listOf(Color(0xFF22C55E), Color(0xFF06B6D4), Color(0xFF4F46E5))
     );
 
     companion object {
@@ -203,8 +203,10 @@ data class CrystalPaletteTokens(
     val cardBg: Color,
     val cardElevatedBg: Color,
     val popoverBg: Color,
+    val glassPopoverBg: Color,
     val dockBg: Color,
     val hairlineBorder: Color,
+    val glassRimColor: Color,
     val specularRim: Brush,
     val cardGradient: Brush,
     val glossTopHighlight: Color,
@@ -240,8 +242,9 @@ private fun buildCrystalTokens(
         glossyPolymorphic -> Color.White.copy(alpha = 0.90f)
         else -> Color(0xFFF8FAFC)
     }
-    // High-opacity frosted popover surface so underlying text/grids NEVER bleed through menus or modals
-    val popoverBg = if (isDark) Color(0xFF101725).copy(alpha = 0.97f) else Color(0xFFFFFFFF).copy(alpha = 0.98f)
+    // High-opacity popover fallback and genuinely translucent crystal glass popover token
+    val popoverBg = if (isDark) Color(0xFF101725).copy(alpha = 0.96f) else Color(0xFFFFFFFF).copy(alpha = 0.97f)
+    val glassPopoverBg = if (isDark) Color(0xFF0E1626).copy(alpha = 0.72f) else Color(0xFFF8FAFC).copy(alpha = 0.76f)
     val dockBg = when {
         isDark && glossyPolymorphic -> Color(0xFF0D1422).copy(alpha = 0.88f)
         isDark -> Color(0xFF0F1522).copy(alpha = 0.96f)
@@ -252,16 +255,16 @@ private fun buildCrystalTokens(
     val cardGradient = when {
         isDark && glossyPolymorphic -> Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.055f),
-                Color.Transparent,
-                Color.Black.copy(alpha = 0.14f)
+                Color.White.copy(alpha = 0.14f),
+                Color.White.copy(alpha = 0.03f),
+                Color.Black.copy(alpha = 0.16f)
             )
         )
         !isDark && glossyPolymorphic -> Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.36f),
-                Color.Transparent,
-                accent.copy(alpha = 0.03f)
+                Color.White.copy(alpha = 0.48f),
+                Color.White.copy(alpha = 0.12f),
+                accent.copy(alpha = 0.06f)
             )
         )
         else -> Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
@@ -271,6 +274,11 @@ private fun buildCrystalTokens(
         Color.White.copy(alpha = if (glossyPolymorphic) 0.13f else 0.09f)
     } else {
         Color(0xFF0F172A).copy(alpha = if (glossyPolymorphic) 0.10f else 0.08f)
+    }
+    val glassRimColor = if (isDark) {
+        Color.White.copy(alpha = 0.30f)
+    } else {
+        Color.White.copy(alpha = 0.88f)
     }
 
     val specularRim = if (glossyPolymorphic) {
@@ -303,8 +311,10 @@ private fun buildCrystalTokens(
         cardBg = cardBg,
         cardElevatedBg = cardElevatedBg,
         popoverBg = popoverBg,
+        glassPopoverBg = glassPopoverBg,
         dockBg = dockBg,
         hairlineBorder = hairlineBorder,
+        glassRimColor = glassRimColor,
         specularRim = specularRim,
         cardGradient = cardGradient,
         glossTopHighlight = glossTopHighlight,

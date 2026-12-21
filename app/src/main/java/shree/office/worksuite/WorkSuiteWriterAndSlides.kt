@@ -7,9 +7,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +53,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import shree.office.ui.components.CrystalFloatingPopup
+import shree.office.ui.components.springPressScale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -453,6 +458,7 @@ fun WsSlidesRibbon(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WsSlidesCanvas(
     slides: List<WsSlideItem>,
@@ -465,6 +471,7 @@ fun WsSlidesCanvas(
     onAddStroke: (WsInkStroke) -> Unit,
     onEraseNear: (Offset) -> Unit,
     onSelectSlide: (Int) -> Unit,
+    onMoveSlide: ((fromIdx: Int, toIdx: Int) -> Unit)? = null,
     onUpdateTitle: (String) -> Unit,
     onUpdateSubtitle: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -531,6 +538,25 @@ fun WsSlidesCanvas(
                 shape = RoundedCornerShape(6.dp)
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    // Subtle smart alignment center crosshairs
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val guideColor = slideText.copy(alpha = 0.08f)
+                        val guideDash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                        drawLine(
+                            color = guideColor,
+                            start = Offset(size.width / 2f, 8f),
+                            end = Offset(size.width / 2f, size.height - 8f),
+                            strokeWidth = 1f,
+                            pathEffect = guideDash
+                        )
+                        drawLine(
+                            color = guideColor,
+                            start = Offset(8f, size.height / 2f),
+                            end = Offset(size.width - 8f, size.height / 2f),
+                            strokeWidth = 1f,
+                            pathEffect = guideDash
+                        )
+                    }
                     // Subtle accent bar at top
                     Box(Modifier.fillMaxWidth().height(5.dp).background(accentCol).align(Alignment.TopCenter))
 
@@ -665,29 +691,88 @@ fun WsSlidesCanvas(
             }
         }
 
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        var thumbContextIdx by remember { mutableStateOf<Int?>(null) }
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             slides.forEachIndexed { idx, s ->
                 val bg = Color(s.bgHex)
                 val fg = s.textHex?.let { Color(it) } ?: if (bg.red + bg.green + bg.blue < 1.2f) Color.White else p.textSecondary
-                Box(
-                    modifier = Modifier
-                        .width(88.dp)
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(bg)
-                        .border(if (idx == activeIndex) 2.dp else 0.8.dp, if (idx == activeIndex) p.slidesOrange else p.strongDivider, RoundedCornerShape(5.dp))
-                        .clickable { onSelectSlide(idx) }
-                        .padding(6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("${idx + 1}. ${s.title.take(10)}", fontSize = 9.sp, color = fg, maxLines = 1)
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .width(92.dp)
+                            .aspectRatio(16f / 9f)
+                            .springPressScale()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(bg)
+                            .border(if (idx == activeIndex) 2.dp else 0.8.dp, if (idx == activeIndex) p.slidesOrange else p.strongDivider, RoundedCornerShape(6.dp))
+                            .combinedClickable(
+                                onClick = { onSelectSlide(idx) },
+                                onLongClick = { if (onMoveSlide != null && slides.size > 1) thumbContextIdx = idx }
+                            )
+                            .padding(6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("${idx + 1}. ${s.title.take(10)}", fontSize = 9.sp, color = fg, maxLines = 1)
+                    }
+                    CrystalFloatingPopup(expanded = thumbContextIdx == idx, onDismissRequest = { thumbContextIdx = null }) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (idx > 0 && onMoveSlide != null) {
+                                Text(
+                                    "◀ Move",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = p.textPrimary,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(CircleShape)
+                                        .background(p.inputBg)
+                                        .clickable { onMoveSlide(idx, idx - 1); thumbContextIdx = null }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                            if (idx < slides.lastIndex && onMoveSlide != null) {
+                                Text(
+                                    "Move ▶",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = p.textPrimary,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(CircleShape)
+                                        .background(p.inputBg)
+                                        .clickable { onMoveSlide(idx, idx + 1); thumbContextIdx = null }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                            Text(
+                                "Select",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.slidesOrange,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .background(p.slidesOrange.copy(alpha = 0.14f))
+                                    .clickable { onSelectSlide(idx); thumbContextIdx = null }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-// Fullscreen Interactive Slideshow Player!
+// Fullscreen Interactive Slideshow Player with Live Laser/Pen Annotation Overlay!
 @Composable
 fun WsSlideshowPlayer(
     slides: List<WsSlideItem>,
@@ -695,6 +780,10 @@ fun WsSlideshowPlayer(
     onExit: () -> Unit
 ) {
     var idx by remember { mutableIntStateOf(0) }
+    var penActive by remember { mutableStateOf(false) }
+    val slideInk = remember { mutableStateListOf<List<Offset>>() }
+    val currentStroke = remember { mutableStateListOf<Offset>() }
+
     Dialog(onDismissRequest = onExit, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             AnimatedContent(
@@ -705,7 +794,14 @@ fun WsSlideshowPlayer(
                         else -> fadeIn() togetherWith fadeOut()
                     }
                 },
-                modifier = Modifier.fillMaxSize().clickable { if (idx < slides.lastIndex) idx++ else onExit() },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(enabled = !penActive) {
+                        if (idx < slides.lastIndex) {
+                            idx++
+                            slideInk.clear()
+                        } else onExit()
+                    },
                 label = "ws_slideshow_play"
             ) { curIdx ->
                 val s = slides.getOrElse(curIdx) { WsSlideItem() }
@@ -739,19 +835,78 @@ fun WsSlideshowPlayer(
                     }
                 }
             }
+
+            // Live Presenter Laser/Pen Overlay
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (penActive) Modifier.pointerInput(idx) {
+                            detectDragGestures(
+                                onDragStart = { start -> currentStroke.clear(); currentStroke.add(start) },
+                                onDrag = { ch, _ -> ch.consume(); currentStroke.add(ch.position) },
+                                onDragEnd = {
+                                    if (currentStroke.size > 1) slideInk.add(currentStroke.toList())
+                                    currentStroke.clear()
+                                }
+                            )
+                        } else Modifier
+                    )
+            ) {
+                fun drawLaser(pts: List<Offset>) {
+                    if (pts.size < 2) return
+                    val path = Path().apply { moveTo(pts.first().x, pts.first().y); pts.drop(1).forEach { lineTo(it.x, it.y) } }
+                    drawPath(path, Color(0xFFEF4444).copy(alpha = 0.85f), style = Stroke(6.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+                slideInk.forEach(::drawLaser)
+                if (currentStroke.size > 1) drawLaser(currentStroke)
+            }
+
             Row(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(20.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(20.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(28.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable { if (idx > 0) idx-- }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable { if (idx > 0) { idx--; slideInk.clear() } }, contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Previous", tint = Color.White)
                 }
                 Text("${idx + 1} / ${slides.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable { if (idx < slides.lastIndex) idx++ else onExit() }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable { if (idx < slides.lastIndex) { idx++; slideInk.clear() } else onExit() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next", tint = Color.White)
                 }
-                Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onExit), contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (penActive) "Pen ON" else "Pen",
+                    color = if (penActive) Color(0xFFFCA5A5) else Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(if (penActive) Color(0xFFDC2626).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.14f))
+                        .clickable { penActive = !penActive }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+                if (slideInk.isNotEmpty()) {
+                    Text(
+                        text = "Clear",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable { slideInk.clear() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onExit), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Close, contentDescription = "Exit", tint = Color.White)
                 }
             }

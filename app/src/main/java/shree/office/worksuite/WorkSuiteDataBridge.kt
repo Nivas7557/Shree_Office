@@ -189,7 +189,8 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
         footerText = pageSetup.footerText,
         frozenRows = frozenRows,
         frozenCols = frozenCols,
-        pageSetup = pageSetup.toWsPageSetup()
+        pageSetup = pageSetup.toWsPageSetup(),
+        tabColorHex = tabColorHex
     )
 }
 
@@ -379,7 +380,8 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
         pageSetup = pageSetup.toSheetPageSetup(existing.pageSetup).copy(
             headerText = headerText,
             footerText = footerText
-        )
+        ),
+        tabColorHex = tabColorHex
     )
 }
 

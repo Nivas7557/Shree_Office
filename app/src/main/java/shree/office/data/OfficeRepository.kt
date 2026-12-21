@@ -152,6 +152,22 @@ class OfficeRepository(private val context: Context) {
         prefs.edit().putString("default_paper_theme", theme.name).apply()
     }
 
+    // Persists spring micro-animations, crystal translucent popups, and tap-again quick menu behavior
+    fun getSpringAnimationsEnabled(): Boolean = prefs.getBoolean("spring_animations_enabled", true)
+    fun setSpringAnimationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("spring_animations_enabled", enabled).apply()
+    }
+
+    fun getGlassPopupsEnabled(): Boolean = prefs.getBoolean("glass_popups_enabled", true)
+    fun setGlassPopupsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("glass_popups_enabled", enabled).apply()
+    }
+
+    fun getTapAgainContextMenuEnabled(): Boolean = prefs.getBoolean("tap_again_context_menu", true)
+    fun setTapAgainContextMenuEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("tap_again_context_menu", enabled).apply()
+    }
+
     // Persists independent Word & Excel Ribbon modes (Essential / Pro / Custom) and Custom Pro tool IDs
     fun getWordRibbonConfig(): SuiteRibbonConfig = loadRibbonConfig(
         jsonKey = "word_ribbon_config_json",

@@ -122,7 +122,7 @@ private fun WsWriterHomeRibbonRow(
                     st.fontFamily.equals("Courier New", true) -> "Mono Code"
                     else -> "Modern Sans"
                 }
-                WsRibbonSelectBox(displayFam, 86) { onSetOpenMenu("font_fam") }
+                WsRibbonSelectBox(displayFam, 68) { onSetOpenMenu("font_fam") }
                 DropdownMenu(
                     expanded = openMenu == "font_fam",
                     onDismissRequest = { onSetOpenMenu(null) },
@@ -139,7 +139,7 @@ private fun WsWriterHomeRibbonRow(
                 }
             }
             Box {
-                WsRibbonSelectBox("${st.fontSizeSp.toInt()}", 44) { onSetOpenMenu("font_sz") }
+                WsRibbonSelectBox("${st.fontSizeSp.toInt()}", 36) { onSetOpenMenu("font_sz") }
                 DropdownMenu(
                     expanded = openMenu == "font_sz",
                     onDismissRequest = { onSetOpenMenu(null) },

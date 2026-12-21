@@ -46,6 +46,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,11 +80,15 @@ import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
 import shree.office.navigation.AppRoute
 import shree.office.ui.components.HomeCreateRollupOverlay
+import shree.office.ui.components.LocalGlassPopupsEnabled
 import shree.office.ui.components.LocalShareDialog
+import shree.office.ui.components.LocalSpringMotionEnabled
+import shree.office.ui.components.LocalTapAgainContextEnabled
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.PdfExportStatusOverlay
 import shree.office.ui.components.RibbonSettingsModal
 import shree.office.ui.components.gpuAcceleratedLayer
+import shree.office.ui.components.springPressScale
 import shree.office.ui.screens.HomeScreen
 import shree.office.ui.screens.PdfViewerScreen
 import shree.office.ui.screens.ToolsScreen
@@ -196,11 +201,16 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            ShreeOfficeTheme(
-                darkTheme = state.isDarkTheme,
-                palette = state.themePalette,
-                glossyPolymorphic = state.glossyPolymorphic
+            CompositionLocalProvider(
+                LocalSpringMotionEnabled provides state.springAnimationsEnabled,
+                LocalGlassPopupsEnabled provides state.glassPopupsEnabled,
+                LocalTapAgainContextEnabled provides state.tapAgainContextMenuEnabled
             ) {
+                ShreeOfficeTheme(
+                    darkTheme = state.isDarkTheme,
+                    palette = state.themePalette,
+                    glossyPolymorphic = state.glossyPolymorphic
+                ) {
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentDestination = navBackStackEntry?.destination
@@ -365,6 +375,7 @@ class MainActivity : ComponentActivity() {
                                             modifier = Modifier
                                                 .height(50.dp)
                                                 .minimumInteractiveComponentSize()
+                                                .springPressScale()
                                                 .shadow(
                                                     elevation = 6.dp,
                                                     shape = RoundedCornerShape(25.dp),
@@ -493,7 +504,10 @@ class MainActivity : ComponentActivity() {
                                     onCloseOpenTab = { vm.closeTab(it) },
                                     onCloseAllTabs = { vm.closeAllTabs() },
                                     onOpenLocalShare = { showLocalShareDialog = true },
-                                    onOpenRibbonSettings = { showRibbonSettings = true }
+                                    onOpenRibbonSettings = { showRibbonSettings = true },
+                                    onSetSpringAnimations = { vm.setSpringAnimationsEnabled(it) },
+                                    onSetGlassPopups = { vm.setGlassPopupsEnabled(it) },
+                                    onSetTapAgainContext = { vm.setTapAgainContextMenuEnabled(it) }
                                 )
                             }
 
@@ -602,6 +616,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+                }
             }
         }
     }
@@ -641,6 +656,7 @@ private fun StudioBottomDockItem(
         modifier = modifier
             .height(48.dp)
             .minimumInteractiveComponentSize()
+            .springPressScale()
             .clip(CircleShape)
             .background(pillBg)
             .clickable(onClick = onClick)

@@ -49,9 +49,9 @@ fun computeDocPageMetrics(setup: PageSetup): DocPageMetrics {
 
     // Authentic proportional Word margins (or exact imported DOCX margins!)
     val defaultMarginDp = when (setup.margin) {
-        PageMarginPreset.NARROW -> 22f
-        PageMarginPreset.NORMAL -> 36f
-        PageMarginPreset.WIDE -> 56f
+        PageMarginPreset.NARROW -> 20f
+        PageMarginPreset.NORMAL -> 30f
+        PageMarginPreset.WIDE -> 52f
     }
     val mH = ((setup.customMarginLeftDp ?: defaultMarginDp) + (setup.customMarginRightDp ?: defaultMarginDp)) / 2f
     val topDp = (setup.customMarginTopDp ?: (defaultMarginDp * 0.85f)).coerceAtLeast(12f)
@@ -116,16 +116,18 @@ fun estimateDocBlockHeightDp(block: DocBlock, columnWidthDp: Float): Float {
                 DocBlockType.EQUATION -> 18f
                 else -> 0f
             }
-            val indentW = block.style.indentLevel * 16f + block.style.leftIndentDp + block.style.rightIndentDp + block.style.firstLineIndentDp
+            // Only full paragraph indents narrow every wrapped line; first-line indent only affects line 1
+            val indentW = block.style.indentLevel * 16f + block.style.leftIndentDp + block.style.rightIndentDp
             val boxPadH = if (isBoxed) 18f else 2f
             val boxPadV = if (isBoxed) 12f else 0f
             if (block.text.isBlank()) {
-                return (effectiveFontSp * 0.85f).coerceIn(6f, 16f)
+                return (effectiveFontSp * 0.8f).coerceIn(5f, 14f)
             }
             val innerTextW = (columnWidthDp - prefixW - indentW - boxPadH).coerceAtLeast(80f)
-            val avgCharW = effectiveFontSp * 0.49f + block.style.letterSpacingSp.coerceAtLeast(0f)
+            val avgCharW = effectiveFontSp * 0.455f + block.style.letterSpacingSp.coerceAtLeast(0f)
             val charsPerLine = (innerTextW / avgCharW).coerceAtLeast(8f)
-            val visualText = block.text.replace("\t", "      ")
+            val firstLinePad = if (block.style.firstLineIndentDp > 0f) " ".repeat((block.style.firstLineIndentDp / avgCharW).toInt().coerceIn(0, 12)) else ""
+            val visualText = firstLinePad + block.text.replace("\t", "      ")
             val lines = estimateWrappedLines(visualText, charsPerLine)
             val linkExtra = if (!block.hyperlinkUrl.isNullOrBlank()) 28f else 0f
             val headingTopPad = when (block.type) {

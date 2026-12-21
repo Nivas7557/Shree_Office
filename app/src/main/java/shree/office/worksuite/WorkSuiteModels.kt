@@ -208,6 +208,7 @@ data class WsSheetData(
     val showHeadings: Boolean = true,
     val isProtected: Boolean = false,
     val hasFilter: Boolean = false,
+    val filterHeaderRow: Int = 0, // 0-indexed row hosting AutoFilter dropdown buttons
     val filterColumn: Int? = null,
     val filterValue: String? = null,
     val filterQuery: String? = null,
@@ -232,7 +233,8 @@ data class WsSheetData(
     val strokes: List<WsInkStroke> = emptyList(),
     val frozenRows: Int = 0,
     val frozenCols: Int = 0,
-    val pageSetup: WsPageSetup = WsPageSetup()
+    val pageSetup: WsPageSetup = WsPageSetup(),
+    val tabColorHex: Long? = null
 )
 
 // Computes dynamic visible row count so large imported sheets are never clipped at 45 rows
@@ -625,6 +627,30 @@ fun WsSheetData.clearColAt(targetCol: Int): WsSheetData = copy(
     cells = cells.filterKeys { wsParseCellKey(it)?.second != targetCol }
 )
 
+fun WsSheetData.clearRowRange(range: IntRange): WsSheetData = copy(
+    cells = cells.filterKeys { wsParseCellKey(it)?.first !in range }
+)
+
+fun WsSheetData.clearColRange(range: IntRange): WsSheetData = copy(
+    cells = cells.filterKeys { wsParseCellKey(it)?.second !in range }
+)
+
+fun WsSheetData.deleteRowRange(range: IntRange): WsSheetData {
+    var cur = this
+    for (r in range.sortedDescending()) {
+        cur = cur.deleteRowAt(r)
+    }
+    return cur
+}
+
+fun WsSheetData.deleteColRange(range: IntRange): WsSheetData {
+    var cur = this
+    for (c in range.sortedDescending()) {
+        cur = cur.deleteColAt(c)
+    }
+    return cur
+}
+
 fun WsSheetData.sortByColumn(targetCol: Int, ascending: Boolean): WsSheetData {
     val populatedRows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
     if (populatedRows.size <= 1) return this
@@ -1015,14 +1041,75 @@ fun WsSheetData.solveGoalSeek(formulaKey: String, inputKey: String, target: Doub
     return (x * 10000.0).roundToInt() / 10000.0
 }
 
-// Unique values in a column for real Filter dropdown & Slicer chips
+// Inserts multiple blank rows at targetRow by reusing insertRowAt
+fun WsSheetData.insertRowsAt(targetRow: Int, count: Int): WsSheetData {
+    var cur = this
+    repeat(count.coerceIn(1, 20)) { cur = cur.insertRowAt(targetRow) }
+    return cur
+}
+
+// Inserts multiple blank columns at targetCol by reusing insertColAt
+fun WsSheetData.insertColsAt(targetCol: Int, count: Int): WsSheetData {
+    var cur = this
+    repeat(count.coerceIn(1, 20)) { cur = cur.insertColAt(targetCol) }
+    return cur
+}
+
+// Unique values in a column strictly below filterHeaderRow for Filter dropdown & Slicer chips
 fun WsSheetData.uniqueValuesInCol(col: Int, evaluated: Map<String, String>): List<String> {
     val rows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
-    val startRow = if (rows.firstOrNull() == 0 && cells[wsCellKey(0, col)]?.toDoubleOrNull() == null) 1 else 0
+    val startRow = (if (hasFilter) filterHeaderRow + 1 else if (rows.firstOrNull() == 0 && cells[wsCellKey(0, col)]?.toDoubleOrNull() == null) 1 else 0)
     return rows.filter { it >= startRow }
         .mapNotNull { r -> (evaluated[wsCellKey(r, col)] ?: cells[wsCellKey(r, col)])?.trim()?.takeIf { it.isNotEmpty() } }
         .distinct()
-        .take(20)
+        .take(30)
+}
+
+fun wsFormatCleanNum(v: Double): String = formatCleanNum(v)
+
+data class WsSelectionStats(
+    val count: Int,
+    val numericCount: Int,
+    val sum: Double,
+    val avg: Double,
+    val min: Double,
+    val max: Double
+)
+
+fun WsSheetData.computeRangeMathStats(
+    selectedRowRange: IntRange?,
+    selectedColRange: IntRange?,
+    selectAll: Boolean,
+    evaluated: Map<String, String>
+): WsSelectionStats? {
+    val keys = when {
+        selectAll -> cells.keys
+        selectedRowRange != null -> cells.keys.filter { wsParseCellKey(it)?.first in selectedRowRange }
+        selectedColRange != null -> cells.keys.filter { wsParseCellKey(it)?.second in selectedColRange }
+        else -> return null
+    }
+    val nonEmpty = keys.count { (evaluated[it] ?: cells[it]).orEmpty().isNotBlank() }
+    val nums = keys.mapNotNull { k -> (evaluated[k] ?: cells[k])?.toDoubleOrNull() }
+    if (nonEmpty == 0 && nums.isEmpty()) return null
+    return if (nums.isNotEmpty()) {
+        WsSelectionStats(
+            count = nonEmpty,
+            numericCount = nums.size,
+            sum = nums.sum(),
+            avg = nums.average(),
+            min = nums.minOrNull() ?: 0.0,
+            max = nums.maxOrNull() ?: 0.0
+        )
+    } else {
+        WsSelectionStats(
+            count = nonEmpty,
+            numericCount = 0,
+            sum = 0.0,
+            avg = 0.0,
+            min = 0.0,
+            max = 0.0
+        )
+    }
 }
 
 // Live selection stats shown in Bottom Status Bar (Sum / Avg / Count)
@@ -1032,12 +1119,16 @@ fun WsSheetData.computeSelectionStatus(
     selectedFullRow: Int?,
     selectedFullCol: Int?,
     selectAll: Boolean,
-    evaluated: Map<String, String>
+    evaluated: Map<String, String>,
+    selectedRowRange: IntRange? = null,
+    selectedColRange: IntRange? = null
 ): String {
+    val effectiveRowRange = selectedRowRange ?: selectedFullRow?.let { it..it }
+    val effectiveColRange = selectedColRange ?: selectedFullCol?.let { it..it }
     val keys = when {
         selectAll -> cells.keys
-        selectedFullRow != null -> cells.keys.filter { wsParseCellKey(it)?.first == selectedFullRow }
-        selectedFullCol != null -> cells.keys.filter { wsParseCellKey(it)?.second == selectedFullCol }
+        effectiveRowRange != null -> cells.keys.filter { wsParseCellKey(it)?.first in effectiveRowRange }
+        effectiveColRange != null -> cells.keys.filter { wsParseCellKey(it)?.second in effectiveColRange }
         else -> {
             val k = wsCellKey(selectedRow, selectedCol)
             val note = comments[k]

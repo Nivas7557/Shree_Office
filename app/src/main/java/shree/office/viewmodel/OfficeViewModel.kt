@@ -71,6 +71,9 @@ data class OfficeUiState(
     val autoSaveOnTabSwitch: Boolean = true,
     val aiAutoNamingEnabled: Boolean = true,
     val defaultPaperTheme: PaperTheme = PaperTheme.CRISP,
+    val springAnimationsEnabled: Boolean = true,
+    val glassPopupsEnabled: Boolean = true,
+    val tapAgainContextMenuEnabled: Boolean = true,
     val selectedHomeTab: HomeNavTab = HomeNavTab.HOME,
     val homeSubView: HomeSubView = HomeSubView.RECENT,
     val isViewingEditor: Boolean = false,
@@ -149,6 +152,9 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val savedAutoSaveOnSwitch = repository.getAutoSaveOnTabSwitch()
         val savedAiAutoNaming = repository.getAiAutoNamingEnabled()
         val savedDefaultPaper = repository.getDefaultPaperTheme()
+        val savedSpringAnim = repository.getSpringAnimationsEnabled()
+        val savedGlassPopups = repository.getGlassPopupsEnabled()
+        val savedTapAgainCtx = repository.getTapAgainContextMenuEnabled()
         _uiState.update {
             it.copy(
                 isDarkTheme = savedDark,
@@ -164,7 +170,10 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 autoSaveIntervalSec = savedAutoSaveInterval,
                 autoSaveOnTabSwitch = savedAutoSaveOnSwitch,
                 aiAutoNamingEnabled = savedAiAutoNaming,
-                defaultPaperTheme = savedDefaultPaper
+                defaultPaperTheme = savedDefaultPaper,
+                springAnimationsEnabled = savedSpringAnim,
+                glassPopupsEnabled = savedGlassPopups,
+                tapAgainContextMenuEnabled = savedTapAgainCtx
             )
         }
 
@@ -448,6 +457,24 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     fun setDefaultPaperTheme(theme: PaperTheme) {
         repository.setDefaultPaperTheme(theme)
         _uiState.update { it.copy(defaultPaperTheme = theme) }
+    }
+
+    // Toggles 0.95->1.0 spring micro-animations across controls (zero haptics)
+    fun setSpringAnimationsEnabled(enabled: Boolean) {
+        repository.setSpringAnimationsEnabled(enabled)
+        _uiState.update { it.copy(springAnimationsEnabled = enabled) }
+    }
+
+    // Toggles translucent crystal frosted glass styling across rounded popups
+    fun setGlassPopupsEnabled(enabled: Boolean) {
+        repository.setGlassPopupsEnabled(enabled)
+        _uiState.update { it.copy(glassPopupsEnabled = enabled) }
+    }
+
+    // Toggles tap-again quick contextual bubble on already-selected spreadsheet cells
+    fun setTapAgainContextMenuEnabled(enabled: Boolean) {
+        repository.setTapAgainContextMenuEnabled(enabled)
+        _uiState.update { it.copy(tapAgainContextMenuEnabled = enabled) }
     }
 
     // Switches the active bottom Home navigation tab (Home or Tools) and returns to the Home shell
