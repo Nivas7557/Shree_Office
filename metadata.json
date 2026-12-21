@@ -1,0 +1,6 @@
+{
+  "name": "Shree Office",
+  "description": "A comprehensive office suite for documents, spreadsheets, and presentations with AI Copilot and advanced tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

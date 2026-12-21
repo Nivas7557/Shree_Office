@@ -12,6 +12,6 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "OmniOffice"
+rootProject.name = "Shree Office"
 include(":app")
 

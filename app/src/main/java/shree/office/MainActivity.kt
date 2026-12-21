@@ -528,6 +528,15 @@ class MainActivity : ComponentActivity() {
                                                 pendingPdfEntry = tab.fileEntry
                                                 // Use title without extension so .pdf is not appended twice
                                                 savePdfLauncher.launch("${tab.fileEntry.title}.pdf")
+                                            },
+                                            // Wire native system print dialog for active PDF document
+                                            onPrintClick = {
+                                                shree.office.engine.PrintEngine.printWithSystemManager(
+                                                    context = context,
+                                                    jobName = tab.fileEntry.title,
+                                                    pdfFile = java.io.File(tab.fileEntry.path),
+                                                    settings = shree.office.model.PrintSettings()
+                                                )
                                             }
                                         )
                                     } else {
