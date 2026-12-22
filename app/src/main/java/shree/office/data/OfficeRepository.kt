@@ -507,7 +507,8 @@ class OfficeRepository(private val context: Context) {
         if (!file.exists()) return DocDocument()
         if (file.extension.equals("docx", ignoreCase = true)) {
             return try {
-                file.inputStream().use { OoxmlEngine.importDocx(it) }
+                val mediaCache = File(context.cacheDir, "docx_media")
+                file.inputStream().use { OoxmlEngine.importDocx(it, mediaCache) }
             } catch (_: Exception) {
                 DocDocument(
                     blocks = listOf(DocBlock(text = "Unable to parse ${file.name}. Opened in read-only recovery mode.")),
@@ -622,7 +623,8 @@ class OfficeRepository(private val context: Context) {
                 }
                 "doc" -> {
                     val doc = try {
-                        OoxmlEngine.importDocx(input)
+                        val mediaCache = File(context.cacheDir, "docx_media")
+                        OoxmlEngine.importDocx(input, mediaCache)
                     } catch (_: Exception) {
                         DocDocument(blocks = listOf(DocBlock(text = "Imported file: $rawName")))
                     }

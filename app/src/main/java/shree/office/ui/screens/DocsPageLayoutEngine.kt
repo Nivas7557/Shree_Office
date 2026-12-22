@@ -82,21 +82,34 @@ fun estimateDocBlockHeightDp(block: DocBlock, columnWidthDp: Float): Float {
     return when (block.type) {
         DocBlockType.PAGE_BREAK -> 0f
         DocBlockType.DIVIDER -> 13f + spaceBefore + spaceAfter
-        DocBlockType.IMAGE -> 196f + spaceBefore + spaceAfter
+        DocBlockType.IMAGE -> {
+            val widthRatio = if (block.imageWidthRatio in 0.05f..1f) block.imageWidthRatio else 1f
+            val aspect = if (block.imageAspectRatio in 0.1f..10f) block.imageAspectRatio else 1.5f
+            val imgW = (columnWidthDp * widthRatio).coerceAtLeast(32f)
+            val imgH = (imgW / aspect).coerceIn(28f, 420f)
+            val extra = if (block.imageUri.isNullOrBlank()) 28f else 0f
+            imgH + extra + spaceBefore + spaceAfter
+        }
         DocBlockType.TABLE -> {
-            val cols = (block.tableRows.firstOrNull()?.size ?: 1).coerceAtLeast(1)
-            val cellInnerW = ((columnWidthDp - 10f) / cols - 10f).coerceAtLeast(40f)
-            val charsPerCellLine = (cellInnerW / 5.4f).coerceAtLeast(5f)
-            val rowsHeight = block.tableRows.sumOf { row ->
-                val maxLines = row.maxOfOrNull { cell ->
-                    estimateWrappedLines(cell, charsPerCellLine)
-                } ?: 1
-                (maxLines * 12.5f + 7f).toDouble()
-            }.toFloat()
-            rowsHeight + 4f + spaceBefore + spaceAfter
+            if (block.tableCells.isNotEmpty()) {
+                estimateRichTableHeightDp(block, columnWidthDp, canvasFontScale) + spaceBefore + spaceAfter
+            } else {
+                val cols = (block.tableRows.firstOrNull()?.size ?: 1).coerceAtLeast(1)
+                val cellInnerW = ((columnWidthDp - 10f) / cols - 10f).coerceAtLeast(40f)
+                val charsPerCellLine = (cellInnerW / 5.4f).coerceAtLeast(5f)
+                val rowsHeight = block.tableRows.sumOf { row ->
+                    val maxLines = row.maxOfOrNull { cell ->
+                        estimateWrappedLines(cell, charsPerCellLine)
+                    } ?: 1
+                    (maxLines * 12.5f + 7f).toDouble()
+                }.toFloat()
+                rowsHeight + 4f + spaceBefore + spaceAfter
+            }
         }
         else -> {
-            val baseSize = when (block.type) {
+            val baseSize = if (block.isExplicitStyle) {
+                block.style.fontSizeSp
+            } else when (block.type) {
                 DocBlockType.TITLE -> block.style.fontSizeSp.coerceAtLeast(20f)
                 DocBlockType.HEADING_1 -> block.style.fontSizeSp.coerceAtLeast(16.5f)
                 DocBlockType.HEADING_2 -> block.style.fontSizeSp.coerceAtLeast(14f)
@@ -107,13 +120,17 @@ fun estimateDocBlockHeightDp(block: DocBlock, columnWidthDp: Float): Float {
             val rawFont = if (block.style.superscript || block.style.subscript) baseSize * 0.78f else baseSize
             val effectiveFontSp = (rawFont * canvasFontScale).coerceAtLeast(7.5f)
             val lineHeightDp = effectiveFontSp * block.style.lineSpacing.coerceIn(1.0f, 2.5f)
-            val isBoxed = block.style.paragraphShadingHex.isNotBlank() || block.type in listOf(
-                DocBlockType.CALLOUT, DocBlockType.TEXT_BOX, DocBlockType.CITATION,
-                DocBlockType.QUOTE, DocBlockType.TOC, DocBlockType.FOOTNOTE,
-                DocBlockType.EQUATION, DocBlockType.CODE_BLOCK, DocBlockType.SIGNATURE
-            )
+            val hasRealBorder = block.style.paragraphBorder || block.borderTop || block.borderBottom || block.borderLeft || block.borderRight
+            val isBoxed = block.style.paragraphShadingHex.isNotBlank() || hasRealBorder ||
+                (!block.isExplicitStyle && block.type in listOf(
+                    DocBlockType.CALLOUT, DocBlockType.TEXT_BOX, DocBlockType.CITATION,
+                    DocBlockType.QUOTE, DocBlockType.TOC, DocBlockType.FOOTNOTE,
+                    DocBlockType.EQUATION, DocBlockType.CODE_BLOCK, DocBlockType.SIGNATURE
+                ))
+            val markerW = if (block.listMarker.isNotBlank()) (block.listMarker.length * effectiveFontSp * 0.55f + 6f).coerceAtLeast(14f) else 16f
             val prefixW = when (block.type) {
-                DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST -> 16f
+                DocBlockType.BULLET, DocBlockType.NUMBERED -> markerW
+                DocBlockType.CHECKLIST -> 16f
                 DocBlockType.QUOTE -> 10f
                 DocBlockType.EQUATION -> 16f
                 else -> 0f
@@ -133,7 +150,7 @@ fun estimateDocBlockHeightDp(block: DocBlock, columnWidthDp: Float): Float {
             val visualText = firstLinePad + block.text.replace("\t", "    ")
             val lines = estimateWrappedLines(visualText, charsPerLine)
             val linkExtra = if (!block.hyperlinkUrl.isNullOrBlank()) 16f else 0f
-            val headingTopPad = when (block.type) {
+            val headingTopPad = if (block.isExplicitStyle) 0f else when (block.type) {
                 DocBlockType.HEADING_1 -> 4f
                 DocBlockType.HEADING_2 -> 3f
                 DocBlockType.HEADING_3 -> 2f
@@ -142,6 +159,74 @@ fun estimateDocBlockHeightDp(block: DocBlock, columnWidthDp: Float): Float {
             lines * lineHeightDp + boxPadV + linkExtra + headingTopPad + spaceBefore + spaceAfter
         }
     }
+}
+
+private fun estimateRichTableHeightDp(
+    block: DocBlock,
+    columnWidthDp: Float,
+    canvasFontScale: Float
+): Float {
+    val rows = block.tableCells
+    val colCount = maxOf(
+        block.tableColWidthsPct.size,
+        rows.maxOfOrNull { row -> row.sumOf { it.colSpan.coerceAtLeast(1) } } ?: 1
+    ).coerceAtLeast(1)
+    val tableW = columnWidthDp * (block.tableWidthPct / 100f).coerceIn(0.2f, 1f)
+    val rawWeights = if (block.tableColWidthsPct.size == colCount) {
+        block.tableColWidthsPct.map { it.coerceAtLeast(0.01f) }
+    } else {
+        List(colCount) { 1f }
+    }
+    val weightSum = rawWeights.sum().coerceAtLeast(0.01f)
+    val colWidths = rawWeights.map { (it / weightSum) * tableW }
+    val padH = block.tableCellPadH.coerceAtLeast(1.5f)
+    val padV = block.tableCellPadV.coerceAtLeast(1.5f)
+
+    val rowHeights = FloatArray(rows.size) { padV * 2f + 11f }
+
+    // Pass 1: single-row cells determine baseline row heights
+    rows.forEachIndexed { rIdx, row ->
+        var gridCol = 0
+        row.forEach { cell ->
+            val span = cell.colSpan.coerceAtLeast(1)
+            if (!cell.isMergedContinuation && cell.rowSpan <= 1) {
+                val endCol = (gridCol + span).coerceAtMost(colCount)
+                val spannedW = (gridCol until endCol).sumOf { colWidths[it].toDouble() }.toFloat()
+                val innerW = (spannedW - padH * 2f).coerceAtLeast(16f)
+                val cellSp = ((if (cell.fontSizeSp > 0f) cell.fontSizeSp else 10f) * canvasFontScale).coerceAtLeast(6.5f)
+                val charsPerLine = (innerW / (cellSp * 0.45f)).coerceAtLeast(2f)
+                val lines = estimateWrappedLines(cell.text, charsPerLine)
+                val cellH = lines * (cellSp * 1.25f) + padV * 2f
+                if (cellH > rowHeights[rIdx]) rowHeights[rIdx] = cellH
+            }
+            gridCol += span
+        }
+    }
+
+    // Pass 2: vertically merged cells expand their last spanned row when taller than sum
+    rows.forEachIndexed { rIdx, row ->
+        var gridCol = 0
+        row.forEach { cell ->
+            val spanC = cell.colSpan.coerceAtLeast(1)
+            if (!cell.isMergedContinuation && cell.rowSpan > 1) {
+                val endCol = (gridCol + spanC).coerceAtMost(colCount)
+                val spannedW = (gridCol until endCol).sumOf { colWidths[it].toDouble() }.toFloat()
+                val innerW = (spannedW - padH * 2f).coerceAtLeast(16f)
+                val cellSp = ((if (cell.fontSizeSp > 0f) cell.fontSizeSp else 10f) * canvasFontScale).coerceAtLeast(6.5f)
+                val charsPerLine = (innerW / (cellSp * 0.45f)).coerceAtLeast(2f)
+                val lines = estimateWrappedLines(cell.text, charsPerLine)
+                val cellH = lines * (cellSp * 1.25f) + padV * 2f
+                val endRow = (rIdx + cell.rowSpan).coerceAtMost(rows.size)
+                val curSum = (rIdx until endRow).sumOf { rowHeights[it].toDouble() }.toFloat()
+                if (cellH > curSum && endRow > rIdx) {
+                    rowHeights[endRow - 1] += (cellH - curSum)
+                }
+            }
+            gridCol += spanC
+        }
+    }
+
+    return rowHeights.sum() + 4f
 }
 
 private fun estimateWrappedLines(text: String, charsPerLine: Float): Int {

@@ -166,6 +166,29 @@ data class InkStroke(
     val points: List<InkPoint> = emptyList()
 )
 
+// Rich table cell preserving exact OOXML formatting, spans, borders, fills, and inline runs
+@Serializable
+data class DocTableCell(
+    val text: String = "",
+    val colSpan: Int = 1,
+    val rowSpan: Int = 1,
+    val isMergedContinuation: Boolean = false,
+    val bgColorHex: String = "",
+    val textColorHex: String = "",
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val fontSizeSp: Float = 0f,
+    val fontFamily: String = "",
+    val align: HorizontalAlign = HorizontalAlign.LEFT,
+    val vAlign: VerticalAlign = VerticalAlign.TOP,
+    val inlineSpans: List<InlineSpan> = emptyList(),
+    val borderTop: String = "",
+    val borderBottom: String = "",
+    val borderLeft: String = "",
+    val borderRight: String = ""
+)
+
 // A single structural block (paragraph, heading, list item, table, image, TOC, footnote, equation, signature, or page break) in a Document
 @Serializable
 data class DocBlock(
@@ -176,9 +199,28 @@ data class DocBlock(
     val style: TextFormatStyle = TextFormatStyle(),
     val inlineSpans: List<InlineSpan> = emptyList(),
     val tableRows: List<List<String>> = emptyList(),
+    val tableCells: List<List<DocTableCell>> = emptyList(),
+    val tableColWidthsPct: List<Float> = emptyList(),
+    val tableWidthPct: Float = 100f,
+    val tableAlign: HorizontalAlign = HorizontalAlign.LEFT,
+    val tableCellPadH: Float = 5f,
+    val tableCellPadV: Float = 3f,
+    val tableBorderColorHex: String = "",
+    val tableBorderWidthDp: Float = 0.5f,
+    val tableHasBorders: Boolean = true,
     val tableHeaderStyled: Boolean = true,
     val tableBandedRows: Boolean = true,
+    val listMarker: String = "",
+    val borderColorHex: String = "",
+    val borderWidthDp: Float = 0.6f,
+    val borderTop: Boolean = false,
+    val borderBottom: Boolean = false,
+    val borderLeft: Boolean = false,
+    val borderRight: Boolean = false,
+    val isExplicitStyle: Boolean = false,
     val imageUri: String? = null,
+    val imageWidthRatio: Float = 0f,
+    val imageAspectRatio: Float = 0f,
     val hyperlinkUrl: String? = null,
     val bookmarkName: String? = null
 )
@@ -237,7 +279,12 @@ data class PageSetup(
     val customMarginLeftDp: Float? = null,
     val customMarginRightDp: Float? = null,
     val customPageWidthPt: Float? = null,
-    val customPageHeightPt: Float? = null
+    val customPageHeightPt: Float? = null,
+    val differentFirstPage: Boolean = false,
+    val firstPageHeaderText: String = "",
+    val firstPageFooterText: String = "",
+    val pageBorderColorHex: String = "",
+    val pageBorderWidthDp: Float = 0.8f
 )
 
 // Root serializable container for a Shree Docs file (.omnidoc); hasLoadError guards unparsed imports from disk overwrite

@@ -68,7 +68,11 @@ fun WsPhysicalPaperPage(
                 .then(
                     when {
                         isPageBreakMode -> Modifier.border(1.4.dp, pageBreakBlue.copy(alpha = 0.85f), RoundedCornerShape(2.dp))
-                        setup.showPageBorder -> Modifier.border(1.2.dp, layout.paperInk.copy(alpha = 0.6f), RoundedCornerShape(2.dp))
+                        setup.showPageBorder -> Modifier.border(
+                            setup.pageBorderWidthDp.coerceIn(0.5f, 4f).dp,
+                            hexToColor(setup.pageBorderColorHex) ?: layout.paperInk.copy(alpha = 0.6f),
+                            RoundedCornerShape(2.dp)
+                        )
                         else -> Modifier.border(0.6.dp, Color.Black.copy(alpha = 0.08f), RoundedCornerShape(2.dp))
                     }
                 ),
@@ -98,9 +102,14 @@ fun WsPhysicalPaperPage(
                         ),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val isCoverFirstPage = setup.differentFirstPage && page.pageNumber == 1
+                    val effectiveHeader = if (isCoverFirstPage) setup.firstPageHeaderText else setup.headerText
+                    val effectiveFooter = if (isCoverFirstPage) setup.firstPageFooterText else setup.footerText
+                    val effectiveShowPageNumbers = setup.showPageNumbers && !isCoverFirstPage
+
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        if (setup.headerText.isNotBlank()) {
-                            WsPageHeaderBar(setup.headerText, layout.scale, layout.paperMuted)
+                        if (effectiveHeader.isNotBlank()) {
+                            WsPageHeaderBar(effectiveHeader, layout.scale, layout.paperMuted)
                         }
 
                         WsPageRowsContent(page = page, layout = layout, uiState = uiState)
@@ -108,12 +117,12 @@ fun WsPhysicalPaperPage(
 
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Spacer(Modifier.height(6.dp))
-                        if (setup.footerText.isNotBlank() || setup.showPageNumbers) {
+                        if (effectiveFooter.isNotBlank() || effectiveShowPageNumbers) {
                             WsPageFooterBar(
                                 page = page,
                                 scale = layout.scale,
-                                footerText = setup.footerText,
-                                showPageNumbers = setup.showPageNumbers,
+                                footerText = effectiveFooter,
+                                showPageNumbers = effectiveShowPageNumbers,
                                 paperMuted = layout.paperMuted
                             )
                         }

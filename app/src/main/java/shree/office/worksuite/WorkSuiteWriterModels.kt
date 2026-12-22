@@ -20,6 +20,7 @@ import shree.office.model.PageSetup
 import shree.office.model.PaperTheme
 import shree.office.model.TextFormatStyle
 import shree.office.model.newUid
+import shree.office.ui.theme.OfficeTokens
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -438,7 +439,7 @@ fun buildStyledBlockAnnotatedString(
         var i = 0
         while (i < raw.length) {
             // Check double-asterisk **bold** before single *bold*
-            if (!showFormattingMarks && raw.startsWith("**", i)) {
+            if (!showFormattingMarks && !block.isExplicitStyle && raw.startsWith("**", i)) {
                 val close = raw.indexOf("**", i + 2)
                 if (close > i + 2 && close - i < 160) {
                     val startOut = displayBuilder.length
@@ -456,7 +457,7 @@ fun buildStyledBlockAnnotatedString(
                     continue
                 }
             }
-            if (!showFormattingMarks && raw[i] == '*' && i + 1 < raw.length && raw[i + 1] != ' ' && raw[i + 1] != '*') {
+            if (!showFormattingMarks && !block.isExplicitStyle && raw[i] == '*' && i + 1 < raw.length && raw[i + 1] != ' ' && raw[i + 1] != '*') {
                 val close = raw.indexOf('*', i + 1)
                 if (close > i + 1 && raw[close - 1] != ' ' && close - i < 120) {
                     val startOut = displayBuilder.length
@@ -754,10 +755,17 @@ fun adjustInlineSpansOnTextEdit(
     }
 }
 
-fun wsComposeFontFamily(name: String): FontFamily = when {
-    name.contains("Times", true) || name.contains("Georgia", true) || name.contains("Cambria", true) || name.contains("Serif", true) -> FontFamily.Serif
-    name.contains("Courier", true) || name.contains("Mono", true) || name.contains("Consolas", true) -> FontFamily.Monospace
-    else -> FontFamily.SansSerif
+fun wsComposeFontFamily(name: String): FontFamily {
+    val norm = name.trim().lowercase(Locale.ROOT)
+    return when {
+        norm.contains("courier") || norm.contains("consolas") || norm.contains("mono") || norm.contains("lucida console") ->
+            OfficeTokens.resolveFontFamily("JetBrains Mono")
+        norm.contains("georgia") || norm.contains("cambria") || norm.contains("caladea") || norm.contains("garamond") || norm.contains("palatino") ->
+            OfficeTokens.resolveFontFamily("Cambria")
+        norm.contains("times") || norm.contains("tinos") || norm.contains("serif") ->
+            OfficeTokens.resolveFontFamily("Times New Roman")
+        else -> OfficeTokens.resolveFontFamily(norm)
+    }
 }
 
 fun DocDocument.applyWriterTheme(preset: WsWriterThemePreset): DocDocument {

@@ -591,9 +591,10 @@ object OoxmlEngine {
         output.write(sb.toString().toByteArray(Charsets.UTF_8))
     }
 
-    // Imports an external .docx ZIP archive preserving exact run-level inline spans, styles.xml inheritance,
-    // numbering.xml lists, spacing, indents, tabs, page size/margins, headers/footers & tables
-    fun importDocx(input: InputStream): DocDocument = OoxmlImportFidelity.importDocx(input)
+    // Imports an external .docx ZIP archive preserving exact theme tints, styles.xml inheritance,
+    // numbering.xml multi-level markers, rich merged tables, embedded media images, hyperlinks & titlePg headers/footers
+    fun importDocx(input: InputStream, mediaCacheDir: File? = null): DocDocument =
+        DocxModelImporter.importDocx(input, mediaCacheDir)
 
     // ========================================================================
     // 2. REAL .XLSX & .CSV EXPORT & IMPORT

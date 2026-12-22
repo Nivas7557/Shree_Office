@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,6 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextRange
@@ -101,7 +105,9 @@ fun WsEditableDocBlock(
     val isSelected = blockIndex == uiState.safeActiveBlockIndex
     val fontFam = wsComposeFontFamily(st.fontFamily)
 
-    val baseSp = when (block.type) {
+    val baseSp = if (block.isExplicitStyle) {
+        st.fontSizeSp
+    } else when (block.type) {
         DocBlockType.TITLE -> st.fontSizeSp.coerceAtLeast(20f)
         DocBlockType.SUBTITLE -> st.fontSizeSp.coerceAtLeast(13.5f)
         DocBlockType.HEADING_1 -> st.fontSizeSp.coerceAtLeast(16.5f)
@@ -113,14 +119,18 @@ fun WsEditableDocBlock(
     // Scale document pt typography by 0.82f so 11pt Word paragraphs wrap & fit 1:1 on the 464dp A4 canvas
     val scaledSp = (baseSp * 0.82f * scale).coerceAtLeast(7.5f)
     val lineHeightSp = scaledSp * st.lineSpacing.coerceIn(1.0f, 2.5f)
-    val inkColor = hexToColor(st.textColorHex) ?: when (block.type) {
+    val inkColor = hexToColor(st.textColorHex) ?: if (block.isExplicitStyle) {
+        layout.paperInk
+    } else when (block.type) {
         DocBlockType.SUBTITLE, DocBlockType.FOOTNOTE -> layout.paperMuted
         DocBlockType.HEADING_1 -> if (layout.paperInk.red < 0.5f) Color(0xFF1F4E79) else layout.paperInk
         DocBlockType.HEADING_2 -> if (layout.paperInk.red < 0.5f) Color(0xFF2E75B6) else layout.paperInk
         else -> layout.paperInk
     }
     val hlColor = hexToColor(st.highlightColorHex) ?: Color.Transparent
-    val shadingColor = hexToColor(st.paragraphShadingHex) ?: when (block.type) {
+    val shadingColor = hexToColor(st.paragraphShadingHex) ?: if (block.isExplicitStyle) {
+        Color.Transparent
+    } else when (block.type) {
         DocBlockType.CALLOUT, DocBlockType.TEXT_BOX -> Color(0xFFEEF2FF)
         DocBlockType.CODE_BLOCK -> Color(0xFFF1F5F9)
         DocBlockType.TOC -> Color(0xFFF8FAFC)
@@ -159,41 +169,61 @@ fun WsEditableDocBlock(
             }
         }
         DocBlockType.IMAGE -> {
-            // Render real embedded image preview via Coil when imageUri is available
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(top = spBefore, bottom = spAfter)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFFF1F5F9))
-                    .border(
-                        if (isSelected) 1.2.dp else 0.7.dp,
-                        if (isSelected) p.writerBlue else layout.paperMuted.copy(alpha = 0.4f),
-                        RoundedCornerShape(6.dp)
-                    )
-                    .clickable { uiState.onSelectBlock(blockIndex) }
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (!block.imageUri.isNullOrBlank()) {
+            val imgAlignment = when (st.align) {
+                HorizontalAlign.CENTER -> Alignment.Center
+                HorizontalAlign.RIGHT -> Alignment.CenterEnd
+                else -> Alignment.CenterStart
+            }
+            if (!block.imageUri.isNullOrBlank()) {
+                val widthRatio = if (block.imageWidthRatio in 0.05f..1f) block.imageWidthRatio else 1f
+                val aspectModifier = if (block.imageAspectRatio in 0.1f..10f) {
+                    Modifier.aspectRatio(block.imageAspectRatio)
+                } else {
+                    Modifier.height((160f * scale).coerceIn(96f, 280f).dp)
+                }
+                Box(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .padding(top = spBefore, bottom = spAfter)
+                        .clickable { uiState.onSelectBlock(blockIndex) },
+                    contentAlignment = imgAlignment
+                ) {
                     AsyncImage(
                         model = block.imageUri,
                         contentDescription = block.text.ifBlank { "Embedded image" },
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height((160f * scale).coerceIn(96f, 240f).dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.White)
+                            .fillMaxWidth(widthRatio)
+                            .then(aspectModifier)
+                            .heightIn(min = 24.dp, max = (layout.minPageHeightDp * 0.85f).dp)
+                            .then(
+                                if (isSelected && !uiState.doc.isReadOnly) {
+                                    Modifier.border(1.2.dp, p.writerBlue, RoundedCornerShape(3.dp))
+                                } else Modifier
+                            )
                     )
                 }
+            } else {
+                // Clean placeholder only when image file URI is unavailable
                 Row(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .padding(top = spBefore, bottom = spAfter)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFFF1F5F9))
+                        .border(
+                            if (isSelected) 1.2.dp else 0.7.dp,
+                            if (isSelected) p.writerBlue else layout.paperMuted.copy(alpha = 0.4f),
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable { uiState.onSelectBlock(blockIndex) }
+                        .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(Icons.Outlined.Image, null, tint = p.writerBlue, modifier = Modifier.size(16.dp))
                     Text(
-                        block.text.ifBlank { "Embedded Image (${block.imageUri?.takeLast(20) ?: "photo"})" },
+                        block.text.ifBlank { "Embedded Image" },
                         fontSize = (10f * scale).coerceAtLeast(8.5f).sp,
                         color = layout.paperInk
                     )
@@ -239,68 +269,6 @@ fun WsEditableDocBlock(
     }
 }
 
-@Composable
-private fun WsDocTableBlock(
-    block: DocBlock,
-    blockIndex: Int,
-    fontFam: FontFamily,
-    layout: WsPaperPageLayoutMetrics,
-    spBefore: Dp,
-    spAfter: Dp,
-    uiState: DocsEditorUiState,
-    modifier: Modifier = Modifier
-) {
-    val p = LocalWsPalette.current
-    val isSelected = blockIndex == uiState.safeActiveBlockIndex
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = spBefore, bottom = spAfter)
-            .border(
-                if (isSelected) 1.2.dp else 0.7.dp,
-                if (isSelected) p.writerBlue else layout.paperMuted.copy(alpha = 0.55f)
-            )
-            .clickable { uiState.onSelectBlock(blockIndex) }
-    ) {
-        block.tableRows.forEachIndexed { rIdx, row ->
-            val isHdr = rIdx == 0 && block.tableHeaderStyled
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        when {
-                            isHdr -> Color(0xFF1F4E79).copy(alpha = 0.12f)
-                            block.tableBandedRows && rIdx % 2 == 0 -> Color(0xFFF8FAFC)
-                            else -> Color.Transparent
-                        }
-                    )
-            ) {
-                row.forEachIndexed { cIdx, cellVal ->
-                    BasicTextField(
-                        value = cellVal,
-                        readOnly = uiState.doc.isReadOnly,
-                        onValueChange = { uiState.onUpdateTableCell(blockIndex, rIdx, cIdx, it) },
-                        textStyle = TextStyle(
-                            fontFamily = fontFam,
-                            fontSize = (9.5f * layout.scale).coerceAtLeast(7.5f).sp,
-                            fontWeight = if (isHdr) FontWeight.Bold else FontWeight.Normal,
-                            color = layout.paperInk
-                        ),
-                        cursorBrush = SolidColor(p.writerBlue),
-                        modifier = Modifier
-                            .weight(1f)
-                            .border(0.45.dp, layout.paperMuted.copy(alpha = 0.45f))
-                            .padding(
-                                horizontal = (4f * layout.scale).coerceAtLeast(3f).dp,
-                                vertical = (4f * layout.scale).coerceAtLeast(3f).dp
-                            )
-                    )
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WsDocParagraphBlock(
@@ -316,10 +284,17 @@ private fun WsDocParagraphBlock(
     val scale = layout.scale
     val isSelected = blockIndex == uiState.safeActiveBlockIndex
     val isReadOnly = uiState.doc.isReadOnly
-    val isBoxed = computed.shadingColor != Color.Transparent || st.paragraphBorder ||
-        block.type in listOf(DocBlockType.QUOTE, DocBlockType.CALLOUT, DocBlockType.TEXT_BOX, DocBlockType.SIGNATURE)
-    val isBold = st.bold || block.type in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3)
-    val isItalic = st.italic || block.type in listOf(DocBlockType.QUOTE, DocBlockType.SUBTITLE, DocBlockType.CITATION)
+    val hasEdgeBorders = block.borderTop || block.borderBottom || block.borderLeft || block.borderRight
+    val edgeBorderColor = hexToColor(block.borderColorHex) ?: layout.paperMuted
+    val edgeBorderWidthDp = (block.borderWidthDp * scale).coerceAtLeast(0.5f).dp
+    val isBoxed = computed.shadingColor != Color.Transparent || st.paragraphBorder || hasEdgeBorders ||
+        (!block.isExplicitStyle && block.type in listOf(DocBlockType.QUOTE, DocBlockType.CALLOUT, DocBlockType.TEXT_BOX, DocBlockType.SIGNATURE))
+    val isBold = if (block.isExplicitStyle) st.bold else {
+        st.bold || block.type in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3)
+    }
+    val isItalic = if (block.isExplicitStyle) st.italic else {
+        st.italic || block.type in listOf(DocBlockType.QUOTE, DocBlockType.SUBTITLE, DocBlockType.CITATION)
+    }
     val effectiveFam = if (block.type == DocBlockType.CODE_BLOCK) FontFamily.Monospace else computed.fontFam
     var showContextMenu by remember { mutableStateOf(false) }
 
@@ -333,7 +308,19 @@ private fun WsDocParagraphBlock(
                     Modifier.background(p.writerBlue.copy(alpha = 0.03f), RoundedCornerShape(3.dp))
                 } else Modifier
             )
-            .then(if (st.paragraphBorder) Modifier.border(0.8.dp, layout.paperMuted, RoundedCornerShape(3.dp)) else Modifier)
+            .then(
+                when {
+                    hasEdgeBorders -> Modifier.drawBehind {
+                        val sw = edgeBorderWidthDp.toPx()
+                        if (block.borderTop) drawLine(edgeBorderColor, Offset(0f, sw / 2f), Offset(size.width, sw / 2f), sw)
+                        if (block.borderBottom) drawLine(edgeBorderColor, Offset(0f, size.height - sw / 2f), Offset(size.width, size.height - sw / 2f), sw)
+                        if (block.borderLeft) drawLine(edgeBorderColor, Offset(sw / 2f, 0f), Offset(sw / 2f, size.height), sw)
+                        if (block.borderRight) drawLine(edgeBorderColor, Offset(size.width - sw / 2f, 0f), Offset(size.width - sw / 2f, size.height), sw)
+                    }
+                    st.paragraphBorder -> Modifier.border(edgeBorderWidthDp, edgeBorderColor, RoundedCornerShape(2.dp))
+                    else -> Modifier
+                }
+            )
             .background(computed.shadingColor, RoundedCornerShape(3.dp))
             .then(if (isBoxed) Modifier.padding(horizontal = (7f * scale).dp, vertical = (5f * scale).dp) else Modifier)
             .combinedClickable(
@@ -361,20 +348,23 @@ private fun WsDocParagraphBlock(
                     Spacer(Modifier.width((6f * scale).dp))
                 }
                 DocBlockType.BULLET -> {
-                    Text("•", fontSize = computed.scaledSp.sp, fontWeight = FontWeight.Bold, color = computed.inkColor, modifier = Modifier.padding(end = (5f * scale).dp))
+                    val bulletGlyph = block.listMarker.ifBlank { "•" }
+                    Text(bulletGlyph, fontSize = computed.scaledSp.sp, fontWeight = FontWeight.Bold, color = computed.inkColor, modifier = Modifier.padding(end = (5f * scale).dp))
                 }
                 DocBlockType.NUMBERED -> {
-                    // Compute 1-based position within the contiguous numbered list run
-                    val listNumber = remember(uiState.doc.blocks, blockIndex) {
-                        var count = 1
-                        var prev = blockIndex - 1
-                        while (prev >= 0 && uiState.doc.blocks.getOrNull(prev)?.type == DocBlockType.NUMBERED) {
-                            count++
-                            prev--
+                    val marker = block.listMarker.ifBlank {
+                        val listNumber = remember(uiState.doc.blocks, blockIndex) {
+                            var count = 1
+                            var prev = blockIndex - 1
+                            while (prev >= 0 && uiState.doc.blocks.getOrNull(prev)?.type == DocBlockType.NUMBERED) {
+                                count++
+                                prev--
+                            }
+                            count
                         }
-                        count
+                        "$listNumber."
                     }
-                    Text("$listNumber.", fontSize = computed.scaledSp.sp, fontWeight = FontWeight.SemiBold, color = computed.inkColor, modifier = Modifier.padding(end = (5f * scale).dp))
+                    Text(marker, fontSize = computed.scaledSp.sp, fontWeight = if (block.isExplicitStyle) FontWeight.Normal else FontWeight.SemiBold, color = computed.inkColor, modifier = Modifier.padding(end = (5f * scale).dp))
                 }
                 DocBlockType.CHECKLIST -> {
                     Icon(
