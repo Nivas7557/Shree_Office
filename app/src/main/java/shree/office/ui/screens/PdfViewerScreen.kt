@@ -59,13 +59,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
@@ -145,10 +145,10 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// Reading tone presets for comfortable long-form PDF reading
+// Reading tone presets for comfortable long-form PDF reading.
 private enum class PdfReadMode(val label: String, val icon: ImageVector) {
     CRISP("Crisp", Icons.Default.LightMode),
-    SEPIA("Warm", Icons.Default.MenuBook),
+    SEPIA("Warm", Icons.AutoMirrored.Filled.MenuBook),
     NIGHT("Night", Icons.Default.Contrast)
 }
 

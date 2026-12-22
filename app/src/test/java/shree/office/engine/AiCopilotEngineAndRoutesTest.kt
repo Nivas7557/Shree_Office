@@ -26,13 +26,14 @@ class AiCopilotEngineAndRoutesTest {
 
     @Test
     fun appRoutesSerializeAndDeserializeCleanly() {
+        // Verify serialization round-trips for all singleton top-level navigation routes.
         val homeJson = Json.encodeToString<AppRoute>(AppRoute.Home)
         val toolsJson = Json.encodeToString<AppRoute>(AppRoute.Tools)
-        val editorJson = Json.encodeToString<AppRoute>(AppRoute.Editor(tabId = "tab_42"))
+        val editorJson = Json.encodeToString<AppRoute>(AppRoute.Editor)
 
         assertEquals(AppRoute.Home, Json.decodeFromString<AppRoute>(homeJson))
         assertEquals(AppRoute.Tools, Json.decodeFromString<AppRoute>(toolsJson))
-        assertEquals(AppRoute.Editor("tab_42"), Json.decodeFromString<AppRoute>(editorJson))
+        assertEquals(AppRoute.Editor, Json.decodeFromString<AppRoute>(editorJson))
     }
 
     @Test
