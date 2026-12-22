@@ -485,7 +485,6 @@ class MainActivity : ComponentActivity() {
                                         if (targetId != null) vm.selectTab(targetId)
                                     },
                                     onSelectOpenTab = { vm.selectTab(it) },
-                                    onQuickCreate = { quickCreateAndOpen(it) },
                                     onSearchChange = { vm.setSearchQuery(it) },
                                     onToggleSearchRegex = { vm.toggleSearchRegex() },
                                     onToggleSearchCase = { vm.toggleSearchMatchCase() },

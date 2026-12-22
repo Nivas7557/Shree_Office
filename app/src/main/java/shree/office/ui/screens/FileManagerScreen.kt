@@ -46,6 +46,7 @@ fun FileManagerScreen(
     onMove: (FileEntry, String) -> Unit,
     onExportPdfShare: (FileEntry) -> Unit,
     onSavePdfToDevice: (FileEntry) -> Unit,
+    onPreviewPdf: ((FileEntry) -> Unit)? = null,
     onDelete: (FileEntry) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -220,6 +221,7 @@ fun FileManagerScreen(
                                 onMove = { moveTarget = entry },
                                 onExportPdfShare = { onExportPdfShare(entry) },
                                 onSavePdfToDevice = { onSavePdfToDevice(entry) },
+                                onPreviewPdf = onPreviewPdf?.let { cb -> { cb(entry) } },
                                 onDelete = { onDelete(entry) }
                             )
                         }

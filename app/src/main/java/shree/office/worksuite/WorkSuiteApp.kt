@@ -119,7 +119,6 @@ import shree.office.ui.components.SheetAiCopilotDialog
 import shree.office.ui.components.SlidesAiCopilotDialog
 import shree.office.ui.components.WsAiFloatingFab
 import shree.office.ui.components.twoFingerPinchZoom
-import shree.office.ui.screens.PdfViewerArea
 import shree.office.ui.theme.LocalCrystalTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -700,7 +699,7 @@ fun WorkSuiteEditorHost(
                 "Format: ${activeTab.type.displayName}\nSlides: ${slideItems.size} • Ratio: 16:9 Widescreen\nSize: $kbSize • Open Tabs: ${openTabs.size}"
             }
             WsSuiteApp.PDF -> {
-                "Format: PDF Document\nPages: Rendered Vector\nSize: $kbSize • Open Tabs: ${openTabs.size}"
+                "Format: PDF Document (.pdf)\nViewer: PDF Studio (Read, Warm/Night, Rotate)\nSize: $kbSize • Open Tabs: ${openTabs.size}"
             }
         }
     }
@@ -1127,7 +1126,7 @@ fun WorkSuiteEditorHost(
                             WsSuiteApp.SHEETS -> { commentTargetKey = selectedKey; showCommentDialog = true }
                             WsSuiteApp.WRITER -> { writerDialog = "ADD_COMMENT" }
                             WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
-                            WsSuiteApp.PDF -> { /* Comments not applicable in PDF view */ }
+                            WsSuiteApp.PDF -> toast("PDF comments are read-only in viewer")
                         }
                     },
                     onToggleDark = onToggleDark,
@@ -1139,7 +1138,7 @@ fun WorkSuiteEditorHost(
                             WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
                             WsSuiteApp.WRITER -> { writerDialog = "FIND" }
                             WsSuiteApp.SLIDES -> showSlideSearchDialog = true
-                            WsSuiteApp.PDF -> { /* In-page viewer */ }
+                            WsSuiteApp.PDF -> toast("Tap the page pill below to jump to any page")
                         }
                     }
                 )
@@ -1327,7 +1326,7 @@ fun WorkSuiteEditorHost(
                             title = slotTab.fileEntry.title,
                             onOpenPrintPreview = { showPrintPreview = true },
                             onShareFile = onShareFile,
-                            onToast = ::toast,
+                            onSavePdfCopy = onSavePdf,
                             modifier = Modifier.fillMaxSize()
                         )
                         WsSuiteApp.SLIDES -> WsSlidesWorkspacePane(

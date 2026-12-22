@@ -117,13 +117,21 @@ class LocalWifiShareServer(
                     val targetPath = params["file"].orEmpty()
                     val file = resolveSafeWorkspaceFile(targetPath)
                     if (file != null && file.exists() && file.isFile) {
-                        val bytes = file.readBytes()
                         val asciiSafe = file.name.replace(Regex("[^A-Za-z0-9._\\- ]"), "_").ifBlank { "document.bin" }
                         val utf8Encoded = URLEncoder.encode(file.name, "UTF-8").replace("+", "%20")
+                        val mimeType = when (file.extension.lowercase()) {
+                            "pdf" -> "application/pdf"
+                            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                            "csv" -> "text/csv; charset=utf-8"
+                            "txt" -> "text/plain; charset=utf-8"
+                            else -> "application/octet-stream"
+                        }
                         val extraHeaders = mapOf(
                             "Content-Disposition" to "attachment; filename=\"$asciiSafe\"; filename*=UTF-8''$utf8Encoded"
                         )
-                        sendResponse(output, 200, "OK", "application/octet-stream", bytes, extraHeaders)
+                        sendFileResponse(output, mimeType, file, extraHeaders)
                     } else {
                         sendResponse(output, 404, "Not Found", "text/plain", "File not found".toByteArray())
                     }
@@ -259,6 +267,24 @@ class LocalWifiShareServer(
         output.flush()
     }
 
+    private fun sendFileResponse(
+        output: BufferedOutputStream,
+        contentType: String,
+        file: File,
+        extraHeaders: Map<String, String> = emptyMap()
+    ) {
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 200 OK\r\n")
+        sb.append("Content-Type: $contentType\r\n")
+        sb.append("Content-Length: ${file.length()}\r\n")
+        sb.append("Connection: close\r\n")
+        extraHeaders.forEach { (k, v) -> sb.append("$k: $v\r\n") }
+        sb.append("\r\n")
+        output.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+        file.inputStream().buffered().use { it.copyTo(output) }
+        output.flush()
+    }
+
     private fun buildPortalHtml(files: List<FileEntry>): String {
         val rows = if (files.isEmpty()) {
             "<p style='color:#94A3B8;text-align:center'>No documents yet in workspace.</p>"
@@ -269,17 +295,25 @@ class LocalWifiShareServer(
                 val badgeColor = when (f.type?.name) {
                     "DOC" -> "#3B82F6"
                     "SHEET" -> "#10B981"
+                    "PDF" -> "#EF4444"
                     else -> "#F97316"
                 }
                 val badge = f.type?.shortBadge ?: "FILE"
-                """<div class='card'><div class='meta'><span class='badge' style='background:$badgeColor'>${escapeHtml(badge)}</span><div><div class='title'>${escapeHtml(f.title)}</div><div class='sub'>${escapeHtml(f.relativeFolder)} • ${sizeKb} KB</div></div></div><a class='btn' href='/download?file=$encoded'>Download</a></div>"""
+                val metaText = listOf(f.relativeFolder.trim(), "${sizeKb} KB")
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" • ")
+                """<div class='card'><div class='meta'><span class='badge' style='background:$badgeColor'>${escapeHtml(badge)}</span><div><div class='title'>${escapeHtml(f.title)}</div><div class='sub'>${escapeHtml(metaText)}</div></div></div><a class='btn' href='/download?file=$encoded'>Download</a></div>"""
             }
         }
         return """<!DOCTYPE html><html><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><title>Shree Office — Wi-Fi P2P Share</title><style>body{margin:0;background:#0B1120;color:#F8FAFC;font-family:system-ui,sans-serif;padding:20px}.wrap{max-width:680px;margin:0 auto}h1{margin:0 0 4px;font-size:22px;color:#10B981}.lead{color:#94A3B8;font-size:13px;margin-bottom:20px}.upload{background:#151F32;border:1px dashed #10B981;border-radius:14px;padding:16px;margin-bottom:20px}.card{display:flex;align-items:center;justify-content:space-between;background:#151F32;border:1px solid #24324D;border-radius:12px;padding:12px 14px;margin-bottom:10px}.meta{display:flex;align-items:center;gap:10px}.badge{color:#fff;font-weight:700;font-size:11px;padding:5px 8px;border-radius:8px}.title{font-weight:600;font-size:14px}.sub{color:#94A3B8;font-size:11px}.btn{background:#10B981;color:#052E16;text-decoration:none;font-weight:700;font-size:12px;padding:8px 14px;border-radius:9px;border:none;cursor:pointer}</style></head><body><div class='wrap'><h1>Shree Office Share</h1><div class='lead'>Zero-Internet Local Wi-Fi Transfer • Fast & Private</div><form class='upload' method='POST' action='/upload' enctype='multipart/form-data'><strong>Send file to phone:</strong><br/><br/><input type='file' name='file' required style='color:#CBD5E1'/> <button class='btn' type='submit'>Upload</button></form>$rows</div></body></html>"""
     }
 
     private fun escapeHtml(s: String): String =
-        s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+        s.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&#39;")
 
     companion object {
         // Detects device's local Wi-Fi or Hotspot IPv4 address (skips loopback & mobile carrier interfaces)

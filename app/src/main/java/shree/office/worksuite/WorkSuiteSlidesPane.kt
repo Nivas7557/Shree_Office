@@ -66,7 +66,7 @@ internal fun WsPdfWorkspacePane(
     title: String,
     onOpenPrintPreview: () -> Unit,
     onShareFile: () -> Unit,
-    onToast: (String) -> Unit,
+    onSavePdfCopy: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val pdfFile = remember(filePath) { File(filePath) }
@@ -74,8 +74,9 @@ internal fun WsPdfWorkspacePane(
         file = pdfFile,
         title = title,
         modifier = modifier,
+        showStudioToolbar = true,
         onPrintClick = onOpenPrintPreview,
-        onSavePdfCopy = { onToast("PDF file ready: $title") },
+        onSavePdfCopy = onSavePdfCopy,
         onSharePdf = onShareFile
     )
 }

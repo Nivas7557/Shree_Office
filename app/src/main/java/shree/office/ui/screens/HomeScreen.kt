@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,7 +86,6 @@ fun HomeScreen(
     onSelectSubView: (HomeSubView) -> Unit,
     onResumeActiveTab: () -> Unit,
     onSelectOpenTab: (String) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onQuickCreate: ((OfficeFileType) -> Unit)? = null,
     onSearchChange: (String) -> Unit,
     onToggleSearchRegex: () -> Unit,
     onToggleSearchCase: () -> Unit,
@@ -237,6 +238,7 @@ fun HomeScreen(
                         onMove = onMoveFile,
                         onExportPdfShare = onExportPdfShare,
                         onSavePdfToDevice = onSavePdfToDevice,
+                        onPreviewPdf = onPreviewPdf,
                         onDelete = onDeleteFile
                     )
                 } else {
@@ -711,8 +713,7 @@ fun HomeScreen(
                                     }
                                 }
                                 IconButton(
-                                    onClick = { showOpenTabsOverlay = false },
-                                    modifier = Modifier.size(32.dp)
+                                    onClick = { showOpenTabsOverlay = false }
                                 ) {
                                     Icon(
                                         Icons.Default.Close,
@@ -739,10 +740,10 @@ fun HomeScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .crystalSurface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            elevated = isActive,
-                                            accentTint = if (isActive) accent else null
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (isActive) accent.copy(alpha = if (crystal.isDark) 0.16f else 0.10f)
+                                            else crystal.cardBg
                                         )
                                         .border(
                                             width = if (isActive) 1.2.dp else 0.55.dp,
@@ -798,8 +799,7 @@ fun HomeScreen(
                                             if (state.openTabs.size <= 1) {
                                                 showOpenTabsOverlay = false
                                             }
-                                        },
-                                        modifier = Modifier.size(32.dp)
+                                        }
                                     ) {
                                         Icon(
                                             Icons.Default.Close,
@@ -926,8 +926,13 @@ fun OfficeFileRowCard(
                         .background(accent.copy(alpha = 0.14f))
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
+                val metaText = remember(entry.relativeFolder, sizeStr, dateStr) {
+                    listOf(entry.relativeFolder, sizeStr, dateStr)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                }
                 Text(
-                    text = "${entry.relativeFolder} • $sizeStr • $dateStr",
+                    text = metaText,
                     fontSize = 11.sp,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
@@ -1170,6 +1175,7 @@ private fun HomeSearchToggle(
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
+            .semantics { this.contentDescription = contentDescription }
             .clip(CircleShape)
             .background(if (active) colors.primary.copy(alpha = 0.22f) else Color.Transparent)
             .clickable(onClick = onClick)

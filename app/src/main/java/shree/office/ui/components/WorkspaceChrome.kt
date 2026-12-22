@@ -213,7 +213,7 @@ fun EditorTopActionBar(
 // HOME BOTTOM-RIGHT `+` GLOSSY ROLL-UP CREATION MENU (WORD, EXCEL, PPT)
 // ============================================================================
 
-// Floating frosted crystal roll-up sheet anchored gracefully above the bottom studio dock
+// Floating rounded creation sheet anchored seamlessly above the bottom studio dock (matches dock width & margins)
 @Composable
 fun BoxScope.HomeCreateRollupOverlay(
     visible: Boolean,
@@ -227,16 +227,16 @@ fun BoxScope.HomeCreateRollupOverlay(
     val crystal = LocalCrystalTheme.current
     val isDark = crystal.isDark
 
-    // Tap-outside translucent scrim dims background cleanly during menu focus
+    // Soft scrim dims the file list cleanly without harsh clipping
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(150)),
-        exit = fadeOut(tween(120))
+        enter = fadeIn(tween(170)),
+        exit = fadeOut(tween(130))
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (isDark) 0.44f else 0.22f))
+                .background(Color.Black.copy(alpha = if (isDark) 0.52f else 0.28f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -245,132 +245,242 @@ fun BoxScope.HomeCreateRollupOverlay(
         )
     }
 
-    // Hardware-accelerated spring roll-up menu aligned above the floating dock create button
+    // Symmetrical rounded sheet rising directly above the floating bottom dock
     AnimatedVisibility(
         visible = visible,
-        enter = MotionTokens.rollupEnter(pivotY = 1f, pivotX = 0.85f),
-        exit = MotionTokens.rollupExit(pivotY = 1f, pivotX = 0.85f),
+        enter = MotionTokens.rollupEnter(pivotY = 1f, pivotX = 0.5f),
+        exit = MotionTokens.rollupExit(pivotY = 1f, pivotX = 0.5f),
         modifier = Modifier
-            .align(Alignment.BottomEnd)
+            .align(Alignment.BottomCenter)
             .navigationBarsPadding()
-            .padding(end = 16.dp, bottom = 84.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = 74.dp)
             .gpuAcceleratedLayer()
     ) {
-        Column(
+        val sheetShape = RoundedCornerShape(28.dp)
+        Surface(
+            shape = sheetShape,
+            color = crystal.popoverBg,
+            tonalElevation = 0.dp,
+            shadowElevation = if (isDark) 18.dp else 14.dp,
+            border = androidx.compose.foundation.BorderStroke(
+                width = 0.75.dp,
+                color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0F172A).copy(alpha = 0.08f)
+            ),
             modifier = Modifier
-                .fillMaxWidth(0.76f)
-                .widthIn(min = 240.dp, max = 316.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(crystal.popoverBg)
-                .border(0.85.dp, crystal.specularRim, RoundedCornerShape(24.dp))
+                .fillMaxWidth()
+                .widthIn(max = 460.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 )
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    text = "NEW WORKSPACE",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.9.sp,
-                    color = colors.onSurfaceVariant
+                // Subtle grab handle & minimal header
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(3.5.dp)
+                            .clip(CircleShape)
+                            .background(colors.onSurfaceVariant.copy(alpha = 0.28f))
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "Create New",
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "Blank document or open from device",
+                                fontSize = 11.5.sp,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Balanced 3-column suite tile grid (clean tonal wash, zero heavy nested boxes)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CreateSuiteGridTile(
+                        title = "Writer",
+                        ext = ".docx",
+                        icon = Icons.Default.Description,
+                        accent = OfficeTokens.DocBlue,
+                        tag = "rollup_create_word",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onDismiss(); onCreateDoc() }
+                    )
+                    CreateSuiteGridTile(
+                        title = "Sheets",
+                        ext = ".xlsx",
+                        icon = Icons.Default.TableChart,
+                        accent = OfficeTokens.SheetGreen,
+                        tag = "rollup_create_excel",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onDismiss(); onCreateSheet() }
+                    )
+                    CreateSuiteGridTile(
+                        title = "Slides",
+                        ext = ".pptx",
+                        icon = Icons.Default.Slideshow,
+                        accent = OfficeTokens.SlideOrange,
+                        tag = "rollup_create_ppt",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onDismiss(); onCreateSlide() }
+                    )
+                }
+
+                HorizontalDivider(
+                    thickness = 0.55.dp,
+                    color = crystal.hairlineBorder.copy(alpha = 0.7f)
                 )
-                Text(
-                    text = "OOXML",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.primary,
+
+                // Clean borderless Import row anchored at the bottom
+                Row(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(colors.primary.copy(alpha = 0.14f))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                )
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .springPressScale(pressedScale = 0.98f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.primary.copy(alpha = if (isDark) 0.12f else 0.08f))
+                        .clickable { onDismiss(); onImportFile() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("rollup_import_file"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(colors.primary.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.UploadFile,
+                            contentDescription = "Import from Device",
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "Import from Device",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "DOCX, XLSX, PPTX, or PDF",
+                            fontSize = 11.sp,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
-            RollupCreateItem(
-                title = "Writer Document",
-                subtitle = ".docx • Rich pages & ink",
-                icon = Icons.Default.Description,
-                accent = OfficeTokens.DocBlue,
-                tag = "rollup_create_word",
-                onClick = { onDismiss(); onCreateDoc() }
-            )
-            RollupCreateItem(
-                title = "Sheet Workbook",
-                subtitle = ".xlsx • 190+ live formulas",
-                icon = Icons.Default.TableChart,
-                accent = OfficeTokens.SheetGreen,
-                tag = "rollup_create_excel",
-                onClick = { onDismiss(); onCreateSheet() }
-            )
-            RollupCreateItem(
-                title = "Slide Deck",
-                subtitle = ".pptx • 16:9 presentation",
-                icon = Icons.Default.Slideshow,
-                accent = OfficeTokens.SlideOrange,
-                tag = "rollup_create_ppt",
-                onClick = { onDismiss(); onCreateSlide() }
-            )
-            HorizontalDivider(thickness = 0.65.dp, color = crystal.hairlineBorder.copy(alpha = 0.65f))
-            RollupCreateItem(
-                title = "Import from Device",
-                subtitle = "Open DOCX, XLSX, PPTX, PDF",
-                icon = Icons.Default.UploadFile,
-                accent = colors.primary,
-                tag = "rollup_import_file",
-                onClick = { onDismiss(); onImportFile() }
-            )
         }
     }
 }
 
-// Single tactile action row inside the floating creation sheet with 48dp touch target and luminous badge
+// Single tactile vertical tile inside the 3-column Create New sheet (no clunky outer border box)
 @Composable
-private fun RollupCreateItem(
+private fun CreateSuiteGridTile(
     title: String,
-    subtitle: String,
+    ext: String,
     icon: ImageVector,
     accent: Color,
     tag: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
     val resolvedAccent = OfficeTokens.adaptiveAccent(accent, crystal.isDark)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
+    val tileFill = if (crystal.isDark) {
+        resolvedAccent.copy(alpha = 0.11f)
+    } else {
+        resolvedAccent.copy(alpha = 0.08f)
+    }
+    Column(
+        modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(15.dp))
-            .background(resolvedAccent.copy(alpha = if (crystal.isDark) 0.14f else 0.085f))
-            .border(0.6.dp, resolvedAccent.copy(alpha = if (crystal.isDark) 0.28f else 0.20f), RoundedCornerShape(15.dp))
+            .springPressScale(pressedScale = 0.94f)
+            .clip(RoundedCornerShape(20.dp))
+            .background(tileFill)
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 9.dp)
+            .padding(vertical = 14.dp, horizontal = 8.dp)
             .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(resolvedAccent.copy(alpha = 0.20f)),
+                .size(46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            accent.copy(alpha = if (crystal.isDark) 0.92f else 0.95f),
+                            accent.copy(alpha = if (crystal.isDark) 0.72f else 0.80f)
+                        )
+                    )
+                ),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = title, tint = resolvedAccent, modifier = Modifier.size(21.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = Color.White,
+                modifier = Modifier.size(24.dp)
+            )
         }
-        Spacer(Modifier.width(11.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colors.onSurface, maxLines = 1)
-            Text(subtitle, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = title,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.5.sp,
+                color = colors.onSurface,
+                maxLines = 1
+            )
+            Text(
+                text = ext,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = resolvedAccent,
+                maxLines = 1
+            )
         }
-        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = resolvedAccent.copy(alpha = 0.78f), modifier = Modifier.size(18.dp))
     }
 }
 
