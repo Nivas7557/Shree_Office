@@ -20,7 +20,7 @@ import shree.office.model.Worksheet
 import shree.office.navigation.AppRoute
 import shree.office.viewmodel.HomeNavTab
 import shree.office.viewmodel.RibbonLayoutMode
-import shree.office.worksuite.WsBackstageSection
+import shree.office.officesuite.WsBackstageSection
 
 class AiCopilotEngineAndRoutesTest {
 

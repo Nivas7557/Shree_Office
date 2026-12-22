@@ -150,7 +150,7 @@ fun RibbonSettingsModal(
                     }
                 }
 
-                // Hybrid Ribbon Position Selector: Desktop Top (WorkSuite exact) | Thumb Bottom
+                // Hybrid Ribbon Position Selector: Desktop Top (OfficeSuite exact) | Thumb Bottom
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -210,7 +210,7 @@ fun RibbonSettingsModal(
                                         maxLines = 1
                                     )
                                     Text(
-                                        text = if (pos == RibbonDockPosition.TOP) "WorkSuite layout" else "One-hand reach",
+                                        text = if (pos == RibbonDockPosition.TOP) "OfficeSuite layout" else "One-hand reach",
                                         fontSize = 9.5.sp,
                                         color = colors.onSurfaceVariant,
                                         maxLines = 1

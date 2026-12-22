@@ -134,7 +134,7 @@ class OfficeRepository(private val context: Context) {
     fun getRibbonLayoutMode(): String = prefs.getString("ribbon_layout_mode", "ESSENTIAL") ?: "ESSENTIAL"
     fun setRibbonLayoutMode(mode: String) { prefs.edit().putString("ribbon_layout_mode", mode).apply() }
 
-    // Persists Hybrid Ribbon dock position: TOP (Desktop WorkSuite) or BOTTOM (Thumb Zone)
+    // Persists Hybrid Ribbon dock position: TOP (Desktop OfficeSuite) or BOTTOM (Thumb Zone)
     fun getRibbonDockPosition(): RibbonDockPosition =
         RibbonDockPosition.fromId(prefs.getString("ribbon_dock_position", RibbonDockPosition.TOP.name))
     fun setRibbonDockPosition(position: RibbonDockPosition) {

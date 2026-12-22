@@ -47,8 +47,8 @@ import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
 import shree.office.ui.theme.crystalAuraSurface
 import shree.office.ui.theme.rememberAdaptiveAccent
-import shree.office.worksuite.WsSuiteApp
-import shree.office.worksuite.WsTemplateThumbnail
+import shree.office.officesuite.WsSuiteApp
+import shree.office.officesuite.WsTemplateThumbnail
 
 // Returns the raw signature brand color for solid button fills (with white foreground ink)
 fun suiteBrandColor(type: OfficeFileType): Color = when (type) {
@@ -542,7 +542,7 @@ fun OverlayThumbRibbonHost(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Optional WorkSuite Desktop TOP Ribbon + Formula Bar above the canvas
+        // Optional OfficeSuite Desktop TOP Ribbon + Formula Bar above the canvas
         topChrome?.invoke(windowSwitcherOpen, toggleWindowSwitcher)
 
         // Stable full-height canvas container — neither Ribbon Roll-Up nor Window Switcher shrinks or reflows the pane
@@ -1133,9 +1133,9 @@ fun OverlayThumbRibbonHost(
     }
 }
 
-// Compact reusable WPS Window/Tab Switcher badge chip for WorkSuite ribbon tab strips
+// Compact reusable WPS Window/Tab Switcher badge chip for OfficeSuite ribbon tab strips
 @Composable
-fun WorkSuiteTabsSwitcherChip(
+fun OfficeSuiteTabsSwitcherChip(
     openTabCount: Int,
     accentColor: Color,
     isOpen: Boolean,

@@ -1,0 +1,304 @@
+package shree.office.officesuite
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import shree.office.ui.components.WsAiFloatingFab
+import shree.office.ui.components.twoFingerPinchZoom
+import shree.office.ui.screens.PdfViewerArea
+import java.io.File
+import kotlin.math.roundToInt
+import shree.office.model.RibbonDockPosition
+
+// Host bridge isolating PDF and Slides pane rendering from OfficeSuiteApp.kt to keep Compose bytecode compact.
+internal class WsSlidesHostBridge(
+    val palette: WsPalette,
+    val slidesTab: WsSlidesRibbonTab,
+    val activeDrawTool: WsDrawTool,
+    val slideTransition: WsSlideTransition,
+    val slideItems: SnapshotStateList<WsSlideItem>,
+    val activeSlideIndex: Int,
+    val slideStrokes: SnapshotStateList<WsInkStroke>,
+    val slideZoomPercent: Int,
+    val slidesViewMode: WsSlidesViewMode,
+    val ribbonPinned: Boolean,
+    val transientRibbonOpen: Boolean,
+    val ribbonDockPosition: RibbonDockPosition,
+    val onSetSlidesTab: (WsSlidesRibbonTab) -> Unit,
+    val onSetActiveDrawTool: (WsDrawTool) -> Unit,
+    val onSetActiveSlideIndex: (Int) -> Unit,
+    val onSetSlideZoomPercent: (Int) -> Unit,
+    val onSetSlidesViewMode: (WsSlidesViewMode) -> Unit,
+    val onSetRibbonPinned: (Boolean) -> Unit,
+    val onSetTransientRibbonOpen: (Boolean) -> Unit,
+    val onToggleRibbonDock: () -> Unit,
+    val onOpenBackstageRecent: () -> Unit,
+    val onPickPicture: () -> Unit,
+    val onStartSlideshow: () -> Unit,
+    val onOpenAiCopilot: () -> Unit,
+    val onSyncSlidesToDeck: () -> Unit,
+    val onToast: (String) -> Unit
+)
+
+@Composable
+internal fun WsPdfWorkspacePane(
+    filePath: String,
+    title: String,
+    onOpenPrintPreview: () -> Unit,
+    onShareFile: () -> Unit,
+    onSavePdfCopy: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val pdfFile = remember(filePath) { File(filePath) }
+    PdfViewerArea(
+        file = pdfFile,
+        title = title,
+        modifier = modifier,
+        showStudioToolbar = true,
+        onPrintClick = onOpenPrintPreview,
+        onSavePdfCopy = onSavePdfCopy,
+        onSharePdf = onShareFile
+    )
+}
+
+@Composable
+internal fun WsSlidesWorkspacePane(
+    bridge: WsSlidesHostBridge,
+    modifier: Modifier = Modifier
+) {
+    val baseDensity = LocalDensity.current
+    val slidesRibbonScale = (bridge.slideZoomPercent / 100f).coerceIn(0.76f, 1.28f)
+    val scaledSlidesDensity = remember(baseDensity, slidesRibbonScale) {
+        Density(baseDensity.density * slidesRibbonScale, baseDensity.fontScale)
+    }
+    val isSlidesBottomDocked = bridge.ribbonDockPosition == RibbonDockPosition.BOTTOM
+
+    Column(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .twoFingerPinchZoom { factor ->
+                    bridge.onSetSlideZoomPercent((bridge.slideZoomPercent * factor).roundToInt().coerceIn(50, 200))
+                }
+        ) {
+            if (!isSlidesBottomDocked) {
+                WsSlidesRibbonChrome(
+                    bridge = bridge,
+                    scaledDensity = scaledSlidesDensity,
+                    isBottomDocked = false
+                )
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                WsSlidesCanvas(
+                    slides = bridge.slideItems,
+                    activeIndex = bridge.activeSlideIndex,
+                    transition = bridge.slideTransition,
+                    drawTool = bridge.activeDrawTool,
+                    strokes = bridge.slideStrokes,
+                    zoomPercent = bridge.slideZoomPercent,
+                    viewMode = bridge.slidesViewMode,
+                    onAddStroke = {
+                        bridge.slideStrokes.add(it)
+                        bridge.onSyncSlidesToDeck()
+                    },
+                    onEraseNear = { pos ->
+                        bridge.slideStrokes.removeAll { st ->
+                            st.pageIndex == bridge.activeSlideIndex && st.points.any { (it - pos).getDistance() < 28f }
+                        }
+                        bridge.onSyncSlidesToDeck()
+                    },
+                    onSelectSlide = bridge.onSetActiveSlideIndex,
+                    onMoveSlide = { fromIdx, toIdx ->
+                        if (fromIdx in bridge.slideItems.indices && toIdx in bridge.slideItems.indices && fromIdx != toIdx) {
+                            val moved = bridge.slideItems.removeAt(fromIdx)
+                            bridge.slideItems.add(toIdx, moved)
+                            bridge.onSetActiveSlideIndex(toIdx)
+                            bridge.onSyncSlidesToDeck()
+                        }
+                    },
+                    onUpdateTitle = {
+                        bridge.slideItems[bridge.activeSlideIndex] = bridge.slideItems[bridge.activeSlideIndex].copy(title = it)
+                        bridge.onSyncSlidesToDeck()
+                    },
+                    onUpdateSubtitle = {
+                        bridge.slideItems[bridge.activeSlideIndex] = bridge.slideItems[bridge.activeSlideIndex].copy(subtitle = it)
+                        bridge.onSyncSlidesToDeck()
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                WsAiFloatingFab(
+                    accent = bridge.palette.themeAccent,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 14.dp),
+                    onClick = bridge.onOpenAiCopilot
+                )
+                if (!bridge.ribbonPinned && bridge.transientRibbonOpen) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.08f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { bridge.onSetTransientRibbonOpen(false) }
+                    )
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = bridge.transientRibbonOpen,
+                        enter = fadeIn() + slideInVertically { if (isSlidesBottomDocked) it / 4 else -it / 4 },
+                        exit = fadeOut() + slideOutVertically { if (isSlidesBottomDocked) it / 4 else -it / 4 },
+                        modifier = Modifier.align(if (isSlidesBottomDocked) Alignment.BottomCenter else Alignment.TopCenter)
+                    ) {
+                        CompositionLocalProvider(LocalDensity provides scaledSlidesDensity) {
+                            WsSlidesRibbonSection(bridge = bridge)
+                        }
+                    }
+                }
+            }
+
+            if (isSlidesBottomDocked) {
+                WsSlidesRibbonChrome(
+                    bridge = bridge,
+                    scaledDensity = scaledSlidesDensity,
+                    isBottomDocked = true
+                )
+            }
+        }
+
+        WsStatusBar(
+            statusText = "Slide ${bridge.activeSlideIndex + 1} of ${bridge.slideItems.size} • ${bridge.slideTransition.label}",
+            viewMode = WsSheetViewMode.NORMAL,
+            zoomPercent = bridge.slideZoomPercent,
+            onSetViewMode = {},
+            onZoomChange = bridge.onSetSlideZoomPercent,
+            slidesViewMode = bridge.slidesViewMode,
+            onSetSlidesViewMode = bridge.onSetSlidesViewMode
+        )
+    }
+}
+
+@Composable
+private fun WsSlidesRibbonChrome(
+    bridge: WsSlidesHostBridge,
+    scaledDensity: Density,
+    isBottomDocked: Boolean
+) {
+    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        if (isBottomDocked && bridge.ribbonPinned) {
+            WsSlidesRibbonSection(bridge = bridge)
+        }
+        WsRibbonTabStrip(
+            tabs = WsSlidesRibbonTab.entries.map { it.label },
+            selectedIndex = bridge.slidesTab.ordinal,
+            isPinned = bridge.ribbonPinned,
+            isOverlayOpen = bridge.transientRibbonOpen,
+            onTogglePin = {
+                bridge.onSetRibbonPinned(!bridge.ribbonPinned)
+                bridge.onSetTransientRibbonOpen(false)
+            },
+            onToggleDock = bridge.onToggleRibbonDock,
+            isBottomDocked = isBottomDocked,
+            onFileClick = {
+                bridge.onSetTransientRibbonOpen(false)
+                bridge.onOpenBackstageRecent()
+            },
+            onSelectTab = { idx ->
+                val chosen = WsSlidesRibbonTab.entries[idx]
+                if (!bridge.ribbonPinned) {
+                    if (bridge.transientRibbonOpen && bridge.slidesTab == chosen) {
+                        bridge.onSetTransientRibbonOpen(false)
+                    } else {
+                        bridge.onSetSlidesTab(chosen)
+                        bridge.onSetTransientRibbonOpen(true)
+                    }
+                } else {
+                    bridge.onSetSlidesTab(chosen)
+                }
+                if (chosen != WsSlidesRibbonTab.DRAW) bridge.onSetActiveDrawTool(WsDrawTool.SELECT)
+            }
+        )
+        if (!isBottomDocked && bridge.ribbonPinned) {
+            WsSlidesRibbonSection(bridge = bridge)
+        }
+    }
+}
+
+@Composable
+private fun WsSlidesRibbonSection(bridge: WsSlidesHostBridge) {
+    WsSlidesRibbon(
+        tab = bridge.slidesTab,
+        drawTool = bridge.activeDrawTool,
+        transition = bridge.slideTransition,
+        canDeleteSlide = bridge.slideItems.size > 1,
+        onAddSlide = {
+            bridge.slideItems.add(WsSlideItem("Slide ${bridge.slideItems.size + 1}", "Add content"))
+            bridge.onSetActiveSlideIndex(bridge.slideItems.lastIndex)
+            bridge.onSyncSlidesToDeck()
+        },
+        onDuplicateSlide = {
+            val cur = bridge.slideItems[bridge.activeSlideIndex]
+            bridge.slideItems.add(bridge.activeSlideIndex + 1, cur.copy(title = "${cur.title} (Copy)"))
+            bridge.onSetActiveSlideIndex(bridge.activeSlideIndex + 1)
+            bridge.onSyncSlidesToDeck()
+        },
+        onDeleteSlide = {
+            if (bridge.slideItems.size > 1) {
+                bridge.slideItems.removeAt(bridge.activeSlideIndex)
+                bridge.onSetActiveSlideIndex(bridge.activeSlideIndex.coerceAtMost(bridge.slideItems.lastIndex))
+                bridge.onSyncSlidesToDeck()
+            }
+        },
+        onAddTextBox = {
+            val cur = bridge.slideItems[bridge.activeSlideIndex]
+            bridge.slideItems[bridge.activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + "Key point ${cur.extraNotes.size + 1}")
+            bridge.onSyncSlidesToDeck()
+        },
+        onAddShape = { sh ->
+            val cur = bridge.slideItems[bridge.activeSlideIndex]
+            bridge.slideItems[bridge.activeSlideIndex] = cur.copy(shapes = cur.shapes + sh)
+            bridge.onSyncSlidesToDeck()
+        },
+        onAddTable = {
+            val cur = bridge.slideItems[bridge.activeSlideIndex]
+            bridge.slideItems[bridge.activeSlideIndex] = cur.copy(tableSummary = "Item | Q1 | Q2\nSales | 40 | 65")
+            bridge.onSyncSlidesToDeck()
+        },
+        onPickPicture = bridge.onPickPicture,
+        onSelectDrawTool = bridge.onSetActiveDrawTool,
+        onApplyTheme = { bg, fg, ac ->
+            for (i in bridge.slideItems.indices) {
+                bridge.slideItems[i] = bridge.slideItems[i].copy(bgHex = bg, textHex = fg, accentHex = ac)
+            }
+            bridge.onSyncSlidesToDeck()
+        },
+        onSetTransition = { tr ->
+            bridge.slideItems[bridge.activeSlideIndex] = bridge.slideItems[bridge.activeSlideIndex].copy(transition = tr)
+            bridge.onSyncSlidesToDeck()
+            bridge.onToast("Transition: ${tr.label}")
+        },
+        onStartSlideshow = bridge.onStartSlideshow,
+        onCommandExecuted = { if (!bridge.ribbonPinned) bridge.onSetTransientRibbonOpen(false) }
+    )
+}

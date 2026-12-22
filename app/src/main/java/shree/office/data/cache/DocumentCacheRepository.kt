@@ -20,8 +20,29 @@ class DocumentCacheRepository(
     companion object {
         private const val TYPE_DOC = "DOC"
         private const val TYPE_SHEET = "SHEET"
-        private const val MAX_SINGLE_PAYLOAD_BYTES = 4 * 1024 * 1024L // Guard against SQLite CursorWindow limits
-        private const val MAX_CACHED_FILES = 60
+        // Keep cached rows safely below Android's 2 MB SQLite CursorWindow ceiling to prevent crashes and memory spikes.
+        private const val MAX_SINGLE_PAYLOAD_BYTES = 1536 * 1024L
+        private const val MAX_CACHED_FILES = 40
+    }
+
+    // Computes UTF-8 encoded length directly from the String without allocating a temporary ByteArray copy.
+    private fun utf8ByteLength(text: String): Long {
+        var count = 0L
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i].code
+            count += when {
+                ch <= 0x7F -> 1L
+                ch <= 0x7FF -> 2L
+                ch in 0xD800..0xDBFF -> {
+                    i++
+                    4L
+                }
+                else -> 3L
+            }
+            i++
+        }
+        return count
     }
 
     suspend fun getFreshDoc(file: File): DocDocument? = withContext(Dispatchers.IO) {
@@ -40,7 +61,7 @@ class DocumentCacheRepository(
         if (!file.exists() || doc.hasLoadError) return@withContext
         runCatching {
             val encoded = json.encodeToString(doc)
-            val byteSize = encoded.toByteArray(Charsets.UTF_8).size.toLong()
+            val byteSize = utf8ByteLength(encoded)
             if (byteSize > MAX_SINGLE_PAYLOAD_BYTES) return@runCatching
             dao.upsert(
                 CachedDocumentEntity(
@@ -73,7 +94,7 @@ class DocumentCacheRepository(
         if (!file.exists()) return@withContext
         runCatching {
             val encoded = json.encodeToString(workbook)
-            val byteSize = encoded.toByteArray(Charsets.UTF_8).size.toLong()
+            val byteSize = utf8ByteLength(encoded)
             if (byteSize > MAX_SINGLE_PAYLOAD_BYTES) return@runCatching
             val cellCount = workbook.sheets.sumOf { it.cells.size }
             dao.upsert(

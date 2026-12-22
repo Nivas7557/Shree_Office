@@ -161,12 +161,21 @@ private data class PdfSession(
     @Volatile var isClosed: Boolean = false
 )
 
-// Byte-capped LRU bitmap cache (48 MB ceiling) preventing OOM crashes on large multi-page PDFs
-private fun createPdfBitmapCache(maxBytes: Int = 48 * 1024 * 1024): LruCache<String, Bitmap> =
+// Computes a safe byte budget from the runtime heap so PDF caches never starve low-RAM devices.
+private fun computePdfCacheBudgetBytes(fractionDivisor: Long, minMb: Int, maxMb: Int): Int {
+    val maxHeapBytes = Runtime.getRuntime().maxMemory().coerceAtLeast(64L * 1024L * 1024L)
+    val minBytes = minMb * 1024L * 1024L
+    val maxBytes = maxMb * 1024L * 1024L
+    return (maxHeapBytes / fractionDivisor).coerceIn(minBytes, maxBytes).toInt()
+}
+
+// Byte-capped LRU bitmap cache preventing OOM crashes on large multi-page PDFs.
+private fun createPdfBitmapCache(maxBytes: Int): LruCache<String, Bitmap> =
     object : LruCache<String, Bitmap>(maxBytes) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
     }
 
+// Formats a file byte count into a short human-readable string (B, KB, MB).
 private fun formatFileSizeReadable(bytes: Long): String = when {
     bytes <= 0L -> "0 B"
     bytes < 1024L -> "$bytes B"
@@ -210,8 +219,13 @@ fun PdfViewerArea(
     val listState = rememberLazyListState()
     val thumbListState = rememberLazyListState()
 
-    val bitmapCache = remember(file.absolutePath) { createPdfBitmapCache(48 * 1024 * 1024) }
-    val thumbCache = remember(file.absolutePath) { createPdfBitmapCache(12 * 1024 * 1024) }
+    // Allocate main page and thumbnail LRU budgets proportionally to the device heap ceiling.
+    val bitmapCache = remember(file.absolutePath) {
+        createPdfBitmapCache(computePdfCacheBudgetBytes(fractionDivisor = 8L, minMb = 12, maxMb = 32))
+    }
+    val thumbCache = remember(file.absolutePath) {
+        createPdfBitmapCache(computePdfCacheBudgetBytes(fractionDivisor = 32L, minMb = 3, maxMb = 6))
+    }
 
     val fileSizeLabel = remember(file.absolutePath) {
         if (file.exists()) formatFileSizeReadable(file.length()) else "—"

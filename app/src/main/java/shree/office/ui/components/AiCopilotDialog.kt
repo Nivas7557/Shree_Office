@@ -127,7 +127,7 @@ fun WsAiFloatingFab(
                 borderColor = Color.White.copy(alpha = if (crystal.isDark) 0.34f else 0.62f),
                 borderWidth = 0.65.dp
             )
-            .testTag("worksuite_ai_fab")
+            .testTag("officesuite_ai_fab")
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),

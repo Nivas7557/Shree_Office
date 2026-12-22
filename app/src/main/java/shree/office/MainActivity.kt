@@ -103,7 +103,7 @@ import shree.office.ui.theme.glossyPill
 import shree.office.viewmodel.HomeNavTab
 import shree.office.viewmodel.HomeSubView
 import shree.office.viewmodel.OfficeViewModel
-import shree.office.worksuite.WorkSuiteEditorHost
+import shree.office.officesuite.OfficeSuiteEditorHost
 
 class MainActivity : ComponentActivity() {
     private val pendingOpenUri = mutableStateOf<Uri?>(null)
@@ -423,7 +423,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 val tab = state.activeTab ?: retainedTab
                                 if (tab != null) {
-                                    WorkSuiteEditorHost(
+                                    OfficeSuiteEditorHost(
                                         openTabs = state.openTabs,
                                         activeTab = tab,
                                         recentFiles = state.recentFiles,

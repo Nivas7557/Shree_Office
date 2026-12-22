@@ -74,7 +74,7 @@ fun computeDocPageMetrics(setup: PageSetup): DocPageMetrics {
     )
 }
 
-// Estimates a single block's rendered height in dp matching WorkSuiteWriterBlockEditor typography, spacing, and wrapping
+// Estimates a single block's rendered height in dp matching OfficeSuiteWriterBlockEditor typography, spacing, and wrapping
 fun estimateDocBlockHeightDp(block: DocBlock, columnWidthDp: Float): Float {
     val spaceBefore = block.style.spaceBeforeDp.coerceAtLeast(0f)
     val spaceAfter = block.style.spaceAfterDp.toFloat().coerceAtLeast(0f)

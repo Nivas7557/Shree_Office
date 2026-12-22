@@ -18,7 +18,7 @@ enum class WorkspaceRibbonMode(val label: String, val subtitle: String) {
 // Hybrid Ribbon docking mode selectable in Settings and via the quick dock toggle button
 @Serializable
 enum class RibbonDockPosition(val label: String, val subtitle: String) {
-    TOP("Desktop Top", "Exact WorkSuite ribbon at top"),
+    TOP("Desktop Top", "Classic OfficeSuite ribbon at top"),
     BOTTOM("Thumb Bottom", "Same ribbon within thumb reach");
 
     fun toggled(): RibbonDockPosition = if (this == TOP) BOTTOM else TOP
