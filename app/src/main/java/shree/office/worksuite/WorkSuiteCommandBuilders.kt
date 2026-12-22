@@ -300,7 +300,7 @@ fun buildSheetsMasterCommands(
     onAddForecastSheet: () -> Unit,
     onOpenDialog: (String) -> Unit,
     onInsertFormula: (String) -> Unit,
-    onUpdatePageSetup: (WsPageSetup.() -> WsPageSetup) -> Unit,
+    onUpdatePageSetup: ((WsPageSetup) -> WsPageSetup) -> Unit,
     onSetViewMode: (WsSheetViewMode) -> Unit,
     onToggleShowFormulas: () -> Unit,
     onSetZoom: (Int) -> Unit,
@@ -366,8 +366,8 @@ fun buildSheetsMasterCommands(
 
         // PAGE LAYOUT
         WsCommandNode("s_pgsetup", "Page Layout", "Page Setup", "Margins, Orientation & Print Breaks", icon = Icons.Outlined.Margin, subOptions = listOf(
-            WsSubCommandOption("Portrait", pageSetup.orientation == "Portrait") { onUpdatePageSetup { copy(orientation = "Portrait") } },
-            WsSubCommandOption("Landscape", pageSetup.orientation == "Landscape") { onUpdatePageSetup { copy(orientation = "Landscape") } },
+            WsSubCommandOption("Portrait", pageSetup.orientation == "Portrait") { onUpdatePageSetup { ps -> ps.copy(orientation = "Portrait") } },
+            WsSubCommandOption("Landscape", pageSetup.orientation == "Landscape") { onUpdatePageSetup { ps -> ps.copy(orientation = "Landscape") } },
             WsSubCommandOption("Dialog...") { onOpenDialog("PAGE_SETUP") }
         )),
 

@@ -722,20 +722,18 @@ fun ToolsScreen(
                                             .padding(horizontal = hPad),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            InspectorSectionHeader("THEME POLARITY & FINISH", null)
-                                            Text(
-                                                text = state.surfaceModeBadge,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = colors.primary,
-                                                modifier = Modifier.testTag("settings_surface_mode_badge")
-                                            )
-                                        }
+                                        InspectorSectionHeader(
+                                            eyebrow = "THEME POLARITY & FINISH",
+                                            action = {
+                                                Text(
+                                                    text = state.surfaceModeBadge,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = colors.primary,
+                                                    modifier = Modifier.testTag("settings_surface_mode_badge")
+                                                )
+                                            }
+                                        )
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -777,7 +775,7 @@ fun ToolsScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Column {
+                                            Column(modifier = Modifier.weight(1f)) {
                                                 InspectorSectionHeader("COLOR PALETTES", null)
                                                 Text(
                                                     text = state.themePalette.label,

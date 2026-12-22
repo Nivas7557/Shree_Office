@@ -1144,6 +1144,162 @@ fun WorkSuiteEditorHost(
                     }
                 )
 
+                val sheetsBridge = WsSheetsHostBridge(
+                    context = context,
+                    clipboardManager = clipboardManager,
+                    keyboard = keyboard,
+                    focusManager = focusManager,
+                    palette = palette,
+                    excelRibbonConfig = excelRibbonConfig,
+                    ribbonDockPosition = ribbonDockPosition,
+                    ribbonPinned = ribbonPinned,
+                    transientRibbonOpen = transientRibbonOpen,
+                    sheetsTab = sheetsTab,
+                    visibleSheetsTabs = visibleSheetsTabs,
+                    sheets = sheets,
+                    activeSheetIndex = activeSheetIndex,
+                    currentSheet = currentSheet,
+                    selectedRow = selectedRow,
+                    selectedCol = selectedCol,
+                    selectedKey = selectedKey,
+                    selectedStyle = selectedStyle,
+                    selectedFullRow = selectedFullRow,
+                    selectedFullCol = selectedFullCol,
+                    selectedRowRange = selectedRowRange,
+                    selectedColRange = selectedColRange,
+                    selectedCellRange = selectedCellRange,
+                    selectAll = selectAll,
+                    isInlineEditing = isInlineEditing,
+                    isFormulaBarFocused = isFormulaBarFocused,
+                    isImeOpen = isImeOpen,
+                    isSheetContextMenuOpen = isSheetContextMenuOpen,
+                    formulaText = formulaText,
+                    evaluatedValues = evaluatedValues,
+                    clipboardVal = clipboardVal,
+                    clipboardComputed = clipboardComputed,
+                    clipboardStyle = clipboardStyle,
+                    sheetFormatPainterStyle = sheetFormatPainterStyle,
+                    lastInsertRowCounts = lastInsertRowCounts,
+                    lastInsertColCounts = lastInsertColCounts,
+                    activeDrawTool = activeDrawTool,
+                    viewMode = viewMode,
+                    zoomPercent = zoomPercent,
+                    showFormulas = showFormulas,
+                    pageSetup = pageSetup,
+                    tracePrecedents = tracePrecedents,
+                    traceDependents = traceDependents,
+                    escDismissSignal = escDismissSignal,
+                    liveSelectionStatus = liveSelectionStatus,
+                    onSetRibbonPinned = { ribbonPinned = it },
+                    onSetTransientRibbonOpen = { transientRibbonOpen = it },
+                    onToggleRibbonDock = onToggleRibbonDock,
+                    onSetSheetsTab = { sheetsTab = it },
+                    onSetActiveSheetIndex = { activeSheetIndex = it },
+                    onSetSelectedRow = { selectedRow = it },
+                    onSetSelectedCol = { selectedCol = it },
+                    onSetSelectedRowRange = { selectedRowRange = it },
+                    onSetSelectedColRange = { selectedColRange = it },
+                    onSetSelectedCellRange = { selectedCellRange = it },
+                    onSetSelectAll = { selectAll = it },
+                    onSetIsInlineEditing = { isInlineEditing = it },
+                    onSetIsFormulaBarFocused = { isFormulaBarFocused = it },
+                    onSetIsSheetContextMenuOpen = { isSheetContextMenuOpen = it },
+                    onSetFormulaText = { formulaText = it },
+                    onSetClipboard = { valStr, computedStr, st ->
+                        clipboardVal = valStr
+                        clipboardComputed = computedStr
+                        clipboardStyle = st
+                    },
+                    onSetSheetFormatPainterStyle = { sheetFormatPainterStyle = it },
+                    onSetActiveDrawTool = { activeDrawTool = it },
+                    onSetViewMode = { viewMode = it },
+                    onSetZoomPercent = { zoomPercent = it },
+                    onSetShowFormulas = { showFormulas = it },
+                    onSetTracePrecedents = { tracePrecedents = it },
+                    onSetTraceDependents = { traceDependents = it },
+                    onSetCustomStatusMsg = { customStatusMsg = it },
+                    onOpenBackstageRecent = {
+                        backstageSection = WsBackstageSection.RECENT
+                        showBackstage = true
+                    },
+                    onOpenPrintPreview = { showPrintPreview = true },
+                    onOpenLinkDialog = { target -> linkTargetKey = target; showLinkDialog = true },
+                    onOpenCommentDialog = { key -> commentTargetKey = key; showCommentDialog = true },
+                    onOpenTextBoxDialog = { showTextBoxDialog = true },
+                    onOpenHeaderFooterDialog = { showHeaderFooterDialog = true },
+                    onOpenPageSetupDialog = { showPageSetupDialog = true },
+                    onOpenFunctionPicker = { showFunctionPicker = true },
+                    onOpenNameManager = { showNameManager = true },
+                    onOpenErrorCheckDialog = { showErrorCheckDialog = true },
+                    onOpenEvaluateDialog = { showEvaluateDialog = true },
+                    onOpenFindDialog = { replace -> findStartReplace = replace; showFindDialog = true },
+                    onOpenGoToDialog = { showGoToDialog = true },
+                    onOpenAdvFilterDialog = { showAdvFilterDialog = true },
+                    onOpenTextToColsDialog = { showTextToColsDialog = true },
+                    onOpenValidationDialog = { showValidationDialog = true },
+                    onOpenGoalSeekDialog = { showGoalSeekDialog = true },
+                    onOpenRowHeightDialog = { showRowHeightDialog = true },
+                    onOpenColWidthDialog = { showColWidthDialog = true },
+                    onOpenRenameSheetDialog = { idx -> renameSheetIdx = idx; showRenameSheetDialog = true },
+                    onOpenFormatCellsDialog = { r, c -> formatCellsTarget = r to c; showFormatCellsDialog = true },
+                    onOpenAiCopilot = { showAiCopilot = true },
+                    onPickPicture = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onImportFile = onImportFile,
+                    onShare = onShare,
+                    onToast = ::toast,
+                    onPushWorkbook = ::pushWorkbook,
+                    onMutateSheet = { transform -> mutateSheet(transform) },
+                    onMutatePageSetup = { transform -> mutatePageSetup(transform) },
+                    onGuardEditable = ::guardEditable,
+                    onCommitPendingCell = { commitPendingCell() },
+                    onSelectCell = ::selectCell,
+                    onPerformEscKey = ::performEscKey,
+                    onPerformTabKey = ::performTabKey,
+                    onPerformEnterKey = ::performEnterKey,
+                    onCopyCellRangeToClipboard = ::copyCellRangeToClipboard,
+                    onCopyRowToClipboard = ::copyRowToClipboard,
+                    onCopyColToClipboard = ::copyColToClipboard,
+                    onInsertFormulaHelper = ::insertFormulaHelper
+                )
+
+                val slidesBridge = WsSlidesHostBridge(
+                    palette = palette,
+                    slidesTab = slidesTab,
+                    activeDrawTool = activeDrawTool,
+                    slideTransition = slideTransition,
+                    slideItems = slideItems,
+                    activeSlideIndex = activeSlideIndex,
+                    slideStrokes = slideStrokes,
+                    slideZoomPercent = slideZoomPercent,
+                    slidesViewMode = slidesViewMode,
+                    ribbonPinned = ribbonPinned,
+                    transientRibbonOpen = transientRibbonOpen,
+                    ribbonDockPosition = ribbonDockPosition,
+                    onSetSlidesTab = { slidesTab = it },
+                    onSetActiveDrawTool = { activeDrawTool = it },
+                    onSetActiveSlideIndex = { activeSlideIndex = it },
+                    onSetSlideZoomPercent = { slideZoomPercent = it },
+                    onSetSlidesViewMode = { slidesViewMode = it },
+                    onSetRibbonPinned = { ribbonPinned = it },
+                    onSetTransientRibbonOpen = { transientRibbonOpen = it },
+                    onToggleRibbonDock = onToggleRibbonDock,
+                    onOpenBackstageRecent = {
+                        backstageSection = WsBackstageSection.RECENT
+                        showBackstage = true
+                    },
+                    onPickPicture = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onStartSlideshow = { showSlideshow = true },
+                    onOpenAiCopilot = { showAiCopilot = true },
+                    onSyncSlidesToDeck = {
+                        onUpdateSlides(
+                            slideDeck
+                                .withUpdatedWsSlides(slideItems.toList(), activeSlideIndex)
+                                .withUpdatedWsInkStrokes(slideStrokes.toList())
+                        )
+                    },
+                    onToast = ::toast
+                )
+
                 // Keep the live workspace mounted even when the left-side File overlay drawer opens
                 AnimatedContent(
                     targetState = activeTab.tabId,
@@ -1158,1620 +1314,26 @@ fun WorkSuiteEditorHost(
                         OfficeFileType.PDF -> WsSuiteApp.PDF
                         else -> WsSuiteApp.SHEETS
                     }
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        when (slotSuite) {
-                            WsSuiteApp.SHEETS -> {
-                                val sheetsRibbonContent: @Composable () -> Unit = {
-                                    AnimatedContent(
-                                        targetState = sheetsTab,
-                                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                        label = "ws_sheets_ribbon_switch"
-                                    ) { currentRibbon ->
-                                        WsSheetsRibbon(
-                                            tab = currentRibbon,
-                                            ribbonConfig = excelRibbonConfig,
-                                            activeStyle = selectedStyle,
-                                            activeDrawTool = activeDrawTool,
-                                            pageSetup = pageSetup,
-                                            showGridlines = currentSheet.showGridlines,
-                                            showHeadings = currentSheet.showHeadings,
-                                            showFormulas = showFormulas,
-                                            hasFilter = currentSheet.hasFilter,
-                                            isProtected = currentSheet.isProtected,
-                                            formatPainterActive = sheetFormatPainterStyle != null,
-                                            namedRanges = currentSheet.namedRanges,
-                                            onPasteMode = { mode ->
-                                            if (!guardEditable()) return@WsSheetsRibbon
-                                            mutateSheet { s ->
-                                                val nextCells = s.cells.toMutableMap()
-                                                val nextStyles = s.styles.toMutableMap()
-                                                when (mode) {
-                                                    "ALL" -> {
-                                                        if (clipboardVal.isEmpty()) nextCells.remove(selectedKey) else nextCells[selectedKey] = clipboardVal
-                                                        clipboardStyle?.let { nextStyles[selectedKey] = it }
-                                                    }
-                                                    "VALUES" -> {
-                                                        if (clipboardComputed.isEmpty()) nextCells.remove(selectedKey) else nextCells[selectedKey] = clipboardComputed
-                                                    }
-                                                    "FORMULAS" -> {
-                                                        if (clipboardVal.isEmpty()) nextCells.remove(selectedKey) else nextCells[selectedKey] = clipboardVal
-                                                    }
-                                                    "FORMAT" -> {
-                                                        clipboardStyle?.let { nextStyles[selectedKey] = it }
-                                                    }
-                                                }
-                                                s.copy(cells = nextCells, styles = nextStyles)
-                                            }
-                                            formulaText = sheets[activeSheetIndex].cells[selectedKey].orEmpty()
-                                            toast("Pasted ($mode)")
-                                        },
-                                        onCut = {
-                                            if (!guardEditable()) return@WsSheetsRibbon
-                                            clipboardVal = currentSheet.cells[selectedKey].orEmpty()
-                                            clipboardComputed = evaluatedValues[selectedKey] ?: clipboardVal
-                                            clipboardStyle = currentSheet.styles[selectedKey]
-                                            mutateSheet { it.copy(cells = it.cells - selectedKey) }
-                                            formulaText = ""
-                                        },
-                                        onCopy = {
-                                            val rng = selectedCellRange?.takeUnless { it.isSingleCell }
-                                            if (rng != null) {
-                                                copyCellRangeToClipboard(rng)
-                                            } else {
-                                                clipboardVal = currentSheet.cells[selectedKey].orEmpty()
-                                                clipboardComputed = evaluatedValues[selectedKey] ?: clipboardVal
-                                                clipboardStyle = currentSheet.styles[selectedKey]
-                                                clipboardManager.setText(AnnotatedString(clipboardComputed))
-                                                toast("Copied $selectedKey")
-                                            }
-                                        },
-                                        onToggleFormatPainter = {
-                                            if (sheetFormatPainterStyle != null) {
-                                                sheetFormatPainterStyle = null
-                                                toast("Format Painter canceled")
-                                            } else {
-                                                sheetFormatPainterStyle = currentSheet.styles[selectedKey] ?: WsCellStyle()
-                                                toast("Format Painter ready — tap a cell to apply")
-                                            }
-                                        },
-                                        onUpdateStyle = { transform ->
-                                            if (!guardEditable()) return@WsSheetsRibbon
-                                            mutateSheet { s ->
-                                                val next = s.styles.toMutableMap()
-                                                // Apply formatting across rectangular range, row, column, or full sheet when selected
-                                                val targets = when {
-                                                    selectAll -> {
-                                                        val maxR = minOf(maxOf(s.effectiveRowCount(), 45), 80)
-                                                        val maxC = minOf(maxOf(s.effectiveColCount(), 16), 26)
-                                                        buildSet {
-                                                            addAll(s.cells.keys)
-                                                            addAll(s.styles.keys)
-                                                            for (rr in 0 until maxR) {
-                                                                for (cc in 0 until maxC) add(wsCellKey(rr, cc))
-                                                            }
-                                                        }
-                                                    }
-                                                    selectedCellRange != null -> selectedCellRange!!.cellKeys()
-                                                    selectedRowRange != null -> {
-                                                        val rRange = selectedRowRange!!
-                                                        val maxC = maxOf(s.effectiveColCount(), 16)
-                                                        buildSet {
-                                                            for (rr in rRange) {
-                                                                for (cc in 0 until maxC) add(wsCellKey(rr, cc))
-                                                            }
-                                                            s.cells.keys.filter { (wsParseCellKey(it)?.first ?: -1) in rRange }.forEach(::add)
-                                                            s.styles.keys.filter { (wsParseCellKey(it)?.first ?: -1) in rRange }.forEach(::add)
-                                                        }
-                                                    }
-                                                    selectedColRange != null -> {
-                                                        val cRange = selectedColRange!!
-                                                        val maxR = maxOf(s.effectiveRowCount(), 45)
-                                                        buildSet {
-                                                            for (cc in cRange) {
-                                                                for (rr in 0 until maxR) add(wsCellKey(rr, cc))
-                                                            }
-                                                            s.cells.keys.filter { (wsParseCellKey(it)?.second ?: -1) in cRange }.forEach(::add)
-                                                            s.styles.keys.filter { (wsParseCellKey(it)?.second ?: -1) in cRange }.forEach(::add)
-                                                        }
-                                                    }
-                                                    else -> setOf(selectedKey)
-                                                }
-                                                targets.forEach { key ->
-                                                    val cur = next[key] ?: WsCellStyle()
-                                                    next[key] = cur.transform()
-                                                }
-                                                s.copy(styles = next)
-                                            }
-                                        },
-                                        onMergeAction = { act ->
-                                            if (!guardEditable()) return@WsSheetsRibbon
-                                            val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
-                                            val maxC = (currentSheet.effectiveColCount() - 1).coerceAtLeast(0)
-                                            val normRange = selectedCellRange?.normalized()?.takeUnless { it.isSingleCell }
-                                            mutateSheet { s ->
-                                                when {
-                                                    act == "UNMERGE" -> {
-                                                        if (normRange != null) {
-                                                            s.copy(merged = s.merged.filterNot { m ->
-                                                                m.startRow <= normRange.endRow && m.endRow >= normRange.startRow &&
-                                                                    m.startCol <= normRange.endCol && m.endCol >= normRange.startCol
-                                                            })
-                                                        } else {
-                                                            s.copy(merged = s.merged.filterNot { it.contains(selectedRow, selectedCol) })
-                                                        }
-                                                    }
-                                                    normRange != null -> s.mergeCellRange(normRange, centerAlign = act == "MERGE_CENTER")
-                                                    act == "MERGE_CENTER" || act == "MERGE_ACROSS" -> {
-                                                        val region = WsMergedRegion(selectedRow, selectedCol, selectedRow, (selectedCol + 1).coerceAtMost(maxC))
-                                                        val st = s.styles.toMutableMap()
-                                                        val cur = st[selectedKey] ?: WsCellStyle()
-                                                        st[selectedKey] = if (act == "MERGE_CENTER") cur.copy(hAlign = WsHAlign.CENTER) else cur
-                                                        s.copy(merged = s.merged.filterNot { it.contains(selectedRow, selectedCol) } + region, styles = st)
-                                                    }
-                                                    act == "MERGE_BLOCK" -> {
-                                                        val region = WsMergedRegion(selectedRow, selectedCol, (selectedRow + 1).coerceAtMost(maxR), (selectedCol + 1).coerceAtMost(maxC))
-                                                        s.copy(merged = s.merged.filterNot { it.contains(selectedRow, selectedCol) } + region)
-                                                    }
-                                                    else -> s.copy(merged = s.merged.filterNot { it.contains(selectedRow, selectedCol) })
-                                                }
-                                            }
-                                            toast(if (act == "UNMERGE") "Unmerged" else "Cells merged")
-                                        },
-                                        onInsertFunction = { if (guardEditable()) insertFormulaHelper(it) },
-                                        onCondRule = { ruleType ->
-                                            if (!guardEditable()) return@WsSheetsRibbon
-                                            mutateSheet { s ->
-                                                if (ruleType == null) s.copy(condRules = emptyList())
-                                                else s.copy(condRules = s.condRules + WsCondRule(ruleType, colIndex = -1, threshold = 100.0))
-                                            }
-                                            toast(if (ruleType == null) "Conditional rules cleared" else "Applied ${ruleType.label}")
-                                        },
-                                        onFormatTable = { hBg, hFg, sBg ->
-                                            if (!guardEditable()) return@WsSheetsRibbon
-                                            mutateSheet { it.applyFormattedTable(hBg, hFg, sBg) }
-                                            toast("Formatted as Table")
-                                        },
-                                        onInsertAction = { act ->
-                                            when {
-                                                act == "PIVOT" -> {
-                                                    val labelCol = (selectedCol - 1).coerceAtLeast(0)
-                                                    val pivot = currentSheet.buildPivotSheet("Pivot_${sheets.size}", labelCol, selectedCol, evaluatedValues)
-                                                    sheets.add(pivot)
-                                                    activeSheetIndex = sheets.lastIndex
-                                                    pushWorkbook()
-                                                    toast("Created Pivot sheet")
-                                                }
-                                                act == "TABLE" -> {
-                                                    if (!guardEditable()) return@WsSheetsRibbon
-                                                    mutateSheet { it.applyFormattedTable(Color(0xFF107C41), Color.White, Color(0xFFE6F4EA)) }
-                                                    toast("Table formatted with filter")
-                                                }
-                                                act == "PICTURE_PICK" -> if (guardEditable()) photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                                act.startsWith("SHAPE:") -> {
-                                                    if (!guardEditable()) return@WsSheetsRibbon
-                                                    val kind = act.removePrefix("SHAPE:")
-                                                    mutateSheet { it.copy(shapes = it.shapes + WsFloatingShape("sh_${System.currentTimeMillis()}", kind, kind)) }
-                                                    toast("Inserted $kind")
-                                                }
-                                                act == "SLICER" -> {
-                                                    mutateSheet { it.copy(slicerColumn = if (it.slicerColumn == selectedCol) null else selectedCol) }
-                                                    toast(if (currentSheet.slicerColumn == selectedCol) "Slicer removed" else "Slicer added for Col ${wsColLetter(selectedCol)}")
-                                                }
-                                                act == "SPARKLINE" -> {
-                                                    val pts = (0 until selectedCol).mapNotNull { cc ->
-                                                        (evaluatedValues[wsCellKey(selectedRow, cc)] ?: currentSheet.cells[wsCellKey(selectedRow, cc)])?.toFloatOrNull()
-                                                    }.ifEmpty { listOf(10f, 25f, 18f, 32f, 28f, 45f) }
-                                                    mutateSheet { it.copy(sparklines = it.sparklines + (selectedKey to pts)) }
-                                                    toast("Sparkline added in $selectedKey")
-                                                }
-                                                act == "CTRL_BUTTON" || act == "CTRL_SLIDER" || act == "CTRL_SPIN" -> {
-                                                    val kind = act.removePrefix("CTRL_")
-                                                    mutateSheet { it.copy(formControls = it.formControls + WsFormControl("fc_${System.currentTimeMillis()}", kind, selectedKey, "$kind → $selectedKey")) }
-                                                    toast("$kind linked to $selectedKey")
-                                                }
-                                                act == "CHECKBOX" -> {
-                                                    mutateSheet { s ->
-                                                        val togglingOff = selectedKey in s.checkboxes
-                                                        val nextChecks = if (togglingOff) s.checkboxes - selectedKey else s.checkboxes + selectedKey
-                                                        val nextCells = if (!togglingOff && s.cells[selectedKey].isNullOrBlank()) s.cells + (selectedKey to "FALSE") else s.cells
-                                                        s.copy(checkboxes = nextChecks, cells = nextCells)
-                                                    }
-                                                }
-                                                act == "LINK" -> showLinkDialog = true
-                                                act == "COMMENT" -> { commentTargetKey = selectedKey; showCommentDialog = true }
-                                                act == "TEXTBOX" -> showTextBoxDialog = true
-                                                act == "HEADER_FOOTER" -> showHeaderFooterDialog = true
-                                                act == "EQUATION" -> {
-                                                    formulaText = "=SQRT(A1^2+B1^2)"
-                                                    isInlineEditing = true
-                                                }
-                                            }
-                                        },
-                                        onInsertChart = { cType ->
-                                            val chart = currentSheet.buildChartFromColumn(cType, selectedCol, evaluatedValues)
-                                            mutateSheet { it.copy(charts = it.charts + chart) }
-                                            toast("${cType.label} chart created")
-                                        },
-                                        onInsertSymbol = { sym ->
-                                            formulaText += sym
-                                            commitPendingCell()
-                                            toast("Inserted $sym")
-                                        },
-                                        onSelectDrawTool = { activeDrawTool = it },
-                                        onUpdatePageSetup = { transform -> mutatePageSetup(transform) },
-                                        onOpenPageSetupDialog = { showPageSetupDialog = true },
-                                        onOpenPrintPreview = { commitPendingCell(); showPrintPreview = true },
-                                        onPageBreakOp = { op ->
-                                            when (op) {
-                                                "INSERT" -> { mutatePageSetup { it.copy(pageBreaks = it.pageBreaks + selectedRow) }; viewMode = WsSheetViewMode.PAGE_BREAK; toast("Page break at row ${selectedRow + 1}") }
-                                                "REMOVE" -> { mutatePageSetup { it.copy(pageBreaks = it.pageBreaks - selectedRow, colPageBreaks = it.colPageBreaks - selectedCol) }; toast("Break removed") }
-                                                "RESET" -> { mutatePageSetup { it.copy(pageBreaks = emptySet(), colPageBreaks = emptySet()) }; toast("All breaks reset") }
-                                            }
-                                        },
-                                        onPrintAreaOp = { set ->
-                                            val area = selectedCellRange?.takeUnless { it.isSingleCell }?.formatRef()
-                                                ?: selectedRowRange?.let { "A${it.first + 1}:${wsColLetter((currentSheet.effectiveColCount() - 1).coerceAtLeast(0))}${it.last + 1}" }
-                                                ?: selectedColRange?.let { "${wsColLetter(it.first)}1:${wsColLetter(it.last)}${currentSheet.effectiveRowCount()}" }
-                                                ?: "A1:$selectedKey"
-                                            mutatePageSetup { it.copy(printArea = if (set) area else null) }
-                                            toast(if (set) "Print Area: $area" else "Print Area cleared")
-                                        },
-                                        onToggleGridlines = { mutateSheet { it.copy(showGridlines = !it.showGridlines) } },
-                                        onToggleHeadings = { mutateSheet { it.copy(showHeadings = !it.showHeadings) } },
-                                        onToggleShowFormulas = {
-                                            showFormulas = !showFormulas
-                                            toast(if (showFormulas) "Showing formulas" else "Showing values")
-                                        },
-                                        onFormulaAction = { act ->
-                                            when {
-                                                act == "PICK_FUNCTION" -> showFunctionPicker = true
-                                                act == "NAME_MANAGER" -> showNameManager = true
-                                                act.startsWith("USE_NAME:") -> {
-                                                    val n = act.removePrefix("USE_NAME:")
-                                                    formulaText = if (formulaText.isEmpty()) "=$n" else "$formulaText$n"
-                                                    isInlineEditing = true
-                                                }
-                                                 act == "CREATE_FROM_HEADERS" -> {
-                                                    if (!guardEditable()) return@WsSheetsRibbon
-                                                    val added = mutableMapOf<String, String>()
-                                                    val colLimit = currentSheet.effectiveColCount()
-                                                    for (c in 0 until colLimit) {
-                                                        val h = currentSheet.cells[wsCellKey(0, c)]?.trim()?.replace(" ", "_")
-                                                        if (!h.isNullOrBlank() && h.first().isLetter()) {
-                                                            added[h] = "${wsColLetter(c)}2:${wsColLetter(c)}20"
-                                                        }
-                                                    }
-                                                    mutateSheet { it.copy(namedRanges = it.namedRanges + added) }
-                                                    toast("Created ${added.size} named range(s)")
-                                                }
-                                                act == "TRACE_PREC" -> {
-                                                    val precs = wsExtractPrecedents(currentSheet.cells[selectedKey].orEmpty())
-                                                    tracePrecedents = precs
-                                                    toast(if (precs.isEmpty()) "No precedents for $selectedKey" else "Tracing ${precs.size} precedent(s)")
-                                                }
-                                                act == "TRACE_DEP" -> {
-                                                    val deps = currentSheet.findDependents(selectedKey)
-                                                    traceDependents = deps
-                                                    toast(if (deps.isEmpty()) "No dependents for $selectedKey" else "Tracing ${deps.size} dependent(s)")
-                                                }
-                                                act == "CLEAR_TRACE" -> {
-                                                    tracePrecedents = emptySet()
-                                                    traceDependents = emptySet()
-                                                    toast("Trace highlights cleared")
-                                                }
-                                                act == "CHECK_ERRORS" -> showErrorCheckDialog = true
-                                                act == "EVALUATE" -> showEvaluateDialog = true
-                                            }
-                                        },
-                                        onSortColumn = { asc ->
-                                            if (!guardEditable()) return@WsSheetsRibbon
-                                            mutateSheet { it.sortByColumn(selectedCol, asc) }
-                                            toast(if (asc) "Sorted ${wsColLetter(selectedCol)} A–Z" else "Sorted ${wsColLetter(selectedCol)} Z–A")
-                                        },
-                                        onToggleFilter = {
-                                            val targetHeader = currentSheet.detectBestFilterHeaderRow(selectedRow)
-                                            mutateSheet { s ->
-                                                val enabling = !s.hasFilter
-                                                s.copy(
-                                                    hasFilter = enabling,
-                                                    filterHeaderRow = if (enabling) targetHeader else 0,
-                                                    filterColumn = null,
-                                                    filterValue = null,
-                                                    filterQuery = null
-                                                )
-                                            }
-                                            if (!currentSheet.hasFilter) {
-                                                toast("AutoFilter added on Row ${targetHeader + 1}")
-                                            }
-                                        },
-                                        onDataAction = { act ->
-                                            when (act) {
-                                                "IMPORT_CSV" -> onImportFile()
-                                                "CLEAR_FILTERS" -> { mutateSheet { it.copy(filterColumn = null, filterValue = null, filterQuery = null, slicerColumn = null) }; toast("Filters cleared") }
-                                                "REAPPLY_FILTER" -> { mutateSheet { it.copy(hasFilter = true) }; toast("Filters reapplied") }
-                                                "ADVANCED_FILTER" -> showAdvFilterDialog = true
-                                                "TEXT_TO_COLS" -> if (guardEditable()) showTextToColsDialog = true
-                                                "FLASH_FILL" -> {
-                                                    if (!guardEditable()) return@WsSheetsRibbon
-                                                    val (next, cnt) = currentSheet.flashFillColumn(selectedCol)
-                                                    if (cnt > 0) { mutateSheet { next }; toast("Flash filled $cnt row(s)") }
-                                                    else toast("Add 1 example in ${selectedKey} beside source column")
-                                                }
-                                                "REMOVE_DUPES" -> {
-                                                    if (!guardEditable()) return@WsSheetsRibbon
-                                                    val (next, cnt) = currentSheet.removeDuplicateRows()
-                                                    if (cnt > 0) { mutateSheet { next }; toast("Removed $cnt duplicate row(s)") }
-                                                    else toast("No duplicate rows found")
-                                                }
-                                                "VALIDATION" -> if (guardEditable()) showValidationDialog = true
-                                                "GOAL_SEEK" -> if (guardEditable()) showGoalSeekDialog = true
-                                                "FORECAST" -> {
-                                                    val fc = currentSheet.buildForecastSheet("Forecast_${sheets.size}", selectedCol, evaluatedValues)
-                                                    sheets.add(fc)
-                                                    activeSheetIndex = sheets.lastIndex
-                                                    pushWorkbook()
-                                                    toast("Forecast sheet created")
-                                                }
-                                                "GROUP" -> {
-                                                    val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
-                                                    val rng = (selectedRow..(selectedRow + 3).coerceAtMost(maxR)).toSet()
-                                                    mutateSheet { it.copy(groupedRows = it.groupedRows + rng) }
-                                                    toast("Grouped rows ${selectedRow + 1}–${(selectedRow + 4).coerceAtMost(maxR + 1)}")
-                                                }
-                                                "UNGROUP" -> { mutateSheet { it.copy(groupedRows = emptySet(), groupCollapsed = false) }; toast("Ungrouped rows") }
-                                                "SUBTOTAL" -> {
-                                                    if (!guardEditable()) return@WsSheetsRibbon
-                                                    val range = currentSheet.autoDetectRange(selectedRow, selectedCol, evaluatedValues)
-                                                    val targetRow = (currentSheet.cells.keys.mapNotNull { wsParseCellKey(it)?.first }.maxOrNull() ?: 0) + 1
-                                                    val key = wsCellKey(targetRow, selectedCol)
-                                                    mutateSheet { s ->
-                                                        s.copy(
-                                                            cells = s.cells + (key to "=SUM($range)") + (wsCellKey(targetRow, (selectedCol - 1).coerceAtLeast(0)) to "Subtotal"),
-                                                            styles = s.styles + (key to WsCellStyle(bold = true, borderMode = WsBorderMode.THICK_BOX, fillColor = Color(0xFFF3F4F6)))
-                                                        )
-                                                    }
-                                                    toast("Subtotal inserted at $key")
-                                                }
-                                                "SHOW_DETAIL" -> { mutateSheet { it.copy(groupCollapsed = false) }; toast("Details expanded") }
-                                                "HIDE_DETAIL" -> { mutateSheet { it.copy(groupCollapsed = true) }; toast("Grouped rows collapsed") }
-                                                "OUTLINE_SETTINGS" -> showPageSetupDialog = true
-                                                "STATS" -> {
-                                                    val st = currentSheet.buildStatsSheet("Stats_${sheets.size}", selectedCol, evaluatedValues)
-                                                    sheets.add(st)
-                                                    activeSheetIndex = sheets.lastIndex
-                                                    pushWorkbook()
-                                                    toast("Descriptive Statistics sheet created")
-                                                }
-                                            }
-                                        },
-                                        onInsertRowOrCol = { op ->
-                                            if (op != "SHEET_INSERT" && !guardEditable()) return@WsSheetsRibbon
-                                            when (op) {
-                                                "ROW_INSERT" -> { mutateSheet { it.insertRowAt(selectedRow) }; toast("Inserted row") }
-                                                "ROW_DELETE" -> {
-                                                    val rRng = selectedRowRange ?: (selectedRow..selectedRow)
-                                                    mutateSheet { it.deleteRowRange(rRng) }
-                                                    selectedRowRange = null
-                                                    toast("Deleted row(s)")
-                                                }
-                                                "COL_INSERT" -> { mutateSheet { it.insertColAt(selectedCol) }; toast("Inserted column") }
-                                                "COL_DELETE" -> {
-                                                    val cRng = selectedColRange ?: (selectedCol..selectedCol)
-                                                    mutateSheet { it.deleteColRange(cRng) }
-                                                    selectedColRange = null
-                                                    toast("Deleted column(s)")
-                                                }
-                                                "CLEAR_CELL" -> {
-                                                    mutateSheet { s ->
-                                                        val targets = when {
-                                                            selectAll -> s.cells.keys
-                                                            selectedCellRange != null -> selectedCellRange!!.cellKeys()
-                                                            selectedRowRange != null -> s.cells.keys.filter { (wsParseCellKey(it)?.first ?: -1) in selectedRowRange!! }.toSet()
-                                                            selectedColRange != null -> s.cells.keys.filter { (wsParseCellKey(it)?.second ?: -1) in selectedColRange!! }.toSet()
-                                                            else -> setOf(selectedKey)
-                                                        }
-                                                        s.copy(cells = s.cells - targets)
-                                                    }
-                                                    formulaText = ""
-                                                }
-                                                "CLEAR_FORMAT" -> {
-                                                    mutateSheet { s ->
-                                                        val targets = when {
-                                                            selectAll -> s.styles.keys
-                                                            selectedCellRange != null -> selectedCellRange!!.cellKeys()
-                                                            selectedRowRange != null -> s.styles.keys.filter { (wsParseCellKey(it)?.first ?: -1) in selectedRowRange!! }.toSet()
-                                                            selectedColRange != null -> s.styles.keys.filter { (wsParseCellKey(it)?.second ?: -1) in selectedColRange!! }.toSet()
-                                                            else -> setOf(selectedKey)
-                                                        }
-                                                        s.copy(styles = s.styles - targets)
-                                                    }
-                                                    toast("Formatting cleared")
-                                                }
-                                                "CLEAR_ALL" -> {
-                                                    mutateSheet { s ->
-                                                        val allKeys = (s.cells.keys + s.styles.keys + s.comments.keys)
-                                                        val targets = when {
-                                                            selectAll -> allKeys
-                                                            selectedCellRange != null -> selectedCellRange!!.cellKeys()
-                                                            selectedRowRange != null -> allKeys.filter { (wsParseCellKey(it)?.first ?: -1) in selectedRowRange!! }.toSet()
-                                                            selectedColRange != null -> allKeys.filter { (wsParseCellKey(it)?.second ?: -1) in selectedColRange!! }.toSet()
-                                                            else -> setOf(selectedKey)
-                                                        }
-                                                        s.copy(cells = s.cells - targets, styles = s.styles - targets, comments = s.comments - targets)
-                                                    }
-                                                    formulaText = ""
-                                                    toast("Cleared content, format & notes")
-                                                }
-                                                "SHEET_INSERT" -> {
-                                                    val nextIdx = sheets.size + 1
-                                                    sheets.add(WsSheetData("s_$nextIdx", "Sheet$nextIdx"))
-                                                    activeSheetIndex = sheets.lastIndex
-                                                    pushWorkbook()
-                                                }
-                                            }
-                                        },
-                                        onFillAction = { act ->
-                                            if (!guardEditable()) return@WsSheetsRibbon
-                                            when (act) {
-                                                "FILL_DOWN" -> {
-                                                    if (selectedRow <= 0) {
-                                                        toast("No cell above to fill from")
-                                                    } else {
-                                                        val aboveKey = wsCellKey(selectedRow - 1, selectedCol)
-                                                        val aboveVal = currentSheet.cells[aboveKey].orEmpty()
-                                                        mutateSheet { s ->
-                                                            val next = s.cells.toMutableMap()
-                                                            if (aboveVal.isEmpty()) next.remove(selectedKey) else next[selectedKey] = aboveVal
-                                                            s.copy(cells = next)
-                                                        }
-                                                        formulaText = aboveVal
-                                                        toast("Filled down from $aboveKey")
-                                                    }
-                                                }
-                                                "FILL_RIGHT" -> {
-                                                    if (selectedCol <= 0) {
-                                                        toast("No cell to the left to fill from")
-                                                    } else {
-                                                        val leftKey = wsCellKey(selectedRow, selectedCol - 1)
-                                                        val leftVal = currentSheet.cells[leftKey].orEmpty()
-                                                        mutateSheet { s ->
-                                                            val next = s.cells.toMutableMap()
-                                                            if (leftVal.isEmpty()) next.remove(selectedKey) else next[selectedKey] = leftVal
-                                                            s.copy(cells = next)
-                                                        }
-                                                        formulaText = leftVal
-                                                        toast("Filled right from $leftKey")
-                                                    }
-                                                }
-                                                "FLASH_FILL" -> {
-                                                    val (next, cnt) = currentSheet.flashFillColumn(selectedCol)
-                                                    if (cnt > 0) { mutateSheet { next }; toast("Flash filled $cnt row(s)") }
-                                                    else toast("Add 1 example in $selectedKey beside source column")
-                                                }
-                                            }
-                                        },
-                                        onCellFormatAction = { act ->
-                                            when (act) {
-                                                "ROW_HEIGHT" -> showRowHeightDialog = true
-                                                "COL_WIDTH" -> showColWidthDialog = true
-                                                "AUTOFIT" -> { mutateSheet { it.autoFitCol(selectedCol).autoFitRow(selectedRow) }; toast("AutoFit applied") }
-                                            }
-                                        },
-                                        onFindAction = { act ->
-                                            when (act) {
-                                                "FIND" -> { findStartReplace = false; showFindDialog = true }
-                                                "REPLACE" -> { findStartReplace = true; showFindDialog = true }
-                                                "GOTO" -> showGoToDialog = true
-                                            }
-                                        },
-                                        sheetViewMode = viewMode,
-                                        onSetSheetViewMode = { viewMode = it },
-                                        onFreezeAction = { act ->
-                                            when (act) {
-                                                "TOP_ROW" -> { mutateSheet { it.copy(frozenRows = 1, frozenCols = 0) }; toast("Top row frozen") }
-                                                "FIRST_COL" -> { mutateSheet { it.copy(frozenRows = 0, frozenCols = 1) }; toast("First column frozen") }
-                                                "AT_CELL" -> { mutateSheet { it.copy(frozenRows = selectedRow, frozenCols = selectedCol) }; toast("Frozen at $selectedKey") }
-                                                else -> { mutateSheet { it.copy(frozenRows = 0, frozenCols = 0) }; toast("Panes unfrozen") }
-                                            }
-                                        },
-                                        onZoomPreset = { zoomPercent = it },
-                                        onReviewAction = { act ->
-                                            when (act) {
-                                                "PROTECT_SHEET" -> {
-                                                    val nextProtected = !currentSheet.isProtected
-                                                    mutateSheet { it.copy(isProtected = nextProtected) }
-                                                    toast(if (nextProtected) "Sheet protected (read-only)" else "Sheet unprotected")
-                                                }
-                                                "TOGGLE_FILTER_LOCK" -> {
-                                                    val targetHeader = currentSheet.detectBestFilterHeaderRow(selectedRow)
-                                                    mutateSheet { s ->
-                                                        val enabling = !s.hasFilter
-                                                        s.copy(hasFilter = enabling, filterHeaderRow = if (enabling) targetHeader else 0)
-                                                    }
-                                                    toast("Filter toggled")
-                                                }
-                                                "LOCK_FORMULAS" -> { showFormulas = !showFormulas; toast(if (showFormulas) "Formulas highlighted" else "Values shown") }
-                                                "SHARE" -> onShare()
-                                            }
-                                        },
-                                        onCommandExecuted = { if (!ribbonPinned) transientRibbonOpen = false }
-                                    )
-                                }
-                                }
-
-                                val baseDensity = LocalDensity.current
-                                val sheetsRibbonScale = (zoomPercent / 100f).coerceIn(0.76f, 1.28f)
-                                val scaledSheetsDensity = remember(baseDensity, sheetsRibbonScale) {
-                                    Density(baseDensity.density * sheetsRibbonScale, baseDensity.fontScale)
-                                }
-                                val isBottomDocked = ribbonDockPosition == RibbonDockPosition.BOTTOM
-                                val sheetsTabsWithFile = remember(visibleSheetsTabs) {
-                                    listOf(WsSheetsRibbonTab.FILE) + visibleSheetsTabs
-                                }
-                                val sheetsRibbonChrome: @Composable () -> Unit = {
-                                    CompositionLocalProvider(LocalDensity provides scaledSheetsDensity) {
-                                        if (isBottomDocked && ribbonPinned) {
-                                            sheetsRibbonContent()
-                                        }
-                                        WsRibbonTabStrip(
-                                            tabs = sheetsTabsWithFile.map { it.label },
-                                            selectedIndex = sheetsTabsWithFile.indexOf(sheetsTab).coerceAtLeast(0),
-                                            isPinned = ribbonPinned,
-                                            isOverlayOpen = transientRibbonOpen,
-                                            onTogglePin = {
-                                                ribbonPinned = !ribbonPinned
-                                                transientRibbonOpen = false
-                                            },
-                                            onToggleDock = onToggleRibbonDock,
-                                            isBottomDocked = isBottomDocked,
-                                            onFileClick = {
-                                                transientRibbonOpen = false
-                                                commitPendingCell()
-                                                backstageSection = WsBackstageSection.RECENT
-                                                showBackstage = true
-                                            },
-                                            onSelectTab = { idx ->
-                                                val chosen = sheetsTabsWithFile.getOrElse(idx) { WsSheetsRibbonTab.HOME }
-                                                if (!ribbonPinned) {
-                                                    if (transientRibbonOpen && sheetsTab == chosen) {
-                                                        transientRibbonOpen = false
-                                                    } else {
-                                                        sheetsTab = chosen
-                                                        transientRibbonOpen = true
-                                                    }
-                                                } else {
-                                                    sheetsTab = chosen
-                                                }
-                                                if (chosen != WsSheetsRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
-                                            }
-                                        )
-                                        if (!isBottomDocked && ribbonPinned) {
-                                            sheetsRibbonContent()
-                                        }
-                                    }
-                                }
-
-                                // Unified pinch-zoom region scaling ribbon & grid together while keeping tabs/QAT/status bar fixed
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                        .twoFingerPinchZoom { factor ->
-                                            zoomPercent = (zoomPercent * factor).roundToInt().coerceIn(50, 200)
-                                        }
-                                ) {
-                                    if (!isBottomDocked) {
-                                        sheetsRibbonChrome()
-                                    }
-
-                                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                        Column(modifier = Modifier.fillMaxSize()) {
-                                WsFormulaBar(
-                                    cellAddress = selectedCellRange?.takeUnless { it.isSingleCell }?.formatRef() ?: selectedKey,
-                                    formulaText = formulaText,
-                                    onFormulaChange = { formulaText = it },
-                                    onCommit = { commitPendingCell(); focusManager.clearFocus(); keyboard?.hide() },
-                                    onCancel = { performEscKey() },
-                                    onInsertFx = { showFunctionPicker = true },
-                                    onJumpToCell = { addr ->
-                                        wsParseCellKey(addr)?.let { (r, c) -> selectCell(r, c) }
-                                    },
-                                    onFocusChanged = { isFormulaBarFocused = it },
-                                    onEscKey = { performEscKey() },
-                                    onTabKey = { performTabKey() },
-                                    showFormulaKeyboardBtn = excelRibbonConfig.showFormulaKeyboardBtn
-                                )
-
-                                // Interactive Slicer Chip Bar (real live filtering!)
-                                currentSheet.slicerColumn?.let { sCol ->
-                                    val uniques = currentSheet.uniqueValuesInCol(sCol, evaluatedValues)
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(palette.surfaceBg)
-                                            .horizontalScroll(rememberScrollState())
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Slicer ${wsColLetter(sCol)}:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.sheetsGreen)
-                                        Text(
-                                            "All",
-                                            fontSize = 11.sp,
-                                            color = if (currentSheet.filterValue == null) Color.White else palette.textPrimary,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (currentSheet.filterValue == null) palette.sheetsGreen else palette.hoverBg)
-                                                .clickable { mutateSheet { it.copy(filterValue = null) } }
-                                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                        uniques.forEach { v ->
-                                            val act = currentSheet.filterValue == v
-                                            Text(
-                                                v,
-                                                fontSize = 11.sp,
-                                                color = if (act) Color.White else palette.textPrimary,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(if (act) palette.sheetsGreen else palette.hoverBg)
-                                                    .clickable { mutateSheet { it.copy(filterColumn = sCol, filterValue = v) } }
-                                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                        Icon(Icons.Outlined.Close, contentDescription = "Close slicer", tint = palette.textMuted, modifier = Modifier.size(16.dp).clickable {
-                                            mutateSheet { it.copy(slicerColumn = null, filterValue = null) }
-                                        })
-                                    }
-                                }
-
-                                // Live Embedded Floating Chart Cards
-                                currentSheet.charts.forEach { chart ->
-                                    WsChartCard(
-                                        chart = chart,
-                                        onChangeType = { newType ->
-                                            mutateSheet { s ->
-                                                s.copy(charts = s.charts.map { if (it.id == chart.id) it.copy(type = newType) else it })
-                                            }
-                                        },
-                                        onClose = { mutateSheet { s -> s.copy(charts = s.charts.filterNot { it.id == chart.id }) } }
-                                    )
-                                }
-
-                                // Floating Shapes, Pictures, Text Boxes & Interactive Form Controls
-                                if (currentSheet.shapes.isNotEmpty() || currentSheet.textBoxes.isNotEmpty() || currentSheet.formControls.isNotEmpty() || currentSheet.pictureUris.isNotEmpty()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(palette.surfaceBg)
-                                            .horizontalScroll(rememberScrollState())
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        currentSheet.pictureUris.forEachIndexed { idx, uriStr ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(56.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .border(0.8.dp, palette.divider, RoundedCornerShape(8.dp))
-                                            ) {
-                                                AsyncImage(
-                                                    model = uriStr,
-                                                    contentDescription = "Sheet picture",
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                                Icon(
-                                                    Icons.Outlined.Close,
-                                                    contentDescription = "Remove picture",
-                                                    tint = Color.White,
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .size(16.dp)
-                                                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
-                                                        .clickable {
-                                                            if (guardEditable()) {
-                                                                mutateSheet { s -> s.copy(pictureUris = s.pictureUris.filterIndexed { i, _ -> i != idx }) }
-                                                            }
-                                                        }
-                                                )
-                                            }
-                                        }
-                                        currentSheet.shapes.forEach { sh ->
-                                            Row(
-                                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(sh.colorHex).copy(alpha = 0.16f)).border(0.8.dp, Color(sh.colorHex), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Text(sh.label, fontSize = 11.sp, color = palette.textPrimary)
-                                                Icon(Icons.Outlined.Close, contentDescription = "Remove shape", tint = palette.textMuted, modifier = Modifier.size(12.dp).clickable { mutateSheet { s -> s.copy(shapes = s.shapes.filterNot { it.id == sh.id }) } })
-                                            }
-                                        }
-                                        currentSheet.textBoxes.forEachIndexed { idx, txt ->
-                                            Row(
-                                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.hoverBg).border(0.7.dp, palette.divider, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Text(txt, fontSize = 11.sp, color = palette.textPrimary)
-                                                Icon(Icons.Outlined.Close, contentDescription = "Remove note", tint = palette.textMuted, modifier = Modifier.size(12.dp).clickable { mutateSheet { s -> s.copy(textBoxes = s.textBoxes.filterIndexed { i, _ -> i != idx }) } })
-                                            }
-                                        }
-                                        currentSheet.formControls.forEach { fc ->
-                                            val curVal = currentSheet.cells[fc.targetCell]?.toFloatOrNull() ?: 0f
-                                            Row(
-                                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.sheetsPillBg).padding(horizontal = 8.dp, vertical = 3.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Text("${fc.targetCell}:", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.sheetsGreen)
-                                                when (fc.kind) {
-                                                    "SLIDER" -> Slider(
-                                                        value = curVal.coerceIn(fc.minVal, fc.maxVal),
-                                                        onValueChange = { nv ->
-                                                            mutateSheet { s -> s.copy(cells = s.cells + (fc.targetCell to nv.roundToInt().toString())) }
-                                                            if (fc.targetCell == selectedKey) formulaText = nv.roundToInt().toString()
-                                                        },
-                                                        valueRange = fc.minVal..fc.maxVal,
-                                                        modifier = Modifier.width(84.dp),
-                                                        colors = SliderDefaults.colors(thumbColor = palette.sheetsGreen, activeTrackColor = palette.sheetsGreen)
-                                                    )
-                                                    else -> {
-                                                        Text("-", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.sheetsGreen, modifier = Modifier.clickable {
-                                                            val nv = (curVal - 1f).roundToInt().toString()
-                                                            mutateSheet { s -> s.copy(cells = s.cells + (fc.targetCell to nv)) }
-                                                            if (fc.targetCell == selectedKey) formulaText = nv
-                                                        }.padding(horizontal = 4.dp))
-                                                        Text(curVal.roundToInt().toString(), fontSize = 11.sp, color = palette.textPrimary)
-                                                        Text("+", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.sheetsGreen, modifier = Modifier.clickable {
-                                                            val nv = (curVal + 1f).roundToInt().toString()
-                                                            mutateSheet { s -> s.copy(cells = s.cells + (fc.targetCell to nv)) }
-                                                            if (fc.targetCell == selectedKey) formulaText = nv
-                                                        }.padding(horizontal = 4.dp))
-                                                    }
-                                                }
-                                                Icon(Icons.Outlined.Close, contentDescription = "Remove control", tint = palette.textMuted, modifier = Modifier.size(12.dp).clickable { mutateSheet { s -> s.copy(formControls = s.formControls.filterNot { it.id == fc.id }) } })
-                                            }
-                                        }
-                                    }
-                                }
-
-                                WsSheetsGrid(
-                                    sheet = currentSheet,
-                                    evaluatedValues = evaluatedValues,
-                                    pageSetup = pageSetup,
-                                    selectedRow = selectedRow,
-                                    selectedCol = selectedCol,
-                                    selectedFullRow = selectedFullRow,
-                                    selectedFullCol = selectedFullCol,
-                                    selectedRowRange = selectedRowRange,
-                                    selectedColRange = selectedColRange,
-                                    selectAll = selectAll,
-                                    precedents = tracePrecedents,
-                                    dependents = traceDependents,
-                                    liveFormulaText = formulaText,
-                                    isInlineEditing = isInlineEditing,
-                                    showFormulas = showFormulas,
-                                    zoomPercent = zoomPercent,
-                                    viewMode = viewMode,
-                                    activeDrawTool = activeDrawTool,
-                                    onSelectCell = ::selectCell,
-                                    onStartInlineEdit = { r, c ->
-                                        if (guardEditable()) { selectCell(r, c); isInlineEditing = true } else selectCell(r, c)
-                                    },
-                                    onInlineTextChange = { formulaText = it },
-                                    onCommitInlineEdit = {
-                                        commitPendingCell()
-                                        val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
-                                        selectCell((selectedRow + 1).coerceAtMost(maxR), selectedCol)
-                                    },
-                                    onSetCellValueDirect = { r, c, v ->
-                                        if (!guardEditable()) return@WsSheetsGrid
-                                        val k = wsCellKey(r, c)
-                                        mutateSheet { s -> s.copy(cells = s.cells + (k to v)) }
-                                        if (k == selectedKey) formulaText = v
-                                    },
-                                    onOpenComment = { r, c -> commentTargetKey = wsCellKey(r, c); showCommentDialog = true },
-                                    onOpenLink = { url ->
-                                        try {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                        } catch (_: Exception) { toast("Invalid URL: $url") }
-                                    },
-                                    onSelectRow = { r -> commitPendingCell(); selectedRow = r; selectedRowRange = r..r; selectedColRange = null; selectedCellRange = null; selectAll = false; customStatusMsg = null },
-                                    onSelectCol = { c -> commitPendingCell(); selectedCol = c; selectedColRange = c..c; selectedRowRange = null; selectedCellRange = null; selectAll = false; customStatusMsg = null },
-                                    onSelectRowRange = { rng -> selectedRow = rng.first; selectedRowRange = rng; selectedColRange = null; selectedCellRange = null; selectAll = false; customStatusMsg = null },
-                                    onSelectColRange = { rng -> selectedCol = rng.first; selectedColRange = rng; selectedRowRange = null; selectedCellRange = null; selectAll = false; customStatusMsg = null },
-                                    selectedCellRange = selectedCellRange,
-                                    onSelectCellRange = { rng -> selectedCellRange = rng; selectedRowRange = null; selectedColRange = null; selectAll = false; customStatusMsg = null },
-                                    onSelectAll = { commitPendingCell(); selectAll = !selectAll; selectedRowRange = null; selectedColRange = null; selectedCellRange = null; customStatusMsg = null },
-                                    onCellAction = { action, r, c ->
-                                        if (action != "COPY" && !guardEditable()) return@WsSheetsGrid
-                                        val k = wsCellKey(r, c)
-                                        when (action) {
-                                            "CUT" -> {
-                                                clipboardVal = currentSheet.cells[k].orEmpty()
-                                                clipboardComputed = evaluatedValues[k] ?: clipboardVal
-                                                clipboardStyle = currentSheet.styles[k]
-                                                mutateSheet { it.copy(cells = it.cells - k) }; formulaText = ""
-                                            }
-                                            "COPY" -> {
-                                                clipboardVal = currentSheet.cells[k].orEmpty()
-                                                clipboardComputed = evaluatedValues[k] ?: clipboardVal
-                                                clipboardStyle = currentSheet.styles[k]
-                                                clipboardManager.setText(AnnotatedString(clipboardComputed))
-                                                toast("Copied $k")
-                                            }
-                                            "PASTE" -> {
-                                                mutateSheet { s ->
-                                                    val nc = s.cells.toMutableMap().apply { if (clipboardVal.isEmpty()) remove(k) else put(k, clipboardVal) }
-                                                    val ns = s.styles.toMutableMap().apply { clipboardStyle?.let { put(k, it) } }
-                                                    s.copy(cells = nc, styles = ns)
-                                                }
-                                                formulaText = clipboardVal
-                                            }
-                                            "CLEAR" -> { mutateSheet { it.copy(cells = it.cells - k) }; formulaText = "" }
-                                            "CLEAR_FORMAT" -> { mutateSheet { it.copy(styles = it.styles - k) }; toast("Formatting cleared") }
-                                            "PAINTER" -> {
-                                                sheetFormatPainterStyle = currentSheet.styles[k] ?: WsCellStyle()
-                                                toast("Format Painter copied from $k")
-                                            }
-                                            "PAGE_SETUP" -> showPageSetupDialog = true
-                                            "BOLD" -> mutateSheet { s -> val cur = s.styles[k] ?: WsCellStyle(); s.copy(styles = s.styles + (k to cur.copy(bold = !cur.bold))) }
-                                            "ITALIC" -> mutateSheet { s -> val cur = s.styles[k] ?: WsCellStyle(); s.copy(styles = s.styles + (k to cur.copy(italic = !cur.italic))) }
-                                            "WRAP" -> mutateSheet { s -> val cur = s.styles[k] ?: WsCellStyle(); s.copy(styles = s.styles + (k to cur.copy(wrapText = !cur.wrapText))) }
-                                        }
-                                    },
-                                    onRowAction = { action, r ->
-                                        if (action != "COPY_ROW" && !guardEditable()) return@WsSheetsGrid
-                                        when (action) {
-                                            "COPY_ROW" -> copyRowToClipboard(r)
-                                            "PASTE_ROW" -> {
-                                                if (clipboardVal.isEmpty() && clipboardStyle == null) return@WsSheetsGrid
-                                                mutateSheet { s ->
-                                                    val nc = s.cells.toMutableMap()
-                                                    val ns = s.styles.toMutableMap()
-                                                    val cols = s.effectiveColCount().coerceAtMost(20)
-                                                    for (cc in 0 until cols) {
-                                                        val kk = wsCellKey(r, cc)
-                                                        if (clipboardVal.isNotEmpty()) nc[kk] = clipboardVal
-                                                        clipboardStyle?.let { ns[kk] = it }
-                                                    }
-                                                    s.copy(cells = nc, styles = ns)
-                                                }
-                                                toast("Pasted into Row ${r + 1}")
-                                            }
-                                            "INSERT_ABOVE" -> { mutateSheet { it.insertRowAt(r) }; toast("Row inserted") }
-                                            "INSERT_ABOVE_3" -> { mutateSheet { it.insertRowsAt(r, 3) }; toast("3 rows inserted") }
-                                            "INSERT_ABOVE_5" -> { mutateSheet { it.insertRowsAt(r, 5) }; toast("5 rows inserted") }
-                                            "INSERT_BELOW" -> { mutateSheet { it.insertRowAt(r + 1) }; toast("Row inserted below") }
-                                            "DELETE" -> { mutateSheet { it.deleteRowAt(r) }; toast("Row ${r + 1} deleted") }
-                                            "CLEAR" -> { mutateSheet { it.clearRowAt(r) }; formulaText = ""; toast("Row ${r + 1} cleared") }
-                                            "CLEAR_FORMAT" -> { mutateSheet { it.clearRowFormat(r) }; toast("Row ${r + 1} formatting cleared") }
-                                            "AUTOFIT_ROW" -> { mutateSheet { it.autoFitRow(r) }; toast("Row ${r + 1} auto-fitted") }
-                                            "TALLER" -> mutateSheet { s -> val cur = s.rowHeightsDp[r] ?: 24f; s.copy(rowHeightsDp = s.rowHeightsDp + (r to (cur + 8f).coerceAtMost(96f))) }
-                                            "SHORTER" -> mutateSheet { s -> val cur = s.rowHeightsDp[r] ?: 24f; s.copy(rowHeightsDp = s.rowHeightsDp + (r to (cur - 8f).coerceAtLeast(18f))) }
-                                        }
-                                    },
-                                    onColAction = { action, c ->
-                                        if (action != "COPY_COL" && !guardEditable()) return@WsSheetsGrid
-                                        when (action) {
-                                            "COPY_COL" -> copyColToClipboard(c)
-                                            "PASTE_COL" -> {
-                                                if (clipboardVal.isEmpty() && clipboardStyle == null) return@WsSheetsGrid
-                                                mutateSheet { s ->
-                                                    val nc = s.cells.toMutableMap()
-                                                    val ns = s.styles.toMutableMap()
-                                                    val rows = s.effectiveRowCount().coerceAtMost(40)
-                                                    for (rr in 0 until rows) {
-                                                        val kk = wsCellKey(rr, c)
-                                                        if (clipboardVal.isNotEmpty()) nc[kk] = clipboardVal
-                                                        clipboardStyle?.let { ns[kk] = it }
-                                                    }
-                                                    s.copy(cells = nc, styles = ns)
-                                                }
-                                                toast("Pasted into Column ${wsColLetter(c)}")
-                                            }
-                                            "INSERT_LEFT" -> { mutateSheet { it.insertColAt(c) }; toast("Column inserted") }
-                                            "INSERT_LEFT_3" -> { mutateSheet { it.insertColsAt(c, 3) }; toast("3 columns inserted") }
-                                            "INSERT_LEFT_5" -> { mutateSheet { it.insertColsAt(c, 5) }; toast("5 columns inserted") }
-                                            "INSERT_RIGHT" -> { mutateSheet { it.insertColAt(c + 1) }; toast("Column inserted right") }
-                                            "DELETE" -> { mutateSheet { it.deleteColAt(c) }; toast("Column deleted") }
-                                            "CLEAR" -> { mutateSheet { it.clearColAt(c) }; formulaText = ""; toast("Column cleared") }
-                                            "CLEAR_FORMAT" -> { mutateSheet { it.clearColFormat(c) }; toast("Column ${wsColLetter(c)} formatting cleared") }
-                                            "SORT_ASC" -> { mutateSheet { it.sortByColumn(c, true) }; toast("Sorted A → Z") }
-                                            "SORT_DESC" -> { mutateSheet { it.sortByColumn(c, false) }; toast("Sorted Z → A") }
-                                            "WIDER" -> mutateSheet { s -> val cur = s.colWidthsDp[c] ?: 74f; s.copy(colWidthsDp = s.colWidthsDp + (c to (cur + 20f).coerceAtMost(240f))) }
-                                            "NARROWER" -> mutateSheet { s -> val cur = s.colWidthsDp[c] ?: 74f; s.copy(colWidthsDp = s.colWidthsDp + (c to (cur - 20f).coerceAtLeast(44f))) }
-                                            "AUTOFIT" -> { mutateSheet { it.autoFitCol(c) }; toast("Column auto-fitted") }
-                                        }
-                                    },
-                                    onSetFilter = { col, value ->
-                                        mutateSheet { it.copy(filterColumn = col, filterValue = value, filterQuery = null) }
-                                    },
-                                    onAddInkStroke = { stroke -> if (guardEditable()) mutateSheet { it.copy(strokes = it.strokes + stroke) } },
-                                    onEraseNear = { pos: Offset ->
-                                        if (guardEditable()) mutateSheet { s -> s.copy(strokes = s.strokes.filterNot { st -> st.points.any { (it - pos).getDistance() < 28f } }) }
-                                    },
-                                    onZoomFactor = { factor ->
-                                        zoomPercent = (zoomPercent * factor).roundToInt().coerceIn(50, 200)
-                                    },
-                                    hasClipboard = clipboardVal.isNotEmpty() || clipboardStyle != null,
-                                    onUpdatePageBreak = { isRow, fromIdx, toIdx ->
-                                        mutatePageSetup { ps ->
-                                            if (isRow) {
-                                                ps.copy(pageBreaks = (ps.pageBreaks - fromIdx) + toIdx)
-                                            } else {
-                                                ps.copy(colPageBreaks = (ps.colPageBreaks - fromIdx) + toIdx)
-                                            }
-                                        }
-                                        toast(if (isRow) "Row break moved to Row ${toIdx + 1}" else "Col break moved to ${wsColLetter(toIdx)}")
-                                    },
-                                    onAddPageBreakAt = { isRow, idx ->
-                                        mutatePageSetup { ps ->
-                                            if (isRow) {
-                                                ps.copy(pageBreaks = if (idx in ps.pageBreaks) ps.pageBreaks - idx else ps.pageBreaks + idx)
-                                            } else {
-                                                ps.copy(colPageBreaks = if (idx in ps.colPageBreaks) ps.colPageBreaks - idx else ps.colPageBreaks + idx)
-                                            }
-                                        }
-                                        toast(if (isRow) "Toggled row break at Row ${idx + 1}" else "Toggled col break at ${wsColLetter(idx)}")
-                                    },
-                                    onResetPageBreaks = {
-                                        mutatePageSetup { it.copy(pageBreaks = emptySet(), colPageBreaks = emptySet()) }
-                                        toast("All page breaks reset")
-                                    },
-                                    onToggleOrientation = {
-                                        val nextOri = if (pageSetup.orientation.equals("Landscape", true)) "Portrait" else "Landscape"
-                                        mutatePageSetup { it.copy(orientation = nextOri) }
-                                        toast("Orientation: $nextOri")
-                                    },
-                                    onCyclePaperSize = {
-                                        val sizes = listOf("A4", "Letter", "Legal", "A3")
-                                        val idx = sizes.indexOfFirst { it.equals(pageSetup.paperSize, true) }
-                                        val nextSize = sizes[(idx + 1) % sizes.size]
-                                        mutatePageSetup { it.copy(paperSize = nextSize) }
-                                        toast("Paper Size: $nextSize")
-                                    },
-                                    onCycleMarginPreset = {
-                                        val nextPreset = when (pageSetup.marginPreset) {
-                                            "Normal" -> "Narrow"
-                                            "Narrow" -> "Wide"
-                                            else -> "Normal"
-                                        }
-                                        mutatePageSetup { ps ->
-                                            when (nextPreset) {
-                                                "Narrow" -> ps.copy(marginPreset = "Narrow", leftIn = 0.25f, rightIn = 0.25f, topIn = 0.45f, bottomIn = 0.45f)
-                                                "Wide" -> ps.copy(marginPreset = "Wide", leftIn = 1.0f, rightIn = 1.0f, topIn = 1.0f, bottomIn = 1.0f)
-                                                else -> ps.copy(marginPreset = "Normal", leftIn = 0.7f, rightIn = 0.7f, topIn = 0.75f, bottomIn = 0.75f)
-                                            }
-                                        }
-                                        toast("Margins: $nextPreset")
-                                    },
-                                    onToggleFitToOnePage = {
-                                        val nextFit = !pageSetup.fitToOnePage
-                                        mutatePageSetup { ps ->
-                                            ps.copy(
-                                                fitToOnePage = nextFit,
-                                                fitWidthPages = if (nextFit) 1 else 0,
-                                                fitHeightPages = if (nextFit) 1 else 0
-                                            )
-                                        }
-                                        toast(if (nextFit) "Fit to 1 Page enabled" else "Auto scaling restored")
-                                    },
-                                    onSetPrintAreaToSelection = {
-                                        val area = selectedCellRange?.takeUnless { it.isSingleCell }?.formatRef()
-                                            ?: selectedRowRange?.let { "A${it.first + 1}:${wsColLetter((currentSheet.effectiveColCount() - 1).coerceAtLeast(0))}${it.last + 1}" }
-                                            ?: selectedColRange?.let { "${wsColLetter(it.first)}1:${wsColLetter(it.last)}${currentSheet.effectiveRowCount()}" }
-                                            ?: "A1:$selectedKey"
-                                        mutatePageSetup { it.copy(printArea = area) }
-                                        toast("Print Area: $area")
-                                    },
-                                    onCopySelection = {
-                                        when {
-                                            selectedCellRange != null && !selectedCellRange!!.isSingleCell -> copyCellRangeToClipboard(selectedCellRange!!)
-                                            selectedRowRange != null -> copyRowToClipboard(selectedRowRange!!.first)
-                                            selectedColRange != null -> copyColToClipboard(selectedColRange!!.first)
-                                            else -> {
-                                                clipboardVal = currentSheet.cells[selectedKey].orEmpty()
-                                                clipboardComputed = evaluatedValues[selectedKey] ?: clipboardVal
-                                                clipboardStyle = currentSheet.styles[selectedKey]
-                                                clipboardManager.setText(AnnotatedString(clipboardComputed))
-                                                toast("Copied $selectedKey")
-                                            }
-                                        }
-                                    },
-                                    onMergeCellRange = { rng ->
-                                        if (guardEditable()) {
-                                            mutateSheet { it.mergeCellRange(rng, centerAlign = true) }
-                                            toast("Merged ${rng.formatRef()}")
-                                        }
-                                    },
-                                    onClearSelection = {
-                                        selectedRowRange = null
-                                        selectedColRange = null
-                                        selectedCellRange = null
-                                        selectAll = false
-                                    },
-                                    lastInsertRowCount = lastInsertRowCounts[currentSheet.id] ?: 1,
-                                    lastInsertColCount = lastInsertColCounts[currentSheet.id] ?: 1,
-                                    onInsertRowsCount = { r, cnt ->
-                                        if (guardEditable()) {
-                                            val safe = cnt.coerceIn(1, 99)
-                                            lastInsertRowCounts[currentSheet.id] = safe
-                                            mutateSheet { it.insertRowsAt(r, safe) }
-                                            toast("Inserted $safe row(s)")
-                                        }
-                                    },
-                                    onInsertColsCount = { c, cnt ->
-                                        if (guardEditable()) {
-                                            val safe = cnt.coerceIn(1, 99)
-                                            lastInsertColCounts[currentSheet.id] = safe
-                                            mutateSheet { it.insertColsAt(c, safe) }
-                                            toast("Inserted $safe column(s)")
-                                        }
-                                    },
-                                    onSetRowHeight = { r, h ->
-                                        if (guardEditable()) {
-                                            mutateSheet { s -> s.copy(rowHeightsDp = s.rowHeightsDp + (r to h.coerceIn(16f, 140f))) }
-                                        }
-                                    },
-                                    onSetColWidth = { c, w ->
-                                        if (guardEditable()) {
-                                            mutateSheet { s -> s.copy(colWidthsDp = s.colWidthsDp + (c to w.coerceIn(36f, 280f))) }
-                                        }
-                                    },
-                                    onSetCellFillColor = { r, c, col ->
-                                        if (guardEditable()) {
-                                            val k = wsCellKey(r, c)
-                                            mutateSheet { s ->
-                                                val cur = s.styles[k] ?: WsCellStyle()
-                                                s.copy(styles = s.styles + (k to cur.copy(fillColor = col)))
-                                            }
-                                        }
-                                    },
-                                    onSetCellTextColor = { r, c, col ->
-                                        if (guardEditable()) {
-                                            val k = wsCellKey(r, c)
-                                            mutateSheet { s ->
-                                                val cur = s.styles[k] ?: WsCellStyle()
-                                                s.copy(styles = s.styles + (k to cur.copy(textColor = col)))
-                                            }
-                                        }
-                                    },
-                                    onOpenFormatCells = { r, c ->
-                                        if (guardEditable()) {
-                                            selectCell(r, c)
-                                            formatCellsTarget = r to c
-                                            showFormatCellsDialog = true
-                                        }
-                                    },
-                                    onOpenHyperlink = { r, c ->
-                                        if (guardEditable()) {
-                                            selectCell(r, c)
-                                            linkTargetKey = wsCellKey(r, c)
-                                            showLinkDialog = true
-                                        }
-                                    },
-                                    onUpdatePrintAreaBounds = { minR, maxR, minC, maxC ->
-                                        val area = PrintEngine.formatPrintAreaBounds(minR, maxR, minC, maxC)
-                                        mutatePageSetup { it.copy(printArea = area) }
-                                        toast("Print Area: $area")
-                                    },
-                                    escDismissSignal = escDismissSignal,
-                                    onContextMenuOpenChanged = { isSheetContextMenuOpen = it },
-                                    onEscKey = { performEscKey() },
-                                    onTabKey = { performTabKey() },
-                                    modifier = Modifier.weight(1f).fillMaxWidth()
-                                )
-
-                                        }
-                                        WsAiFloatingFab(
-                                            accent = palette.themeAccent,
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .padding(end = 14.dp, bottom = 14.dp),
-                                            onClick = { showAiCopilot = true }
-                                        )
-                                        if (!ribbonPinned && transientRibbonOpen) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(Color.Black.copy(alpha = 0.08f))
-                                                    .clickable(
-                                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                                        indication = null
-                                                    ) { transientRibbonOpen = false }
-                                            )
-                                            androidx.compose.animation.AnimatedVisibility(
-                                                visible = transientRibbonOpen,
-                                                enter = fadeIn() + slideInVertically { if (isBottomDocked) it / 4 else -it / 4 },
-                                                exit = fadeOut() + slideOutVertically { if (isBottomDocked) it / 4 else -it / 4 },
-                                                modifier = Modifier.align(if (isBottomDocked) Alignment.BottomCenter else Alignment.TopCenter)
-                                            ) {
-                                                CompositionLocalProvider(LocalDensity provides scaledSheetsDensity) {
-                                                    sheetsRibbonContent()
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    if (isBottomDocked) {
-                                        sheetsRibbonChrome()
-                                    }
-                                }
-
-                                // Smart Thumb-Zone Contextual Bar (Live Math Stats, Insert Row/Col Stepper, Height/Width)
-                                WsSelectionContextualBar(
-                                    sheet = currentSheet,
-                                    evaluatedValues = evaluatedValues,
-                                    selectedRowRange = selectedRowRange,
-                                    selectedColRange = selectedColRange,
-                                    selectAll = selectAll,
-                                    lastInsertRowCount = lastInsertRowCounts[currentSheet.id] ?: 1,
-                                    lastInsertColCount = lastInsertColCounts[currentSheet.id] ?: 1,
-                                    hasClipboard = clipboardVal.isNotEmpty() || clipboardStyle != null,
-                                    selectedCellRange = selectedCellRange,
-                                    onCopySelectionRange = {
-                                        when {
-                                            selectedCellRange != null && !selectedCellRange!!.isSingleCell -> copyCellRangeToClipboard(selectedCellRange!!)
-                                            selectedRowRange != null -> copyRowToClipboard(selectedRowRange!!.first)
-                                            selectedColRange != null -> copyColToClipboard(selectedColRange!!.first)
-                                        }
-                                    },
-                                    onMergeCellRange = { rng ->
-                                        if (guardEditable()) {
-                                            mutateSheet { it.mergeCellRange(rng, centerAlign = true) }
-                                            toast("Merged ${rng.formatRef()}")
-                                        }
-                                    },
-                                    onClearSelectionFormatOnly = {
-                                        if (guardEditable()) {
-                                            mutateSheet { s ->
-                                                when {
-                                                    selectAll -> s.copy(styles = emptyMap())
-                                                    selectedCellRange != null -> s.clearCellRangeFormat(selectedCellRange!!)
-                                                    selectedRowRange != null -> s.clearRowRangeFormat(selectedRowRange!!)
-                                                    selectedColRange != null -> s.clearColRangeFormat(selectedColRange!!)
-                                                    else -> s
-                                                }
-                                            }
-                                            toast("Formatting cleared")
-                                        }
-                                    },
-                                    onSetPrintAreaSelection = {
-                                        val area = selectedCellRange?.takeUnless { it.isSingleCell }?.formatRef()
-                                            ?: selectedRowRange?.let { "A${it.first + 1}:${wsColLetter((currentSheet.effectiveColCount() - 1).coerceAtLeast(0))}${it.last + 1}" }
-                                            ?: selectedColRange?.let { "${wsColLetter(it.first)}1:${wsColLetter(it.last)}${currentSheet.effectiveRowCount()}" }
-                                            ?: "A1:$selectedKey"
-                                        mutatePageSetup { it.copy(printArea = area) }
-                                        toast("Print Area: $area")
-                                    },
-                                    onInsertRowsCount = { rng, cnt ->
-                                        if (guardEditable()) {
-                                            val safe = cnt.coerceIn(1, 99)
-                                            lastInsertRowCounts[currentSheet.id] = safe
-                                            mutateSheet { it.insertRowsAt(rng.first, safe) }
-                                            toast("Inserted $safe row(s)")
-                                        }
-                                    },
-                                    onInsertColsCount = { rng, cnt ->
-                                        if (guardEditable()) {
-                                            val safe = cnt.coerceIn(1, 99)
-                                            lastInsertColCounts[currentSheet.id] = safe
-                                            mutateSheet { it.insertColsAt(rng.first, safe) }
-                                            toast("Inserted $safe column(s)")
-                                        }
-                                    },
-                                    onSetRowHeightRange = { rng, h ->
-                                        if (guardEditable()) {
-                                            val safeH = h.coerceIn(16f, 140f)
-                                            mutateSheet { s ->
-                                                val updates = rng.associateWith { safeH }
-                                                s.copy(rowHeightsDp = s.rowHeightsDp + updates)
-                                            }
-                                        }
-                                    },
-                                    onSetColWidthRange = { rng, w ->
-                                        if (guardEditable()) {
-                                            val safeW = w.coerceIn(36f, 280f)
-                                            mutateSheet { s ->
-                                                val updates = rng.associateWith { safeW }
-                                                s.copy(colWidthsDp = s.colWidthsDp + updates)
-                                            }
-                                        }
-                                    },
-                                    onAutoFitColRange = { rng ->
-                                        if (guardEditable()) {
-                                            mutateSheet { s ->
-                                                var next = s
-                                                for (cc in rng) next = next.autoFitCol(cc)
-                                                next
-                                            }
-                                            toast("Auto-fitted column(s)")
-                                        }
-                                    },
-                                    onSortCol = { col, asc ->
-                                        if (guardEditable()) {
-                                            mutateSheet { it.sortByColumn(col, asc) }
-                                            toast(if (asc) "Sorted ${wsColLetter(col)} A–Z" else "Sorted ${wsColLetter(col)} Z–A")
-                                        }
-                                    },
-                                    onPasteSelection = {
-                                        if (guardEditable()) {
-                                            mutateSheet { s ->
-                                                val nc = s.cells.toMutableMap()
-                                                val ns = s.styles.toMutableMap()
-                                                selectedCellRange?.cellKeys()?.forEach { k ->
-                                                    if (clipboardVal.isNotEmpty()) nc[k] = clipboardVal
-                                                    clipboardStyle?.let { ns[k] = it }
-                                                }
-                                                selectedRowRange?.forEach { rr ->
-                                                    for (cc in 0 until s.effectiveColCount().coerceAtMost(20)) {
-                                                        val k = wsCellKey(rr, cc)
-                                                        if (clipboardVal.isNotEmpty()) nc[k] = clipboardVal
-                                                        clipboardStyle?.let { ns[k] = it }
-                                                    }
-                                                }
-                                                selectedColRange?.forEach { cc ->
-                                                    for (rr in 0 until s.effectiveRowCount().coerceAtMost(40)) {
-                                                        val k = wsCellKey(rr, cc)
-                                                        if (clipboardVal.isNotEmpty()) nc[k] = clipboardVal
-                                                        clipboardStyle?.let { ns[k] = it }
-                                                    }
-                                                }
-                                                s.copy(cells = nc, styles = ns)
-                                            }
-                                            toast("Pasted across selection")
-                                        }
-                                    },
-                                    onClearSelectionCells = {
-                                        if (guardEditable()) {
-                                            mutateSheet { s ->
-                                                when {
-                                                    selectAll -> s.copy(cells = emptyMap())
-                                                    selectedCellRange != null -> s.clearCellRange(selectedCellRange!!)
-                                                    selectedRowRange != null -> s.clearRowRange(selectedRowRange!!)
-                                                    selectedColRange != null -> s.clearColRange(selectedColRange!!)
-                                                    else -> s
-                                                }
-                                            }
-                                            formulaText = ""
-                                            toast("Cleared selection")
-                                        }
-                                    },
-                                    onDeleteSelectionRange = {
-                                        if (guardEditable()) {
-                                            when {
-                                                selectedRowRange != null -> {
-                                                    val rng = selectedRowRange!!
-                                                    mutateSheet { it.deleteRowRange(rng) }
-                                                    selectedRowRange = null
-                                                    toast("Deleted selected row(s)")
-                                                }
-                                                selectedColRange != null -> {
-                                                    val rng = selectedColRange!!
-                                                    mutateSheet { it.deleteColRange(rng) }
-                                                    selectedColRange = null
-                                                    toast("Deleted selected column(s)")
-                                                }
-                                            }
-                                        }
-                                    },
-                                    onClearSelectionMode = {
-                                        selectedRowRange = null
-                                        selectedColRange = null
-                                        selectedCellRange = null
-                                        selectAll = false
-                                    },
-                                    onToast = ::toast
-                                )
-
-                                // Fixed unscaled sheet tab strip & bottom status bar
-                                WsSheetTabStrip(
-                                    sheets = sheets,
-                                    activeIndex = activeSheetIndex,
-                                    onSelectSheet = {
-                                        commitPendingCell()
-                                        activeSheetIndex = it
-                                        selectedRowRange = null
-                                        selectedColRange = null
-                                        selectedCellRange = null
-                                        selectAll = false
-                                        formulaText = sheets[it].cells[selectedKey].orEmpty()
-                                        pushWorkbook()
-                                    },
-                                    onAddSheet = {
-                                        commitPendingCell()
-                                        val nextNum = sheets.size + 1
-                                        sheets.add(WsSheetData("s_$nextNum", "Sheet$nextNum"))
-                                        activeSheetIndex = sheets.lastIndex
-                                        selectedRowRange = null
-                                        selectedColRange = null
-                                        selectedCellRange = null
-                                        selectAll = false
-                                        formulaText = ""
-                                        pushWorkbook()
-                                    },
-                                    onRenameSheet = { idx -> renameSheetIdx = idx; showRenameSheetDialog = true },
-                                    onDuplicateSheet = { idx ->
-                                        val src = sheets[idx]
-                                        sheets.add(src.copy(id = "dup_${System.currentTimeMillis()}", name = "${src.name} Copy"))
-                                        activeSheetIndex = sheets.lastIndex
-                                        pushWorkbook()
-                                    },
-                                    onDeleteSheet = { idx ->
-                                        if (sheets.size > 1) {
-                                            sheets.removeAt(idx)
-                                            activeSheetIndex = idx.coerceAtMost(sheets.lastIndex)
-                                            pushWorkbook()
-                                        }
-                                    },
-                                    onSetSheetTabColor = { idx, hex ->
-                                        sheets[idx] = sheets[idx].copy(tabColorHex = hex)
-                                        pushWorkbook()
-                                        toast(if (hex == null) "Tab color reset" else "Tab color updated")
-                                    },
-                                    onMoveSheet = { fromIdx, toIdx ->
-                                        if (fromIdx in sheets.indices && toIdx in sheets.indices && fromIdx != toIdx) {
-                                            val curId = sheets[activeSheetIndex].id
-                                            val moved = sheets.removeAt(fromIdx)
-                                            sheets.add(toIdx, moved)
-                                            activeSheetIndex = sheets.indexOfFirst { it.id == curId }.coerceAtLeast(0)
-                                            pushWorkbook()
-                                        }
-                                    }
-                                )
-
-                                val sheetsShowEditKeys = isInlineEditing ||
-                                    isFormulaBarFocused ||
-                                    isImeOpen ||
-                                    formulaText != currentSheet.cells[selectedKey].orEmpty() ||
-                                    selectedRowRange != null ||
-                                    selectedColRange != null ||
-                                    selectedCellRange != null ||
-                                    selectAll ||
-                                    sheetFormatPainterStyle != null ||
-                                    isSheetContextMenuOpen
-                                WsStatusBar(
-                                    statusText = liveSelectionStatus,
-                                    viewMode = viewMode,
-                                    zoomPercent = zoomPercent,
-                                    onSetViewMode = { viewMode = it },
-                                    onZoomChange = { zoomPercent = it },
-                                    showEditKeys = sheetsShowEditKeys,
-                                    onEscKey = { performEscKey() },
-                                    onTabKey = { performTabKey() },
-                                    onEnterKey = { performEnterKey() }
-                                )
-                            }
-
-                            WsSuiteApp.WRITER -> DocsEditorScreen(uiState = docsUiState)
-
-                            WsSuiteApp.PDF -> {
-                                val pdfFile = remember(slotTab.fileEntry.path) { java.io.File(slotTab.fileEntry.path) }
-                                PdfViewerArea(
-                                    file = pdfFile,
-                                    title = slotTab.fileEntry.title,
-                                    modifier = Modifier.fillMaxSize(),
-                                    onPrintClick = { showPrintPreview = true },
-                                    onSavePdfCopy = {
-                                        toast("PDF file ready: ${slotTab.fileEntry.title}")
-                                    },
-                                    onSharePdf = {
-                                        onShareFile()
-                                    }
-                                )
-                            }
-
-                            WsSuiteApp.SLIDES -> {
-                                val slidesRibbonContent: @Composable () -> Unit = {
-                                    WsSlidesRibbon(
-                                        tab = slidesTab,
-                                        drawTool = activeDrawTool,
-                                        transition = slideTransition,
-                                        canDeleteSlide = slideItems.size > 1,
-                                        onAddSlide = {
-                                            slideItems.add(WsSlideItem("Slide ${slideItems.size + 1}", "Add content"))
-                                            activeSlideIndex = slideItems.lastIndex
-                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                        },
-                                        onDuplicateSlide = {
-                                            val cur = slideItems[activeSlideIndex]
-                                            slideItems.add(activeSlideIndex + 1, cur.copy(title = "${cur.title} (Copy)"))
-                                            activeSlideIndex += 1
-                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                        },
-                                        onDeleteSlide = {
-                                            if (slideItems.size > 1) {
-                                                slideItems.removeAt(activeSlideIndex)
-                                                activeSlideIndex = activeSlideIndex.coerceAtMost(slideItems.lastIndex)
-                                                onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                            }
-                                        },
-                                        onAddTextBox = {
-                                            val cur = slideItems[activeSlideIndex]
-                                            slideItems[activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + "Key point ${cur.extraNotes.size + 1}")
-                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                        },
-                                        onAddShape = { sh ->
-                                            val cur = slideItems[activeSlideIndex]
-                                            slideItems[activeSlideIndex] = cur.copy(shapes = cur.shapes + sh)
-                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                        },
-                                        onAddTable = {
-                                            val cur = slideItems[activeSlideIndex]
-                                            slideItems[activeSlideIndex] = cur.copy(tableSummary = "Item | Q1 | Q2\nSales | 40 | 65")
-                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                        },
-                                        onPickPicture = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                                        onSelectDrawTool = { activeDrawTool = it },
-                                        onApplyTheme = { bg, fg, ac ->
-                                            for (i in slideItems.indices) {
-                                                slideItems[i] = slideItems[i].copy(bgHex = bg, textHex = fg, accentHex = ac)
-                                            }
-                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                        },
-                                        onSetTransition = { tr ->
-                                            slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(transition = tr)
-                                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
-                                            toast("Transition: ${tr.label}")
-                                        },
-                                        onStartSlideshow = { showSlideshow = true },
-                                        onCommandExecuted = { if (!ribbonPinned) transientRibbonOpen = false }
-                                    )
-                                }
-                                val baseDensity = LocalDensity.current
-                                val slidesRibbonScale = (slideZoomPercent / 100f).coerceIn(0.76f, 1.28f)
-                                val scaledSlidesDensity = remember(baseDensity, slidesRibbonScale) {
-                                    Density(baseDensity.density * slidesRibbonScale, baseDensity.fontScale)
-                                }
-                                val isSlidesBottomDocked = ribbonDockPosition == RibbonDockPosition.BOTTOM
-                                fun syncSlidesToDeck() {
-                                    onUpdateSlides(
-                                        slideDeck
-                                            .withUpdatedWsSlides(slideItems.toList(), activeSlideIndex)
-                                            .withUpdatedWsInkStrokes(slideStrokes.toList())
-                                    )
-                                }
-                                val slidesRibbonChrome: @Composable () -> Unit = {
-                                    CompositionLocalProvider(LocalDensity provides scaledSlidesDensity) {
-                                        if (isSlidesBottomDocked && ribbonPinned) {
-                                            slidesRibbonContent()
-                                        }
-                                        WsRibbonTabStrip(
-                                            tabs = WsSlidesRibbonTab.entries.map { it.label },
-                                            selectedIndex = slidesTab.ordinal,
-                                            isPinned = ribbonPinned,
-                                            isOverlayOpen = transientRibbonOpen,
-                                            onTogglePin = {
-                                                ribbonPinned = !ribbonPinned
-                                                transientRibbonOpen = false
-                                            },
-                                            onToggleDock = onToggleRibbonDock,
-                                            isBottomDocked = isSlidesBottomDocked,
-                                            onFileClick = {
-                                                transientRibbonOpen = false
-                                                backstageSection = WsBackstageSection.RECENT
-                                                showBackstage = true
-                                            },
-                                            onSelectTab = { idx ->
-                                                val chosen = WsSlidesRibbonTab.entries[idx]
-                                                if (!ribbonPinned) {
-                                                    if (transientRibbonOpen && slidesTab == chosen) {
-                                                        transientRibbonOpen = false
-                                                    } else {
-                                                        slidesTab = chosen
-                                                        transientRibbonOpen = true
-                                                    }
-                                                } else {
-                                                    slidesTab = chosen
-                                                }
-                                                if (chosen != WsSlidesRibbonTab.DRAW) activeDrawTool = WsDrawTool.SELECT
-                                            }
-                                        )
-                                        if (!isSlidesBottomDocked && ribbonPinned) {
-                                            slidesRibbonContent()
-                                        }
-                                    }
-                                }
-
-                                // Unified pinch-zoom region scaling Slides ribbon & canvas while keeping top bars and status bar fixed
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                        .twoFingerPinchZoom { factor ->
-                                            slideZoomPercent = (slideZoomPercent * factor).roundToInt().coerceIn(50, 200)
-                                        }
-                                ) {
-                                    if (!isSlidesBottomDocked) {
-                                        slidesRibbonChrome()
-                                    }
-                                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                        WsSlidesCanvas(
-                                            slides = slideItems,
-                                            activeIndex = activeSlideIndex,
-                                            transition = slideTransition,
-                                            drawTool = activeDrawTool,
-                                            strokes = slideStrokes,
-                                            zoomPercent = slideZoomPercent,
-                                            viewMode = slidesViewMode,
-                                            onAddStroke = {
-                                                slideStrokes.add(it)
-                                                syncSlidesToDeck()
-                                            },
-                                            onEraseNear = { pos ->
-                                                // Erase only strokes belonging to the active slide
-                                                slideStrokes.removeAll { st ->
-                                                    st.pageIndex == activeSlideIndex && st.points.any { (it - pos).getDistance() < 28f }
-                                                }
-                                                syncSlidesToDeck()
-                                            },
-                                            onSelectSlide = { activeSlideIndex = it },
-                                            onMoveSlide = { fromIdx, toIdx ->
-                                                if (fromIdx in slideItems.indices && toIdx in slideItems.indices && fromIdx != toIdx) {
-                                                    val moved = slideItems.removeAt(fromIdx)
-                                                    slideItems.add(toIdx, moved)
-                                                    activeSlideIndex = toIdx
-                                                    syncSlidesToDeck()
-                                                }
-                                            },
-                                            onUpdateTitle = {
-                                                slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(title = it)
-                                                syncSlidesToDeck()
-                                            },
-                                            onUpdateSubtitle = {
-                                                slideItems[activeSlideIndex] = slideItems[activeSlideIndex].copy(subtitle = it)
-                                                syncSlidesToDeck()
-                                            },
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                        WsAiFloatingFab(
-                                            accent = palette.themeAccent,
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .padding(end = 14.dp, bottom = 14.dp),
-                                            onClick = { showAiCopilot = true }
-                                        )
-                                        if (!ribbonPinned && transientRibbonOpen) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(Color.Black.copy(alpha = 0.08f))
-                                                    .clickable(
-                                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                                        indication = null
-                                                    ) { transientRibbonOpen = false }
-                                            )
-                                            androidx.compose.animation.AnimatedVisibility(
-                                                visible = transientRibbonOpen,
-                                                enter = fadeIn() + slideInVertically { if (isSlidesBottomDocked) it / 4 else -it / 4 },
-                                                exit = fadeOut() + slideOutVertically { if (isSlidesBottomDocked) it / 4 else -it / 4 },
-                                                modifier = Modifier.align(if (isSlidesBottomDocked) Alignment.BottomCenter else Alignment.TopCenter)
-                                            ) {
-                                                CompositionLocalProvider(LocalDensity provides scaledSlidesDensity) {
-                                                    slidesRibbonContent()
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (isSlidesBottomDocked) {
-                                        slidesRibbonChrome()
-                                    }
-                                }
-
-                                // Fixed unscaled bottom status bar with Slides Page Break toggle & Reset 100% pill
-                                WsStatusBar(
-                                    statusText = "Slide ${activeSlideIndex + 1} of ${slideItems.size} • ${slideTransition.label}",
-                                    viewMode = WsSheetViewMode.NORMAL,
-                                    zoomPercent = slideZoomPercent,
-                                    onSetViewMode = {},
-                                    onZoomChange = { slideZoomPercent = it },
-                                    slidesViewMode = slidesViewMode,
-                                    onSetSlidesViewMode = { slidesViewMode = it }
-                                )
-                            }
+                    when (slotSuite) {
+                        WsSuiteApp.SHEETS -> WsSheetsWorkspacePane(
+                            bridge = sheetsBridge,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        WsSuiteApp.WRITER -> Column(modifier = Modifier.fillMaxSize()) {
+                            DocsEditorScreen(uiState = docsUiState)
                         }
+                        WsSuiteApp.PDF -> WsPdfWorkspacePane(
+                            filePath = slotTab.fileEntry.path,
+                            title = slotTab.fileEntry.title,
+                            onOpenPrintPreview = { showPrintPreview = true },
+                            onShareFile = onShareFile,
+                            onToast = ::toast,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        WsSuiteApp.SLIDES -> WsSlidesWorkspacePane(
+                            bridge = slidesBridge,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
             }

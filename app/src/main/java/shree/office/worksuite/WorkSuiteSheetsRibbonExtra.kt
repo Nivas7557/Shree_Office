@@ -66,7 +66,7 @@ fun WsSheetsPageLayoutContent(
     pageSetup: WsPageSetup,
     showGridlines: Boolean,
     showHeadings: Boolean,
-    onUpdatePageSetup: (WsPageSetup.() -> WsPageSetup) -> Unit,
+    onUpdatePageSetup: ((WsPageSetup) -> WsPageSetup) -> Unit,
     onOpenPageSetupDialog: () -> Unit,
     onOpenPrintPreview: () -> Unit,
     onPageBreakOp: (String) -> Unit,
@@ -118,10 +118,10 @@ fun WsSheetsPageLayoutContent(
                                 accent = p.sheetsGreen,
                                 onPickPreset = { preset ->
                                     when (preset) {
-                                        "Normal" -> onUpdatePageSetup { copy(marginPreset = "Normal", leftIn = 0.7f, rightIn = 0.7f, topIn = 0.75f, bottomIn = 0.75f) }
-                                        "Wide" -> onUpdatePageSetup { copy(marginPreset = "Wide", leftIn = 1.0f, rightIn = 1.0f, topIn = 1.0f, bottomIn = 1.0f) }
-                                        "Narrow" -> onUpdatePageSetup { copy(marginPreset = "Narrow", leftIn = 0.25f, rightIn = 0.25f, topIn = 0.75f, bottomIn = 0.75f) }
-                                        else -> onUpdatePageSetup { copy(marginPreset = "Moderate", leftIn = 0.5f, rightIn = 0.5f, topIn = 0.75f, bottomIn = 0.75f) }
+                                        "Normal" -> onUpdatePageSetup { ps -> ps.copy(marginPreset = "Normal", leftIn = 0.7f, rightIn = 0.7f, topIn = 0.75f, bottomIn = 0.75f) }
+                                        "Wide" -> onUpdatePageSetup { ps -> ps.copy(marginPreset = "Wide", leftIn = 1.0f, rightIn = 1.0f, topIn = 1.0f, bottomIn = 1.0f) }
+                                        "Narrow" -> onUpdatePageSetup { ps -> ps.copy(marginPreset = "Narrow", leftIn = 0.25f, rightIn = 0.25f, topIn = 0.75f, bottomIn = 0.75f) }
+                                        else -> onUpdatePageSetup { ps -> ps.copy(marginPreset = "Moderate", leftIn = 0.5f, rightIn = 0.5f, topIn = 0.75f, bottomIn = 0.75f) }
                                     }
                                     dismiss()
                                 },
@@ -143,7 +143,7 @@ fun WsSheetsPageLayoutContent(
                                 isLandscape = pageSetup.orientation == "Landscape",
                                 accent = p.sheetsGreen
                             ) { land ->
-                                onUpdatePageSetup { copy(orientation = if (land) "Landscape" else "Portrait") }
+                                onUpdatePageSetup { ps -> ps.copy(orientation = if (land) "Landscape" else "Portrait") }
                                 dismiss()
                             }
                         }
@@ -162,7 +162,7 @@ fun WsSheetsPageLayoutContent(
                                 currentSize = pageSetup.paperSize,
                                 accent = p.sheetsGreen
                             ) { sz ->
-                                onUpdatePageSetup { copy(paperSize = sz) }
+                                onUpdatePageSetup { ps -> ps.copy(paperSize = sz) }
                                 dismiss()
                             }
                         }
@@ -209,7 +209,7 @@ fun WsSheetsPageLayoutContent(
                         WsRibbonSelectBox(text = wLabel, widthDp = 82, onClick = { showWidthMenu = true })
                         DropdownMenu(expanded = showWidthMenu, onDismissRequest = { showWidthMenu = false }, containerColor = p.elevatedBg) {
                             listOf(0 to "Automatic", 1 to "1 page", 2 to "2 pages", 3 to "3 pages").forEach { (v, lbl) ->
-                                WsMenuItem(lbl, { onUpdatePageSetup { copy(fitWidthPages = v, fitToOnePage = (v == 1 && fitHeightPages == 1)) }; showWidthMenu = false }, selected = pageSetup.fitWidthPages == v)
+                                WsMenuItem(lbl, { onUpdatePageSetup { ps -> ps.copy(fitWidthPages = v, fitToOnePage = (v == 1 && ps.fitHeightPages == 1)) }; showWidthMenu = false }, selected = pageSetup.fitWidthPages == v)
                             }
                         }
                     }
@@ -218,7 +218,7 @@ fun WsSheetsPageLayoutContent(
                         WsRibbonSelectBox(text = hLabel, widthDp = 82, onClick = { showHeightMenu = true })
                         DropdownMenu(expanded = showHeightMenu, onDismissRequest = { showHeightMenu = false }, containerColor = p.elevatedBg) {
                             listOf(0 to "Automatic", 1 to "1 page", 2 to "2 pages", 3 to "3 pages").forEach { (v, lbl) ->
-                                WsMenuItem(lbl, { onUpdatePageSetup { copy(fitHeightPages = v, fitToOnePage = (fitWidthPages == 1 && v == 1)) }; showHeightMenu = false }, selected = pageSetup.fitHeightPages == v)
+                                WsMenuItem(lbl, { onUpdatePageSetup { ps -> ps.copy(fitHeightPages = v, fitToOnePage = (ps.fitWidthPages == 1 && v == 1)) }; showHeightMenu = false }, selected = pageSetup.fitHeightPages == v)
                             }
                         }
                     }
@@ -227,7 +227,7 @@ fun WsSheetsPageLayoutContent(
                     WsRibbonSelectBox(text = "${pageSetup.fitScalePct}%", widthDp = 64, onClick = { showScaleMenu = true })
                     DropdownMenu(expanded = showScaleMenu, onDismissRequest = { showScaleMenu = false }, containerColor = p.elevatedBg) {
                         listOf(50, 75, 85, 100, 115, 125, 150).forEach { pct ->
-                            WsMenuItem("$pct%", { onUpdatePageSetup { copy(fitScalePct = pct) }; showScaleMenu = false }, selected = pageSetup.fitScalePct == pct)
+                            WsMenuItem("$pct%", { onUpdatePageSetup { ps -> ps.copy(fitScalePct = pct) }; showScaleMenu = false }, selected = pageSetup.fitScalePct == pct)
                         }
                     }
                 }
@@ -246,7 +246,7 @@ fun WsSheetsPageLayoutContent(
                             label = "Grid Print",
                             icon = if (pageSetup.printGridlines) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
                             active = pageSetup.printGridlines,
-                            onClick = { onUpdatePageSetup { copy(printGridlines = !printGridlines) } }
+                            onClick = { onUpdatePageSetup { ps -> ps.copy(printGridlines = !ps.printGridlines) } }
                         )
                     }
                 }
@@ -262,7 +262,7 @@ fun WsSheetsPageLayoutContent(
                             label = "Hdr Print",
                             icon = if (pageSetup.printHeadings) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
                             active = pageSetup.printHeadings,
-                            onClick = { onUpdatePageSetup { copy(printHeadings = !printHeadings) } }
+                            onClick = { onUpdatePageSetup { ps -> ps.copy(printHeadings = !ps.printHeadings) } }
                         )
                     }
                 }

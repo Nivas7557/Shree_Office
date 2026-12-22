@@ -159,7 +159,7 @@ fun WsSheetsRibbon(
     onInsertChart: (WsChartType) -> Unit,
     onInsertSymbol: (String) -> Unit,
     onSelectDrawTool: (WsDrawTool) -> Unit,
-    onUpdatePageSetup: (WsPageSetup.() -> WsPageSetup) -> Unit,
+    onUpdatePageSetup: ((WsPageSetup) -> WsPageSetup) -> Unit,
     onOpenPageSetupDialog: () -> Unit,
     onOpenPrintPreview: () -> Unit = {},
     onPageBreakOp: (String) -> Unit,
