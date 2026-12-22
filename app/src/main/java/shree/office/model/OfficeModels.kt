@@ -17,22 +17,22 @@ enum class OfficeFileType(
     val ooxmlMime: String
 ) {
     DOC(
-        displayName = "Document",
-        shortBadge = "DOC",
+        displayName = "Word Document",
+        shortBadge = "Word",
         nativeExt = "docx",
         ooxmlExt = "docx",
         ooxmlMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     ),
     SHEET(
-        displayName = "Spreadsheet",
-        shortBadge = "XL",
+        displayName = "Excel Workbook",
+        shortBadge = "Excel",
         nativeExt = "xlsx",
         ooxmlExt = "xlsx",
         ooxmlMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     ),
     SLIDE(
-        displayName = "Presentation",
-        shortBadge = "PPT",
+        displayName = "PowerPoint Presentation",
+        shortBadge = "PowerPoint",
         nativeExt = "pptx",
         ooxmlExt = "pptx",
         ooxmlMime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"

@@ -15,9 +15,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 enum class WsSuiteApp(val label: String) {
-    WRITER("Writer"),
-    SLIDES("Slides"),
-    SHEETS("Sheets"),
+    WRITER("Word"),
+    SLIDES("PowerPoint"),
+    SHEETS("Excel"),
     PDF("PDF")
 }
 

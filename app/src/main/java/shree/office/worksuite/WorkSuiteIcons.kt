@@ -86,19 +86,31 @@ fun WsSuiteBadgeIcon(suite: WsSuiteApp, size: Dp = 18.dp) {
                 drawLine(Color.White, Offset(left, top + gh * 0.68f), Offset(left + gw, top + gh * 0.68f), stroke * 0.8f)
             }
             WsSuiteApp.PDF -> {
-                val left = w * 0.25f
-                val top = h * 0.22f
-                val pw = w * 0.50f
-                val ph = h * 0.56f
-                drawRoundRect(
-                    color = Color.White,
-                    topLeft = Offset(left, top),
-                    size = Size(pw, ph),
-                    cornerRadius = CornerRadius(w * 0.05f, w * 0.05f),
-                    style = Stroke(width = stroke * 0.9f)
-                )
-                drawLine(Color.White, Offset(left + pw * 0.25f, top + ph * 0.35f), Offset(left + pw * 0.75f, top + ph * 0.35f), stroke * 0.8f)
-                drawLine(Color.White, Offset(left + pw * 0.25f, top + ph * 0.65f), Offset(left + pw * 0.65f, top + ph * 0.65f), stroke * 0.8f)
+                // Distinct folded-corner PDF sheet with clean accent bar and lines
+                val left = w * 0.24f
+                val right = w * 0.76f
+                val top = h * 0.18f
+                val bottom = h * 0.82f
+                val fold = w * 0.19f
+                val pagePath = Path().apply {
+                    moveTo(left, top)
+                    lineTo(right - fold, top)
+                    lineTo(right, top + fold)
+                    lineTo(right, bottom)
+                    lineTo(left, bottom)
+                    close()
+                }
+                drawPath(path = pagePath, color = Color.White)
+                val foldPath = Path().apply {
+                    moveTo(right - fold, top)
+                    lineTo(right - fold, top + fold)
+                    lineTo(right, top + fold)
+                    close()
+                }
+                drawPath(path = foldPath, color = Color(0xFFFCA5A5))
+                drawLine(bg, Offset(left + w * 0.10f, top + h * 0.28f), Offset(left + w * 0.29f, top + h * 0.28f), stroke * 0.85f, StrokeCap.Round)
+                drawLine(bg, Offset(left + w * 0.10f, top + h * 0.41f), Offset(right - w * 0.10f, top + h * 0.41f), stroke * 0.72f, StrokeCap.Round)
+                drawLine(bg, Offset(left + w * 0.10f, top + h * 0.52f), Offset(right - w * 0.15f, top + h * 0.52f), stroke * 0.72f, StrokeCap.Round)
             }
         }
     }

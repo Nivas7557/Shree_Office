@@ -138,7 +138,7 @@ fun RibbonSettingsModal(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${if (isWord) "Writer" else "Sheets"} • $activeTabsCount/${activeTree.size} tabs • $activeToolsCount/$totalToolsCount tools active",
+                            text = "${if (isWord) "Word" else "Excel"} • $activeTabsCount/${activeTree.size} tabs • $activeToolsCount/$totalToolsCount tools active",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = suiteInk,

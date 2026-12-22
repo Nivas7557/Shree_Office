@@ -1,5 +1,7 @@
 package shree.office.worksuite
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
+import shree.office.ui.components.springPressScale
 
 // Row 1: Home button + Live Opened Document Tabs strip + Quick `+` New Tab menu (glossy theme-synced!)
 @Composable
@@ -88,6 +91,7 @@ fun WsOpenTabsBar(
         Box(
             modifier = Modifier
                 .size(34.dp)
+                .springPressScale(pressedScale = 0.90f)
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onHomeClick)
                 .testTag("ws_home_btn"),
@@ -115,46 +119,66 @@ fun WsOpenTabsBar(
                 val suite = when (tab.type) {
                     OfficeFileType.DOC -> WsSuiteApp.WRITER
                     OfficeFileType.SLIDE -> WsSuiteApp.SLIDES
-                    else -> WsSuiteApp.SHEETS
+                    OfficeFileType.PDF -> WsSuiteApp.PDF
+                    OfficeFileType.SHEET -> WsSuiteApp.SHEETS
                 }
-                val activePill = when {
-                    !active -> Color.Transparent
+                val pdfRedInk = if (p.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+                val pdfRedPill = if (p.isDark) Color(0xFFDC2626).copy(alpha = 0.20f) else Color(0xFFFEE2E2)
+                val targetPill = when {
+                    !active -> p.ribbonBg.copy(alpha = if (p.isGlossy) 0.42f else 0.55f)
                     suite == WsSuiteApp.WRITER -> if (p.isDark) p.writerPillBg else p.writerPillBg.copy(alpha = 0.9f)
                     suite == WsSuiteApp.SLIDES -> if (p.isDark) p.slidesPillBg else p.slidesPillBg.copy(alpha = 0.9f)
+                    suite == WsSuiteApp.PDF -> pdfRedPill
                     else -> if (p.isDark) p.sheetsPillBg else p.sheetsPillBg.copy(alpha = 0.9f)
                 }
-                val activeInk = when {
+                val targetInk = when {
                     !active -> p.textSecondary
                     suite == WsSuiteApp.WRITER -> p.writerBlue
                     suite == WsSuiteApp.SLIDES -> p.slidesOrange
+                    suite == WsSuiteApp.PDF -> pdfRedInk
                     else -> p.sheetsGreen
                 }
-                val tabBorder = if (active) activeInk.copy(alpha = 0.30f) else p.divider.copy(alpha = 0.65f)
+                val activePill by animateColorAsState(
+                    targetValue = targetPill,
+                    animationSpec = spring(stiffness = 480f),
+                    label = "ws_tab_bg_${tab.tabId}"
+                )
+                val activeInk by animateColorAsState(
+                    targetValue = targetInk,
+                    animationSpec = spring(stiffness = 480f),
+                    label = "ws_tab_ink_${tab.tabId}"
+                )
+                val tabBorder by animateColorAsState(
+                    targetValue = if (active) targetInk.copy(alpha = 0.34f) else p.divider.copy(alpha = 0.65f),
+                    animationSpec = spring(stiffness = 480f),
+                    label = "ws_tab_border_${tab.tabId}"
+                )
 
                 Row(
                     modifier = Modifier
-                        .height(31.dp)
-                        .widthIn(min = 84.dp, max = 165.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (active) activePill else p.ribbonBg.copy(alpha = if (p.isGlossy) 0.42f else 0.55f))
-                        .border(0.75.dp, tabBorder, RoundedCornerShape(9.dp))
+                        .height(32.dp)
+                        .widthIn(min = 84.dp, max = 172.dp)
+                        .springPressScale(pressedScale = 0.95f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(activePill)
+                        .border(0.75.dp, tabBorder, RoundedCornerShape(10.dp))
                         .clickable { onSelectTab(tab.tabId) }
                         .padding(start = 8.dp, end = 4.dp)
                         .testTag("ws_open_tab_${tab.tabId}"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    WsSuiteBadgeIcon(suite = suite, size = 14.dp)
+                    WsSuiteBadgeIcon(suite = suite, size = 15.dp)
                     Text(
                         text = tab.fileEntry.title,
                         fontSize = 12.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (active) activeInk else p.textSecondary,
+                        color = activeInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (tab.isDirty) {
+                    if (tab.isDirty && suite != WsSuiteApp.PDF) {
                         Box(
                             modifier = Modifier
                                 .size(5.dp)
@@ -165,6 +189,7 @@ fun WsOpenTabsBar(
                     Box(
                         modifier = Modifier
                             .size(20.dp)
+                            .springPressScale(pressedScale = 0.85f)
                             .clip(CircleShape)
                             .clickable { onCloseTab(tab.tabId) }
                             .testTag("ws_close_tab_${tab.tabId}"),
@@ -183,14 +208,15 @@ fun WsOpenTabsBar(
 
         Spacer(Modifier.width(4.dp))
 
-        // Quick `+` New Document/Sheet/Slide Tab button
+        // Quick `+` New Document Tab button
         Box {
             Box(
                 modifier = Modifier
                     .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .springPressScale(pressedScale = 0.90f)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(p.ribbonBg.copy(alpha = if (p.isGlossy) 0.50f else 0.7f))
-                    .border(0.7.dp, p.divider, RoundedCornerShape(8.dp))
+                    .border(0.7.dp, p.divider, RoundedCornerShape(9.dp))
                     .clickable { showNewMenu = true }
                     .testTag("ws_new_tab_btn"),
                 contentAlignment = Alignment.Center
@@ -202,9 +228,9 @@ fun WsOpenTabsBar(
                 onDismissRequest = { showNewMenu = false },
                 containerColor = p.elevatedBg
             ) {
-                WsMenuItem("New Document", { showNewMenu = false; onCreateNew(OfficeFileType.DOC) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.WRITER, 16.dp) })
-                WsMenuItem("New Spreadsheet", { showNewMenu = false; onCreateNew(OfficeFileType.SHEET) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SHEETS, 16.dp) })
-                WsMenuItem("New Presentation", { showNewMenu = false; onCreateNew(OfficeFileType.SLIDE) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SLIDES, 16.dp) })
+                WsMenuItem("Word Document", { showNewMenu = false; onCreateNew(OfficeFileType.DOC) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.WRITER, 16.dp) })
+                WsMenuItem("Excel Workbook", { showNewMenu = false; onCreateNew(OfficeFileType.SHEET) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SHEETS, 16.dp) })
+                WsMenuItem("PowerPoint Presentation", { showNewMenu = false; onCreateNew(OfficeFileType.SLIDE) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SLIDES, 16.dp) })
             }
         }
     }

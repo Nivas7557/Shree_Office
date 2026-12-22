@@ -1111,37 +1111,39 @@ fun WorkSuiteEditorHost(
                     onCreateNew = { type -> if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onCreateNew(type) }
                 )
 
-                WsQuickAccessBar(
-                    autoSave = autoSave,
-                    canUndo = activeTab.undoStack.isNotEmpty(),
-                    canRedo = activeTab.redoStack.isNotEmpty(),
-                    isDark = isDark,
-                    onToggleAutoSave = { onToggleAutoSave(); toast(if (!autoSave) "AutoSave On" else "AutoSave Off") },
-                    onUndo = { onUndo(); customStatusMsg = "Undone" },
-                    onRedo = { onRedo(); customStatusMsg = "Redone" },
-                    onSave = { if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
-                    onPrint = { showPrintPreview = true },
-                    onComments = {
-                        when (activeSuite) {
-                            WsSuiteApp.SHEETS -> { commentTargetKey = selectedKey; showCommentDialog = true }
-                            WsSuiteApp.WRITER -> { writerDialog = "ADD_COMMENT" }
-                            WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
-                            WsSuiteApp.PDF -> toast("PDF comments are read-only in viewer")
+                if (activeSuite != WsSuiteApp.PDF) {
+                    WsQuickAccessBar(
+                        autoSave = autoSave,
+                        canUndo = activeTab.undoStack.isNotEmpty(),
+                        canRedo = activeTab.redoStack.isNotEmpty(),
+                        isDark = isDark,
+                        onToggleAutoSave = { onToggleAutoSave(); toast(if (!autoSave) "AutoSave On" else "AutoSave Off") },
+                        onUndo = { onUndo(); customStatusMsg = "Undone" },
+                        onRedo = { onRedo(); customStatusMsg = "Redone" },
+                        onSave = { if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
+                        onPrint = { showPrintPreview = true },
+                        onComments = {
+                            when (activeSuite) {
+                                WsSuiteApp.SHEETS -> { commentTargetKey = selectedKey; showCommentDialog = true }
+                                WsSuiteApp.WRITER -> { writerDialog = "ADD_COMMENT" }
+                                WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
+                                WsSuiteApp.PDF -> Unit
+                            }
+                        },
+                        onToggleDark = onToggleDark,
+                        onShare = onShare,
+                        onShareFile = onShareFile,
+                        onOpenExportOptions = if (activeSuite == WsSuiteApp.WRITER) ({ showDocExportDialog = true }) else null,
+                        onSearch = {
+                            when (activeSuite) {
+                                WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
+                                WsSuiteApp.WRITER -> { writerDialog = "FIND" }
+                                WsSuiteApp.SLIDES -> showSlideSearchDialog = true
+                                WsSuiteApp.PDF -> Unit
+                            }
                         }
-                    },
-                    onToggleDark = onToggleDark,
-                    onShare = onShare,
-                    onShareFile = onShareFile,
-                    onOpenExportOptions = if (activeSuite == WsSuiteApp.WRITER) ({ showDocExportDialog = true }) else null,
-                    onSearch = {
-                        when (activeSuite) {
-                            WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
-                            WsSuiteApp.WRITER -> { writerDialog = "FIND" }
-                            WsSuiteApp.SLIDES -> showSlideSearchDialog = true
-                            WsSuiteApp.PDF -> toast("Tap the page pill below to jump to any page")
-                        }
-                    }
-                )
+                    )
+                }
 
                 val sheetsBridge = WsSheetsHostBridge(
                     context = context,

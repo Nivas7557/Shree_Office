@@ -1064,7 +1064,9 @@ fun OfficeFileRowCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${entry.type?.shortBadge ?: "Folder"} • ${entry.relativeFolder} • $sizeStr",
+                            text = listOf(entry.type?.shortBadge ?: "Folder", entry.relativeFolder, sizeStr)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" • "),
                             fontSize = 11.5.sp,
                             color = colors.onSurfaceVariant
                         )

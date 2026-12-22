@@ -403,6 +403,21 @@ class OfficeRepository(private val context: Context) {
         return dir.mkdirs()
     }
 
+    // Returns the smallest available formal default title in the folder (Document 1, Book 1, Presentation 1)
+    private fun nextDefaultTitle(dir: File, type: OfficeFileType): String {
+        val prefix = when (type) {
+            OfficeFileType.DOC -> "Document"
+            OfficeFileType.SHEET -> "Book"
+            OfficeFileType.SLIDE -> "Presentation"
+            OfficeFileType.PDF -> "Document"
+        }
+        var n = 1
+        while (File(dir, "$prefix $n.${type.nativeExt}").exists()) {
+            n++
+        }
+        return "$prefix $n"
+    }
+
     // Creates a new Doc, Sheet, or Slide file from any template ID inside the target folder
     fun createFile(
         title: String,
@@ -411,11 +426,12 @@ class OfficeRepository(private val context: Context) {
         relativeFolder: String = ""
     ): FileEntry {
         val dir = resolveFolder(relativeFolder)
-        val base = sanitizeName(title).ifBlank { "Untitled_${type.shortBadge}_${System.currentTimeMillis() % 1000}" }
+        val sanitized = sanitizeName(title)
+        val base = sanitized.ifBlank { nextDefaultTitle(dir, type) }
         var candidate = File(dir, "$base.${type.nativeExt}")
-        var suffix = 1
+        var suffix = 2
         while (candidate.exists()) {
-            candidate = File(dir, "${base}_$suffix.${type.nativeExt}")
+            candidate = File(dir, "$base ($suffix).${type.nativeExt}")
             suffix++
         }
         when (type) {
@@ -434,11 +450,11 @@ class OfficeRepository(private val context: Context) {
         relativeFolder: String = ""
     ): FileEntry {
         val dir = resolveFolder(relativeFolder)
-        val base = sanitizeName(title).ifBlank { "AutoDeck_${System.currentTimeMillis() % 1000}" }
+        val base = sanitizeName(title).ifBlank { nextDefaultTitle(dir, OfficeFileType.SLIDE) }
         var candidate = File(dir, "$base.${OfficeFileType.SLIDE.nativeExt}")
-        var suffix = 1
+        var suffix = 2
         while (candidate.exists()) {
-            candidate = File(dir, "${base}_$suffix.${OfficeFileType.SLIDE.nativeExt}")
+            candidate = File(dir, "$base ($suffix).${OfficeFileType.SLIDE.nativeExt}")
             suffix++
         }
         saveSlideDeck(candidate, deck)

@@ -322,7 +322,7 @@ fun BoxScope.HomeCreateRollupOverlay(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CreateSuiteGridTile(
-                        title = "Writer",
+                        title = "Word",
                         ext = ".docx",
                         icon = Icons.Default.Description,
                         accent = OfficeTokens.DocBlue,
@@ -331,7 +331,7 @@ fun BoxScope.HomeCreateRollupOverlay(
                         onClick = { onDismiss(); onCreateDoc() }
                     )
                     CreateSuiteGridTile(
-                        title = "Sheets",
+                        title = "Excel",
                         ext = ".xlsx",
                         icon = Icons.Default.TableChart,
                         accent = OfficeTokens.SheetGreen,
@@ -340,7 +340,7 @@ fun BoxScope.HomeCreateRollupOverlay(
                         onClick = { onDismiss(); onCreateSheet() }
                     )
                     CreateSuiteGridTile(
-                        title = "Slides",
+                        title = "PowerPoint",
                         ext = ".pptx",
                         icon = Icons.Default.Slideshow,
                         accent = OfficeTokens.SlideOrange,

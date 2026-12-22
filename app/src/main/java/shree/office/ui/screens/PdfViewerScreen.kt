@@ -7,10 +7,19 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +27,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,18 +55,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.RotateRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.AlertDialog
@@ -115,6 +124,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import shree.office.model.OpenTab
+import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.gpu120HzScrollLayer
 import shree.office.ui.components.renderNodeScrollLayer
 import shree.office.ui.components.renderNodeZoomLayer
@@ -126,6 +136,7 @@ import shree.office.ui.theme.crystalBackground
 import shree.office.ui.theme.crystalSurface
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // Reading tone presets for comfortable long-form PDF reading
@@ -157,15 +168,15 @@ private fun formatFileSizeReadable(bytes: Long): String = when {
     else -> String.format(Locale.getDefault(), "%.2f MB", bytes / (1024.0 * 1024.0))
 }
 
-// Redesigned desktop-class PDF Studio canvas with byte-bounded bitmap caching, true page aspect reservation,
-// thumbnail rail, jump-to-page slider, reading modes (Crisp / Warm / Night), 90° rotation, document info,
-// smooth zoom controls, and wired Print / Save Copy / Share actions.
+// Streamlined Material 3 PDF Viewer: full-bleed uninterrupted reading canvas with a single compact
+// floating bottom thumb-zone capsule (page counter, reading tone, conditional 100% reset chip, and
+// a clean roll-up menu for Find/Jump, Print, Share, Save Copy, Rotate, Pages, and Info).
 @Composable
 fun PdfViewerArea(
     file: File,
     title: String,
     modifier: Modifier = Modifier,
-    showStudioToolbar: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") showStudioToolbar: Boolean = false,
     onNightInvertToggle: (() -> Unit)? = null,
     onPrintClick: (() -> Unit)? = null,
     onSavePdfCopy: (() -> Unit)? = null,
@@ -181,6 +192,7 @@ fun PdfViewerArea(
     var readMode by remember { mutableStateOf(PdfReadMode.CRISP) }
     var rotationDegrees by remember { mutableIntStateOf(0) }
     var showThumbnails by remember { mutableStateOf(false) }
+    var showActionsMenu by remember { mutableStateOf(false) }
     var showJumpDialog by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
 
@@ -245,7 +257,6 @@ fun PdfViewerArea(
         derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceIn(1, pageCount.coerceAtLeast(1)) }
     }
 
-    // Keep thumbnail rail scrolled near the active reading page
     LaunchedEffect(currentPageIndex, showThumbnails) {
         if (showThumbnails && pageCount > 0) {
             thumbListState.animateScrollToItem((currentPageIndex - 1).coerceIn(0, pageCount - 1))
@@ -278,13 +289,18 @@ fun PdfViewerArea(
         }
     }
 
-    val paperBg = when (readMode) {
-        PdfReadMode.CRISP -> Color.White
-        PdfReadMode.SEPIA -> Color(0xFFF6EFE0)
-        PdfReadMode.NIGHT -> Color(0xFF141821)
-    }
+    val paperBg by animateColorAsState(
+        targetValue = when (readMode) {
+            PdfReadMode.CRISP -> Color.White
+            PdfReadMode.SEPIA -> Color(0xFFF6EFE0)
+            PdfReadMode.NIGHT -> Color(0xFF141821)
+        },
+        animationSpec = tween(220),
+        label = "pdf_paper_bg"
+    )
 
     val effectiveZoomPct = (zoomPercent * livePinchScale).roundToInt().coerceIn(50, 300)
+    val isZoomed = zoomPercent != 100 || abs(livePinchScale - 1f) > 0.03f
 
     fun jumpToPage(oneBased: Int) {
         if (pageCount <= 0) return
@@ -292,9 +308,9 @@ fun PdfViewerArea(
         scope.launch { listState.animateScrollToItem(target) }
     }
 
-    fun stepZoom(delta: Int) {
+    fun resetZoom() {
+        zoomPercent = 100
         livePinchScale = 1f
-        zoomPercent = (zoomPercent + delta).coerceIn(60, 250)
     }
 
     BoxWithConstraints(
@@ -306,450 +322,460 @@ fun PdfViewerArea(
         val contentWidthDp = (maxWidth - hPad * 2).coerceAtLeast(240.dp)
         val viewportWidthPx = with(density) { contentWidthDp.toPx() }.toInt().coerceAtLeast(360)
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Compact sleek PDF Studio utility strip
-            if (showStudioToolbar && pageCount > 0 && errorMessage == null) {
-                Surface(
-                    color = crystal.dockBg,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
+        val activeSession = rendererHolder
+        when {
+            errorMessage != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(hPad),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column {
-                        Row(
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth(0.88f)
+                            .widthIn(max = 420.dp)
+                            .crystalSurface(
+                                shape = RoundedCornerShape(24.dp),
+                                elevated = true,
+                                accentTint = OfficeTokens.DangerRed
+                            )
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .background(OfficeTokens.DangerRed.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.PictureAsPdf,
+                                contentDescription = null,
+                                tint = OfficeTokens.DangerRed,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                        Text(
+                            text = "Couldn't Open PDF",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.5.sp,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = errorMessage.orEmpty(),
+                            fontSize = 13.sp,
+                            color = colors.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+
+            activeSession != null && pageCount > 0 -> {
+                val hScroll = rememberScrollState()
+                val pageWidthDp = contentWidthDp * (zoomPercent / 100f)
+                val containerWidthDp = pageWidthDp + hPad * 2
+                val targetPageWidthPx = (viewportWidthPx * (zoomPercent / 100f)).toInt().coerceIn(480, 2000)
+
+                // Full-bleed uninterrupted PDF canvas
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (zoomPercent != 100 || livePinchScale != 1f) {
+                                        resetZoom()
+                                    } else {
+                                        zoomPercent = 165
+                                        livePinchScale = 1f
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, _, zoom, _ ->
+                                if (zoom != 1f) {
+                                    livePinchScale = (livePinchScale * zoom).coerceIn(0.75f, 2.8f)
+                                }
+                            }
+                        }
+                        .let {
+                            if (zoomPercent > 100 || livePinchScale > 1.03f) it.horizontalScroll(hScroll)
+                            else it
+                        },
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(containerWidthDp)
+                            .renderNodeScrollLayer()
+                            .renderNodeZoomLayer(
+                                scaleProvider = { livePinchScale },
+                                origin = TransformOrigin(0.5f, 0f)
+                            ),
+                        contentPadding = PaddingValues(
+                            start = hPad,
+                            end = hPad,
+                            top = 12.dp,
+                            bottom = if (showThumbnails) 196.dp else 96.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        items(count = pageCount, key = { it }) { pageIndex ->
+                            PdfPageCard(
+                                session = activeSession,
+                                pageIndex = pageIndex,
+                                totalPages = pageCount,
+                                targetWidthPx = targetPageWidthPx,
+                                rotationDegrees = rotationDegrees,
+                                cache = bitmapCache,
+                                colorFilter = activeColorFilter,
+                                paperBg = paperBg,
+                                pageWidthDp = pageWidthDp,
+                                isDark = crystal.isDark,
+                                knownMetrics = pageMetricsMap[pageIndex],
+                                onMetricsMeasured = { m ->
+                                    if (pageMetricsMap[pageIndex] == null) {
+                                        pageMetricsMap[pageIndex] = m
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Scrim for dismissing the thumb-zone menu cleanly
+                AnimatedVisibility(
+                    visible = showActionsMenu,
+                    enter = fadeIn(tween(140)),
+                    exit = fadeOut(tween(110))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = if (crystal.isDark) 0.34f else 0.16f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { showActionsMenu = false }
+                            )
+                    )
+                }
+
+                // Compact bottom thumb-zone stack: optional thumbnail strip + roll-up menu + sleek floating pill dock
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Collapsible compact page thumbnail strip hovering directly above the capsule
+                    AnimatedVisibility(
+                        visible = showThumbnails && pageCount > 1 && !showActionsMenu,
+                        enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 460f)) + fadeIn(),
+                        exit = shrinkVertically(tween(150)) + fadeOut()
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = crystal.popoverBg.copy(alpha = 0.96f),
+                            shadowElevation = 12.dp,
+                            border = BorderStroke(0.65.dp, crystal.hairlineBorder),
+                            modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                LazyRow(
+                                    state = thumbListState,
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(count = pageCount, key = { "thumb_$it" }) { idx ->
+                                        PdfThumbnailTile(
+                                            session = activeSession,
+                                            pageIndex = idx,
+                                            selected = (idx + 1) == currentPageIndex,
+                                            cache = thumbCache,
+                                            colorFilter = activeColorFilter,
+                                            paperBg = paperBg,
+                                            onClick = { jumpToPage(idx + 1) }
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { showThumbnails = false },
+                                    modifier = Modifier.padding(end = 2.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Hide thumbnails",
+                                        tint = colors.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Clean Material 3 floating roll-up actions menu (basics only: Jump/Find, Print, Share, Save Copy, Rotate, Pages, Info)
+                    AnimatedVisibility(
+                        visible = showActionsMenu,
+                        enter = MotionTokens.rollupEnter(pivotY = 1f, pivotX = 0.72f),
+                        exit = MotionTokens.rollupExit(pivotY = 1f, pivotX = 0.72f)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = crystal.popoverBg,
+                            shadowElevation = 18.dp,
+                            border = BorderStroke(0.7.dp, crystal.hairlineBorder),
+                            modifier = Modifier
+                                .fillMaxWidth(0.76f)
+                                .widthIn(min = 220.dp, max = 290.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                PdfMenuRow(
+                                    icon = Icons.Default.Search,
+                                    label = "Find / Go to Page",
+                                    tint = colors.onSurface,
+                                    tag = "pdf_menu_jump_btn"
+                                ) {
+                                    showActionsMenu = false
+                                    showJumpDialog = true
+                                }
+                                if (pageCount > 1) {
+                                    PdfMenuRow(
+                                        icon = Icons.Default.ViewCarousel,
+                                        label = if (showThumbnails) "Hide Pages" else "Pages",
+                                        tint = if (showThumbnails) OfficeTokens.DangerRed else colors.onSurface,
+                                        tag = "pdf_menu_pages_btn"
+                                    ) {
+                                        showActionsMenu = false
+                                        showThumbnails = !showThumbnails
+                                    }
+                                }
+                                PdfMenuRow(
+                                    icon = Icons.AutoMirrored.Filled.RotateRight,
+                                    label = if (rotationDegrees == 0) "Rotate 90°" else "Rotate ($rotationDegrees°)",
+                                    tint = if (rotationDegrees != 0) colors.primary else colors.onSurface,
+                                    tag = "pdf_menu_rotate_btn"
+                                ) {
+                                    rotationDegrees = (rotationDegrees + 90) % 360
+                                }
+                                if (onPrintClick != null || onSharePdf != null || onSavePdfCopy != null) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                                        thickness = 0.55.dp,
+                                        color = crystal.hairlineBorder
+                                    )
+                                }
+                                if (onPrintClick != null) {
+                                    PdfMenuRow(
+                                        icon = Icons.Default.Print,
+                                        label = "Print",
+                                        tint = colors.onSurface,
+                                        tag = "pdf_menu_print_btn"
+                                    ) {
+                                        showActionsMenu = false
+                                        onPrintClick()
+                                    }
+                                }
+                                if (onSharePdf != null) {
+                                    PdfMenuRow(
+                                        icon = Icons.Default.Share,
+                                        label = "Share PDF",
+                                        tint = OfficeTokens.DangerRed,
+                                        tag = "pdf_menu_share_btn"
+                                    ) {
+                                        showActionsMenu = false
+                                        onSharePdf()
+                                    }
+                                }
+                                if (onSavePdfCopy != null) {
+                                    PdfMenuRow(
+                                        icon = Icons.Default.Download,
+                                        label = "Save a Copy",
+                                        tint = colors.onSurface,
+                                        tag = "pdf_menu_save_copy_btn"
+                                    ) {
+                                        showActionsMenu = false
+                                        onSavePdfCopy()
+                                    }
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                                    thickness = 0.55.dp,
+                                    color = crystal.hairlineBorder
+                                )
+                                PdfMenuRow(
+                                    icon = Icons.Default.Info,
+                                    label = "Document Info",
+                                    tint = colors.onSurfaceVariant,
+                                    tag = "pdf_menu_info_btn"
+                                ) {
+                                    showActionsMenu = false
+                                    showInfoDialog = true
+                                }
+                            }
+                        }
+                    }
+
+                    // Ultra-compact floating bottom thumb-zone capsule
+                    Surface(
+                        shape = CircleShape,
+                        color = crystal.popoverBg.copy(alpha = if (crystal.isDark) 0.94f else 0.96f),
+                        shadowElevation = if (crystal.isDark) 14.dp else 10.dp,
+                        border = BorderStroke(0.65.dp, crystal.hairlineBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            // Reading Mode selector pill
+                            // Interactive PDF badge + Page Counter pill (tap to jump)
                             Row(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .springPressScale(pressedScale = 0.94f)
                                     .clip(CircleShape)
-                                    .background(
-                                        when (readMode) {
-                                            PdfReadMode.CRISP -> colors.surfaceVariant.copy(alpha = if (crystal.isDark) 0.5f else 0.7f)
-                                            PdfReadMode.SEPIA -> Color(0xFFD97706).copy(alpha = 0.18f)
-                                            PdfReadMode.NIGHT -> colors.primary.copy(alpha = 0.20f)
-                                        }
-                                    )
                                     .clickable {
-                                        val next = PdfReadMode.entries[(readMode.ordinal + 1) % PdfReadMode.entries.size]
-                                        readMode = next
-                                        if (next == PdfReadMode.NIGHT || readMode == PdfReadMode.NIGHT) {
-                                            onNightInvertToggle?.invoke()
-                                        }
+                                        showActionsMenu = false
+                                        if (pageCount > 1) showJumpDialog = true
+                                        else showInfoDialog = true
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp)
-                                    .testTag("pdf_read_mode_btn"),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .testTag("pdf_page_counter_btn"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = readMode.icon,
-                                    contentDescription = "Reading mode: ${readMode.label}",
-                                    tint = when (readMode) {
-                                        PdfReadMode.SEPIA -> Color(0xFFD97706)
-                                        PdfReadMode.NIGHT -> colors.primary
-                                        PdfReadMode.CRISP -> colors.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = readMode.label,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.onSurface
-                                )
-                            }
-
-                            // Thumbnails rail toggle
-                            PdfStudioToolbarChip(
-                                icon = Icons.Default.ViewCarousel,
-                                label = "Pages",
-                                active = showThumbnails,
-                                accent = OfficeTokens.DangerRed,
-                                tag = "pdf_thumbnails_toggle_btn",
-                                onClick = { showThumbnails = !showThumbnails }
-                            )
-
-                            // Rotate 90° clockwise
-                            PdfStudioToolbarChip(
-                                icon = Icons.AutoMirrored.Filled.RotateRight,
-                                label = if (rotationDegrees == 0) "Rotate" else "$rotationDegrees°",
-                                active = rotationDegrees != 0,
-                                accent = colors.primary,
-                                tag = "pdf_rotate_btn",
-                                onClick = { rotationDegrees = (rotationDegrees + 90) % 360 }
-                            )
-
-                            // Info sheet trigger
-                            PdfStudioToolbarChip(
-                                icon = Icons.Default.Info,
-                                label = "Info",
-                                active = false,
-                                accent = colors.primary,
-                                tag = "pdf_info_btn",
-                                onClick = { showInfoDialog = true }
-                            )
-
-                            Spacer(Modifier.width(4.dp))
-
-                            if (onSavePdfCopy != null) {
-                                IconButton(
-                                    onClick = onSavePdfCopy,
-                                    modifier = Modifier.testTag("pdf_studio_save_btn")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Download,
-                                        contentDescription = "Save PDF copy",
-                                        tint = colors.onSurfaceVariant,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                            if (onPrintClick != null) {
-                                IconButton(
-                                    onClick = onPrintClick,
-                                    modifier = Modifier.testTag("pdf_studio_print_btn")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Print,
-                                        contentDescription = "Print PDF",
-                                        tint = colors.onSurfaceVariant,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                            if (onSharePdf != null) {
-                                IconButton(
-                                    onClick = onSharePdf,
-                                    modifier = Modifier.testTag("pdf_studio_share_btn")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Share,
-                                        contentDescription = "Share PDF",
-                                        tint = OfficeTokens.DangerRed,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                        }
-                        HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder)
-                    }
-                }
-            }
-
-            // Collapsible visual page thumbnail rail
-            AnimatedVisibility(
-                visible = showThumbnails && pageCount > 0 && rendererHolder != null && errorMessage == null,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                val activeSession = rendererHolder
-                if (activeSession != null) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(crystal.cardBg)
-                    ) {
-                        LazyRow(
-                            state = thumbListState,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(count = pageCount, key = { "thumb_$it" }) { idx ->
-                                val isCurrent = (idx + 1) == currentPageIndex
-                                PdfThumbnailTile(
-                                    session = activeSession,
-                                    pageIndex = idx,
-                                    selected = isCurrent,
-                                    cache = thumbCache,
-                                    colorFilter = activeColorFilter,
-                                    paperBg = paperBg,
-                                    onClick = { jumpToPage(idx + 1) }
-                                )
-                            }
-                        }
-                        HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder)
-                    }
-                }
-            }
-
-            // Main PDF reading viewport with floating controls overlaid cleanly
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                val activeSession = rendererHolder
-                when {
-                    errorMessage != null -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(hPad),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.88f)
-                                    .widthIn(max = 420.dp)
-                                    .crystalSurface(
-                                        shape = RoundedCornerShape(24.dp),
-                                        elevated = true,
-                                        accentTint = OfficeTokens.DangerRed
-                                    )
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(OfficeTokens.DangerRed.copy(alpha = 0.14f)),
+                                        .size(20.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(OfficeTokens.DangerRed.copy(alpha = if (crystal.isDark) 0.22f else 0.14f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         Icons.Default.PictureAsPdf,
-                                        contentDescription = null,
+                                        contentDescription = "PDF",
                                         tint = OfficeTokens.DangerRed,
-                                        modifier = Modifier.size(30.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                 }
                                 Text(
-                                    text = "Couldn't Open PDF",
+                                    text = "$currentPageIndex / $pageCount",
+                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 16.5.sp,
+                                    fontFamily = JetBrainsMonoFamily,
                                     color = colors.onSurface
                                 )
-                                Text(
-                                    text = errorMessage.orEmpty(),
-                                    fontSize = 13.sp,
-                                    color = colors.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
                             }
-                        }
-                    }
 
-                    activeSession != null && pageCount > 0 -> {
-                        val hScroll = rememberScrollState()
-                        val pageWidthDp = contentWidthDp * (zoomPercent / 100f)
-                        val containerWidthDp = pageWidthDp + hPad * 2
-                        val targetPageWidthPx = (viewportWidthPx * (zoomPercent / 100f)).toInt().coerceIn(480, 2000)
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .pointerInput(Unit) {
-                                    detectTapGestures(
-                                        onDoubleTap = {
-                                            if (zoomPercent != 100 || livePinchScale != 1f) {
-                                                zoomPercent = 100
-                                                livePinchScale = 1f
-                                            } else {
-                                                zoomPercent = 160
-                                                livePinchScale = 1f
-                                            }
-                                        }
-                                    )
-                                }
-                                .pointerInput(Unit) {
-                                    detectTransformGestures { _, _, zoom, _ ->
-                                        if (zoom != 1f) {
-                                            livePinchScale = (livePinchScale * zoom).coerceIn(0.70f, 2.8f)
-                                        }
-                                    }
-                                }
-                                .let {
-                                    if (zoomPercent > 100 || livePinchScale > 1.03f) it.horizontalScroll(hScroll)
-                                    else it
-                                },
-                            contentAlignment = Alignment.TopCenter
-                        ) {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .width(containerWidthDp)
-                                    .renderNodeScrollLayer()
-                                    .renderNodeZoomLayer(
-                                        scaleProvider = { livePinchScale },
-                                        origin = TransformOrigin(0.5f, 0f)
-                                    ),
-                                contentPadding = PaddingValues(
-                                    start = hPad,
-                                    end = hPad,
-                                    top = 12.dp,
-                                    bottom = 96.dp
+                            // Conditional 100% Reset pill — ONLY visible when zoomed away from 100%!
+                            AnimatedVisibility(
+                                visible = isZoomed,
+                                enter = fadeIn(tween(150)) + scaleIn(
+                                    animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f),
+                                    initialScale = 0.85f
                                 ),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.85f)
                             ) {
-                                items(count = pageCount, key = { it }) { pageIndex ->
-                                    PdfPageCard(
-                                        session = activeSession,
-                                        pageIndex = pageIndex,
-                                        totalPages = pageCount,
-                                        targetWidthPx = targetPageWidthPx,
-                                        rotationDegrees = rotationDegrees,
-                                        cache = bitmapCache,
-                                        colorFilter = activeColorFilter,
-                                        paperBg = paperBg,
-                                        pageWidthDp = pageWidthDp,
-                                        isDark = crystal.isDark,
-                                        knownMetrics = pageMetricsMap[pageIndex],
-                                        onMetricsMeasured = { m ->
-                                            if (pageMetricsMap[pageIndex] == null) {
-                                                pageMetricsMap[pageIndex] = m
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        // Sleek floating bottom reading control capsule (48dp touch targets, edge-to-edge safe)
-                        Surface(
-                            shape = CircleShape,
-                            color = crystal.popoverBg.copy(alpha = if (crystal.isDark) 0.94f else 0.96f),
-                            shadowElevation = if (crystal.isDark) 16.dp else 10.dp,
-                            border = androidx.compose.foundation.BorderStroke(0.65.dp, crystal.hairlineBorder),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                // Previous page
-                                IconButton(
-                                    onClick = { jumpToPage(currentPageIndex - 1) },
-                                    enabled = currentPageIndex > 1,
-                                    modifier = Modifier.testTag("pdf_prev_page_btn")
-                                ) {
-                                    Icon(
-                                        Icons.Default.ChevronLeft,
-                                        contentDescription = "Previous page",
-                                        tint = if (currentPageIndex > 1) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.35f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-
-                                // Interactive Page counter -> Jump to page modal
                                 Row(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
+                                        .springPressScale(pressedScale = 0.92f)
                                         .clip(CircleShape)
-                                        .background(OfficeTokens.DangerRed.copy(alpha = if (crystal.isDark) 0.16f else 0.10f))
-                                        .clickable { showJumpDialog = true }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                                        .testTag("pdf_page_counter_btn"),
+                                        .background(OfficeTokens.DangerRed.copy(alpha = if (crystal.isDark) 0.20f else 0.12f))
+                                        .clickable { resetZoom() }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                        .testTag("pdf_reset_100_btn"),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = "Reset zoom to 100%",
+                                        tint = OfficeTokens.DangerRed,
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                     Text(
-                                        text = "$currentPageIndex / $pageCount",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        text = "100%",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
                                         fontFamily = JetBrainsMonoFamily,
                                         color = OfficeTokens.DangerRed
                                     )
                                 }
+                            }
 
-                                // Next page
-                                IconButton(
-                                    onClick = { jumpToPage(currentPageIndex + 1) },
-                                    enabled = currentPageIndex < pageCount,
-                                    modifier = Modifier.testTag("pdf_next_page_btn")
-                                ) {
-                                    Icon(
-                                        Icons.Default.ChevronRight,
-                                        contentDescription = "Next page",
-                                        tint = if (currentPageIndex < pageCount) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.35f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .width(0.75.dp)
-                                        .height(22.dp)
-                                        .background(crystal.hairlineBorder)
+                            // Reading mode cycle icon (Crisp / Warm / Night)
+                            val modeTint by animateColorAsState(
+                                targetValue = when (readMode) {
+                                    PdfReadMode.SEPIA -> Color(0xFFD97706)
+                                    PdfReadMode.NIGHT -> colors.primary
+                                    PdfReadMode.CRISP -> colors.onSurfaceVariant
+                                },
+                                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                                label = "pdf_mode_tint"
+                            )
+                            IconButton(
+                                onClick = {
+                                    val prev = readMode
+                                    val next = PdfReadMode.entries[(prev.ordinal + 1) % PdfReadMode.entries.size]
+                                    readMode = next
+                                    if (next == PdfReadMode.NIGHT || prev == PdfReadMode.NIGHT) {
+                                        onNightInvertToggle?.invoke()
+                                    }
+                                },
+                                modifier = Modifier.springPressScale().testTag("pdf_read_mode_btn")
+                            ) {
+                                Icon(
+                                    imageVector = readMode.icon,
+                                    contentDescription = "Reading mode: ${readMode.label}",
+                                    tint = modeTint,
+                                    modifier = Modifier.size(19.dp)
                                 )
+                            }
 
-                                // Zoom out
-                                IconButton(
-                                    onClick = { stepZoom(-25) },
-                                    enabled = zoomPercent > 60,
-                                    modifier = Modifier.testTag("pdf_zoom_out_btn")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Remove,
-                                        contentDescription = "Zoom out",
-                                        tint = colors.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-
-                                // Live Zoom percentage pill (tap to reset to 100%)
-                                val isZoomed = zoomPercent != 100 || kotlin.math.abs(livePinchScale - 1f) > 0.02f
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(CircleShape)
-                                        .background(if (isZoomed) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
-                                        .clickable {
-                                            zoomPercent = 100
-                                            livePinchScale = 1f
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 7.dp)
-                                        .testTag("pdf_reset_100_btn"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "$effectiveZoomPct%",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        color = if (isZoomed) colors.primary else colors.onSurface
-                                    )
-                                }
-
-                                // Zoom in
-                                IconButton(
-                                    onClick = { stepZoom(25) },
-                                    enabled = zoomPercent < 250,
-                                    modifier = Modifier.testTag("pdf_zoom_in_btn")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Add,
-                                        contentDescription = "Zoom in",
-                                        tint = colors.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                            // Compact overflow menu button (`⋮`) for Find, Print, Share, Save Copy, Rotate, Pages, Info
+                            IconButton(
+                                onClick = { showActionsMenu = !showActionsMenu },
+                                modifier = Modifier.springPressScale().testTag("pdf_actions_menu_btn")
+                            ) {
+                                Icon(
+                                    imageVector = if (showActionsMenu) Icons.Default.Close else Icons.Default.MoreVert,
+                                    contentDescription = if (showActionsMenu) "Close menu" else "PDF options",
+                                    tint = if (showActionsMenu) OfficeTokens.DangerRed else colors.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
+                }
+            }
 
-                    else -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator(color = OfficeTokens.DangerRed, strokeWidth = 2.5.dp)
-                                Text("Opening PDF…", fontSize = 12.5.sp, color = colors.onSurfaceVariant)
-                            }
-                        }
+            else -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(color = OfficeTokens.DangerRed, strokeWidth = 2.5.dp)
+                        Text("Opening PDF…", fontSize = 12.5.sp, color = colors.onSurfaceVariant)
                     }
                 }
             }
@@ -761,7 +787,7 @@ fun PdfViewerArea(
         var sliderVal by remember(showJumpDialog) { mutableFloatStateOf(currentPageIndex.toFloat()) }
         AlertDialog(
             onDismissRequest = { showJumpDialog = false },
-            title = { Text("Jump to Page", fontWeight = FontWeight.Bold) },
+            title = { Text("Go to Page", fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -847,38 +873,35 @@ fun PdfViewerArea(
 }
 
 @Composable
-private fun PdfStudioToolbarChip(
+private fun PdfMenuRow(
     icon: ImageVector,
     label: String,
-    active: Boolean,
-    accent: Color,
+    tint: Color,
     tag: String,
     onClick: () -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
+            .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .springPressScale(pressedScale = 0.94f)
-            .clip(CircleShape)
-            .background(if (active) accent.copy(alpha = 0.16f) else Color.Transparent)
+            .springPressScale(pressedScale = 0.97f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (active) accent else colors.onSurfaceVariant,
-            modifier = Modifier.size(16.dp)
+            tint = tint,
+            modifier = Modifier.size(19.dp)
         )
         Text(
             text = label,
-            fontSize = 11.5.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-            color = if (active) accent else colors.onSurface
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = tint
         )
     }
 }
@@ -903,7 +926,7 @@ private fun PdfInfoRow(label: String, value: String) {
     }
 }
 
-// Standalone full-screen PDF Studio screen with crisp header & edge-to-edge layout
+// Standalone full-screen PDF Viewer with sleek minimal top bar & compact bottom thumb-zone capsule
 @Composable
 fun PdfViewerScreen(
     tab: OpenTab,
@@ -967,23 +990,12 @@ fun PdfViewerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "PDF Studio • $sizeText",
+                            text = "PDF • $sizeText",
                             color = colors.onSurfaceVariant,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1
                         )
-                    }
-                    if (onPrintClick != null) {
-                        IconButton(onClick = onPrintClick, modifier = Modifier.testTag("pdf_print_btn")) {
-                            Icon(Icons.Default.Print, contentDescription = "Print PDF", tint = colors.onSurface)
-                        }
-                    }
-                    IconButton(onClick = onSavePdfCopy, modifier = Modifier.testTag("pdf_save_copy_btn")) {
-                        Icon(Icons.Default.Download, contentDescription = "Save PDF copy", tint = colors.onSurface)
-                    }
-                    IconButton(onClick = onSharePdf, modifier = Modifier.testTag("pdf_share_btn")) {
-                        Icon(Icons.Default.Share, contentDescription = "Share PDF", tint = OfficeTokens.DangerRed)
                     }
                 }
                 HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder)
@@ -994,15 +1006,14 @@ fun PdfViewerScreen(
             file = file,
             title = tab.fileEntry.title,
             modifier = Modifier.weight(1f),
-            showStudioToolbar = true,
-            onPrintClick = null,
-            onSavePdfCopy = null,
-            onSharePdf = null
+            onPrintClick = onPrintClick,
+            onSavePdfCopy = onSavePdfCopy,
+            onSharePdf = onSharePdf
         )
     }
 }
 
-// Sleek view-only PDF Quick Preview Modal Dialog with proper 48dp touch targets & no double border
+// Sleek view-only PDF Quick Preview Modal Dialog with compact bottom thumb-zone capsule
 @Composable
 fun PdfQuickPreviewDialog(
     file: File,
@@ -1034,7 +1045,7 @@ fun PdfQuickPreviewDialog(
                 color = crystal.popoverBg,
                 tonalElevation = 0.dp,
                 shadowElevation = 20.dp,
-                border = androidx.compose.foundation.BorderStroke(0.75.dp, crystal.hairlineBorder),
+                border = BorderStroke(0.75.dp, crystal.hairlineBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(0.95f)
@@ -1043,14 +1054,14 @@ fun PdfQuickPreviewDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(11.dp))
                                 .background(OfficeTokens.DangerRed.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1058,7 +1069,7 @@ fun PdfQuickPreviewDialog(
                                 Icons.Default.PictureAsPdf,
                                 contentDescription = null,
                                 tint = OfficeTokens.DangerRed,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -1077,19 +1088,9 @@ fun PdfQuickPreviewDialog(
                                 color = OfficeTokens.DangerRed
                             )
                         }
-                        if (onPrint != null) {
-                            IconButton(onClick = onPrint) {
-                                Icon(
-                                    Icons.Default.Print,
-                                    contentDescription = "Print PDF",
-                                    tint = colors.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.testTag("pdf_preview_close_btn")
+                            modifier = Modifier.springPressScale().testTag("pdf_preview_close_btn")
                         ) {
                             Icon(
                                 Icons.Default.Close,
@@ -1105,7 +1106,6 @@ fun PdfQuickPreviewDialog(
                         file = file,
                         title = title,
                         modifier = Modifier.weight(1f),
-                        showStudioToolbar = true,
                         onPrintClick = onPrint
                     )
                 }
@@ -1136,8 +1136,8 @@ private fun PdfThumbnailTile(
                 try {
                     session.renderer.openPage(pageIndex).use { page ->
                         val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                        val w = 132
-                        val h = (w * aspect).toInt().coerceIn(80, 220)
+                        val w = 112
+                        val h = (w * aspect).toInt().coerceIn(72, 180)
                         val out = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
                         Canvas(out).drawColor(AndroidColor.WHITE)
                         page.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -1161,18 +1161,18 @@ private fun PdfThumbnailTile(
             .clickable(onClick = onClick)
             .testTag("pdf_thumb_${pageIndex + 1}"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Box(
             modifier = Modifier
-                .width(56.dp)
-                .height(74.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .width(48.dp)
+                .height(62.dp)
+                .clip(RoundedCornerShape(7.dp))
                 .background(paperBg)
                 .border(
-                    width = if (selected) 2.dp else 0.75.dp,
+                    width = if (selected) 2.dp else 0.7.dp,
                     color = if (selected) OfficeTokens.DangerRed else colors.outline.copy(alpha = 0.35f),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(7.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -1187,15 +1187,15 @@ private fun PdfThumbnailTile(
                 )
             } else {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 1.8.dp,
                     color = colors.onSurfaceVariant.copy(alpha = 0.5f)
                 )
             }
         }
         Text(
             text = "${pageIndex + 1}",
-            fontSize = 10.sp,
+            fontSize = 9.5.sp,
             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
             fontFamily = JetBrainsMonoFamily,
             color = if (selected) OfficeTokens.DangerRed else colors.onSurfaceVariant
@@ -1256,7 +1256,7 @@ private fun PdfPageCard(
     val aspectRatio = remember(knownMetrics) {
         if (knownMetrics != null && knownMetrics.heightPt > 0) {
             (knownMetrics.widthPt.toFloat() / knownMetrics.heightPt.toFloat()).coerceIn(0.45f, 2.2f)
-        } else 0.707f // Standard A4 ratio
+        } else 0.707f
     }
 
     Column(
@@ -1301,12 +1301,13 @@ private fun PdfPageCard(
                 }
             }
         }
-        // Subtle page folio below each sheet
-        Text(
-            text = "Page ${pageIndex + 1} of $totalPages",
-            fontSize = 10.sp,
-            fontFamily = JetBrainsMonoFamily,
-            color = colors.onSurfaceVariant.copy(alpha = 0.65f)
-        )
+        if (totalPages > 1) {
+            Text(
+                text = "${pageIndex + 1} / $totalPages",
+                fontSize = 10.sp,
+                fontFamily = JetBrainsMonoFamily,
+                color = colors.onSurfaceVariant.copy(alpha = 0.58f)
+            )
+        }
     }
 }
