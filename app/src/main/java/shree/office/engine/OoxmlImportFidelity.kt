@@ -4,7 +4,9 @@ import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import shree.office.model.*
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.InputStream
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import kotlin.math.roundToInt
 
@@ -126,6 +128,28 @@ internal object OoxmlImportFidelity {
         return null
     }
 
+    // Streams .xlsx directly from disk via ZipFile (no full-archive InputStream buffering)
+    fun importXlsx(file: File): SheetWorkbook {
+        return try {
+            val entries = mutableMapOf<String, ByteArray>()
+            ZipFile(file).use { zip ->
+                val enumEntries = zip.entries()
+                while (enumEntries.hasMoreElements()) {
+                    val ze = enumEntries.nextElement()
+                    if (ze.isDirectory) continue
+                    val nm = ze.name.replace('\\', '/')
+                    if (nm.endsWith(".xml", ignoreCase = true) || nm.endsWith(".rels", ignoreCase = true)) {
+                        zip.getInputStream(ze).use { ins -> entries[nm] = ins.readBytes() }
+                    }
+                }
+            }
+            parseXlsxFromEntries(entries)
+        } catch (_: Exception) {
+            // Fallback for rare archives missing a standard ZIP central directory
+            file.inputStream().use { importXlsx(it) }
+        }
+    }
+
     fun importXlsx(input: InputStream): SheetWorkbook {
         val entries = mutableMapOf<String, ByteArray>()
         ZipInputStream(input).use { zis ->
@@ -138,6 +162,10 @@ internal object OoxmlImportFidelity {
                 entry = zis.nextEntry
             }
         }
+        return parseXlsxFromEntries(entries)
+    }
+
+    private fun parseXlsxFromEntries(entries: Map<String, ByteArray>): SheetWorkbook {
 
         // 1) Parse theme1.xml palette
         val themePalette = parseXlsxTheme(entries["xl/theme/theme1.xml"]).ifEmpty { EXCEL_DEFAULT_THEME }

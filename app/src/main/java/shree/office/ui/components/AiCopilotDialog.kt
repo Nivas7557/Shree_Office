@@ -4,6 +4,18 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -19,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +64,8 @@ import shree.office.ui.theme.crystalSurface
 import shree.office.ui.theme.glossyPill
 import java.util.Locale
 
-// Floating AI Copilot FAB rendered inside active document workspaces cleanly above the bottom status bar
+// Floating AI Copilot bubble rendered inside active document workspaces cleanly above the bottom status bar.
+// Features gentle spring/hover bubble motion when Floating Bubble Motion is enabled + user-tuned transparency.
 @Composable
 fun WsAiFloatingFab(
     accent: Color,
@@ -59,28 +73,66 @@ fun WsAiFloatingFab(
     onClick: () -> Unit
 ) {
     val crystal = LocalCrystalTheme.current
+    val springEnabled = LocalSpringMotionEnabled.current
+    val transparencyPct = LocalOverlayTransparencyPct.current
+    val bubbleAlpha = (overlaySurfaceAlpha(transparencyPct) + 0.14f).coerceIn(0.28f, 0.96f)
     val secondaryStop = crystal.palette.swatchStops.lastOrNull() ?: accent
+
+    val floatOffsetY = if (springEnabled) {
+        val hoverTransition = rememberInfiniteTransition(label = "ai_bubble_float")
+        val bob by hoverTransition.animateFloat(
+            initialValue = -2.5f,
+            targetValue = 2.5f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1900),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "ai_bubble_bob_y"
+        )
+        bob
+    } else 0f
+
+    val pulseScale = if (springEnabled) {
+        val pulseTransition = rememberInfiniteTransition(label = "ai_bubble_pulse")
+        val scale by pulseTransition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.035f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "ai_bubble_scale"
+        )
+        scale
+    } else 1f
+
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = Color.Transparent,
-        shadowElevation = 5.dp,
-        border = BorderStroke(0.55.dp, Color.White.copy(alpha = if (crystal.isDark) 0.28f else 0.55f)),
+        shadowElevation = if (springEnabled) 7.dp else 4.dp,
+        border = BorderStroke(0.65.dp, Color.White.copy(alpha = if (crystal.isDark) 0.34f else 0.62f)),
         modifier = modifier
             .minimumInteractiveComponentSize()
             .heightIn(min = 48.dp)
+            .graphicsLayer {
+                translationY = floatOffsetY.dp.toPx()
+                scaleX = pulseScale
+                scaleY = pulseScale
+            }
+            .springPressScale(pressedScale = 0.93f)
             .glossyPill(
                 shape = CircleShape,
-                colors = listOf(accent.copy(alpha = 0.94f), secondaryStop.copy(alpha = 0.92f)),
-                borderColor = Color.White.copy(alpha = if (crystal.isDark) 0.30f else 0.58f),
-                borderWidth = 0.6.dp
+                colors = listOf(accent.copy(alpha = bubbleAlpha), secondaryStop.copy(alpha = bubbleAlpha)),
+                borderColor = Color.White.copy(alpha = if (crystal.isDark) 0.34f else 0.62f),
+                borderWidth = 0.65.dp
             )
             .testTag("worksuite_ai_fab")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.AutoAwesome,
@@ -94,6 +146,13 @@ fun WsAiFloatingFab(
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.3.sp,
                 color = Color.White,
+                style = LocalTextStyle.current.copy(
+                    shadow = androidx.compose.ui.graphics.Shadow(
+                        color = Color.Black.copy(alpha = 0.45f),
+                        offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+                        blurRadius = 3f
+                    )
+                ),
                 maxLines = 1
             )
         }
@@ -115,35 +174,52 @@ private fun CrystalModalShell(
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
     val glassEnabled = LocalGlassPopupsEnabled.current
+    val springEnabled = LocalSpringMotionEnabled.current
+    val transparencyPct = LocalOverlayTransparencyPct.current
+    val highContrastText = LocalHighContrastOverlayText.current
+    val surfaceAlpha = overlaySurfaceAlpha(transparencyPct)
+    val effectiveAlpha = if (glassEnabled) surfaceAlpha else (surfaceAlpha + 0.14f).coerceAtMost(0.98f)
+    val textShadow = overlayTextShadow(crystal.isDark, transparencyPct, highContrastText)
+    val primaryInk = overlayInkColor(colors.onSurface, crystal.isDark, transparencyPct, highContrastText, isSecondary = false)
+    val secondaryInk = overlayInkColor(colors.onSurfaceVariant, crystal.isDark, transparencyPct, highContrastText, isSecondary = true)
+
     val modalShape = RoundedCornerShape(20.dp)
     val modalBg = if (crystal.isDark) {
-        Color(0xFF0C1322).copy(alpha = if (glassEnabled) 0.97f else 0.99f)
+        Color(0xFF0C1322).copy(alpha = effectiveAlpha)
     } else {
-        if (glassEnabled) crystal.glassPopoverBg else crystal.popoverBg
+        crystal.glassPopoverBg.copy(alpha = effectiveAlpha)
     }
     val safeAccent = OfficeTokens.adaptiveAccent(accent, crystal.isDark)
     val scope = rememberCoroutineScope()
     var isClosing by remember { mutableStateOf(false) }
 
     val animatedScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isClosing) 0.05f else 1f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.82f,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
-        ),
+        targetValue = if (isClosing) 0.08f else 1f,
+        animationSpec = if (springEnabled) {
+            androidx.compose.animation.core.spring(
+                dampingRatio = 0.78f,
+                stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+            )
+        } else {
+            tween(0)
+        },
         label = "ai_bubble_scale"
     )
     val animatedAlpha by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (isClosing) 0f else 1f,
-        animationSpec = androidx.compose.animation.core.tween(180),
+        animationSpec = tween(if (springEnabled) 170 else 0),
         label = "ai_bubble_alpha"
     )
 
     fun handleAnimatedDismiss(action: () -> Unit) {
+        if (!springEnabled) {
+            action()
+            return
+        }
         if (!isClosing) {
             isClosing = true
             scope.launch {
-                kotlinx.coroutines.delay(175)
+                kotlinx.coroutines.delay(165)
                 action()
             }
         }
@@ -156,14 +232,14 @@ private fun CrystalModalShell(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (crystal.isDark) 0.56f else 0.30f)),
+                .background(Color.Black.copy(alpha = (if (crystal.isDark) 0.30f else 0.14f) * surfaceAlpha * animatedAlpha)),
             contentAlignment = Alignment.Center
         ) {
             val maxDialogHeight = maxHeight * 0.78f
             Surface(
                 shape = modalShape,
                 color = modalBg,
-                shadowElevation = 18.dp,
+                shadowElevation = (16f * (0.4f + 0.6f * surfaceAlpha)).dp,
                 border = BorderStroke(if (glassEnabled) 1.dp else 0.8.dp, if (glassEnabled) crystal.glassRimColor else crystal.hairlineBorder),
                 modifier = Modifier
                     .fillMaxWidth(0.88f)
@@ -179,7 +255,6 @@ private fun CrystalModalShell(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -192,35 +267,51 @@ private fun CrystalModalShell(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(safeAccent.copy(alpha = 0.16f))
-                                .border(0.6.dp, safeAccent.copy(alpha = 0.38f), CircleShape),
+                                .background(safeAccent.copy(alpha = 0.22f))
+                                .border(0.6.dp, safeAccent.copy(alpha = 0.42f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = safeAccent, modifier = Modifier.size(19.dp))
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(subtitle, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = safeAccent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = title,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = primaryInk,
+                                style = LocalTextStyle.current.copy(shadow = textShadow),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = subtitle,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = safeAccent,
+                                style = LocalTextStyle.current.copy(shadow = textShadow),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         headerAction?.invoke()
                         if (onMinimize != null) {
                             IconButton(
                                 onClick = { handleAnimatedDismiss(onMinimize) },
-                                modifier = Modifier.size(36.dp).testTag("ai_dialog_minimize_btn")
+                                modifier = Modifier.testTag("ai_dialog_minimize_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Remove,
                                     contentDescription = "Minimize AI Copilot",
-                                    tint = colors.onSurfaceVariant,
+                                    tint = secondaryInk,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
                         IconButton(
                             onClick = { handleAnimatedDismiss(onDismiss) },
-                            modifier = Modifier.size(36.dp).testTag("ai_dialog_close_btn")
+                            modifier = Modifier.testTag("ai_dialog_close_btn")
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = secondaryInk, modifier = Modifier.size(19.dp))
                         }
                     }
 
@@ -251,7 +342,7 @@ private fun CrystalModalShell(
 }
 
 @Composable
-private fun AiFallbackNoticeBanner(
+internal fun AiFallbackNoticeBanner(
     notice: String,
     onOpenEngine: () -> Unit
 ) {
@@ -291,7 +382,37 @@ private fun AiFallbackNoticeBanner(
     }
 }
 
-// In-editor Excel AI Copilot panel supporting Telugu, Tanglish & English formula generation + sheet analysis + direct action execution
+private fun formatAiModeSummary(config: AiConfig): String {
+    val hasCustomRemote = AiCopilotEngine.hasConfiguredRemote(config)
+    return when (config.executionMode) {
+        AiExecutionMode.OFFLINE_FIRST -> {
+            val localTier = if (config.activeTier == AiTier.GEMINI_CLOUD || config.activeTier == AiTier.CUSTOM_API) {
+                AiTier.ZERO_RAM.label
+            } else {
+                config.activeTier.label
+            }
+            "Offline Only • $localTier"
+        }
+        AiExecutionMode.HYBRID_AUTO -> {
+            if (config.activeTier == AiTier.CUSTOM_API && hasCustomRemote) {
+                "Smart Hybrid • Local + ${config.preset.displayName}"
+            } else {
+                "Smart Hybrid • Local + Built-in Gemini"
+            }
+        }
+        AiExecutionMode.CLOUD_FIRST -> {
+            if (config.activeTier == AiTier.GEMINI_CLOUD) {
+                "Cloud First • Built-in Gemini"
+            } else if (hasCustomRemote) {
+                "Cloud First • ${config.preset.displayName}"
+            } else {
+                "Cloud First • Built-in Gemini"
+            }
+        }
+    }
+}
+
+// In-editor Excel AI Copilot panel supporting multi-turn Telugu, Tanglish & English chat + formula generation + sheet actions
 @Composable
 fun SheetAiCopilotDialog(
     sheet: Worksheet,
@@ -301,198 +422,85 @@ fun SheetAiCopilotDialog(
     onExecuteAction: ((AiSheetAction) -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onMinimize: (() -> Unit)? = null,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    chatMessages: MutableList<AiChatMessage>? = null,
+    chatRepository: AiChatRepository = LocalCopilotChatRepository
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val colors = MaterialTheme.colorScheme
-    val crystal = LocalCrystalTheme.current
-    var prompt by remember { mutableStateOf("") }
+    val fallbackMessages = remember { mutableStateListOf<AiChatMessage>() }
+    val messages = chatMessages ?: fallbackMessages
     var busy by remember { mutableStateOf(false) }
-    var reply by remember { mutableStateOf<AiReply?>(null) }
-    val activeConfig = remember { AiSettingsStore.load(context) }
-
+    val activeConfig = AiSettingsStore.load(context)
     val quickChips = listOf("Analyze sheet", "Filter 3rd row", "Add 2 rows", "Sort desc", "AutoFit", "Unique values", "GST 18%", "Loan EMI")
 
-    fun runPrompt(text: String) {
+    fun sendTurn(text: String) {
         val q = text.trim()
-        if (q.isEmpty()) return
-        prompt = q
+        if (q.isEmpty() || busy) return
+        val historySnapshot = messages.toList()
+        messages.add(AiChatMessage(role = AiChatRole.USER, text = q))
         busy = true
         scope.launch {
-            reply = AiCopilotEngine.askExcelCopilot(context, q, sheet, evaluated, activeRange)
+            var streamingMsgId: String? = null
+            val reply = chatRepository.sendSheetTurn(
+                context = context,
+                prompt = q,
+                history = historySnapshot,
+                sheet = sheet,
+                evaluated = evaluated,
+                activeRange = activeRange,
+                onStreamDelta = { accumulated ->
+                    val existingIdx = streamingMsgId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
+                    if (existingIdx >= 0) {
+                        messages[existingIdx] = messages[existingIdx].copy(text = accumulated)
+                    } else {
+                        val draftMsg = AiChatMessage(
+                            role = AiChatRole.ASSISTANT,
+                            text = accumulated,
+                            sourceLabel = "✨ Gemini Cloud • Streaming",
+                            isStreaming = true
+                        )
+                        streamingMsgId = draftMsg.id
+                        messages.add(draftMsg)
+                    }
+                }
+            )
+            val finalMsg = AiChatMessage(
+                id = streamingMsgId ?: java.util.UUID.randomUUID().toString(),
+                role = AiChatRole.ASSISTANT,
+                text = reply.text,
+                sourceLabel = reply.sourceTierLabel,
+                suggestedFormula = reply.suggestedFormula,
+                suggestedSheetAction = reply.suggestedAction,
+                errorNotice = reply.errorNotice,
+                isStreaming = false
+            )
+            val existingIdx = streamingMsgId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
+            if (existingIdx >= 0) messages[existingIdx] = finalMsg else messages.add(finalMsg)
             busy = false
         }
     }
 
-    val sheetAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SheetGreen, crystal.isDark)
-
-    CrystalModalShell(
+    AiChatConversationPanel(
         title = "Sheets AI Copilot",
         subtitle = "${activeConfig.activeTier.label} • $activeRange",
         accent = OfficeTokens.SheetGreen,
-        headerAction = {
-            Text(
-                text = "Engine",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = sheetAccent,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .background(sheetAccent.copy(alpha = 0.16f))
-                    .clickable { onDismiss(); onOpenSettings() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
-        },
+        activeModeSummary = formatAiModeSummary(activeConfig),
+        messages = messages,
+        quickChips = quickChips,
+        placeholder = "Ask formula, chart insight, or follow-up…",
+        isBusy = busy,
+        onSendPrompt = ::sendTurn,
+        onClearChat = { messages.clear() },
+        onOpenSettings = onOpenSettings,
         onMinimize = onMinimize,
-        onDismiss = onDismiss
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            quickChips.forEach { chip ->
-                Text(
-                    text = chip,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.onSurface,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .crystalSurface(shape = CircleShape, accentTint = sheetAccent)
-                        .clickable { runPrompt(chip) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                )
-            }
-        }
-        OutlinedTextField(
-            value = prompt,
-            onValueChange = { prompt = it },
-            label = { Text("Ask in English / Telugu / Tanglish") },
-            placeholder = { Text("e.g., 3rd row lo filter pettu, add 3 rows, or total sales") },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = crystal.cardBg,
-                unfocusedContainerColor = crystal.cardBg,
-                focusedBorderColor = sheetAccent,
-                unfocusedBorderColor = crystal.hairlineBorder
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(
-            onClick = { runPrompt(prompt) },
-            enabled = !busy && prompt.isNotBlank(),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = OfficeTokens.SheetGreen,
-                contentColor = Color.White,
-                disabledContainerColor = sheetAccent.copy(alpha = if (crystal.isDark) 0.24f else 0.18f),
-                disabledContentColor = colors.onSurface.copy(alpha = 0.72f)
-            ),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) {
-            if (busy) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-            else Text("Ask Copilot", fontWeight = FontWeight.Bold)
-        }
-
-        reply?.let { r ->
-            r.errorNotice?.let { err ->
-                AiFallbackNoticeBanner(notice = err) {
-                    onDismiss()
-                    onOpenSettings()
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .crystalAuraSurface(shape = RoundedCornerShape(16.dp), accent = OfficeTokens.SheetGreen, selected = true)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = OfficeTokens.SheetGreen, modifier = Modifier.weight(1f))
-                    Text(
-                        text = "Copy",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = OfficeTokens.SheetGreen,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .springPressScale()
-                            .clip(CircleShape)
-                            .background(OfficeTokens.SheetGreen.copy(alpha = 0.14f))
-                            .clickable {
-                                clipboard.setText(AnnotatedString(r.suggestedFormula ?: r.text))
-                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-                Text(r.text, fontSize = 12.5.sp, color = colors.onSurface)
-
-                r.suggestedAction?.let { act ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = OfficeTokens.SheetGreen.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, OfficeTokens.SheetGreen.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth().testTag("ai_action_execute_card")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.Bolt, contentDescription = null, tint = OfficeTokens.SheetGreen, modifier = Modifier.size(22.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Ready to Execute", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = OfficeTokens.SheetGreen)
-                                Text(act.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-                            }
-                            Button(
-                                onClick = {
-                                    onExecuteAction?.invoke(act)
-                                    onDismiss()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SheetGreen),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("ai_execute_action_btn")
-                            ) {
-                                Text("Execute ⚡", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-
-                r.suggestedFormula?.let { f ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .crystalSurface(shape = RoundedCornerShape(10.dp), elevated = true)
-                            .padding(10.dp)
-                    ) {
-                        Text(f, fontFamily = JetBrainsMonoFamily, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.primary)
-                    }
-                    Button(
-                        onClick = {
-                            onInsertFormula(f)
-                            onDismiss()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Insert Formula", fontWeight = FontWeight.Bold) }
-                }
-            }
-        }
-    }
+        onDismiss = onDismiss,
+        onInsertFormula = onInsertFormula,
+        onExecuteSheetAction = onExecuteAction
+    )
 }
 
-// In-editor Word AI Copilot panel (Summarize, Action Items, Fix Grammar, Q&A, Formal Letter, Bullet Points, Word-to-Slides)
+// In-editor Word AI Copilot multi-turn chat panel (Summarize, Action Items, Fix Grammar, Q&A, Rewrite, Word-to-Slides)
 @Composable
 fun DocsAiCopilotDialog(
     documentText: String,
@@ -502,213 +510,84 @@ fun DocsAiCopilotDialog(
     onExecuteDocAction: ((AiDocAction) -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onMinimize: (() -> Unit)? = null,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    chatMessages: MutableList<AiChatMessage>? = null,
+    chatRepository: AiChatRepository = LocalCopilotChatRepository
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val colors = MaterialTheme.colorScheme
-    val crystal = LocalCrystalTheme.current
-    var prompt by remember { mutableStateOf("") }
+    val fallbackMessages = remember { mutableStateListOf<AiChatMessage>() }
+    val messages = chatMessages ?: fallbackMessages
     var busy by remember { mutableStateOf(false) }
-    var reply by remember { mutableStateOf<AiReply?>(null) }
-    val activeConfig = remember { AiSettingsStore.load(context) }
+    val activeConfig = AiSettingsStore.load(context)
+    val quickChips = listOf("Summarize", "Action Items", "Bullet Points", "Fix Grammar", "Insert Table", "Page Break", "Make Concise")
 
-    val quickChips = listOf("Summarize", "Insert Table", "Page Break", "Action Items", "Fix Grammar", "Bullet Points", "Make Concise")
-
-    fun runPrompt(text: String) {
+    fun sendTurn(text: String) {
         val q = text.trim()
-        if (q.isEmpty()) return
-        prompt = q
+        if (q.isEmpty() || busy) return
+        val historySnapshot = messages.toList()
+        messages.add(AiChatMessage(role = AiChatRole.USER, text = q))
         busy = true
         scope.launch {
-            reply = AiCopilotEngine.askDocsCopilot(context, q, documentText)
+            var streamingMsgId: String? = null
+            val reply = chatRepository.sendDocsTurn(
+                context = context,
+                prompt = q,
+                history = historySnapshot,
+                documentText = documentText,
+                onStreamDelta = { accumulated ->
+                    val existingIdx = streamingMsgId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
+                    if (existingIdx >= 0) {
+                        messages[existingIdx] = messages[existingIdx].copy(text = accumulated)
+                    } else {
+                        val draftMsg = AiChatMessage(
+                            role = AiChatRole.ASSISTANT,
+                            text = accumulated,
+                            sourceLabel = "✨ Gemini Cloud • Streaming",
+                            isStreaming = true
+                        )
+                        streamingMsgId = draftMsg.id
+                        messages.add(draftMsg)
+                    }
+                }
+            )
+            val finalMsg = AiChatMessage(
+                id = streamingMsgId ?: java.util.UUID.randomUUID().toString(),
+                role = AiChatRole.ASSISTANT,
+                text = reply.text,
+                sourceLabel = reply.sourceTierLabel,
+                suggestedDocAction = reply.suggestedDocAction,
+                errorNotice = reply.errorNotice,
+                isStreaming = false
+            )
+            val existingIdx = streamingMsgId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
+            if (existingIdx >= 0) messages[existingIdx] = finalMsg else messages.add(finalMsg)
             busy = false
         }
     }
 
-    val docAccentHeader = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, crystal.isDark)
-
-    CrystalModalShell(
+    AiChatConversationPanel(
         title = "Writer AI Copilot",
         subtitle = activeConfig.activeTier.label,
         accent = OfficeTokens.DocBlue,
-        headerAction = {
-            Text(
-                text = "Engine",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = docAccentHeader,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .background(docAccentHeader.copy(alpha = 0.16f))
-                    .clickable { onDismiss(); onOpenSettings() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
-        },
+        activeModeSummary = formatAiModeSummary(activeConfig),
+        messages = messages,
+        quickChips = quickChips,
+        placeholder = "Summarize doc, rewrite, or ask follow-up…",
+        isBusy = busy,
+        onSendPrompt = ::sendTurn,
+        onClearChat = { messages.clear() },
+        onOpenSettings = onOpenSettings,
         onMinimize = onMinimize,
-        onDismiss = onDismiss
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            quickChips.forEach { chip ->
-                Text(
-                    text = chip,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.onSurface,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .crystalSurface(shape = CircleShape, accentTint = OfficeTokens.DocBlue)
-                        .clickable { runPrompt(chip) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                )
-            }
-        }
-        if (onGenerateSlidesDeck != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .crystalAuraSurface(shape = RoundedCornerShape(14.dp), accent = OfficeTokens.SlideOrange)
-                    .clickable { onDismiss(); onGenerateSlidesDeck() }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Icon(Icons.Default.Slideshow, contentDescription = null, tint = OfficeTokens.SlideOrange, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Convert Doc → Slides Auto-Deck", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
-            }
-        }
-        val docAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DocBlue, crystal.isDark)
-        OutlinedTextField(
-            value = prompt,
-            onValueChange = { prompt = it },
-            label = { Text("Ask about doc, rewrite, or draft...") },
-            placeholder = { Text("e.g., summarize, insert 4x3 table, or page break") },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = crystal.cardBg,
-                unfocusedContainerColor = crystal.cardBg,
-                focusedBorderColor = docAccent,
-                unfocusedBorderColor = crystal.hairlineBorder
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(
-            onClick = { runPrompt(prompt) },
-            enabled = !busy && prompt.isNotBlank(),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = OfficeTokens.DocBlue,
-                contentColor = Color.White,
-                disabledContainerColor = docAccent.copy(alpha = if (crystal.isDark) 0.24f else 0.18f),
-                disabledContentColor = colors.onSurface.copy(alpha = 0.72f)
-            ),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) {
-            if (busy) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-            else Text("Generate", fontWeight = FontWeight.Bold)
-        }
-        reply?.let { r ->
-            r.errorNotice?.let { err ->
-                AiFallbackNoticeBanner(notice = err) {
-                    onDismiss()
-                    onOpenSettings()
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .crystalAuraSurface(shape = RoundedCornerShape(16.dp), accent = docAccent, selected = true)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = docAccent, modifier = Modifier.weight(1f))
-                    Text(
-                        text = "Copy",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = docAccent,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .springPressScale()
-                            .clip(CircleShape)
-                            .background(docAccent.copy(alpha = 0.14f))
-                            .clickable {
-                                clipboard.setText(AnnotatedString(r.text))
-                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-                Text(r.text, fontSize = 12.5.sp, color = colors.onSurface)
-
-                r.suggestedDocAction?.let { docAct ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = docAccent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, docAccent.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth().testTag("ai_doc_action_execute_card")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.Bolt, contentDescription = null, tint = docAccent, modifier = Modifier.size(22.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Ready to Execute", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = docAccent)
-                                Text(docAct.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-                            }
-                            Button(
-                                onClick = {
-                                    onExecuteDocAction?.invoke(docAct)
-                                    onDismiss()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = docAccent),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("ai_execute_doc_action_btn")
-                            ) {
-                                Text("Execute ⚡", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (onReplaceBlock != null) {
-                        OutlinedButton(
-                            onClick = { onReplaceBlock(r.text); onDismiss() },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) { Text("Replace Block", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
-                    }
-                    Button(
-                        onClick = { onInsertText(r.text); onDismiss() },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text("Insert Below", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-                }
-            }
-        }
-    }
+        onDismiss = onDismiss,
+        onExecuteDocAction = onExecuteDocAction,
+        onInsertDocText = onInsertText,
+        onReplaceDocBlock = onReplaceBlock,
+        onGenerateSlidesDeck = onGenerateSlidesDeck
+    )
 }
 
-// In-editor PowerPoint Slides AI Copilot (Speaker Notes, Tighten Bullets, Create New Slide, Deck Review)
+// In-editor PowerPoint Slides AI Copilot multi-turn chat panel (Speaker Notes, Tighten Bullets, Create Slide, Deck Review)
 @Composable
 fun SlidesAiCopilotDialog(
     deck: SlideDeck,
@@ -717,166 +596,81 @@ fun SlidesAiCopilotDialog(
     onSaveSpeakerNotes: (String) -> Unit,
     onAddTextToSlide: (String) -> Unit,
     onOpenSettings: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    chatMessages: MutableList<AiChatMessage>? = null,
+    chatRepository: AiChatRepository = LocalCopilotChatRepository
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val colors = MaterialTheme.colorScheme
-    val crystal = LocalCrystalTheme.current
-    var prompt by remember { mutableStateOf("") }
+    val fallbackMessages = remember { mutableStateListOf<AiChatMessage>() }
+    val messages = chatMessages ?: fallbackMessages
     var busy by remember { mutableStateOf(false) }
-    var reply by remember { mutableStateOf<AiReply?>(null) }
-    val activeConfig = remember { AiSettingsStore.load(context) }
-    val slideAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SlideOrange, crystal.isDark)
-
+    val activeConfig = AiSettingsStore.load(context)
     val quickChips = listOf("Speaker Notes", "Tighten Bullets", "Review Deck", "Create Slide: Q4 Growth")
 
-    fun runPrompt(text: String) {
+    fun sendTurn(text: String) {
         val q = text.trim()
-        if (q.isEmpty()) return
-        prompt = q
+        if (q.isEmpty() || busy) return
+        val historySnapshot = messages.toList()
+        messages.add(AiChatMessage(role = AiChatRole.USER, text = q))
         busy = true
         scope.launch {
-            reply = AiCopilotEngine.askSlidesCopilot(context, q, deck, activeSlideIndex)
+            var streamingMsgId: String? = null
+            val reply = chatRepository.sendSlidesTurn(
+                context = context,
+                prompt = q,
+                history = historySnapshot,
+                deck = deck,
+                activeSlideIndex = activeSlideIndex,
+                onStreamDelta = { accumulated ->
+                    val existingIdx = streamingMsgId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
+                    if (existingIdx >= 0) {
+                        messages[existingIdx] = messages[existingIdx].copy(text = accumulated)
+                    } else {
+                        val draftMsg = AiChatMessage(
+                            role = AiChatRole.ASSISTANT,
+                            text = accumulated,
+                            sourceLabel = "✨ Gemini Cloud • Streaming",
+                            isStreaming = true
+                        )
+                        streamingMsgId = draftMsg.id
+                        messages.add(draftMsg)
+                    }
+                }
+            )
+            val finalMsg = AiChatMessage(
+                id = streamingMsgId ?: java.util.UUID.randomUUID().toString(),
+                role = AiChatRole.ASSISTANT,
+                text = reply.text,
+                sourceLabel = reply.sourceTierLabel,
+                suggestedSlide = reply.suggestedSlide,
+                suggestedNotes = reply.suggestedNotes,
+                errorNotice = reply.errorNotice,
+                isStreaming = false
+            )
+            val existingIdx = streamingMsgId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
+            if (existingIdx >= 0) messages[existingIdx] = finalMsg else messages.add(finalMsg)
             busy = false
         }
     }
 
-    CrystalModalShell(
+    AiChatConversationPanel(
         title = "Slides AI Copilot",
         subtitle = "${activeConfig.activeTier.label} • Slide ${activeSlideIndex + 1}/${deck.slides.size}",
         accent = OfficeTokens.SlideOrange,
-        headerAction = {
-            Text(
-                text = "Engine",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = slideAccent,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .background(slideAccent.copy(alpha = 0.14f))
-                    .clickable { onDismiss(); onOpenSettings() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
-        },
-        onDismiss = onDismiss
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            quickChips.forEach { chip ->
-                Text(
-                    text = chip,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.onSurface,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .crystalSurface(shape = CircleShape, accentTint = OfficeTokens.SlideOrange)
-                        .clickable { runPrompt(chip) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                )
-            }
-        }
-        OutlinedTextField(
-            value = prompt,
-            onValueChange = { prompt = it },
-            label = { Text("Create a slide, speaker notes, or polish...") },
-            placeholder = { Text("e.g., Create slide on Product Launch") },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = crystal.cardBg,
-                unfocusedContainerColor = crystal.cardBg,
-                focusedBorderColor = slideAccent,
-                unfocusedBorderColor = crystal.hairlineBorder
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(
-            onClick = { runPrompt(prompt) },
-            enabled = !busy && prompt.isNotBlank(),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = OfficeTokens.SlideOrange,
-                contentColor = Color.White,
-                disabledContainerColor = slideAccent.copy(alpha = if (crystal.isDark) 0.24f else 0.18f),
-                disabledContentColor = colors.onSurface.copy(alpha = 0.72f)
-            ),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) {
-            if (busy) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-            else Text("Generate", fontWeight = FontWeight.Bold)
-        }
-        reply?.let { r ->
-            r.errorNotice?.let { err ->
-                AiFallbackNoticeBanner(notice = err) {
-                    onDismiss()
-                    onOpenSettings()
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .crystalAuraSurface(shape = RoundedCornerShape(16.dp), accent = slideAccent, selected = true)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(r.sourceTierLabel.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp, color = slideAccent, modifier = Modifier.weight(1f))
-                    Text(
-                        text = "Copy",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = slideAccent,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .springPressScale()
-                            .clip(CircleShape)
-                            .background(slideAccent.copy(alpha = 0.14f))
-                            .clickable {
-                                clipboard.setText(AnnotatedString(r.text))
-                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-                Text(r.text, fontSize = 12.5.sp, color = colors.onSurface)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (r.suggestedSlide != null) {
-                        Button(
-                            onClick = { onInsertSlide(r.suggestedSlide); onDismiss() },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SlideOrange, contentColor = Color.White),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) { Text("Add New Slide", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-                    } else if (r.suggestedNotes != null) {
-                        Button(
-                            onClick = { onSaveSpeakerNotes(r.suggestedNotes); onDismiss() },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SlideOrange, contentColor = Color.White),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) { Text("Save Notes", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-                    }
-                    OutlinedButton(
-                        onClick = { onAddTextToSlide(r.text); onDismiss() },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text("Add Text Box", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
-                }
-            }
-        }
-    }
+        activeModeSummary = formatAiModeSummary(activeConfig),
+        messages = messages,
+        quickChips = quickChips,
+        placeholder = "Draft slide, notes, or tighten bullets…",
+        isBusy = busy,
+        onSendPrompt = ::sendTurn,
+        onClearChat = { messages.clear() },
+        onOpenSettings = onOpenSettings,
+        onDismiss = onDismiss,
+        onInsertSlide = onInsertSlide,
+        onSaveSpeakerNotes = onSaveSpeakerNotes,
+        onAddTextToSlide = onAddTextToSlide
+    )
 }
 
 // Reusable interactive 3-tier AI Engine selector (shared between ToolsScreen's inline AI tab & in-editor modal)
@@ -890,15 +684,17 @@ fun AiEngineInteractivePanel(
     val crystal = LocalCrystalTheme.current
 
     var config by remember { mutableStateOf(AiSettingsStore.load(context)) }
-    var selectedSection by remember {
+    var selectedSection by rememberSaveable {
         mutableIntStateOf(
             when (config.activeTier) {
                 AiTier.ZERO_RAM -> 0
-                AiTier.CUSTOM_API -> 2
+                AiTier.GEMINI_CLOUD -> 2
+                AiTier.CUSTOM_API -> 3
                 else -> 1
             }
         )
     }
+    var expandedNotesTierName by rememberSaveable { mutableStateOf<String?>(null) }
     val transferStatuses by AiModelTransferManager.statuses.collectAsStateWithLifecycle()
     var pendingUploadSpec by remember { mutableStateOf<LocalModelSpec?>(null) }
     var testingApi by remember { mutableStateOf(false) }
@@ -944,92 +740,68 @@ fun AiEngineInteractivePanel(
     val slideAccent = OfficeTokens.adaptiveAccent(OfficeTokens.SlideOrange, crystal.isDark)
     val dangerAccent = OfficeTokens.adaptiveAccent(OfficeTokens.DangerRed, crystal.isDark)
 
-    val tierTabs = listOf("Zero-RAM", "Local", "Private API")
-    val tierIcons = listOf(Icons.Default.Bolt, Icons.Default.Memory, Icons.Default.AutoAwesome)
-    val tierColors = listOf(OfficeTokens.SheetGreen, OfficeTokens.DocBlue, OfficeTokens.SlideOrange)
+    val tierTabs = listOf("Zero-RAM", "Local", "Gemini", "API")
+    val tierIcons = listOf(Icons.Default.Bolt, Icons.Default.Memory, Icons.Default.AutoAwesome, Icons.Default.Key)
+    val tierColors = listOf(OfficeTokens.SheetGreen, OfficeTokens.DocBlue, OfficeTokens.AccentViolet, OfficeTokens.SlideOrange)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Primary Execution Mode selector: Offline Only (Priority) vs Smart Hybrid vs Cloud First
-        Column(
+        // Compact 1-row Execution Strategy segmented pill (Offline Priority | Smart Hybrid | Cloud)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("STRATEGY", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp, color = colors.onSurfaceVariant)
+            Text(config.executionMode.badge, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = OfficeTokens.DocBlue)
+        }
+        val segBg = if (crystal.isDark) Color.White.copy(alpha = 0.055f) else Color(0xFF0F172A).copy(alpha = 0.045f)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .crystalSurface(shape = RoundedCornerShape(16.dp), accentTint = OfficeTokens.DocBlue)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(segBg)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("AI Execution Strategy", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
-                    Text(config.executionMode.hint, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            AiExecutionMode.entries.forEach { mode ->
+                val isSelected = config.executionMode == mode
+                val modeColor = when (mode) {
+                    AiExecutionMode.OFFLINE_FIRST -> OfficeTokens.SheetGreen
+                    AiExecutionMode.HYBRID_AUTO -> OfficeTokens.DocBlue
+                    AiExecutionMode.CLOUD_FIRST -> OfficeTokens.SlideOrange
                 }
-                Text(
-                    text = config.executionMode.badge,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = OfficeTokens.DocBlue,
+                Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(OfficeTokens.DocBlue.copy(alpha = 0.12f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AiExecutionMode.entries.forEach { mode ->
-                    val isSelected = config.executionMode == mode
-                    val modeColor = when (mode) {
-                        AiExecutionMode.OFFLINE_FIRST -> OfficeTokens.SheetGreen
-                        AiExecutionMode.HYBRID_AUTO -> OfficeTokens.DocBlue
-                        AiExecutionMode.CLOUD_FIRST -> OfficeTokens.SlideOrange
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isSelected) modeColor.copy(alpha = 0.16f) else colors.surfaceContainerHighest.copy(alpha = 0.35f))
-                            .border(
-                                width = if (isSelected) 1.2.dp else 0.5.dp,
-                                color = if (isSelected) modeColor else colors.outlineVariant.copy(alpha = 0.4f),
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .clickable { persist(config.copy(executionMode = mode)) }
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = mode.label,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) modeColor else colors.onSurface,
-                                maxLines = 1
-                            )
-                            if (mode == AiExecutionMode.OFFLINE_FIRST) {
-                                Text("★ 1st Priority", fontSize = 8.5.sp, color = OfficeTokens.SheetGreen, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(
+                            if (isSelected) {
+                                if (crystal.isDark) modeColor.copy(alpha = 0.22f) else Color.White
+                            } else Color.Transparent
+                        )
+                        .clickable { persist(config.copy(executionMode = mode)) }
+                        .padding(vertical = 7.dp, horizontal = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = mode.label,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) modeColor else colors.onSurfaceVariant,
+                        maxLines = 1
+                    )
                 }
             }
         }
 
-        // Precision & Response Style configuration (applies across Zero-RAM, Local & Private API)
+        // Compact single-row Response Precision & Style chips
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .crystalSurface(shape = RoundedCornerShape(16.dp), accentTint = OfficeTokens.AccentViolet)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1037,8 +809,8 @@ fun AiEngineInteractivePanel(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Response Precision & Style", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
-                    Text(config.responseStyle.hint, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Precise Formula & Style", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                    Text(config.responseStyle.hint, fontSize = 10.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Switch(
                     checked = config.preciseFormulaMode,
@@ -1070,45 +842,34 @@ fun AiEngineInteractivePanel(
             }
         }
 
-        // Modern segmented 3-tier pill bar with crisp icons matching AI Studio style
+        // Sleek flat segmented 3-tier pill bar matching Home & Settings chrome
+        val flatBandBg = if (crystal.isDark) Color.White.copy(alpha = 0.045f) else Color.White.copy(alpha = 0.72f)
+        val tierBarBg = if (crystal.isDark) Color.White.copy(alpha = 0.055f) else Color(0xFF0F172A).copy(alpha = 0.045f)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    if (crystal.isDark) Color.White.copy(alpha = 0.06f)
-                    else Color(0xFF0F172A).copy(alpha = 0.05f)
-                )
-                .border(0.55.dp, crystal.hairlineBorder, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .background(tierBarBg)
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             tierTabs.forEachIndexed { idx, label ->
                 val active = selectedSection == idx
-                val tint = tierColors[idx]
+                val tint = OfficeTokens.adaptiveAccent(tierColors[idx], crystal.isDark)
+                val pillBg by animateColorAsState(
+                    targetValue = if (active) {
+                        if (crystal.isDark) tint.copy(alpha = 0.22f) else Color.White
+                    } else Color.Transparent,
+                    animationSpec = spring(stiffness = 500f),
+                    label = "ai_tier_pill_bg"
+                )
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
                         .springPressScale()
-                        .then(
-                            if (active) {
-                                if (crystal.glossyPolymorphic) {
-                                    Modifier.glossyPill(
-                                        shape = RoundedCornerShape(11.dp),
-                                        colors = listOf(tint, tint.copy(alpha = 0.80f)),
-                                        borderColor = Color.White.copy(alpha = 0.35f),
-                                        borderWidth = 0.6.dp
-                                    )
-                                } else {
-                                    Modifier
-                                        .clip(RoundedCornerShape(11.dp))
-                                        .background(tint)
-                                }
-                            } else {
-                                Modifier.clip(RoundedCornerShape(11.dp))
-                            }
-                        )
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(pillBg)
                         .clickable { selectedSection = idx }
                         .padding(vertical = 8.dp, horizontal = 4.dp)
                         .testTag("ai_tier_tab_$idx"),
@@ -1118,16 +879,17 @@ fun AiEngineInteractivePanel(
                     Icon(
                         imageVector = tierIcons[idx],
                         contentDescription = null,
-                        tint = if (active) Color.White else colors.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
+                        tint = if (active) tint else colors.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(3.dp))
                     Text(
                         text = label,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) Color.White else colors.onSurfaceVariant,
-                        maxLines = 1
+                        color = if (active) tint else colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1139,6 +901,7 @@ fun AiEngineInteractivePanel(
                 val forward = targetState > initialState
                 MotionTokens.horizontalTabEnter(forward).togetherWith(MotionTokens.horizontalTabExit(forward))
             },
+            modifier = Modifier.fillMaxWidth().gpuAcceleratedLayer(),
             label = "ai_tier_section"
         ) { section ->
             when (section) {
@@ -1147,58 +910,54 @@ fun AiEngineInteractivePanel(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .crystalAuraSurface(shape = RoundedCornerShape(20.dp), accent = sheetAccent, selected = active)
                             .clickable { persist(config.copy(activeTier = AiTier.ZERO_RAM)) }
-                            .padding(15.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(sheetAccent.copy(alpha = 0.20f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Bolt, contentDescription = null, tint = sheetAccent, modifier = Modifier.size(24.dp))
-                            }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Default.Bolt, contentDescription = null, tint = sheetAccent, modifier = Modifier.size(20.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(AiTier.ZERO_RAM.label, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.onSurface)
-                                Text(AiTier.ZERO_RAM.badge, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = sheetAccent)
-                            }
-                            if (active) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = sheetAccent, modifier = Modifier.size(22.dp))
-                            }
-                        }
-                        Text(AiTier.ZERO_RAM.description, fontSize = 12.sp, color = colors.onSurfaceVariant, lineHeight = 17.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("0 MB RAM", "Offline", "Telugu • EN").forEach { tag ->
+                                Text(AiTier.ZERO_RAM.label, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colors.onSurface)
                                 Text(
-                                    text = tag,
+                                    text = "0 MB RAM • Offline • Telugu & EN",
                                     fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = sheetAccent,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(sheetAccent.copy(alpha = 0.14f))
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    fontWeight = FontWeight.Medium,
+                                    color = sheetAccent
                                 )
                             }
+                            if (active) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = sheetAccent, modifier = Modifier.size(20.dp))
+                            }
                         }
+                        Text(
+                            text = AiTier.ZERO_RAM.description,
+                            fontSize = 11.5.sp,
+                            color = colors.onSurfaceVariant,
+                            lineHeight = 15.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         if (!active) {
                             Button(
                                 onClick = { persist(config.copy(activeTier = AiTier.ZERO_RAM)) },
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SheetGreen, contentColor = Color.White),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) { Text("Activate Zero-RAM AI", fontWeight = FontWeight.Bold) }
+                            ) { Text("Activate Zero-RAM AI", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
 
                 1 -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AiSettingsStore.LOCAL_MODELS.forEach { spec ->
+                    // Clean unboxed hairline-divided model list
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        AiSettingsStore.LOCAL_MODELS.forEachIndexed { idx, spec ->
+                            if (idx > 0) {
+                                HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder)
+                            }
                             val transfer = transferStatuses[spec.tier] ?: ModelTransferStatus()
                             val isDownloaded = transfer.state == ModelDownloadState.READY ||
                                 AiSettingsStore.isModelDownloaded(context, spec)
@@ -1207,72 +966,91 @@ fun AiEngineInteractivePanel(
                             val isDownloading = transfer.state == ModelDownloadState.DOWNLOADING
                             val isPaused = transfer.state == ModelDownloadState.PAUSED
                             val isVerifying = transfer.state == ModelDownloadState.VERIFYING
+                            val hasNotes = spec.noteSummary.isNotBlank() || spec.capabilityNotes.isNotEmpty()
+                            val notesExpanded = expandedNotesTierName == spec.tier.name
 
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .crystalAuraSurface(shape = RoundedCornerShape(14.dp), accent = docAccent, selected = isActive)
-                                    .padding(13.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .then(
+                                        if (isActive) Modifier.background(docAccent.copy(alpha = 0.06f))
+                                        else Modifier
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(docAccent.copy(alpha = 0.18f)),
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(docAccent.copy(alpha = 0.14f)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Default.Memory, contentDescription = null, tint = docAccent, modifier = Modifier.size(20.dp))
+                                        Icon(Icons.Default.Memory, contentDescription = null, tint = docAccent, modifier = Modifier.size(17.dp))
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(spec.displayName, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colors.onSurface)
+                                        Text(
+                                            text = spec.displayName,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.5.sp,
+                                            color = colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Text(
                                             text = when {
                                                 isDownloaded -> "Ready Offline • $sizeText"
                                                 isDownloading -> "Downloading • ${spec.approxSizeLabel}"
                                                 isPaused -> "Paused • Resumable"
-                                                isVerifying -> "Verifying Model..."
-                                                else -> "Online or Local Upload • ${spec.approxSizeLabel}"
+                                                isVerifying -> "Verifying..."
+                                                else -> spec.approxSizeLabel
                                             },
-                                            fontSize = 10.5.sp,
+                                            fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (isDownloaded) sheetAccent else docAccent
                                         )
                                     }
+                                    if (hasNotes) {
+                                        Text(
+                                            text = if (notesExpanded) "Hide ▴" else "Notes ▾",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    expandedNotesTierName = if (notesExpanded) null else spec.tier.name
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
                                     if (isActive && isDownloaded) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = docAccent, modifier = Modifier.size(20.dp))
+                                        Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = docAccent, modifier = Modifier.size(18.dp))
                                     }
                                 }
-                                Text(spec.instructions, fontSize = 11.5.sp, color = colors.onSurfaceVariant, lineHeight = 16.sp)
 
-                                // Pre-download model capabilities & notes card so users know exact model strengths first
-                                if (spec.noteSummary.isNotBlank() || spec.capabilityNotes.isNotEmpty()) {
+                                AnimatedVisibility(
+                                    visible = notesExpanded,
+                                    enter = expandVertically(animationSpec = MotionTokens.DockSizeSpring) + fadeIn(),
+                                    exit = shrinkVertically() + fadeOut()
+                                ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(11.dp))
-                                            .background(docAccent.copy(alpha = if (crystal.isDark) 0.14f else 0.08f))
-                                            .border(0.5.dp, docAccent.copy(alpha = 0.25f), RoundedCornerShape(11.dp))
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            .padding(start = 42.dp, bottom = 2.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
+                                        Text(spec.instructions, fontSize = 10.5.sp, color = colors.onSurfaceVariant, lineHeight = 14.sp)
                                         if (spec.noteSummary.isNotBlank()) {
-                                            Text(
-                                                text = spec.noteSummary,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = colors.onSurface,
-                                                lineHeight = 15.sp
-                                            )
+                                            Text(spec.noteSummary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface, lineHeight = 14.sp)
                                         }
                                         spec.capabilityNotes.forEach { cap ->
-                                            Text(
-                                                text = "• $cap",
-                                                fontSize = 10.5.sp,
-                                                color = colors.onSurfaceVariant,
-                                                lineHeight = 14.sp
-                                            )
+                                            Text("• $cap", fontSize = 10.sp, color = colors.onSurfaceVariant, lineHeight = 13.sp)
                                         }
                                     }
                                 }
@@ -1283,18 +1061,18 @@ fun AiEngineInteractivePanel(
                                         LinearProgressIndicator(
                                             progress = { (transfer.progressPercent / 100f).coerceIn(0f, 1f) },
                                             color = if (isPaused) OfficeTokens.FolderAmber else docAccent,
-                                            modifier = Modifier.fillMaxWidth().clip(CircleShape)
+                                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape)
                                         )
                                     } else {
                                         LinearProgressIndicator(
                                             color = if (isPaused) OfficeTokens.FolderAmber else docAccent,
-                                            modifier = Modifier.fillMaxWidth().clip(CircleShape)
+                                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape)
                                         )
                                     }
                                     transfer.message?.let { msg ->
                                         Text(
                                             text = msg,
-                                            fontSize = 10.5.sp,
+                                            fontSize = 10.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = if (isPaused) OfficeTokens.adaptiveAccent(OfficeTokens.FolderAmber, crystal.isDark) else docAccent
                                         )
@@ -1302,20 +1080,21 @@ fun AiEngineInteractivePanel(
                                 } else if (!transfer.message.isNullOrBlank()) {
                                     Text(
                                         text = transfer.message,
-                                        fontSize = 10.5.sp,
+                                        fontSize = 10.sp,
                                         color = if (transfer.state == ModelDownloadState.FAILED) dangerAccent else sheetAccent
                                     )
                                 }
 
-                                // Transfer controls: Online Download / Pause / Continue / Cancel / Local Upload
+                                // Compact inline transfer controls (48dp touch targets preserved)
                                 when {
                                     isDownloaded -> {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                             Button(
                                                 onClick = { persist(config.copy(activeTier = spec.tier)) },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                            ) { Text(if (isActive) "Active" else "Use Model", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                            ) { Text(if (isActive) "Active" else "Use Model", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                                             IconButton(
                                                 onClick = {
                                                     pendingUploadSpec = spec
@@ -1323,7 +1102,7 @@ fun AiEngineInteractivePanel(
                                                 },
                                                 modifier = Modifier.testTag("ai_replace_local_${spec.tier.name}")
                                             ) {
-                                                Icon(Icons.Default.UploadFile, contentDescription = "Replace from local storage", tint = docAccent)
+                                                Icon(Icons.Default.UploadFile, contentDescription = "Replace from local storage", tint = docAccent, modifier = Modifier.size(19.dp))
                                             }
                                             IconButton(
                                                 onClick = {
@@ -1334,58 +1113,59 @@ fun AiEngineInteractivePanel(
                                                 },
                                                 modifier = Modifier.testTag("ai_delete_${spec.tier.name}")
                                             ) {
-                                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete model", tint = dangerAccent)
+                                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete model", tint = dangerAccent, modifier = Modifier.size(19.dp))
                                             }
                                         }
                                     }
                                     isDownloading -> {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                             OutlinedButton(
                                                 onClick = { AiModelTransferManager.pauseDownload(spec) },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(0.6.dp, crystal.hairlineBorder),
                                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ai_pause_${spec.tier.name}")
                                             ) {
-                                                Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("Pause", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("Pause", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                             }
                                             OutlinedButton(
                                                 onClick = { AiModelTransferManager.cancelDownload(context, spec) },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(0.6.dp, dangerAccent.copy(alpha = 0.45f)),
                                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = dangerAccent),
                                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ai_cancel_${spec.tier.name}")
                                             ) {
-                                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("Cancel", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("Cancel", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
                                     isPaused -> {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                             Button(
                                                 onClick = {
                                                     AiModelTransferManager.startOrResumeDownload(context, spec) { tier ->
                                                         persist(config.copy(activeTier = tier))
                                                     }
                                                 },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = RoundedCornerShape(10.dp),
                                                 colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DocBlue, contentColor = Color.White),
                                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ai_continue_${spec.tier.name}")
                                             ) {
-                                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
-                                                Spacer(Modifier.width(5.dp))
-                                                Text("Continue", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Continue", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                             }
                                             OutlinedButton(
                                                 onClick = { AiModelTransferManager.cancelDownload(context, spec) },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(0.6.dp, dangerAccent.copy(alpha = 0.45f)),
                                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = dangerAccent),
                                                 modifier = Modifier.heightIn(min = 48.dp).testTag("ai_cancel_paused_${spec.tier.name}")
                                             ) {
-                                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Cancel", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                Text("Cancel", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                             }
                                             IconButton(
                                                 onClick = {
@@ -1394,12 +1174,12 @@ fun AiEngineInteractivePanel(
                                                 },
                                                 modifier = Modifier.testTag("ai_upload_paused_${spec.tier.name}")
                                             ) {
-                                                Icon(Icons.Default.UploadFile, contentDescription = "Upload local model", tint = docAccent)
+                                                Icon(Icons.Default.UploadFile, contentDescription = "Upload local model", tint = docAccent, modifier = Modifier.size(19.dp))
                                             }
                                         }
                                     }
                                     else -> {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                             Button(
                                                 enabled = !isVerifying,
                                                 onClick = {
@@ -1407,13 +1187,14 @@ fun AiEngineInteractivePanel(
                                                         persist(config.copy(activeTier = tier))
                                                     }
                                                 },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = RoundedCornerShape(10.dp),
                                                 colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.DocBlue, contentColor = Color.White),
-                                                modifier = Modifier.weight(1.35f).heightIn(min = 48.dp).testTag("ai_online_dl_${spec.tier.name}")
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier.weight(1.3f).heightIn(min = 48.dp).testTag("ai_online_dl_${spec.tier.name}")
                                             ) {
-                                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(17.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("Online (${spec.approxSizeLabel})", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("Download", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                             }
                                             OutlinedButton(
                                                 enabled = !isVerifying,
@@ -1421,16 +1202,99 @@ fun AiEngineInteractivePanel(
                                                     pendingUploadSpec = spec
                                                     localUploadLauncher.launch(arrayOf("*/*"))
                                                 },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(0.6.dp, crystal.hairlineBorder),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ai_local_upload_${spec.tier.name}")
                                             ) {
-                                                Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(5.dp))
-                                                Text("Local File", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                                Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Local", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                             }
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                2 -> {
+                    val geminiSelected = config.activeTier == AiTier.GEMINI_CLOUD
+                    val geminiAccent = OfficeTokens.adaptiveAccent(OfficeTokens.AccentViolet, crystal.isDark)
+                    val modeAllowsCloud = config.executionMode != AiExecutionMode.OFFLINE_FIRST
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = geminiAccent, modifier = Modifier.size(20.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(AiTier.GEMINI_CLOUD.label, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colors.onSurface)
+                                Text(
+                                    text = "0 MB RAM • Free Tier • No API key",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = geminiAccent
+                                )
+                            }
+                            if (geminiSelected && modeAllowsCloud) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = geminiAccent, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Text(
+                            text = if (modeAllowsCloud) {
+                                "Streams multi-turn replies directly in Telugu, Tanglish & English via Firebase AI Logic with App Check protection."
+                            } else {
+                                "Strategy is currently set to Offline Only. Activate below to switch to Smart Hybrid or Cloud First when online."
+                            },
+                            fontSize = 11.5.sp,
+                            color = colors.onSurfaceVariant,
+                            lineHeight = 15.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    persist(
+                                        config.copy(
+                                            activeTier = AiTier.GEMINI_CLOUD,
+                                            executionMode = AiExecutionMode.HYBRID_AUTO
+                                        )
+                                    )
+                                    Toast.makeText(context, "Smart Hybrid (Local + Gemini) active", Toast.LENGTH_SHORT).show()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(0.6.dp, if (geminiSelected && config.executionMode == AiExecutionMode.HYBRID_AUTO) geminiAccent else crystal.hairlineBorder),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ai_gemini_hybrid_btn")
+                            ) { Text("Hybrid", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                            Button(
+                                onClick = {
+                                    persist(
+                                        config.copy(
+                                            activeTier = AiTier.GEMINI_CLOUD,
+                                            executionMode = AiExecutionMode.CLOUD_FIRST
+                                        )
+                                    )
+                                    Toast.makeText(context, "Built-in Gemini Cloud activated", Toast.LENGTH_SHORT).show()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.AccentViolet, contentColor = Color.White),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ai_gemini_activate_btn")
+                            ) {
+                                Text(
+                                    if (geminiSelected && config.executionMode == AiExecutionMode.CLOUD_FIRST) "Active" else "Cloud First",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -1441,13 +1305,12 @@ fun AiEngineInteractivePanel(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .crystalAuraSurface(shape = RoundedCornerShape(13.dp), accent = slideAccent, selected = apiSelected)
-                            .padding(13.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             CustomApiPreset.entries.forEach { preset ->
                                 val picked = config.preset == preset
@@ -1455,12 +1318,11 @@ fun AiEngineInteractivePanel(
                                     text = preset.displayName,
                                     fontSize = 11.sp,
                                     fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (picked) slideAccent else colors.onSurface,
+                                    color = if (picked) slideAccent else colors.onSurfaceVariant,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .clip(CircleShape)
-                                        .background(if (picked) slideAccent.copy(alpha = 0.20f) else crystal.cardBg)
-                                        .border(0.55.dp, if (picked) slideAccent else crystal.hairlineBorder, CircleShape)
+                                        .background(if (picked) slideAccent.copy(alpha = 0.16f) else Color.Transparent)
                                         .clickable {
                                             persist(
                                                 config.copy(
@@ -1471,14 +1333,14 @@ fun AiEngineInteractivePanel(
                                             )
                                             apiTestMessage = null
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        .padding(horizontal = 11.dp, vertical = 6.dp)
                                 )
                             }
                         }
-                        Text(config.preset.setupHint, fontSize = 11.sp, color = colors.onSurfaceVariant)
+                        Text(config.preset.setupHint, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val fieldColors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = crystal.cardBg,
-                            unfocusedContainerColor = crystal.cardBg,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
                             focusedBorderColor = slideAccent,
                             unfocusedBorderColor = crystal.hairlineBorder
                         )
@@ -1487,7 +1349,7 @@ fun AiEngineInteractivePanel(
                             onValueChange = { persist(config.copy(apiBaseUrl = it)) },
                             label = { Text("Base URL") },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(11.dp),
                             colors = fieldColors,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1496,7 +1358,7 @@ fun AiEngineInteractivePanel(
                             onValueChange = { persist(config.copy(modelId = it)) },
                             label = { Text("Model ID") },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(11.dp),
                             colors = fieldColors,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1515,7 +1377,7 @@ fun AiEngineInteractivePanel(
                                     }
                                 },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(11.dp),
                                 colors = fieldColors,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -1523,7 +1385,8 @@ fun AiEngineInteractivePanel(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(
                                 enabled = !testingApi,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(0.6.dp, crystal.hairlineBorder),
                                 onClick = {
                                     persist(config)
                                     testingApi = true
@@ -1538,21 +1401,21 @@ fun AiEngineInteractivePanel(
                                     }
                                 },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) { Text(if (testingApi) "Testing..." else "Test API", fontSize = 12.sp) }
+                            ) { Text(if (testingApi) "Testing..." else "Test API", fontSize = 11.5.sp) }
                             Button(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SlideOrange, contentColor = Color.White),
                                 onClick = {
                                     persist(config.copy(activeTier = AiTier.CUSTOM_API))
                                     Toast.makeText(context, "Custom AI activated", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) { Text(if (apiSelected) "Active" else "Activate", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                            ) { Text(if (apiSelected) "Active" else "Activate", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                         }
                         apiTestMessage?.let {
                             Text(
                                 it,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = if (it.startsWith("Connected")) sheetAccent else dangerAccent
                             )
@@ -1561,6 +1424,8 @@ fun AiEngineInteractivePanel(
                 }
             }
         }
+
+        HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder)
 
         // Dedicated Offline AI Runtime, Live RAM/CPU Monitor, and Cache/Model Storage Manager
         AiOfflineSettingsPanel(

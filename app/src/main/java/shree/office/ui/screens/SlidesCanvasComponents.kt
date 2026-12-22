@@ -28,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
@@ -166,6 +167,7 @@ fun SlideSurfaceCanvas(
                         scaleY = animScale * (if (el.flipV) -1f else 1f)
                         translationY = animTranslateY
                         shadowElevation = if (el.shadowEnabled) 10f else 0f
+                        compositingStrategy = CompositingStrategy.Auto
                     }
                     .alpha((el.opacity * animAlpha).coerceIn(0f, 1f))
                     .let { m ->

@@ -593,8 +593,20 @@ object OoxmlEngine {
 
     // Imports an external .docx ZIP archive preserving exact theme tints, styles.xml inheritance,
     // numbering.xml multi-level markers, rich merged tables, embedded media images, hyperlinks & titlePg headers/footers
+    fun importDocx(file: File, mediaCacheDir: File? = null): DocDocument =
+        DocxModelImporter.importDocx(file, mediaCacheDir)
+
     fun importDocx(input: InputStream, mediaCacheDir: File? = null): DocDocument =
         DocxModelImporter.importDocx(input, mediaCacheDir)
+
+    // Progressive streaming importer: emits the initial block batch first so Page 1 renders instantly
+    fun importDocxProgressive(
+        file: File,
+        mediaCacheDir: File? = null,
+        initialBatchSize: Int = 60,
+        chunkSize: Int = 80
+    ): kotlinx.coroutines.flow.Flow<DocxLoadChunk> =
+        DocxModelImporter.importDocxProgressive(file, mediaCacheDir, initialBatchSize, chunkSize)
 
     // ========================================================================
     // 2. REAL .XLSX & .CSV EXPORT & IMPORT
@@ -929,6 +941,8 @@ object OoxmlEngine {
 
     // Imports an external .xlsx ZIP archive preserving true sheet names/order, theme/tint colors,
     // borders, alignments, number formats, rich sharedStrings, merges, freeze panes & hidden rows/cols
+    fun importXlsx(file: File): SheetWorkbook = OoxmlImportFidelity.importXlsx(file)
+
     fun importXlsx(input: InputStream): SheetWorkbook = OoxmlImportFidelity.importXlsx(input)
 
     // ========================================================================

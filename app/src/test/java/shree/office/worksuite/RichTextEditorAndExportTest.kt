@@ -1,11 +1,14 @@
 package shree.office.worksuite
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import shree.office.engine.OoxmlEngine
@@ -79,6 +82,45 @@ class RichTextEditorAndExportTest {
                     it.item.fontStyle == FontStyle.Italic
             }
         )
+    }
+
+    @Test
+    fun safeIdentityOffsetMappingClampsOutOfRangeOffsetsIntoTransformedBounds() {
+        val mapping = safeIdentityOffsetMapping(originalLength = 1, transformedLength = 0)
+        assertEquals(0, mapping.originalToTransformed(1))
+        assertEquals(0, mapping.originalToTransformed(5))
+        assertEquals(0, mapping.originalToTransformed(-1))
+        assertEquals(1, mapping.transformedToOriginal(4))
+        assertEquals(0, mapping.transformedToOriginal(-2))
+    }
+
+    @Test
+    fun sanitizeTextFieldValueClearsStaleCompositionAndClampsSelection() {
+        val stale = TextFieldValue(
+            text = "a",
+            selection = TextRange(1, 1),
+            composition = TextRange(0, 1)
+        )
+        val sanitized = sanitizeTextFieldValue(stale, targetText = "")
+        assertEquals("", sanitized.text)
+        assertEquals(TextRange.Zero, sanitized.selection)
+        assertNull(sanitized.composition)
+    }
+
+    @Test
+    fun buildEditableBlockAnnotatedStringRespectsOverrideTextWhenShrinking() {
+        val blk = DocBlock(
+            text = "A",
+            inlineSpans = listOf(InlineSpan(start = 0, end = 1, bold = true))
+        )
+        val annotated = buildEditableBlockAnnotatedString(
+            block = blk,
+            baseColor = Color.Black,
+            defaultFont = FontFamily.SansSerif,
+            overrideText = ""
+        )
+        assertEquals("", annotated.text)
+        assertTrue(annotated.spanStyles.isEmpty())
     }
 
     @Test

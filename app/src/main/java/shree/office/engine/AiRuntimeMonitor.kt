@@ -5,6 +5,9 @@ import android.content.Context
 import android.os.Debug
 import android.os.Process
 import android.os.SystemClock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import shree.office.data.cache.ShreeCacheDatabase
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -140,11 +143,16 @@ object AiRuntimeMonitor {
         lastCpuTimeMs = nowCpuMs
         lastWallTimeMs = nowWallMs
 
-        // Cache directory breakdowns (app-private internal storage only)
+        // Cache directory breakdowns + Room parse cache size (app-private internal storage only)
         val cacheDir = appCtx.cacheDir
         val docxMediaDir = File(cacheDir, "docx_media")
         val pdfCacheDir = File(cacheDir, "pdf_cache")
-        val totalCacheBytes = dirSizeBytes(cacheDir)
+        val roomCacheBytes = runCatching {
+            runBlocking(Dispatchers.IO) {
+                ShreeCacheDatabase.getInstance(appCtx).documentCacheDao().getTotalCacheBytes() ?: 0L
+            }
+        }.getOrDefault(0L)
+        val totalCacheBytes = dirSizeBytes(cacheDir) + roomCacheBytes
         val docxMediaBytes = dirSizeBytes(docxMediaDir)
         val pdfCacheBytes = dirSizeBytes(pdfCacheDir)
 
@@ -190,10 +198,21 @@ object AiRuntimeMonitor {
         )
     }
 
-    // Clears docx_media, pdf_cache, and temporary cache files inside app-private cacheDir; returns MB freed
+    // Clears docx_media, pdf_cache, Room parse cache, and temporary cache files inside app-private cacheDir; returns MB freed
     fun clearAppCaches(context: Context): Float {
-        val cacheDir = context.applicationContext.cacheDir ?: return 0f
-        val beforeBytes = dirSizeBytes(cacheDir)
+        val appCtx = context.applicationContext
+        val cacheDir = appCtx.cacheDir ?: return 0f
+        val roomBeforeBytes = runCatching {
+            runBlocking(Dispatchers.IO) {
+                ShreeCacheDatabase.getInstance(appCtx).documentCacheDao().getTotalCacheBytes() ?: 0L
+            }
+        }.getOrDefault(0L)
+        val beforeBytes = dirSizeBytes(cacheDir) + roomBeforeBytes
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                ShreeCacheDatabase.getInstance(appCtx).documentCacheDao().clearAll()
+            }
+        }
         runCatching {
             val docxMedia = File(cacheDir, "docx_media")
             val pdfCache = File(cacheDir, "pdf_cache")

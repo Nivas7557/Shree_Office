@@ -41,6 +41,7 @@ import shree.office.ui.components.CrystalFloatingPopup
 import shree.office.ui.components.springPressScale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,9 +50,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -169,10 +172,15 @@ fun WsEditableDocBlock(
             }
         }
         DocBlockType.IMAGE -> {
-            val imgAlignment = when (st.align) {
-                HorizontalAlign.CENTER -> Alignment.Center
-                HorizontalAlign.RIGHT -> Alignment.CenterEnd
-                else -> Alignment.CenterStart
+            val imgAlignment = when (block.floatingAlign.lowercase()) {
+                "center" -> Alignment.Center
+                "right" -> Alignment.CenterEnd
+                "left" -> Alignment.CenterStart
+                else -> when (st.align) {
+                    HorizontalAlign.CENTER -> Alignment.Center
+                    HorizontalAlign.RIGHT -> Alignment.CenterEnd
+                    else -> Alignment.CenterStart
+                }
             }
             if (!block.imageUri.isNullOrBlank()) {
                 val widthRatio = if (block.imageWidthRatio in 0.05f..1f) block.imageWidthRatio else 1f
@@ -196,6 +204,16 @@ fun WsEditableDocBlock(
                             .fillMaxWidth(widthRatio)
                             .then(aspectModifier)
                             .heightIn(min = 24.dp, max = (layout.minPageHeightDp * 0.85f).dp)
+                            .then(
+                                if (block.shapeRotationDeg != 0f) {
+                                    Modifier.graphicsLayer { rotationZ = block.shapeRotationDeg }
+                                } else Modifier
+                            )
+                            .then(
+                                if (block.shapeHasShadow) {
+                                    Modifier.shadow(elevation = (4f * scale).dp, shape = RoundedCornerShape(2.dp))
+                                } else Modifier
+                            )
                             .then(
                                 if (isSelected && !uiState.doc.isReadOnly) {
                                     Modifier.border(1.2.dp, p.writerBlue, RoundedCornerShape(3.dp))
@@ -241,6 +259,40 @@ fun WsEditableDocBlock(
                 uiState = uiState,
                 modifier = modifier
             )
+        }
+        DocBlockType.TEXT_BOX -> {
+            if (isRichShapeOrWordArt(block)) {
+                WsDocShapeOrWordArtBlock(
+                    block = block,
+                    blockIndex = blockIndex,
+                    layout = layout,
+                    uiState = uiState,
+                    modifier = modifier
+                )
+            } else {
+                val computed = WsParagraphComputedStyle(
+                    fontFam = fontFam,
+                    scaledSp = scaledSp,
+                    lineHeightSp = lineHeightSp,
+                    inkColor = inkColor,
+                    hlColor = hlColor,
+                    shadingColor = shadingColor,
+                    textAlign = textAlign,
+                    deco = deco,
+                    indentStart = ((st.leftIndentDp + st.indentLevel * 16f) * scale).dp,
+                    indentEnd = (st.rightIndentDp * scale).dp,
+                    spBefore = spBefore,
+                    spAfter = spAfter
+                )
+                WsDocParagraphBlock(
+                    block = block,
+                    blockIndex = blockIndex,
+                    computed = computed,
+                    layout = layout,
+                    uiState = uiState,
+                    modifier = modifier
+                )
+            }
         }
         else -> {
             val computed = WsParagraphComputedStyle(
@@ -400,39 +452,72 @@ private fun WsDocParagraphBlock(
                         )
                     }
                     var tfValue by remember(block.id) {
-                        mutableStateOf(TextFieldValue(text = block.text, selection = syncedSelection))
-                    }
-                    if (tfValue.text != block.text) {
-                        val len = block.text.length
-                        tfValue = tfValue.copy(
-                            text = block.text,
-                            selection = TextRange(
-                                tfValue.selection.start.coerceIn(0, len),
-                                tfValue.selection.end.coerceIn(0, len)
+                        mutableStateOf(
+                            sanitizeTextFieldValue(
+                                TextFieldValue(text = block.text, selection = syncedSelection),
+                                block.text
                             )
                         )
                     }
-                    val richVisualTransform = remember(block.inlineSpans, computed.inkColor, computed.fontFam, uiState.searchQuery) {
-                        VisualTransformation { _ ->
-                            val styled = buildEditableBlockAnnotatedString(
-                                block = block,
-                                baseColor = computed.inkColor,
-                                defaultFont = computed.fontFam,
-                                searchQuery = uiState.searchQuery
-                            )
-                            TransformedText(styled, OffsetMapping.Identity)
+                    var lastDispatchedText by remember(block.id) { mutableStateOf(block.text) }
+                    // Sync only external document edits (Undo/Redo, split, AI replace) off the composition pass
+                    LaunchedEffect(block.text) {
+                        if (block.text != lastDispatchedText && block.text != tfValue.text) {
+                            tfValue = sanitizeTextFieldValue(tfValue, block.text)
+                            lastDispatchedText = block.text
+                        }
+                    }
+                    val safeTfValue = remember(tfValue) { sanitizeTextFieldValue(tfValue, tfValue.text) }
+                    val needsRichTransform = block.inlineSpans.isNotEmpty() || uiState.searchQuery.isNotBlank()
+                    val richVisualTransform = remember(
+                        needsRichTransform,
+                        block.inlineSpans,
+                        computed.inkColor,
+                        computed.fontFam,
+                        uiState.searchQuery
+                    ) {
+                        if (!needsRichTransform) {
+                            VisualTransformation.None
+                        } else {
+                            VisualTransformation { inputText ->
+                                val styled = buildEditableBlockAnnotatedString(
+                                    block = block,
+                                    baseColor = computed.inkColor,
+                                    defaultFont = computed.fontFam,
+                                    searchQuery = uiState.searchQuery,
+                                    overrideText = inputText.text
+                                )
+                                val outText = if (styled.length == inputText.length) styled else inputText
+                                TransformedText(
+                                    outText,
+                                    safeIdentityOffsetMapping(inputText.length, outText.length)
+                                )
+                            }
                         }
                     }
                     BasicTextField(
-                        value = tfValue,
-                        onValueChange = { nextVal ->
-                            val prevSel = tfValue.selection
-                            tfValue = nextVal
-                            if (nextVal.selection != prevSel || nextVal.selection != uiState.activeSelection) {
-                                uiState.onSelectionChanged(blockIndex, nextVal.selection)
-                            }
-                            if (nextVal.text != block.text) {
+                        value = safeTfValue,
+                        onValueChange = { rawNext ->
+                            val nextVal = sanitizeTextFieldValue(rawNext, rawNext.text)
+                            if (nextVal.text.contains('\n')) {
+                                val beforeNl = nextVal.text.substringBefore('\n')
+                                lastDispatchedText = beforeNl
+                                tfValue = TextFieldValue(
+                                    text = beforeNl,
+                                    selection = TextRange(beforeNl.length),
+                                    composition = null
+                                )
                                 uiState.onUpdateBlockText(blockIndex, nextVal.text)
+                            } else {
+                                val prevSel = safeTfValue.selection
+                                tfValue = nextVal
+                                lastDispatchedText = nextVal.text
+                                if (nextVal.selection != prevSel || nextVal.selection != uiState.activeSelection) {
+                                    uiState.onSelectionChanged(blockIndex, nextVal.selection)
+                                }
+                                if (nextVal.text != block.text) {
+                                    uiState.onUpdateBlockText(blockIndex, nextVal.text)
+                                }
                             }
                         },
                         visualTransformation = richVisualTransform,

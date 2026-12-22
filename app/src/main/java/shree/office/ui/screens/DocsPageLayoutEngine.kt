@@ -156,7 +156,13 @@ fun estimateDocBlockHeightDp(block: DocBlock, columnWidthDp: Float): Float {
                 DocBlockType.HEADING_3 -> 2f
                 else -> 0f
             }
-            lines * lineHeightDp + boxPadV + linkExtra + headingTopPad + spaceBefore + spaceAfter
+            val computedHeight = lines * lineHeightDp + boxPadV + linkExtra + headingTopPad + spaceBefore + spaceAfter
+            val shapeFloor = when {
+                block.isWordArt -> (block.style.fontSizeSp.coerceAtLeast(20f) * 1.45f) + spaceBefore + spaceAfter
+                block.shapeHeightDp > 0f -> block.shapeHeightDp + spaceBefore + spaceAfter
+                else -> 0f
+            }
+            computedHeight.coerceAtLeast(shapeFloor)
         }
     }
 }

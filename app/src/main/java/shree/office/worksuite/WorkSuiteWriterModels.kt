@@ -3,10 +3,13 @@ package shree.office.worksuite
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.sp
@@ -533,6 +536,40 @@ fun buildStyledBlockAnnotatedString(
     }
 }
 
+// Always clamps both mapping directions so Compose ValidatingOffsetMapping can never throw
+// IllegalStateException during transient IME composing spans or state lag (e.g. 1 -> 1 in [0, 0])
+fun safeIdentityOffsetMapping(originalLength: Int, transformedLength: Int): OffsetMapping {
+    val maxO = originalLength.coerceAtLeast(0)
+    val maxT = transformedLength.coerceAtLeast(0)
+    return object : OffsetMapping {
+        override fun originalToTransformed(offset: Int): Int = offset.coerceIn(0, maxT)
+        override fun transformedToOriginal(offset: Int): Int = offset.coerceIn(0, maxO)
+    }
+}
+
+// Clamps selection and clears/clamps IME composing range so TextFieldValue stays strictly inside [0, targetText.length]
+fun sanitizeTextFieldValue(current: TextFieldValue, targetText: String): TextFieldValue {
+    val len = targetText.length
+    val safeSel = TextRange(
+        current.selection.start.coerceIn(0, len),
+        current.selection.end.coerceIn(0, len)
+    )
+    val safeComp = if (current.text != targetText) {
+        null
+    } else {
+        current.composition?.let { c ->
+            val s = c.start.coerceIn(0, len)
+            val e = c.end.coerceIn(0, len)
+            if (s < e) TextRange(s, e) else null
+        }
+    }
+    return if (current.text == targetText && current.selection == safeSel && current.composition == safeComp) {
+        current
+    } else {
+        TextFieldValue(text = targetText, selection = safeSel, composition = safeComp)
+    }
+}
+
 // Builds a 1:1 character-aligned AnnotatedString for active BasicTextField VisualTransformation
 // so inline spans and search highlights stay visible while editing without shifting cursor offsets
 fun buildEditableBlockAnnotatedString(
@@ -540,9 +577,10 @@ fun buildEditableBlockAnnotatedString(
     baseColor: Color,
     defaultFont: FontFamily,
     searchQuery: String = "",
-    searchHighlightBg: Color = Color(0xFFFEF08A)
+    searchHighlightBg: Color = Color(0xFFFEF08A),
+    overrideText: String? = null
 ): AnnotatedString {
-    val raw = block.text
+    val raw = overrideText ?: block.text
     return buildAnnotatedString {
         append(raw)
         block.inlineSpans.forEach { sp ->

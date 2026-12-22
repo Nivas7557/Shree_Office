@@ -73,6 +73,8 @@ data class OfficeUiState(
     val defaultPaperTheme: PaperTheme = PaperTheme.CRISP,
     val springAnimationsEnabled: Boolean = true,
     val glassPopupsEnabled: Boolean = true,
+    val overlayTransparencyPct: Int = 22,
+    val highContrastOverlayText: Boolean = true,
     val tapAgainContextMenuEnabled: Boolean = true,
     val selectedHomeTab: HomeNavTab = HomeNavTab.HOME,
     val homeSubView: HomeSubView = HomeSubView.RECENT,
@@ -154,6 +156,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val savedDefaultPaper = repository.getDefaultPaperTheme()
         val savedSpringAnim = repository.getSpringAnimationsEnabled()
         val savedGlassPopups = repository.getGlassPopupsEnabled()
+        val savedTransparencyPct = repository.getOverlayTransparencyPct()
+        val savedHighContrastText = repository.getHighContrastOverlayText()
         val savedTapAgainCtx = repository.getTapAgainContextMenuEnabled()
         _uiState.update {
             it.copy(
@@ -173,6 +177,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 defaultPaperTheme = savedDefaultPaper,
                 springAnimationsEnabled = savedSpringAnim,
                 glassPopupsEnabled = savedGlassPopups,
+                overlayTransparencyPct = savedTransparencyPct,
+                highContrastOverlayText = savedHighContrastText,
                 tapAgainContextMenuEnabled = savedTapAgainCtx
             )
         }
@@ -469,6 +475,19 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     fun setGlassPopupsEnabled(enabled: Boolean) {
         repository.setGlassPopupsEnabled(enabled)
         _uiState.update { it.copy(glassPopupsEnabled = enabled) }
+    }
+
+    // Sets overlay background transparency (10%..90%) so underlying workspace stays visible
+    fun setOverlayTransparencyPct(pct: Int) {
+        val clamped = pct.coerceIn(10, 90)
+        repository.setOverlayTransparencyPct(clamped)
+        _uiState.update { it.copy(overlayTransparencyPct = clamped) }
+    }
+
+    // Toggles adaptive high-contrast text halo + ink boost over transparent floating overlays
+    fun setHighContrastOverlayText(enabled: Boolean) {
+        repository.setHighContrastOverlayText(enabled)
+        _uiState.update { it.copy(highContrastOverlayText = enabled) }
     }
 
     // Toggles tap-again quick contextual bubble on already-selected spreadsheet cells
@@ -876,6 +895,60 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val type = entry.type ?: return
         viewModelScope.launch(Dispatchers.IO) {
             val f = File(entry.path)
+            if (type == OfficeFileType.DOC && f.extension.equals("docx", ignoreCase = true)) {
+                var openedTabId: String? = null
+                repository.loadDocProgressive(f).collect { chunk ->
+                    if (openedTabId == null) {
+                        val newTab = OpenTab(fileEntry = entry, type = type, docDocument = chunk.document)
+                        openedTabId = newTab.tabId
+                        _uiState.update { state ->
+                            val dedup = state.openTabs.find { samePath(it.fileEntry.path, entry.path) }
+                            if (dedup != null) {
+                                openedTabId = dedup.tabId
+                                state.copy(
+                                    openTabs = state.openTabs.map {
+                                        if (it.tabId == dedup.tabId) it.copy(isSleeping = false, lastAccessedAt = System.currentTimeMillis()) else it
+                                    },
+                                    activeTabId = dedup.tabId,
+                                    isViewingEditor = true
+                                )
+                            } else {
+                                val now = System.currentTimeMillis()
+                                var nextTabs = state.openTabs + newTab.copy(lastAccessedAt = now)
+                                var notice: String? = null
+                                while (nextTabs.size > state.maxOpenTabs) {
+                                    val victim = nextTabs.filter { it.tabId != newTab.tabId }.minByOrNull { it.lastAccessedAt } ?: break
+                                    pendingSaveJobs.remove(victim.tabId)?.cancel()
+                                    persistTabSync(victim)
+                                    nextTabs = nextTabs.filterNot { it.tabId == victim.tabId }
+                                    notice = "Max tabs (${state.maxOpenTabs}) reached — saved & closed ${victim.fileEntry.title}"
+                                }
+                                state.copy(
+                                    openTabs = nextTabs,
+                                    activeTabId = newTab.tabId,
+                                    isViewingEditor = true,
+                                    statusBanner = notice ?: state.statusBanner
+                                )
+                            }
+                        }
+                        if (chunk.isComplete) enforceSleepPolicyAsync()
+                    } else {
+                        val targetId = openedTabId
+                        _uiState.update { state ->
+                            val existingTab = state.openTabs.find { it.tabId == targetId } ?: return@update state
+                            // Never clobber edits the user already started while background chunks streamed in
+                            if (existingTab.isDirty) return@update state
+                            state.copy(
+                                openTabs = state.openTabs.map { t ->
+                                    if (t.tabId == targetId) t.copy(docDocument = chunk.document) else t
+                                }
+                            )
+                        }
+                        if (chunk.isComplete) enforceSleepPolicyAsync()
+                    }
+                }
+                return@launch
+            }
             val newTab = when (type) {
                 OfficeFileType.DOC -> OpenTab(fileEntry = entry, type = type, docDocument = repository.loadDoc(f))
                 OfficeFileType.SHEET -> OpenTab(fileEntry = entry, type = type, sheetWorkbook = repository.loadSheet(f))

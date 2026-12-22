@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.model.DocBlockType
 import shree.office.ui.components.WsAiFloatingFab
+import shree.office.ui.components.renderNodeScrollLayer
+import shree.office.ui.components.renderNodeZoomLayer
 import shree.office.ui.components.twoFingerPinchZoom
 import shree.office.ui.screens.computeDocPageMetrics
 import shree.office.ui.screens.paginateDocBlocks
@@ -444,13 +446,15 @@ fun WsWriterDesktopCanvas(
                     ) {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.width((scaledPageW + 20f).dp),
+                            modifier = Modifier
+                                .width((scaledPageW + 20f).dp)
+                                .renderNodeScrollLayer(),
                             contentPadding = PaddingValues(vertical = 12.dp, horizontal = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             items(pages, key = { it.pageNumber }) { page ->
-                                // Scale page visually while reporting exact scaled bounds to scroll containers
+                                // Scale page visually on a dedicated RenderNode while reporting exact scaled bounds to scroll containers
                                 Box(
                                     modifier = Modifier
                                         .layout { measurable, constraints ->
@@ -461,11 +465,10 @@ fun WsWriterDesktopCanvas(
                                                 placeable.placeRelative(0, 0)
                                             }
                                         }
-                                        .graphicsLayer {
-                                            scaleX = visualZoom
-                                            scaleY = visualZoom
-                                            transformOrigin = TransformOrigin(0f, 0f)
-                                        }
+                                        .renderNodeZoomLayer(
+                                            scaleProvider = { visualZoom },
+                                            origin = TransformOrigin(0f, 0f)
+                                        )
                                 ) {
                                     WsPhysicalPaperPage(
                                         page = page,

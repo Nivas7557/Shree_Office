@@ -222,7 +222,19 @@ data class DocBlock(
     val imageWidthRatio: Float = 0f,
     val imageAspectRatio: Float = 0f,
     val hyperlinkUrl: String? = null,
-    val bookmarkName: String? = null
+    val bookmarkName: String? = null,
+    // Editable vector shape / WordArt / floating anchor metadata imported from OOXML
+    val shapePreset: String = "",
+    val shapeFillHex: String = "",
+    val shapeGradientEndHex: String = "",
+    val shapeStrokeHex: String = "",
+    val shapeStrokeWidthDp: Float = 0f,
+    val shapeWidthRatio: Float = 0f,
+    val shapeHeightDp: Float = 0f,
+    val shapeHasShadow: Boolean = false,
+    val shapeRotationDeg: Float = 0f,
+    val isWordArt: Boolean = false,
+    val floatingAlign: String = ""
 )
 
 // Review annotation comment attached to a specific document block

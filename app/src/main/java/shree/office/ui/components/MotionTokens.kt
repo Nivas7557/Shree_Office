@@ -27,18 +27,59 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 
-// Global user toggles controlling spring micro-animations, crystal translucent popups, and Sheets tap-again quick menus
+// Global user toggles controlling spring micro-animations, crystal translucent popups, overlay transparency (10..90%), contrast text, and Sheets tap-again quick menus
 val LocalSpringMotionEnabled = compositionLocalOf { true }
 val LocalGlassPopupsEnabled = compositionLocalOf { true }
 val LocalTapAgainContextEnabled = compositionLocalOf { true }
+val LocalOverlayTransparencyPct = compositionLocalOf { 22 }
+val LocalHighContrastOverlayText = compositionLocalOf { true }
+
+// Converts 10%..90% user transparency setting into surface alpha (0.90f down to 0.10f)
+fun overlaySurfaceAlpha(transparencyPct: Int): Float =
+    (1f - transparencyPct.coerceIn(10, 90) / 100f).coerceIn(0.10f, 0.90f)
+
+// Crisp backdrop shadow keeping text legible when overlay transparency exposes underlying workspace content
+fun overlayTextShadow(isDark: Boolean, transparencyPct: Int, highContrast: Boolean): Shadow? {
+    if (!highContrast || transparencyPct < 20) return null
+    val strength = ((transparencyPct - 15) / 75f).coerceIn(0.35f, 1f)
+    return Shadow(
+        color = if (isDark) Color.Black.copy(alpha = 0.72f + 0.25f * strength) else Color.White.copy(alpha = 0.80f + 0.18f * strength),
+        offset = Offset(0f, 1.2f),
+        blurRadius = 3.5f + 4.5f * strength
+    )
+}
+
+// Boosts primary/secondary text ink toward crisp high-contrast ink as background transparency rises
+fun overlayInkColor(
+    baseColor: Color,
+    isDark: Boolean,
+    transparencyPct: Int,
+    highContrast: Boolean,
+    isSecondary: Boolean = false
+): Color {
+    if (!highContrast || transparencyPct < 25) return baseColor
+    val t = ((transparencyPct - 20) / 60f).coerceIn(0f, 1f)
+    val crispAnchor = if (isDark) Color(0xFFF8FAFC) else Color(0xFF090D16)
+    return if (isSecondary) lerp(baseColor, crispAnchor, 0.45f + 0.45f * t)
+    else lerp(baseColor, crispAnchor, 0.55f + 0.45f * t)
+}
+
+// Keeps dense text capsules (chat bubbles/inputs) readable even at 90% outer window transparency
+fun overlayInnerCapsuleAlpha(surfaceAlpha: Float, highContrast: Boolean): Float =
+    if (highContrast) (surfaceAlpha + 0.34f).coerceIn(0.42f, 0.90f)
+    else (surfaceAlpha + 0.14f).coerceIn(0.22f, 0.86f)
 
 // Centralized spring physics and GPU-accelerated transitions for fluid 60/120Hz navigation and overlays
 object MotionTokens {
@@ -185,4 +226,40 @@ fun Modifier.gpuAcceleratedLayer(offscreen: Boolean = false): Modifier = this.gr
 fun Modifier.gpu120HzScrollLayer(): Modifier = this.graphicsLayer {
     compositingStrategy = CompositingStrategy.ModulateAlpha
     clip = false
+}
+
+// Deferred RenderNode layer for 120 FPS pinch-zoom: reads scale/translation strictly in draw phase
+// so zooming never triggers layout passes or recompositions of the page contents
+fun Modifier.renderNodeZoomLayer(
+    scaleProvider: () -> Float,
+    translationXProvider: () -> Float = { 0f },
+    translationYProvider: () -> Float = { 0f },
+    origin: TransformOrigin = TransformOrigin(0f, 0f),
+    offscreenForCrispAlpha: Boolean = false
+): Modifier = this.graphicsLayer {
+    val s = scaleProvider()
+    scaleX = s
+    scaleY = s
+    translationX = translationXProvider()
+    translationY = translationYProvider()
+    transformOrigin = origin
+    compositingStrategy = if (offscreenForCrispAlpha) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+    clip = false
+}
+
+// Dedicated RenderNode scroll hint for high-frequency LazyColumn / virtualized grid viewports
+// using ModulateAlpha to reuse hardware display lists without allocating extra offscreen FBOs
+fun Modifier.renderNodeScrollLayer(): Modifier = this.graphicsLayer {
+    compositingStrategy = CompositingStrategy.ModulateAlpha
+    clip = false
+}
+
+// Promotes a static or dragged card/element onto its own GPU RenderNode display list
+fun Modifier.hardwareRenderNode(
+    elevationPx: Float = 0f,
+    clipBounds: Boolean = false
+): Modifier = this.graphicsLayer {
+    shadowElevation = elevationPx
+    compositingStrategy = CompositingStrategy.Auto
+    clip = clipBounds
 }

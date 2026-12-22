@@ -78,13 +78,15 @@ class AiCopilotEngineAndRoutesTest {
             )
         )
 
-        // Verify multi-page starter guides exist for all 4 document types
-        assertTrue(OfficeTemplates.createDoc("doc_proposal_guide").blocks.size >= 4)
-        assertTrue(OfficeTemplates.createDoc("pdf_startup_guide").blocks.size >= 4)
-        assertTrue(OfficeTemplates.createSheet("xl_startup_guide").sheets.size >= 2)
-        assertTrue(OfficeTemplates.createSlideDeck("ppt_startup_guide").slides.size >= 2)
-        assertTrue(OfficeTemplates.CATALOG.any { it.id == "xl_startup_guide" })
-        assertTrue(OfficeTemplates.CATALOG.any { it.id == "ppt_startup_guide" })
+        // Verify multi-page starter guides and fresh desktop templates exist for all 4 document types
+        assertTrue(OfficeTemplates.createDoc("doc_welcome_guide").blocks.size >= 4)
+        assertTrue(OfficeTemplates.createDoc("doc_exec_brief").blocks.size >= 4)
+        assertTrue(OfficeTemplates.createDoc("pdf_welcome_guide").blocks.size >= 4)
+        assertTrue(OfficeTemplates.createSheet("xl_project_tracker").sheets.size >= 2)
+        assertTrue(OfficeTemplates.createSlideDeck("ppt_strategy_deck").slides.size >= 2)
+        assertTrue(OfficeTemplates.CATALOG.any { it.id == "doc_welcome_guide" })
+        assertTrue(OfficeTemplates.CATALOG.any { it.id == "xl_project_tracker" })
+        assertTrue(OfficeTemplates.CATALOG.any { it.id == "ppt_strategy_deck" })
     }
 
     @Test
@@ -300,5 +302,19 @@ class AiCopilotEngineAndRoutesTest {
         // CLOUD_FIRST uses cloud when online & configured, falls back offline when disconnected
         assertTrue(AiCopilotEngine.shouldRouteToCloud(cloudCfg, "add 3 rows", isConnected = true))
         assertTrue(!AiCopilotEngine.shouldRouteToCloud(cloudCfg, "add 3 rows", isConnected = false))
+    }
+
+    @Test
+    fun overlayTransparencyAndContrastWorkAcross10To90Range() {
+        assertEquals(0.90f, shree.office.ui.components.overlaySurfaceAlpha(10), 0.001f)
+        assertEquals(0.50f, shree.office.ui.components.overlaySurfaceAlpha(50), 0.001f)
+        assertEquals(0.10f, shree.office.ui.components.overlaySurfaceAlpha(90), 0.001f)
+        assertEquals(0.90f, shree.office.ui.components.overlaySurfaceAlpha(0), 0.001f)
+        assertEquals(0.10f, shree.office.ui.components.overlaySurfaceAlpha(100), 0.001f)
+
+        val shadowAtHigh = shree.office.ui.components.overlayTextShadow(isDark = true, transparencyPct = 85, highContrast = true)
+        assertNotNull(shadowAtHigh)
+        val shadowDisabled = shree.office.ui.components.overlayTextShadow(isDark = true, transparencyPct = 85, highContrast = false)
+        assertEquals(null, shadowDisabled)
     }
 }

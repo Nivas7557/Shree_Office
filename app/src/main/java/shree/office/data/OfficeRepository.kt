@@ -4,15 +4,43 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.os.Looper
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import shree.office.data.cache.BinarySnapshotCache
+import shree.office.data.cache.DocumentCacheRepository
+import shree.office.data.cache.ShreeCacheDatabase
+import shree.office.engine.DocxLoadChunk
 import shree.office.engine.OoxmlEngine
 import shree.office.model.*
 import java.io.File
 
 // Local filesystem repository powering the Shree Office File Manager, Recents, Pinning, and Export/Import
 class OfficeRepository(private val context: Context) {
+
+    private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Room-backed local parse cache for instant zero-reparse reopening of .docx and .xlsx files
+    val cacheRepository: DocumentCacheRepository by lazy {
+        DocumentCacheRepository(ShreeCacheDatabase.getInstance(context).documentCacheDao(), json)
+    }
+
+    // Zero-dependency memory-mapped (mmap) binary snapshot cache for <15ms repeat opens
+    val snapshotCache: BinarySnapshotCache by lazy {
+        BinarySnapshotCache(context.cacheDir, json)
+    }
+
+    private fun isOnMainThread(): Boolean =
+        runCatching { Looper.myLooper() == Looper.getMainLooper() }.getOrDefault(false)
 
     private val json = Json {
         prettyPrint = false
@@ -26,15 +54,19 @@ class OfficeRepository(private val context: Context) {
     val workspaceRoot: File
         get() = File(context.filesDir, "ShreeWorkspace").apply { if (!exists()) mkdirs() }
 
-    // Seeds rich 1-2 page starter proposal & startup guides across Docs, Sheets, Slides, and PDF
+    // Seeds fresh desktop-authentic Welcome & Usage Guide + ready workbooks across Docs, Sheets, Slides, and PDF
     fun ensureStarterWorkspace() {
-        if (prefs.getBoolean("seeded_v3", false)) return
-        // Clean up the legacy 3 default starter files if present
+        if (prefs.getBoolean("seeded_v4", false)) return
+        val guidesFolder = File(workspaceRoot, "Guides")
         val legacyWorkDir = File(workspaceRoot, "Work")
         listOf(
             File(legacyWorkDir, "Project Proposal.omnidoc"),
             File(workspaceRoot, "Monthly Budget.omnixl"),
-            File(workspaceRoot, "Startup Pitch Deck.omnippt")
+            File(workspaceRoot, "Startup Pitch Deck.omnippt"),
+            File(workspaceRoot, "Project Proposal & Docs Guide.docx"),
+            File(workspaceRoot, "Sheets Startup & Budget Guide.xlsx"),
+            File(guidesFolder, "Slides Startup & Pitch Guide.pptx"),
+            File(guidesFolder, "Shree Office Startup Guide.pdf")
         ).forEach { oldFile ->
             if (oldFile.exists()) runCatching { oldFile.delete() }
         }
@@ -42,17 +74,17 @@ class OfficeRepository(private val context: Context) {
             runCatching { legacyWorkDir.delete() }
         }
 
-        val guidesFolder = File(workspaceRoot, "Guides").apply { mkdirs() }
-        saveDoc(File(workspaceRoot, "Project Proposal & Docs Guide.docx"), OfficeTemplates.createDoc("doc_proposal_guide"))
-        saveSheet(File(workspaceRoot, "Sheets Startup & Budget Guide.xlsx"), OfficeTemplates.createSheet("xl_startup_guide"))
-        saveSlideDeck(File(guidesFolder, "Slides Startup & Pitch Guide.pptx"), OfficeTemplates.createSlideDeck("ppt_startup_guide"))
-        createStarterGuidePdf(File(guidesFolder, "Shree Office Startup Guide.pdf"))
-        prefs.edit().putBoolean("seeded_v2", true).putBoolean("seeded_v3", true).apply()
+        guidesFolder.mkdirs()
+        saveDoc(File(workspaceRoot, "Shree Office Welcome & Guide.docx"), OfficeTemplates.createDoc("doc_welcome_guide"))
+        saveSheet(File(workspaceRoot, "Project Budget & KPI Tracker.xlsx"), OfficeTemplates.createSheet("xl_project_tracker"))
+        saveSlideDeck(File(guidesFolder, "Product Strategy Deck.pptx"), OfficeTemplates.createSlideDeck("ppt_strategy_deck"))
+        createStarterGuidePdf(File(guidesFolder, "Quick Reference Guide.pdf"))
+        prefs.edit().putBoolean("seeded_v2", true).putBoolean("seeded_v3", true).putBoolean("seeded_v4", true).apply()
     }
 
-    // Generates the 2-page PDF startup handbook with a pure-Kotlin fallback when Android PdfDocument is stubbed in tests
+    // Generates the 2-page PDF reference guide with a pure-Kotlin fallback when Android PdfDocument is stubbed in tests
     private fun createStarterGuidePdf(outFile: File) {
-        val doc = OfficeTemplates.createDoc("pdf_startup_guide")
+        val doc = OfficeTemplates.createDoc("pdf_welcome_guide")
         val generated = runCatching {
             OoxmlEngine.exportDocPdf(doc, outFile)
             outFile.exists() && outFile.length() > 128L
@@ -166,6 +198,17 @@ class OfficeRepository(private val context: Context) {
     fun getTapAgainContextMenuEnabled(): Boolean = prefs.getBoolean("tap_again_context_menu", true)
     fun setTapAgainContextMenuEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("tap_again_context_menu", enabled).apply()
+    }
+
+    // Persists overlay/popup background transparency (10%..90%) and high-contrast overlay text visuals
+    fun getOverlayTransparencyPct(): Int = prefs.getInt("overlay_transparency_pct", 22).coerceIn(10, 90)
+    fun setOverlayTransparencyPct(pct: Int) {
+        prefs.edit().putInt("overlay_transparency_pct", pct.coerceIn(10, 90)).apply()
+    }
+
+    fun getHighContrastOverlayText(): Boolean = prefs.getBoolean("high_contrast_overlay_text", true)
+    fun setHighContrastOverlayText(enabled: Boolean) {
+        prefs.edit().putBoolean("high_contrast_overlay_text", enabled).apply()
     }
 
     // Persists independent Word & Excel Ribbon modes (Essential / Pro / Custom) and Custom Pro tool IDs
@@ -497,18 +540,37 @@ class OfficeRepository(private val context: Context) {
         if (doc.hasLoadError) return
         if (file.extension.equals("docx", ignoreCase = true)) {
             OoxmlEngine.exportDocx(doc, file)
+            snapshotCache.putDoc(file, doc)
+            cacheScope.launch { cacheRepository.putDoc(file, doc) }
         } else {
             file.writeText(json.encodeToString(doc))
         }
     }
 
-    // Loads a .docx or .omnidoc document; marks corrupt .docx parses read-only so auto-save never overwrites source data
+    // Loads a .docx or legacy document; checks mmap snapshot first, then Room cache, then ZipFile streaming
     fun loadDoc(file: File): DocDocument {
         if (!file.exists()) return DocDocument()
         if (file.extension.equals("docx", ignoreCase = true)) {
+            snapshotCache.getFreshDoc(file)?.let { return it }
+            if (!isOnMainThread()) {
+                val cached = runCatching {
+                    runBlocking(Dispatchers.IO) { cacheRepository.getFreshDoc(file) }
+                }.getOrNull()
+                if (cached != null) {
+                    cacheScope.launch { snapshotCache.putDoc(file, cached) }
+                    return cached
+                }
+            }
             return try {
                 val mediaCache = File(context.cacheDir, "docx_media")
-                file.inputStream().use { OoxmlEngine.importDocx(it, mediaCache) }
+                val parsed = OoxmlEngine.importDocx(file, mediaCache)
+                if (!parsed.hasLoadError) {
+                    cacheScope.launch {
+                        snapshotCache.putDoc(file, parsed)
+                        cacheRepository.putDoc(file, parsed)
+                    }
+                }
+                parsed
             } catch (_: Exception) {
                 DocDocument(
                     blocks = listOf(DocBlock(text = "Unable to parse ${file.name}. Opened in read-only recovery mode.")),
@@ -527,9 +589,57 @@ class OfficeRepository(private val context: Context) {
         }
     }
 
+    // Progressive loader: returns mmap/Room cache in a single instant chunk, or streams .docx page 1 first
+    fun loadDocProgressive(
+        file: File,
+        initialBatchSize: Int = 60,
+        chunkSize: Int = 80
+    ): Flow<DocxLoadChunk> = flow {
+        if (!file.exists()) {
+            emit(DocxLoadChunk(DocDocument(), isComplete = true, loadedBlocks = 0))
+            return@flow
+        }
+        if (!file.extension.equals("docx", ignoreCase = true)) {
+            val loaded = loadDoc(file)
+            emit(DocxLoadChunk(loaded, isComplete = true, loadedBlocks = loaded.blocks.size))
+            return@flow
+        }
+        snapshotCache.getFreshDoc(file)?.let { snap ->
+            emit(DocxLoadChunk(snap, isComplete = true, loadedBlocks = snap.blocks.size))
+            return@flow
+        }
+        val roomCached = runCatching { cacheRepository.getFreshDoc(file) }.getOrNull()
+        if (roomCached != null) {
+            cacheScope.launch { snapshotCache.putDoc(file, roomCached) }
+            emit(DocxLoadChunk(roomCached, isComplete = true, loadedBlocks = roomCached.blocks.size))
+            return@flow
+        }
+        try {
+            val mediaCache = File(context.cacheDir, "docx_media")
+            OoxmlEngine.importDocxProgressive(file, mediaCache, initialBatchSize, chunkSize).collect { chunk ->
+                if (chunk.isComplete && !chunk.document.hasLoadError) {
+                    cacheScope.launch {
+                        snapshotCache.putDoc(file, chunk.document)
+                        cacheRepository.putDoc(file, chunk.document)
+                    }
+                }
+                emit(chunk)
+            }
+        } catch (_: Exception) {
+            val recovery = DocDocument(
+                blocks = listOf(DocBlock(text = "Unable to parse ${file.name}. Opened in read-only recovery mode.")),
+                isReadOnly = true,
+                hasLoadError = true
+            )
+            emit(DocxLoadChunk(recovery, isComplete = true, loadedBlocks = recovery.blocks.size))
+        }
+    }.flowOn(Dispatchers.IO)
+
     fun saveSheet(file: File, workbook: SheetWorkbook) {
         if (file.extension.equals("xlsx", ignoreCase = true)) {
             OoxmlEngine.exportXlsx(workbook, file)
+            snapshotCache.putSheet(file, workbook)
+            cacheScope.launch { cacheRepository.putSheet(file, workbook) }
         } else {
             file.writeText(json.encodeToString(workbook))
         }
@@ -538,8 +648,23 @@ class OfficeRepository(private val context: Context) {
     fun loadSheet(file: File): SheetWorkbook {
         if (!file.exists()) return SheetWorkbook()
         if (file.extension.equals("xlsx", ignoreCase = true)) {
+            snapshotCache.getFreshSheet(file)?.let { return it }
+            if (!isOnMainThread()) {
+                val cached = runCatching {
+                    runBlocking(Dispatchers.IO) { cacheRepository.getFreshSheet(file) }
+                }.getOrNull()
+                if (cached != null) {
+                    cacheScope.launch { snapshotCache.putSheet(file, cached) }
+                    return cached
+                }
+            }
             return try {
-                file.inputStream().use { OoxmlEngine.importXlsx(it) }
+                val parsed = OoxmlEngine.importXlsx(file)
+                cacheScope.launch {
+                    snapshotCache.putSheet(file, parsed)
+                    cacheRepository.putSheet(file, parsed)
+                }
+                parsed
             } catch (_: Exception) {
                 SheetWorkbook()
             }

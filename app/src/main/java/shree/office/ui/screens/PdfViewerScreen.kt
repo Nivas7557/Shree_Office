@@ -45,8 +45,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.pointerInput
 import shree.office.model.OpenTab
 import shree.office.ui.components.gpu120HzScrollLayer
+import shree.office.ui.components.renderNodeScrollLayer
+import shree.office.ui.components.renderNodeZoomLayer
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
 import shree.office.ui.theme.crystalBackground
@@ -256,18 +261,31 @@ fun PdfViewerScreen(
                         val pageWidthDp = contentWidthDp * (zoomPercent / 100f)
                         val containerWidthDp = pageWidthDp + hPad * 2
                         val targetPageWidthPx = ((viewportWidthPx * (zoomPercent / 100f)).toInt()).coerceIn(480, 2200)
+                        var livePinchScale by remember { mutableFloatStateOf(1f) }
 
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .let { if (zoomPercent > 100) it.horizontalScroll(hScroll) else it },
+                                .pointerInput(zoomPercent) {
+                                    detectTransformGestures { _, _, zoom, _ ->
+                                        if (zoom != 1f) {
+                                            livePinchScale = (livePinchScale * zoom).coerceIn(0.65f, 2.2f)
+                                        }
+                                    }
+                                }
+                                .let { if (zoomPercent > 100 || livePinchScale > 1.02f) it.horizontalScroll(hScroll) else it },
                             contentAlignment = Alignment.TopCenter
                         ) {
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier
                                     .fillMaxHeight()
-                                    .width(containerWidthDp),
+                                    .width(containerWidthDp)
+                                    .renderNodeScrollLayer()
+                                    .renderNodeZoomLayer(
+                                        scaleProvider = { livePinchScale },
+                                        origin = TransformOrigin(0.5f, 0f)
+                                    ),
                                 contentPadding = PaddingValues(
                                     start = hPad,
                                     end = hPad,

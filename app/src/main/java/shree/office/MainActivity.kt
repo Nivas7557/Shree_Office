@@ -78,11 +78,14 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import shree.office.engine.CrashLogger
+import shree.office.engine.configureAppCheck
 import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
 import shree.office.navigation.AppRoute
 import shree.office.ui.components.HomeCreateRollupOverlay
 import shree.office.ui.components.LocalGlassPopupsEnabled
+import shree.office.ui.components.LocalHighContrastOverlayText
+import shree.office.ui.components.LocalOverlayTransparencyPct
 import shree.office.ui.components.LocalShareDialog
 import shree.office.ui.components.LocalSpringMotionEnabled
 import shree.office.ui.components.LocalTapAgainContextEnabled
@@ -122,8 +125,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        CrashLogger.install(applicationContext)
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
+        CrashLogger.install(applicationContext)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             pendingOpenUri.value = extractIncomingUri(intent)
@@ -223,6 +227,8 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(
                 LocalSpringMotionEnabled provides state.springAnimationsEnabled,
                 LocalGlassPopupsEnabled provides state.glassPopupsEnabled,
+                LocalOverlayTransparencyPct provides state.overlayTransparencyPct,
+                LocalHighContrastOverlayText provides state.highContrastOverlayText,
                 LocalTapAgainContextEnabled provides state.tapAgainContextMenuEnabled
             ) {
                 ShreeOfficeTheme(
@@ -257,7 +263,7 @@ class MainActivity : ComponentActivity() {
                     onDispose { navController.removeOnDestinationChangedListener(listener) }
                 }
 
-                // Drive NavController routes from OfficeViewModel UI state
+                // Lightweight breadcrumb tracking decoupled from navigation route transitions
                 LaunchedEffect(state.isViewingEditor, state.activeTabId, state.selectedHomeTab, state.homeSubView) {
                     val active = state.activeTab
                     CrashLogger.setBreadcrumb(
@@ -268,6 +274,10 @@ class MainActivity : ComponentActivity() {
                             HomeNavTab.HOME -> "Home (${state.homeSubView.name})"
                         }
                     )
+                }
+
+                // Drive NavController routes only when editor/tab/top-level destination actually changes
+                LaunchedEffect(state.isViewingEditor, state.activeTabId, state.selectedHomeTab) {
                     val targetTabId = state.activeTabId
                     if (state.isViewingEditor && targetTabId != null) {
                         val currentEntry = navController.currentBackStackEntry
@@ -526,6 +536,8 @@ class MainActivity : ComponentActivity() {
                                     onOpenRibbonSettings = { showRibbonSettings = true },
                                     onSetSpringAnimations = { vm.setSpringAnimationsEnabled(it) },
                                     onSetGlassPopups = { vm.setGlassPopupsEnabled(it) },
+                                    onSetOverlayTransparencyPct = { vm.setOverlayTransparencyPct(it) },
+                                    onSetHighContrastOverlayText = { vm.setHighContrastOverlayText(it) },
                                     onSetTapAgainContext = { vm.setTapAgainContextMenuEnabled(it) }
                                 )
                             }

@@ -18,3 +18,17 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep,includedescriptorclasses class shree.office.model.**$$serializer { *; }
+
+# Keep Room database implementations, entities, and DAOs safe under R8 full mode
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-dontwarn androidx.room.**
+
+# Keep Kotlin coroutines metadata and Compose runtime helpers clean under R8 full mode
+-dontwarn kotlinx.coroutines.**
+-dontwarn kotlin.Metadata
+-keepattributes Signature, RuntimeVisibleAnnotations, AnnotationDefault
+

@@ -55,6 +55,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import shree.office.ui.components.LocalGlassPopupsEnabled
+import shree.office.ui.components.LocalHighContrastOverlayText
+import shree.office.ui.components.LocalOverlayTransparencyPct
+import shree.office.ui.components.overlaySurfaceAlpha
+import shree.office.ui.components.overlayTextShadow
 import shree.office.ui.theme.LocalCrystalTheme
 
 // ---------- Shared Dialog Frame ----------
@@ -68,8 +72,15 @@ fun WsDialogShell(
     val p = LocalWsPalette.current
     val crystal = LocalCrystalTheme.current
     val glassEnabled = LocalGlassPopupsEnabled.current
+    val transparencyPct = LocalOverlayTransparencyPct.current
+    val highContrastText = LocalHighContrastOverlayText.current
+    val overlayAlpha = overlaySurfaceAlpha(transparencyPct)
     val shape = RoundedCornerShape(18.dp)
-    val bgColor = if (glassEnabled) p.glassPopoverBg else p.elevatedBg
+    val bgColor = if (glassEnabled) {
+        p.glassPopoverBg.copy(alpha = overlayAlpha)
+    } else {
+        p.elevatedBg.copy(alpha = (overlayAlpha + 0.12f).coerceAtMost(0.98f))
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -100,7 +111,15 @@ fun WsDialogShell(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = accent ?: p.textPrimary)
+                Text(
+                    text = title,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent ?: p.textPrimary,
+                    style = androidx.compose.material3.LocalTextStyle.current.copy(
+                        shadow = overlayTextShadow(crystal.isDark, transparencyPct, highContrastText)
+                    )
+                )
                 Box(
                     modifier = Modifier
                         .size(28.dp)

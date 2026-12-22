@@ -25,16 +25,20 @@ import javax.xml.parsers.DocumentBuilderFactory
 class DocxModelImporterTest {
 
     private lateinit var originalParserProvider: (ByteArray) -> XmlPullParser
+    private lateinit var originalStreamParserProvider: (InputStream) -> XmlPullParser
 
     @Before
     fun setUp() {
         originalParserProvider = DocxThemeAndStyles.parserProvider
+        originalStreamParserProvider = DocxThemeAndStyles.streamParserProvider
         DocxThemeAndStyles.parserProvider = { bytes -> JdkDomPullParser(bytes) }
+        DocxThemeAndStyles.streamParserProvider = { input -> JdkDomPullParser(input.readBytes()) }
     }
 
     @After
     fun tearDown() {
         DocxThemeAndStyles.parserProvider = originalParserProvider
+        DocxThemeAndStyles.streamParserProvider = originalStreamParserProvider
     }
 
     private fun buildDocxBytes(entries: Map<String, ByteArray>): ByteArray {
@@ -543,6 +547,210 @@ class DocxModelImporterTest {
 
             val linkBlk = doc.blocks.first { it.text == "Read documentation" }
             assertEquals("https://example.org/docs", linkBlk.hyperlinkUrl)
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun zipFileStreamingImportExtractsMediaAndParsesDocument() {
+        val fakePng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4)
+        val relsXml = """
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/banner.png"/>
+            </Relationships>
+        """.trimIndent()
+        val docXml = """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                        xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <w:body>
+                <w:p><w:r><w:t>Streamed heading line</w:t></w:r></w:p>
+                <w:p>
+                  <w:r>
+                    <w:drawing>
+                      <wp:inline>
+                        <wp:extent cx="3810000" cy="1905000"/>
+                        <a:graphic><a:graphicData><a:blip r:embed="rIdImg1"/></a:graphicData></a:graphic>
+                      </wp:inline>
+                    </w:drawing>
+                  </w:r>
+                </w:p>
+                <w:sectPr/>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val bytes = buildDocxBytes(
+            mapOf(
+                "word/_rels/document.xml.rels" to relsXml.toByteArray(Charsets.UTF_8),
+                "word/media/banner.png" to fakePng,
+                "word/document.xml" to docXml.toByteArray(Charsets.UTF_8)
+            )
+        )
+        val tmpDocx = File.createTempFile("shree_stream_test_", ".docx").apply { writeBytes(bytes) }
+        val cacheDir = File.createTempFile("shree_stream_media_", "").apply { delete(); mkdirs() }
+        try {
+            val doc = DocxModelImporter.importDocx(tmpDocx, cacheDir)
+            assertTrue(doc.blocks.any { it.text == "Streamed heading line" })
+            val imgBlk = doc.blocks.first { it.type == DocBlockType.IMAGE }
+            assertNotNull(imgBlk.imageUri)
+            assertTrue(imgBlk.imageUri!!.startsWith("file://"))
+            val extractedFile = File(imgBlk.imageUri!!.removePrefix("file://"))
+            assertTrue("Expected streamed media file to exist on disk", extractedFile.exists())
+            assertEquals(fakePng.size.toLong(), extractedFile.length())
+        } finally {
+            tmpDocx.delete()
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun editableVectorShapePreservesPresetGradientStrokeShadowRotationAndMultiLineText() {
+        val docXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                        xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                        xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+                        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <w:body>
+                <w:p>
+                  <w:r>
+                    <w:drawing>
+                      <wp:anchor>
+                        <wp:positionH><wp:align>center</wp:align></wp:positionH>
+                        <wp:extent cx="3810000" cy="1270000"/>
+                        <a:graphic>
+                          <a:graphicData>
+                            <wps:wsp>
+                              <wps:spPr>
+                                <a:xfrm rot="300000"/>
+                                <a:prstGeom prst="roundRect"/>
+                                <a:gradFill>
+                                  <a:gsLst>
+                                    <a:gs pos="0"><a:srgbClr val="1D4ED8"/></a:gs>
+                                    <a:gs pos="100000"><a:srgbClr val="6366F1"/></a:gs>
+                                  </a:gsLst>
+                                </a:gradFill>
+                                <a:ln w="19050"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill></a:ln>
+                                <a:effectLst><a:outerShdw/></a:effectLst>
+                              </wps:spPr>
+                              <wps:txbx>
+                                <w:txbxContent>
+                                  <w:p><w:r><w:t>Line One Title</w:t></w:r></w:p>
+                                  <w:p><w:r><w:t>Line Two Subtitle</w:t></w:r></w:p>
+                                </w:txbxContent>
+                              </wps:txbx>
+                            </wps:wsp>
+                          </a:graphicData>
+                        </a:graphic>
+                      </wp:anchor>
+                    </w:drawing>
+                  </w:r>
+                </w:p>
+                <w:sectPr/>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val doc = importFromEntries(mapOf("word/document.xml" to docXml))
+        val shapeBlocks = doc.blocks.filter { it.type == DocBlockType.TEXT_BOX }
+        assertEquals("Multi-line shape must collapse into one unified editable TEXT_BOX", 1, shapeBlocks.size)
+        val shape = shapeBlocks.first()
+        assertEquals("roundRect", shape.shapePreset)
+        assertEquals("#1D4ED8", shape.shapeFillHex)
+        assertEquals("#6366F1", shape.shapeGradientEndHex)
+        assertEquals("#0F172A", shape.shapeStrokeHex)
+        assertTrue("Shape stroke width must be parsed from EMU", shape.shapeStrokeWidthDp > 1f)
+        assertTrue("Shape outer shadow must be detected", shape.shapeHasShadow)
+        assertEquals(5f, shape.shapeRotationDeg, 0.1f)
+        assertTrue("Shape width ratio must be proportional", shape.shapeWidthRatio in 0.4f..1f)
+        assertTrue("Shape height must be parsed from wp:extent", shape.shapeHeightDp > 40f)
+        assertEquals("center", shape.floatingAlign)
+        assertEquals("Line One Title\nLine Two Subtitle", shape.text)
+        assertTrue(estimateDocBlockHeightDp(shape, 400f) >= shape.shapeHeightDp)
+    }
+
+    @Test
+    fun bodyWordArtTextpathImportsAsEditableWordArtBlock() {
+        val docXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                        xmlns:v="urn:schemas-microsoft-com:vml">
+              <w:body>
+                <w:p>
+                  <w:pict>
+                    <v:shape fillcolor="#2563EB">
+                      <v:textpath string="PROJECT REPORT"/>
+                    </v:shape>
+                  </w:pict>
+                </w:p>
+                <w:sectPr/>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val doc = importFromEntries(mapOf("word/document.xml" to docXml))
+        val art = doc.blocks.first { it.text == "PROJECT REPORT" }
+        assertEquals(DocBlockType.TEXT_BOX, art.type)
+        assertTrue(art.isWordArt)
+        assertEquals("#2563EB", art.shapeFillHex)
+        assertTrue(estimateDocBlockHeightDp(art, 400f) >= 28f)
+    }
+
+    @Test
+    fun floatingAnchoredImagePreservesRightAlignment() {
+        val fakePng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val relsXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rIdFloat" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/stamp.png"/>
+            </Relationships>
+        """.trimIndent()
+        val docXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                        xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                        xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+              <w:body>
+                <w:p>
+                  <w:r>
+                    <w:drawing>
+                      <wp:anchor>
+                        <wp:positionH><wp:align>right</wp:align></wp:positionH>
+                        <wp:extent cx="1828800" cy="1828800"/>
+                        <a:graphic>
+                          <a:graphicData>
+                            <pic:pic>
+                              <pic:blipFill><a:blip r:embed="rIdFloat"/></pic:blipFill>
+                            </pic:pic>
+                          </a:graphicData>
+                        </a:graphic>
+                      </wp:anchor>
+                    </w:drawing>
+                  </w:r>
+                </w:p>
+                <w:sectPr/>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val cacheDir = File.createTempFile("shree_float_img_", "").apply { delete(); mkdirs() }
+        try {
+            val doc = importFromEntries(
+                mapOf(
+                    "word/_rels/document.xml.rels" to relsXml,
+                    "word/media/stamp.png" to fakePng,
+                    "word/document.xml" to docXml
+                ),
+                mediaCacheDir = cacheDir
+            )
+            val img = doc.blocks.first { it.type == DocBlockType.IMAGE }
+            assertEquals("right", img.floatingAlign)
+            assertEquals(shree.office.model.HorizontalAlign.RIGHT, img.style.align)
         } finally {
             cacheDir.deleteRecursively()
         }

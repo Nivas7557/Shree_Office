@@ -102,24 +102,24 @@ fun WsBackstageView(
     val templates = when (suite) {
         WsSuiteApp.WRITER -> listOf(
             "doc_blank" to "Blank Document",
-            "doc_proposal_guide" to "Proposal & Starter Guide",
+            "doc_welcome_guide" to "Feature & Usage Guide",
+            "doc_exec_brief" to "Executive Brief",
             "doc_proposal" to "Official Letter",
-            "doc_resume" to "Resume (CV)",
-            "doc_meeting" to "Meeting Minutes"
+            "doc_resume" to "Modern Resume (CV)"
         )
         WsSuiteApp.SHEETS -> listOf(
             "xl_blank" to "Blank Workbook",
-            "xl_startup_guide" to "Startup Guide & KPI Model",
+            "xl_project_tracker" to "Project Budget & KPI",
             "xl_budget" to "Monthly Budget",
             "xl_gst" to "GST Sales Register",
             "xl_emi" to "Loan EMI Schedule"
         )
         WsSuiteApp.SLIDES -> listOf(
             "ppt_blank" to "Blank Presentation",
-            "ppt_startup_guide" to "Startup Pitch & Guide",
-            "ppt_pitch" to "Business Deck",
+            "ppt_strategy_deck" to "Feature & Strategy Deck",
+            "ppt_pitch" to "Executive Brief Deck",
             "ppt_review" to "Quarterly Review",
-            "ppt_product" to "Project Overview"
+            "ppt_product" to "Release Overview"
         )
     }
 

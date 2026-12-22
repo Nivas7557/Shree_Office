@@ -141,6 +141,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.IntOffset
@@ -154,6 +157,7 @@ import shree.office.model.Worksheet
 import shree.office.ui.components.CrystalFloatingPopup
 import shree.office.ui.components.LocalGlassPopupsEnabled
 import shree.office.ui.components.LocalTapAgainContextEnabled
+import shree.office.ui.components.renderNodeScrollLayer
 import shree.office.ui.components.springPressScale
 import shree.office.ui.theme.LocalCrystalTheme
 import kotlin.math.abs
@@ -232,10 +236,23 @@ fun WsFormulaBar(
                     .padding(horizontal = 9.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
+                val refHighlights = remember(formulaText) { extractFormulaRefHighlights(formulaText) }
+                val formulaColorTransform = remember(refHighlights, p.textPrimary) {
+                    if (refHighlights.isEmpty()) {
+                        VisualTransformation.None
+                    } else {
+                        VisualTransformation { input ->
+                            val styled = buildColoredFormulaAnnotatedString(input.text, refHighlights, p.textPrimary)
+                            val out = if (styled.length == input.text.length) styled else input
+                            TransformedText(out, safeIdentityOffsetMapping(input.text.length, out.length))
+                        }
+                    }
+                }
                 BasicTextField(
                     value = formulaText,
                     onValueChange = onFormulaChange,
                     singleLine = true,
+                    visualTransformation = formulaColorTransform,
                     textStyle = TextStyle(fontSize = 12.5.sp, color = p.textPrimary),
                     cursorBrush = SolidColor(p.sheetsGreen),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -765,7 +782,7 @@ fun WsSheetsGrid(
                             }
                         }
 
-                        Box(modifier = Modifier.horizontalScroll(hScroll)) {
+                        Box(modifier = Modifier.renderNodeScrollLayer().horizontalScroll(hScroll)) {
                             Row {
                                 for (c in 0 until numCols) {
                                     val rawColW = sheet.colWidthsDp[c] ?: defaultColW
@@ -996,7 +1013,7 @@ fun WsSheetsGrid(
                 }
 
                 // Scrollable Grid Rows
-                Row(modifier = Modifier.weight(1f).verticalScroll(vScroll)) {
+                Row(modifier = Modifier.weight(1f).renderNodeScrollLayer().verticalScroll(vScroll)) {
                     if (sheet.showHeadings) {
                         Box {
                             Column(modifier = Modifier.width(rowHeaderWidthDp)) {
@@ -1275,7 +1292,7 @@ fun WsSheetsGrid(
                             }
                         }
                     }
-                    Box(modifier = Modifier.horizontalScroll(hScroll)) {
+                    Box(modifier = Modifier.renderNodeScrollLayer().horizontalScroll(hScroll)) {
                         Column {
                         visibleRows.forEach { r ->
                             val rowH = ((sheet.rowHeightsDp[r] ?: defaultRowH) * scale).dp
@@ -1384,8 +1401,16 @@ fun WsSheetsGrid(
                                     val blueBreakColor = Color(0xFF2563EB)
                                     val breakOverlayMod = Modifier
 
+                                    val liveFormulaRefs = remember(liveFormulaText) {
+                                        if (liveFormulaText.trimStart().startsWith("=")) extractFormulaRefHighlights(liveFormulaText)
+                                        else emptyList()
+                                    }
+                                    val matchingFormulaRef = liveFormulaRefs.firstOrNull { it.range.contains(r, c) }
                                     val borderMod = when {
                                         isSelected -> Modifier.border(2.dp, p.sheetsGreen)
+                                        matchingFormulaRef != null -> Modifier
+                                            .background(matchingFormulaRef.color.copy(alpha = 0.09f))
+                                            .border(1.8.dp, matchingFormulaRef.color)
                                         isPrecedent -> Modifier.border(1.8.dp, blueBreakColor)
                                         isDependent -> Modifier.border(1.8.dp, Color(0xFFD97706))
                                         style?.borderMode == WsBorderMode.THICK_BOX -> Modifier.border(1.6.dp, p.gridTextPrimary)
@@ -1664,7 +1689,38 @@ fun WsSheetsGrid(
                             activeResizingRow = activeResizingRow,
                             isInlineEditing = isInlineEditing,
                             hasHeaderRangeSelection = effectiveRowRange != null || effectiveColRange != null || selectAll,
-                            onSelectCellRange = onSelectCellRange
+                            onSelectCellRange = onSelectCellRange,
+                            onAutoFillRange = { srcRange, targetRange ->
+                                val isVertical = targetRange.endRow > srcRange.endRow
+                                if (isVertical) {
+                                    for (cc in srcRange.startCol..srcRange.endCol) {
+                                        val srcVals = (srcRange.startRow..srcRange.endRow).map { rr ->
+                                            sheet.cells[wsCellKey(rr, cc)].orEmpty()
+                                        }
+                                        if (srcVals.all { it.isEmpty() }) continue
+                                        var step = 1
+                                        for (rr in (srcRange.endRow + 1)..targetRange.endRow) {
+                                            val next = computeAutoFillNextValue(srcVals, step, dRowPerStep = 1, dColPerStep = 0)
+                                            onSetCellValueDirect(rr, cc, next)
+                                            step++
+                                        }
+                                    }
+                                } else if (targetRange.endCol > srcRange.endCol) {
+                                    for (rr in srcRange.startRow..srcRange.endRow) {
+                                        val srcVals = (srcRange.startCol..srcRange.endCol).map { cc ->
+                                            sheet.cells[wsCellKey(rr, cc)].orEmpty()
+                                        }
+                                        if (srcVals.all { it.isEmpty() }) continue
+                                        var step = 1
+                                        for (cc in (srcRange.endCol + 1)..targetRange.endCol) {
+                                            val next = computeAutoFillNextValue(srcVals, step, dRowPerStep = 0, dColPerStep = 1)
+                                            onSetCellValueDirect(rr, cc, next)
+                                            step++
+                                        }
+                                    }
+                                }
+                                onSelectCellRange?.invoke(targetRange)
+                            }
                         )
 
                         if (viewMode == WsSheetViewMode.PAGE_BREAK) {

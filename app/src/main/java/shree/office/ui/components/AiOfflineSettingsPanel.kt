@@ -102,14 +102,13 @@ fun AiOfflineSettingsPanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Real-Time RAM & CPU Monitor Card
+        // 1. Live RAM & CPU Monitor strip (unboxed)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .crystalSurface(shape = RoundedCornerShape(18.dp), accentTint = docAccent)
-                .padding(14.dp)
+                .padding(vertical = 2.dp)
                 .testTag("ai_resource_monitor_card"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -121,20 +120,12 @@ fun AiOfflineSettingsPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(docAccent.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Speed,
-                            contentDescription = null,
-                            tint = docAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Speed,
+                        contentDescription = null,
+                        tint = docAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Column {
                         Text(
                             text = "Live Resource Monitor",
@@ -233,33 +224,26 @@ fun AiOfflineSettingsPanel(
             }
         }
 
-        // 2. Offline AI Runtime Preferences Card
+        HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder)
+
+        // 2. Offline AI Runtime Preferences (unboxed)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .crystalSurface(shape = RoundedCornerShape(18.dp), accentTint = violetAccent)
-                .padding(14.dp)
+                .padding(vertical = 2.dp)
                 .testTag("ai_offline_prefs_card"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(violetAccent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = null,
-                        tint = violetAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.Tune,
+                    contentDescription = null,
+                    tint = violetAccent,
+                    modifier = Modifier.size(18.dp)
+                )
                 Column {
                     Text(
                         text = "Offline Runtime Preferences",
@@ -430,71 +414,65 @@ fun AiOfflineSettingsPanel(
             }
         }
 
-        // 3. Storage & Cache Manager Card
+        HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder)
+
+        // 3. Local Cache & AI Weights Manager (unboxed hairline section)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .crystalSurface(shape = RoundedCornerShape(18.dp), accentTint = sheetAccent)
-                .padding(14.dp)
+                .padding(vertical = 2.dp)
                 .testTag("ai_storage_manager_card"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(sheetAccent.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Storage,
-                            contentDescription = null,
-                            tint = sheetAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "Local Cache & AI Weights",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.onSurface
-                        )
-                        Text(
-                            text = "Manage disk footprint inside private app storage",
-                            fontSize = 10.sp,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
+                Icon(
+                    imageVector = Icons.Default.Storage,
+                    contentDescription = null,
+                    tint = sheetAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Local Cache & AI Weights",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface
+                    )
+                    Text(
+                        text = "Private app storage footprint",
+                        fontSize = 10.sp,
+                        color = colors.onSurfaceVariant
+                    )
                 }
             }
 
             val cur = snapshot
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surfaceContainerHighest.copy(alpha = if (crystal.isDark) 0.24f else 0.42f))
+                    .padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 StorageStatChip(
-                    label = "App Cache",
+                    label = "Cache",
                     value = formatMbLabel(cur?.cacheSizeMb ?: 0f),
                     accent = docAccent,
                     modifier = Modifier.weight(1f)
                 )
+                Box(modifier = Modifier.width(0.6.dp).height(24.dp).background(crystal.hairlineBorder))
                 StorageStatChip(
                     label = "DOCX Media",
                     value = formatMbLabel(cur?.docxMediaCacheMb ?: 0f),
                     accent = slideAccent,
                     modifier = Modifier.weight(1f)
                 )
+                Box(modifier = Modifier.width(0.6.dp).height(24.dp).background(crystal.hairlineBorder))
                 StorageStatChip(
                     label = "AI Models",
                     value = formatMbLabel(cur?.modelsTotalMb ?: 0f),
@@ -503,26 +481,21 @@ fun AiOfflineSettingsPanel(
                 )
             }
 
-            // Per-model footprint breakdown rows
+            // Per-model footprint breakdown rows (flat hairline-divided)
             val installedEntries = AiSettingsStore.LOCAL_MODELS.mapNotNull { spec ->
                 val sizeMb = cur?.modelSizesMb?.get(spec.tier)
                 if (sizeMb != null && sizeMb > 0f) spec to sizeMb else null
             }
-            if (installedEntries.isEmpty()) {
-                Text(
-                    text = "No offline model weights downloaded yet (0 MB footprint).",
-                    fontSize = 11.sp,
-                    color = colors.onSurfaceVariant
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    installedEntries.forEach { (spec, sizeMb) ->
+            if (installedEntries.isNotEmpty()) {
+                Column {
+                    installedEntries.forEachIndexed { idx, (spec, sizeMb) ->
+                        if (idx > 0) {
+                            HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder)
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.surfaceContainerHighest.copy(alpha = 0.28f))
-                                .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                .padding(start = 4.dp, end = 0.dp, top = 2.dp, bottom = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -535,24 +508,16 @@ fun AiOfflineSettingsPanel(
                                     imageVector = Icons.Default.Memory,
                                     contentDescription = null,
                                     tint = sheetAccent,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Column {
-                                    Text(
-                                        text = spec.displayName,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = formatMbLabel(sizeMb),
-                                        fontSize = 10.sp,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        color = colors.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = "${spec.displayName} • ${formatMbLabel(sizeMb)}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             IconButton(
                                 onClick = {
@@ -566,7 +531,7 @@ fun AiOfflineSettingsPanel(
                                     imageVector = Icons.Outlined.DeleteOutline,
                                     contentDescription = "Delete ${spec.displayName}",
                                     tint = dangerAccent,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
@@ -574,7 +539,7 @@ fun AiOfflineSettingsPanel(
                 }
             }
 
-            // Cache & Model cleanup action buttons
+            // Compact cleanup action row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -594,8 +559,9 @@ fun AiOfflineSettingsPanel(
                             refreshSampleNow()
                         }
                     },
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(0.8.dp, docAccent.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(0.6.dp, docAccent.copy(alpha = 0.45f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -605,7 +571,7 @@ fun AiOfflineSettingsPanel(
                         imageVector = Icons.Default.DeleteSweep,
                         contentDescription = null,
                         tint = docAccent,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
@@ -620,12 +586,13 @@ fun AiOfflineSettingsPanel(
                 OutlinedButton(
                     onClick = { confirmClearModels = true },
                     enabled = installedEntries.isNotEmpty(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(
-                        0.8.dp,
-                        if (installedEntries.isNotEmpty()) dangerAccent.copy(alpha = 0.6f)
+                        0.6.dp,
+                        if (installedEntries.isNotEmpty()) dangerAccent.copy(alpha = 0.48f)
                         else crystal.hairlineBorder
                     ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -698,13 +665,14 @@ private fun ResourceSparkCard(
         animationSpec = tween(durationMillis = 420),
         label = "metric_progress"
     )
+    val linePath = remember { Path() }
+    val fillPath = remember { Path() }
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.surfaceContainerHighest.copy(alpha = 0.28f))
-            .border(0.55.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.surfaceContainerHighest.copy(alpha = 0.24f))
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
             text = title,
@@ -715,17 +683,17 @@ private fun ResourceSparkCard(
         )
         Text(
             text = primaryValue,
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.ExtraBold,
             fontFamily = JetBrainsMonoFamily,
             color = colors.onSurface,
             maxLines = 1
         )
-        // Compact animated sparkline graph
+        // Compact animated sparkline graph reusing pre-allocated Paths (zero GC per frame)
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
+                .height(22.dp)
         ) {
             val w = size.width
             val h = size.height
@@ -735,15 +703,16 @@ private fun ResourceSparkCard(
                     color = accent.copy(alpha = 0.6f),
                     start = Offset(0f, y),
                     end = Offset(w, y),
-                    strokeWidth = 2.dp.toPx()
+                    strokeWidth = 1.8.dp.toPx()
                 )
             } else {
                 val stepX = w / (samples.size - 1).coerceAtLeast(1)
-                val linePath = Path()
-                val fillPath = Path()
+                linePath.reset()
+                fillPath.reset()
+                val pad = 1.dp.toPx()
                 samples.forEachIndexed { idx, v ->
                     val x = idx * stepX
-                    val y = (h - 2.dp.toPx()) * (1f - v.coerceIn(0.02f, 1f)) + 1.dp.toPx()
+                    val y = (h - 2f * pad) * (1f - v.coerceIn(0.02f, 1f)) + pad
                     if (idx == 0) {
                         linePath.moveTo(x, y)
                         fillPath.moveTo(x, h)
@@ -758,13 +727,13 @@ private fun ResourceSparkCard(
                 drawPath(
                     path = fillPath,
                     brush = Brush.verticalGradient(
-                        colors = listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.02f))
+                        colors = listOf(accent.copy(alpha = 0.24f), accent.copy(alpha = 0.02f))
                     )
                 )
                 drawPath(
                     path = linePath,
                     color = accent,
-                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
             }
         }
@@ -774,12 +743,12 @@ private fun ResourceSparkCard(
             trackColor = accent.copy(alpha = 0.14f),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
+                .height(3.dp)
                 .clip(CircleShape)
         )
         Text(
             text = subValue,
-            fontSize = 9.5.sp,
+            fontSize = 9.sp,
             color = colors.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -796,13 +765,9 @@ private fun StorageStatChip(
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(accent.copy(alpha = 0.09f))
-            .border(0.55.dp, accent.copy(alpha = 0.24f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+        modifier = modifier.padding(horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         Text(
             text = label,
@@ -815,7 +780,7 @@ private fun StorageStatChip(
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = JetBrainsMonoFamily,
-            color = colors.onSurface,
+            color = accent,
             maxLines = 1
         )
     }

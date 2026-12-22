@@ -568,7 +568,8 @@ internal fun WsSheetsCellRangeOverlay(
     activeResizingRow: Pair<Int, Float>?,
     isInlineEditing: Boolean,
     hasHeaderRangeSelection: Boolean,
-    onSelectCellRange: ((WsCellRange?) -> Unit)?
+    onSelectCellRange: ((WsCellRange?) -> Unit)?,
+    onAutoFillRange: ((srcRange: WsCellRange, targetRange: WsCellRange) -> Unit)? = null
 ) {
     val p = LocalWsPalette.current
     val density = LocalDensity.current
@@ -687,6 +688,124 @@ internal fun WsSheetsCellRangeOverlay(
                             .clip(RoundedCornerShape(6.dp))
                             .background(p.sheetsGreen)
                             .padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            // Smart Blue Auto-Fill Handle (drag down or right to fill numbers, dates, months, labels & formulas)
+            if (onAutoFillRange != null) {
+                val srcRange = remember(rMin, cMin, rMax, cMax) {
+                    WsCellRange(rMin, cMin, rMax, cMax).normalized()
+                }
+                var isDraggingFill by remember { mutableStateOf(false) }
+                var fillPreview by remember { mutableStateOf<WsCellRange?>(null) }
+                var fillDeltaPx by remember { mutableStateOf(Offset.Zero) }
+                var fillStartDp by remember { mutableStateOf(Offset.Zero) }
+
+                fillPreview?.let { prev ->
+                    val pVisMinR = (visibleRowIndexMap[prev.startRow] ?: visMinR).coerceIn(0, visibleRows.lastIndex)
+                    val pVisMaxR = (visibleRowIndexMap[prev.endRow] ?: visMaxR).coerceIn(pVisMinR, visibleRows.lastIndex)
+                    val pLeft = colLeftOffsetsDp[prev.startCol.coerceIn(0, colLeftOffsetsDp.lastIndex)].dp
+                    val pRight = colLeftOffsetsDp[(prev.endCol + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)].dp
+                    val pTop = rowTopOffsetsDp[pVisMinR].dp
+                    val pBot = rowTopOffsetsDp[(pVisMaxR + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
+                    Box(
+                        modifier = Modifier
+                            .offset(x = pLeft, y = pTop)
+                            .width((pRight - pLeft).coerceAtLeast(16.dp))
+                            .height((pBot - pTop).coerceAtLeast(12.dp))
+                            .background(Color(0xFF2563EB).copy(alpha = 0.09f))
+                            .border(1.8.dp, Color(0xFF2563EB))
+                    )
+                    Text(
+                        text = "Fill → ${prev.formatRef()}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .offset(
+                                x = (pRight - 96.dp).coerceAtLeast(pLeft + 4.dp),
+                                y = (pBot - 24.dp).coerceAtLeast(pTop + 4.dp)
+                            )
+                            .zIndex(6f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF2563EB))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = ((selLeftDp + selRightDp) / 2 - 24.dp).coerceAtLeast(0.dp),
+                            y = (selBotDp - 24.dp).coerceAtLeast(0.dp)
+                        )
+                        .size(48.dp)
+                        .zIndex(4f)
+                        .pointerInput(srcRange, numCols, visibleRows, colLeftOffsetsDp, rowTopOffsetsDp) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    isDraggingFill = true
+                                    fillDeltaPx = Offset.Zero
+                                    fillStartDp = Offset(
+                                        (colLeftOffsetsDp[cMin] + colLeftOffsetsDp[(cMax + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)]) / 2f,
+                                        rowTopOffsetsDp[(visMaxR + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)]
+                                    )
+                                    fillPreview = srcRange
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    fillDeltaPx += dragAmount
+                                    val dxDp = with(density) { fillDeltaPx.x.toDp().value }
+                                    val dyDp = with(density) { fillDeltaPx.y.toDp().value }
+                                    val isVert = kotlin.math.abs(dyDp) >= kotlin.math.abs(dxDp)
+                                    if (isVert && dyDp > 6f) {
+                                        val targetY = fillStartDp.y + dyDp
+                                        var bestVisR = visMaxR
+                                        for (vi in visMaxR until visibleRows.size) {
+                                            val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
+                                            if (targetY >= mid) bestVisR = vi
+                                        }
+                                        val targetR = visibleRows[bestVisR]
+                                        fillPreview = if (targetR > srcRange.endRow) {
+                                            WsCellRange(srcRange.startRow, srcRange.startCol, targetR, srcRange.endCol)
+                                        } else srcRange
+                                    } else if (!isVert && dxDp > 8f) {
+                                        val targetX = colLeftOffsetsDp[(cMax + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)] + dxDp
+                                        var bestC = cMax
+                                        for (cc in cMax until numCols) {
+                                            val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
+                                            if (targetX >= mid) bestC = cc
+                                        }
+                                        fillPreview = if (bestC > srcRange.endCol) {
+                                            WsCellRange(srcRange.startRow, srcRange.startCol, srcRange.endRow, bestC)
+                                        } else srcRange
+                                    }
+                                },
+                                onDragEnd = {
+                                    val tgt = fillPreview
+                                    if (tgt != null && tgt != srcRange) {
+                                        onAutoFillRange(srcRange, tgt)
+                                    }
+                                    isDraggingFill = false
+                                    fillPreview = null
+                                },
+                                onDragCancel = {
+                                    isDraggingFill = false
+                                    fillPreview = null
+                                }
+                            )
+                        }
+                        .testTag("ws_cell_autofill_handle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (isDraggingFill) 13.dp else 10.dp)
+                            .shadow(2.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(Color(0xFF2563EB))
+                            .border(1.4.dp, Color.White, CircleShape)
                     )
                 }
             }

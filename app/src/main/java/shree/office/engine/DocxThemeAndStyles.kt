@@ -4,6 +4,7 @@ import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import shree.office.model.HorizontalAlign
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -19,7 +20,17 @@ internal object DocxThemeAndStyles {
         }
     }
 
+    internal var streamParserProvider: (InputStream) -> XmlPullParser = { input ->
+        XmlPullParserFactory.newInstance().apply {
+            isNamespaceAware = false
+        }.newPullParser().apply {
+            setInput(input, "UTF-8")
+        }
+    }
+
     fun newParser(bytes: ByteArray): XmlPullParser = parserProvider(bytes)
+
+    fun newStreamParser(input: InputStream): XmlPullParser = streamParserProvider(input)
 
     fun localName(raw: String?): String = raw?.substringAfter(':') ?: ""
 

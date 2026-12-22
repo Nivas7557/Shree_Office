@@ -1,5 +1,9 @@
 package shree.office.engine
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
 import org.xmlpull.v1.XmlPullParser
 import shree.office.engine.DocxThemeAndStyles.BorderEdge
 import shree.office.engine.DocxThemeAndStyles.ParaProps
@@ -12,6 +16,7 @@ import shree.office.engine.DocxThemeAndStyles.mapAlignment
 import shree.office.engine.DocxThemeAndStyles.mapWordHighlight
 import shree.office.engine.DocxThemeAndStyles.mapWordSymbolGlyph
 import shree.office.engine.DocxThemeAndStyles.newParser
+import shree.office.engine.DocxThemeAndStyles.newStreamParser
 import shree.office.engine.DocxThemeAndStyles.normalizeHex6
 import shree.office.engine.DocxThemeAndStyles.parseBorderEdge
 import shree.office.engine.DocxThemeAndStyles.parseOoxmlBool
@@ -28,10 +33,13 @@ import shree.office.model.PageSetup
 import shree.office.model.PaperTheme
 import shree.office.model.TextFormatStyle
 import shree.office.model.VerticalAlign
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -41,6 +49,13 @@ import kotlin.math.roundToInt
 // numbering.xml multi-level markers, mc:AlternateContent Choice/Fallback filtering,
 // rich merged tables (gridCol widths, gridSpan, vMerge rowSpan, borders, fills, inline runs),
 // embedded word/media/ image extraction, hyperlinks, txbxContent shapes, and titlePg headers/footers.
+// Progressive chunk emitted during large .docx streaming so UI renders page 1 immediately
+data class DocxLoadChunk(
+    val document: DocDocument,
+    val isComplete: Boolean,
+    val loadedBlocks: Int
+)
+
 internal object DocxModelImporter {
 
     private const val MAX_MEDIA_BYTES = 5 * 1024 * 1024
@@ -76,6 +91,179 @@ internal object DocxModelImporter {
         var footerFirstRid: String? = null
     )
 
+    // Streams .docx directly from ZipFile on disk: zero full-archive ByteArray buffering for document.xml or media images
+    fun importDocx(file: File, mediaCacheDir: File? = null): DocDocument {
+        return try {
+            ZipFile(file).use { zip ->
+                val entries = mutableMapOf<String, ByteArray>()
+                val extractedMediaUris = mutableMapOf<String, String>()
+                val docMediaDir = mediaCacheDir?.let { base ->
+                    val key = "${file.name}:${file.length()}:${file.lastModified()}"
+                    val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+                    val hashPrefix = digest.take(6).joinToString("") { "%02x".format(it) }
+                    File(base, hashPrefix).apply { mkdirs() }
+                }
+
+                var documentEntry: java.util.zip.ZipEntry? = null
+                val enumEntries = zip.entries()
+                while (enumEntries.hasMoreElements()) {
+                    val ze = enumEntries.nextElement()
+                    if (ze.isDirectory) continue
+                    val lower = ze.name.replace('\\', '/').lowercase(Locale.US)
+                    when {
+                        lower == "word/document.xml" -> documentEntry = ze
+                        lower == "word/_rels/document.xml.rels" ||
+                            lower == "word/styles.xml" ||
+                            lower == "word/numbering.xml" ||
+                            lower == "word/theme/theme1.xml" ||
+                            lower == "word/settings.xml" ||
+                            lower.startsWith("word/header") ||
+                            lower.startsWith("word/footer") -> {
+                            zip.getInputStream(ze).use { ins -> entries[lower] = ins.readBytes() }
+                        }
+                        lower.startsWith("word/media/") && docMediaDir != null -> {
+                            val ext = lower.substringAfterLast('.', "png")
+                            if (ext in SUPPORTED_MEDIA_EXTS && (ze.size <= 0L || ze.size <= MAX_MEDIA_BYTES)) {
+                                val safeName = lower.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                                val outFile = File(docMediaDir, safeName)
+                                runCatching {
+                                    if (!outFile.exists() || (ze.size > 0L && outFile.length() != ze.size)) {
+                                        zip.getInputStream(ze).use { ins ->
+                                            FileOutputStream(outFile).use { out ->
+                                                val buf = ByteArray(8192)
+                                                var written = 0L
+                                                while (true) {
+                                                    val n = ins.read(buf)
+                                                    if (n <= 0) break
+                                                    written += n
+                                                    if (written > MAX_MEDIA_BYTES) break
+                                                    out.write(buf, 0, n)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (outFile.exists() && outFile.length() in 1L..MAX_MEDIA_BYTES) {
+                                        val absPath = outFile.absolutePath.replace('\\', '/')
+                                        extractedMediaUris[lower] = if (absPath.startsWith("/")) "file://$absPath" else "file:///$absPath"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val targetDoc = documentEntry ?: return DocDocument()
+                zip.getInputStream(targetDoc).use { raw ->
+                    BufferedInputStream(raw, 16 * 1024).use { buffered ->
+                        parseDocxFromParser(
+                            p = newStreamParser(buffered),
+                            entries = entries,
+                            extractedMediaUris = extractedMediaUris
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Fallback for rare archives with missing/non-standard ZIP central directory headers
+            file.inputStream().use { importDocx(it, mediaCacheDir) }
+        }
+    }
+
+    // Streams .docx progressively: emits the first ~60 blocks immediately and chunks the rest on Dispatchers.IO
+    fun importDocxProgressive(
+        file: File,
+        mediaCacheDir: File? = null,
+        initialBatchSize: Int = 60,
+        chunkSize: Int = 80
+    ): Flow<DocxLoadChunk> = channelFlow {
+        val zip = try {
+            ZipFile(file)
+        } catch (_: Exception) {
+            val full = file.inputStream().use { importDocx(it, mediaCacheDir) }
+            send(DocxLoadChunk(full, isComplete = true, loadedBlocks = full.blocks.size))
+            return@channelFlow
+        }
+        zip.use { archive ->
+            val entries = mutableMapOf<String, ByteArray>()
+            val extractedMediaUris = mutableMapOf<String, String>()
+            val docMediaDir = mediaCacheDir?.let { base ->
+                val key = "${file.name}:${file.length()}:${file.lastModified()}"
+                val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+                val hashPrefix = digest.take(6).joinToString("") { "%02x".format(it) }
+                File(base, hashPrefix).apply { mkdirs() }
+            }
+            var documentEntry: java.util.zip.ZipEntry? = null
+            val enumEntries = archive.entries()
+            while (enumEntries.hasMoreElements()) {
+                val ze = enumEntries.nextElement()
+                if (ze.isDirectory) continue
+                val lower = ze.name.replace('\\', '/').lowercase(Locale.US)
+                when {
+                    lower == "word/document.xml" -> documentEntry = ze
+                    lower == "word/_rels/document.xml.rels" ||
+                        lower == "word/styles.xml" ||
+                        lower == "word/numbering.xml" ||
+                        lower == "word/theme/theme1.xml" ||
+                        lower == "word/settings.xml" ||
+                        lower.startsWith("word/header") ||
+                        lower.startsWith("word/footer") -> {
+                        archive.getInputStream(ze).use { ins -> entries[lower] = ins.readBytes() }
+                    }
+                    lower.startsWith("word/media/") && docMediaDir != null -> {
+                        val ext = lower.substringAfterLast('.', "png")
+                        if (ext in SUPPORTED_MEDIA_EXTS && (ze.size <= 0L || ze.size <= MAX_MEDIA_BYTES)) {
+                            val safeName = lower.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                            val outFile = File(docMediaDir, safeName)
+                            runCatching {
+                                if (!outFile.exists() || (ze.size > 0L && outFile.length() != ze.size)) {
+                                    archive.getInputStream(ze).use { ins ->
+                                        FileOutputStream(outFile).use { out -> ins.copyTo(out) }
+                                    }
+                                }
+                                if (outFile.exists() && outFile.length() in 1L..MAX_MEDIA_BYTES) {
+                                    val absPath = outFile.absolutePath.replace('\\', '/')
+                                    extractedMediaUris[lower] = if (absPath.startsWith("/")) "file://$absPath" else "file:///$absPath"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            val targetDoc = documentEntry
+            if (targetDoc == null) {
+                send(DocxLoadChunk(DocDocument(), isComplete = true, loadedBlocks = 0))
+                return@channelFlow
+            }
+            var emittedAny = false
+            val finalDoc = archive.getInputStream(targetDoc).use { raw ->
+                BufferedInputStream(raw, 16 * 1024).use { buffered ->
+                    parseDocxFromParser(
+                        p = newStreamParser(buffered),
+                        entries = entries,
+                        extractedMediaUris = extractedMediaUris,
+                        initialBatchSize = initialBatchSize.coerceAtLeast(10),
+                        chunkSize = chunkSize.coerceAtLeast(20),
+                        onProgressiveSnapshot = { snapshot ->
+                            emittedAny = true
+                            trySend(
+                                DocxLoadChunk(
+                                    document = DocDocument(blocks = snapshot),
+                                    isComplete = false,
+                                    loadedBlocks = snapshot.size
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+            if (!emittedAny || finalDoc.blocks.isNotEmpty()) {
+                send(DocxLoadChunk(finalDoc, isComplete = true, loadedBlocks = finalDoc.blocks.size))
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private val SUPPORTED_MEDIA_EXTS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+
     fun importDocx(input: InputStream, mediaCacheDir: File? = null): DocDocument {
         val entries = mutableMapOf<String, ByteArray>()
         val mediaEntries = mutableMapOf<String, ByteArray>()
@@ -106,19 +294,33 @@ internal object DocxModelImporter {
         }
 
         val docBytes = entries["word/document.xml"] ?: return DocDocument()
+        // Deterministic cache dir keyed by document.xml SHA-256 prefix so re-opening reuses extracted images
+        val extractedMediaUris = extractMediaFiles(mediaEntries, docBytes, mediaCacheDir)
+        return parseDocxFromParser(
+            p = newParser(docBytes),
+            entries = entries,
+            extractedMediaUris = extractedMediaUris
+        )
+    }
+
+    private fun parseDocxFromParser(
+        p: XmlPullParser,
+        entries: Map<String, ByteArray>,
+        extractedMediaUris: Map<String, String>,
+        initialBatchSize: Int = Int.MAX_VALUE,
+        chunkSize: Int = Int.MAX_VALUE,
+        onProgressiveSnapshot: ((List<DocBlock>) -> Unit)? = null
+    ): DocDocument {
         val rels = parseRels(entries["word/_rels/document.xml.rels"])
         val theme = parseTheme(entries["word/theme/theme1.xml"])
         val stylesheet = parseStyles(entries["word/styles.xml"], theme)
         val numbering = DocxThemeAndStyles.NumberingResolver(entries["word/numbering.xml"])
 
-        // Deterministic cache dir keyed by document.xml SHA-256 prefix so re-opening reuses extracted images
-        val extractedMediaUris = extractMediaFiles(mediaEntries, docBytes, mediaCacheDir)
-
         val sect = SectInfo()
         val blocks = mutableListOf<DocBlock>()
         var prevParaStyleId: String? = null
+        var nextEmitAt = initialBatchSize
 
-        val p = newParser(docBytes)
         var ev = p.eventType
         while (ev != XmlPullParser.END_DOCUMENT) {
             if (ev == XmlPullParser.START_TAG) {
@@ -151,6 +353,10 @@ internal object DocxModelImporter {
                         if (tableBlock != null) blocks.add(tableBlock)
                         prevParaStyleId = null
                     }
+                }
+                if (onProgressiveSnapshot != null && blocks.size >= nextEmitAt) {
+                    onProgressiveSnapshot(blocks.toList())
+                    nextEmitAt = blocks.size + chunkSize
                 }
             }
             ev = p.next()
@@ -375,15 +581,25 @@ internal object DocxModelImporter {
         var inText = false
         var curExtentWpt = 0f
         var curExtentHpt = 0f
+        var curShapePreset = ""
         var curShapeFillHex: String? = null
+        var curShapeGradientEndHex: String? = null
         var curShapeHasStroke = false
         var curShapeStrokeHex: String? = null
+        var curShapeStrokeWidthDp = 0f
         var curShapeExplicitNoFill = false
+        var curShapeHasShadow = false
+        var curShapeRotationDeg = 0f
+        var curFloatingAlign = ""
         var inShapeProps = false
         var inShapeLn = false
         var inSolidFill = false
+        var inGradFill = false
         var inDrawing = false
         var inPict = false
+        var inAnchor = false
+        var inPositionH = false
+        var inPosAlign = false
 
         fun flushRun() {
             if (curRunText.isNotEmpty()) {
@@ -418,13 +634,23 @@ internal object DocxModelImporter {
                         }
                         "txbxContent" -> {
                             flushRun()
+                            val wRatio = if (curExtentWpt > 4f) (curExtentWpt / contentWidthPt).coerceIn(0.22f, 1.0f) else 0f
+                            val hDp = if (curExtentHpt > 4f) (curExtentHpt * 0.78f).coerceIn(24f, 360f) else 0f
                             val txbxBlocks = readTextBoxBlocks(
                                 p = p,
                                 theme = theme,
                                 stylesheet = stylesheet,
                                 numbering = numbering,
+                                shapePreset = curShapePreset,
                                 shapeFillHex = if (curShapeExplicitNoFill) null else curShapeFillHex,
-                                shapeStrokeHex = if (curShapeHasStroke) curShapeStrokeHex else null
+                                shapeGradientEndHex = if (curShapeExplicitNoFill) null else curShapeGradientEndHex,
+                                shapeStrokeHex = if (curShapeHasStroke) curShapeStrokeHex else null,
+                                shapeStrokeWidthDp = if (curShapeHasStroke) curShapeStrokeWidthDp else 0f,
+                                shapeWidthRatio = wRatio,
+                                shapeHeightDp = hDp,
+                                shapeHasShadow = curShapeHasShadow,
+                                shapeRotationDeg = curShapeRotationDeg,
+                                floatingAlign = curFloatingAlign
                             )
                             embeddedExtras.addAll(txbxBlocks)
                             continue
@@ -436,13 +662,32 @@ internal object DocxModelImporter {
                         "drawing" -> {
                             inDrawing = true
                             curExtentWpt = 0f; curExtentHpt = 0f
-                            curShapeFillHex = null; curShapeHasStroke = false; curShapeStrokeHex = null; curShapeExplicitNoFill = false
+                            curShapePreset = ""
+                            curShapeFillHex = null; curShapeGradientEndHex = null
+                            curShapeHasStroke = false; curShapeStrokeHex = null; curShapeStrokeWidthDp = 0f
+                            curShapeExplicitNoFill = false
+                            curShapeHasShadow = false; curShapeRotationDeg = 0f
+                            curFloatingAlign = ""
+                            inAnchor = false; inPositionH = false; inPosAlign = false
                         }
                         "pict" -> {
                             inPict = true
-                            curShapeFillHex = null; curShapeHasStroke = false; curShapeStrokeHex = null; curShapeExplicitNoFill = false
+                            curShapePreset = ""
+                            curShapeFillHex = null; curShapeGradientEndHex = null
+                            curShapeHasStroke = false; curShapeStrokeHex = null; curShapeStrokeWidthDp = 0f
+                            curShapeExplicitNoFill = false
+                            curShapeHasShadow = false; curShapeRotationDeg = 0f
+                            curFloatingAlign = ""
                         }
-                        "shape", "rect", "roundrect" -> if (inPict) {
+                        "anchor" -> if (inDrawing) inAnchor = true
+                        "positionH" -> if (inAnchor) inPositionH = true
+                        "align" -> if (inPositionH) inPosAlign = true
+                        "shape", "rect", "roundrect", "oval" -> if (inPict) {
+                            curShapePreset = when (tag) {
+                                "roundrect" -> "roundRect"
+                                "oval" -> "ellipse"
+                                else -> "rect"
+                            }
                             val filled = attr(p, "filled")
                             val stroked = attr(p, "stroked")
                             if (filled.equals("f", true) || filled.equals("false", true)) curShapeExplicitNoFill = true
@@ -453,22 +698,84 @@ internal object DocxModelImporter {
                                 curShapeStrokeHex = it
                             }
                         }
+                        "textpath" -> if (inPict) {
+                            val artText = attr(p, "string")?.trim().orEmpty()
+                            if (artText.isNotEmpty() && !isDecorativeTextureText(artText)) {
+                                flushRun()
+                                embeddedExtras.add(
+                                    DocBlock(
+                                        type = DocBlockType.TEXT_BOX,
+                                        text = artText,
+                                        isWordArt = true,
+                                        isExplicitStyle = true,
+                                        shapeFillHex = if (curShapeExplicitNoFill) "" else curShapeFillHex.orEmpty(),
+                                        shapeGradientEndHex = curShapeGradientEndHex.orEmpty(),
+                                        shapeStrokeHex = if (curShapeHasStroke) curShapeStrokeHex.orEmpty() else "",
+                                        shapeHasShadow = true,
+                                        floatingAlign = curFloatingAlign.ifBlank { "center" },
+                                        style = TextFormatStyle(
+                                            fontSizeSp = 22f,
+                                            bold = true,
+                                            align = HorizontalAlign.CENTER,
+                                            spaceBeforeDp = 4f,
+                                            spaceAfterDp = 6
+                                        )
+                                    )
+                                )
+                            }
+                        }
+                        "prstGeom" -> if (inDrawing || inShapeProps) {
+                            val prst = attr(p, "prst")?.trim().orEmpty()
+                            if (prst.isNotEmpty()) curShapePreset = prst
+                        }
+                        "xfrm" -> if (inShapeProps) {
+                            val rawRot = attr(p, "rot")?.toFloatOrNull()
+                            if (rawRot != null) {
+                                var deg = (rawRot / 60000f) % 360f
+                                if (deg > 180f) deg -= 360f
+                                if (deg < -180f) deg += 360f
+                                curShapeRotationDeg = deg
+                            }
+                        }
+                        "outerShdw" -> if (inShapeProps || inDrawing) curShapeHasShadow = true
                         "spPr" -> if (inDrawing) inShapeProps = true
-                        "ln" -> if (inShapeProps) { inShapeLn = true; curShapeHasStroke = true }
+                        "ln" -> if (inShapeProps) {
+                            inShapeLn = true
+                            curShapeHasStroke = true
+                            val wEmu = attr(p, "w")?.toFloatOrNull()
+                            if (wEmu != null && wEmu > 0f) {
+                                curShapeStrokeWidthDp = ((wEmu / 12700f) * 0.78f).coerceIn(0.5f, 4.5f)
+                            }
+                        }
                         "noFill" -> {
                             if (inShapeLn) curShapeHasStroke = false
                             else if (inShapeProps) curShapeExplicitNoFill = true
                         }
                         "solidFill" -> if (inShapeProps) inSolidFill = true
-                        "srgbClr" -> if (inSolidFill) {
+                        "gradFill" -> if (inShapeProps) inGradFill = true
+                        "srgbClr" -> if (inSolidFill || inGradFill) {
                             normalizeHex6(attr(p, "val"))?.let { hex ->
-                                if (inShapeLn) curShapeStrokeHex = hex else curShapeFillHex = hex
+                                when {
+                                    inShapeLn -> curShapeStrokeHex = hex
+                                    inGradFill -> {
+                                        if (curShapeFillHex == null) curShapeFillHex = hex
+                                        else curShapeGradientEndHex = hex
+                                    }
+                                    else -> curShapeFillHex = hex
+                                }
                             }
                         }
-                        "schemeClr" -> if (inSolidFill) {
+                        "schemeClr" -> if (inSolidFill || inGradFill) {
                             val sc = attr(p, "val")
                             theme.colors[sc]?.let { hex ->
-                                if (inShapeLn) curShapeStrokeHex = hex else curShapeFillHex = hex
+                                when {
+                                    inShapeLn -> curShapeStrokeHex = hex
+                                    inGradFill -> {
+                                        if (curShapeFillHex == null) curShapeFillHex = hex
+                                        else curShapeGradientEndHex = hex
+                                    }
+                                    else -> curShapeFillHex = hex
+                                }
                             }
                         }
                         "extent" -> if (inDrawing) {
@@ -486,6 +793,12 @@ internal object DocxModelImporter {
                                     flushRun()
                                     val wRatio = if (curExtentWpt > 4f) (curExtentWpt / contentWidthPt).coerceIn(0.15f, 1.0f) else 0f
                                     val aspect = if (curExtentWpt > 4f && curExtentHpt > 4f) (curExtentWpt / curExtentHpt).coerceIn(0.25f, 6.0f) else 0f
+                                    val effAlign = when (curFloatingAlign.lowercase(Locale.US)) {
+                                        "right" -> HorizontalAlign.RIGHT
+                                        "center" -> HorizontalAlign.CENTER
+                                        "left" -> HorizontalAlign.LEFT
+                                        else -> pPr.align ?: HorizontalAlign.CENTER
+                                    }
                                     embeddedExtras.add(
                                         DocBlock(
                                             type = DocBlockType.IMAGE,
@@ -493,8 +806,11 @@ internal object DocxModelImporter {
                                             imageUri = uri,
                                             imageWidthRatio = wRatio,
                                             imageAspectRatio = aspect,
+                                            floatingAlign = curFloatingAlign,
+                                            shapeRotationDeg = curShapeRotationDeg,
+                                            shapeHasShadow = curShapeHasShadow,
                                             isExplicitStyle = true,
-                                            style = TextFormatStyle(align = pPr.align ?: HorizontalAlign.CENTER, spaceAfterDp = 4)
+                                            style = TextFormatStyle(align = effAlign, spaceAfterDp = 4)
                                         )
                                     )
                                 }
@@ -604,13 +920,21 @@ internal object DocxModelImporter {
                     }
                 }
                 XmlPullParser.TEXT -> {
-                    if (inText && inRun) {
-                        curRunText.append(p.text ?: "")
+                    val txt = p.text ?: ""
+                    if (inPosAlign && txt.isNotBlank()) {
+                        val a = txt.trim().lowercase(Locale.US)
+                        if (a in setOf("left", "center", "right")) curFloatingAlign = a
+                    } else if (inText && inRun) {
+                        curRunText.append(txt)
                     }
                 }
                 XmlPullParser.END_TAG -> {
                     when (tag) {
                         "t" -> inText = false
+                        "align" -> inPosAlign = false
+                        "positionH" -> inPositionH = false
+                        "anchor" -> inAnchor = false
+                        "gradFill" -> inGradFill = false
                         "solidFill" -> inSolidFill = false
                         "ln" -> inShapeLn = false
                         "spPr" -> inShapeProps = false
@@ -666,14 +990,22 @@ internal object DocxModelImporter {
         return results
     }
 
-    // Parses inner <w:txbxContent> paragraphs preserving full formatting and ONLY real parent shape fill/stroke
+    // Parses inner <w:txbxContent> paragraphs preserving full formatting and real parent shape geometry/gradient/shadow
     private fun readTextBoxBlocks(
         p: XmlPullParser,
         theme: DocxThemeAndStyles.ThemeData,
         stylesheet: DocxThemeAndStyles.StylesheetData,
         numbering: DocxThemeAndStyles.NumberingResolver,
-        shapeFillHex: String?,
-        shapeStrokeHex: String?
+        shapePreset: String = "",
+        shapeFillHex: String? = null,
+        shapeGradientEndHex: String? = null,
+        shapeStrokeHex: String? = null,
+        shapeStrokeWidthDp: Float = 0f,
+        shapeWidthRatio: Float = 0f,
+        shapeHeightDp: Float = 0f,
+        shapeHasShadow: Boolean = false,
+        shapeRotationDeg: Float = 0f,
+        floatingAlign: String = ""
     ): List<DocBlock> {
         val innerBlocks = mutableListOf<DocBlock>()
         var depth = 1
@@ -708,12 +1040,44 @@ internal object DocxModelImporter {
         val combinedText = innerBlocks.joinToString("\n") { it.text }
         if (isDecorativeTextureText(combinedText)) return emptyList()
 
-        // Apply real shape fill/border only when explicitly defined in XML (never invent gray boxes!)
-        val validFill = shapeFillHex?.takeUnless { it.equals("#FFFFFF", true) }
+        val validFill = shapeFillHex?.takeUnless { it.equals("#FFFFFF", true) }.orEmpty()
+        val validGradEnd = shapeGradientEndHex.orEmpty()
+        val hasShapeVisual = shapePreset.isNotBlank() || validFill.isNotEmpty() || validGradEnd.isNotEmpty() ||
+            shapeStrokeHex != null || shapeHasShadow || shapeRotationDeg != 0f
+
+        // Collapse multi-line text inside a vector shape into ONE unified editable TEXT_BOX block
+        // so rounded boxes, ovals, arrows, diamonds, and callouts stay intact as a single MS Word object
+        if (hasShapeVisual && innerBlocks.size <= 8) {
+            val first = innerBlocks.first()
+            return listOf(
+                first.copy(
+                    type = DocBlockType.TEXT_BOX,
+                    text = combinedText,
+                    inlineSpans = if (innerBlocks.size == 1) first.inlineSpans else emptyList(),
+                    shapePreset = shapePreset.ifBlank { "rect" },
+                    shapeFillHex = validFill,
+                    shapeGradientEndHex = validGradEnd,
+                    shapeStrokeHex = shapeStrokeHex.orEmpty(),
+                    shapeStrokeWidthDp = shapeStrokeWidthDp,
+                    shapeWidthRatio = shapeWidthRatio,
+                    shapeHeightDp = shapeHeightDp,
+                    shapeHasShadow = shapeHasShadow,
+                    shapeRotationDeg = shapeRotationDeg,
+                    floatingAlign = floatingAlign,
+                    borderColorHex = shapeStrokeHex.orEmpty(),
+                    style = first.style.copy(
+                        paragraphShadingHex = first.style.paragraphShadingHex.ifBlank { validFill }
+                    ),
+                    isExplicitStyle = true
+                )
+            )
+        }
+
+        // Plain multi-paragraph text flow fallback (preserves per-paragraph styling without boxing everything)
         return innerBlocks.mapIndexed { idx, blk ->
             blk.copy(
                 style = blk.style.copy(
-                    paragraphShadingHex = blk.style.paragraphShadingHex.ifBlank { validFill.orEmpty() },
+                    paragraphShadingHex = blk.style.paragraphShadingHex.ifBlank { validFill },
                     paragraphBorder = blk.style.paragraphBorder || (shapeStrokeHex != null && idx == 0 && innerBlocks.size == 1)
                 ),
                 borderColorHex = blk.borderColorHex.ifBlank { shapeStrokeHex.orEmpty() },

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import shree.office.engine.EvalValue
+import shree.office.engine.FormulaDependencyGraph
 import shree.office.engine.FormulaEngine
 import shree.office.model.FileEntry
 import shree.office.model.SheetWorkbook
@@ -406,22 +407,117 @@ fun wsParseCellKey(key: String): Pair<Int, Int>? {
     return (rowNum - 1).coerceAtLeast(0) to (col - 1).coerceAtLeast(0)
 }
 
+private fun wsFormatEvalValue(v: EvalValue): String = when (v) {
+    is EvalValue.Num -> formatCleanNum(v.value)
+    is EvalValue.Str -> v.value
+    is EvalValue.Bool -> if (v.value) "TRUE" else "FALSE"
+    is EvalValue.Err -> v.code
+    EvalValue.Empty -> ""
+    is EvalValue.Matrix -> v.topLeft().asPlainString()
+}
+
 // Evaluates entire worksheet using Shree Office's 190+ formula engine
 fun wsEvaluateSheetWithEngine(workbook: SheetWorkbook, sheetIndex: Int): Map<String, String> {
     return try {
         val result = FormulaEngine.evaluateWorksheetFull(workbook, sheetIndex)
-        result.values.mapValues { (_, v) ->
-            when (v) {
-                is EvalValue.Num -> formatCleanNum(v.value)
-                is EvalValue.Str -> v.value
-                is EvalValue.Bool -> if (v.value) "TRUE" else "FALSE"
-                is EvalValue.Err -> v.code
-                EvalValue.Empty -> ""
-                is EvalValue.Matrix -> v.topLeft().asPlainString()
-            }
-        }
+        result.values.mapValues { (_, v) -> wsFormatEvalValue(v) }
     } catch (_: Exception) {
         emptyMap()
+    }
+}
+
+// Stateful DAG-backed evaluator: recalculates only changed cells and their topological dependents
+// during live typing/editing, falling back to full rebuild on sheet switch or bulk paste (>25 cells).
+class WsIncrementalFormulaEvaluator {
+    private val graph = FormulaDependencyGraph()
+    private var lastSheetId: String? = null
+    private var lastSheetCount: Int = -1
+    private var lastNamedRanges: Map<String, String> = emptyMap()
+    private var lastCellsSnapshot: Map<String, String> = emptyMap()
+    private var rawEvalCache: Map<String, EvalValue> = emptyMap()
+    private var formattedCache: Map<String, String> = emptyMap()
+
+    fun evaluate(
+        workbook: SheetWorkbook,
+        sheetIndex: Int,
+        cells: Map<String, String>,
+        namedRanges: Map<String, String>
+    ): Map<String, String> {
+        val sheet = workbook.sheets.getOrNull(sheetIndex) ?: return emptyMap()
+        val sheetId = sheet.id
+        val needsFullRebuild = lastSheetId != sheetId ||
+            lastSheetCount != workbook.sheets.size ||
+            lastNamedRanges != namedRanges ||
+            rawEvalCache.isEmpty()
+
+        return try {
+            if (needsFullRebuild) {
+                runFullRebuild(workbook, sheetIndex, sheetId, cells, namedRanges)
+            } else {
+                val changedKeys = diffChangedKeys(lastCellsSnapshot, cells)
+                if (changedKeys.isEmpty()) {
+                    formattedCache
+                } else if (changedKeys.size > BULK_REBUILD_THRESHOLD) {
+                    runFullRebuild(workbook, sheetIndex, sheetId, cells, namedRanges)
+                } else {
+                    val updatedRaw = graph.recalculateIncremental(
+                        workbook = workbook,
+                        sheetIndex = sheetIndex,
+                        changedKeys = changedKeys,
+                        previousValues = rawEvalCache
+                    )
+                    val nextFormatted = formattedCache.toMutableMap()
+                    val removedKeys = rawEvalCache.keys - updatedRaw.keys
+                    for (rk in removedKeys) nextFormatted.remove(rk)
+                    for ((k, v) in updatedRaw) {
+                        if (rawEvalCache[k] != v) {
+                            nextFormatted[k] = wsFormatEvalValue(v)
+                        }
+                    }
+                    lastCellsSnapshot = HashMap(cells)
+                    rawEvalCache = updatedRaw
+                    formattedCache = nextFormatted
+                    nextFormatted
+                }
+            }
+        } catch (_: Exception) {
+            formattedCache
+        }
+    }
+
+    private fun runFullRebuild(
+        workbook: SheetWorkbook,
+        sheetIndex: Int,
+        sheetId: String,
+        cells: Map<String, String>,
+        namedRanges: Map<String, String>
+    ): Map<String, String> {
+        val sheet = workbook.sheets[sheetIndex]
+        graph.rebuild(sheet)
+        val result = FormulaEngine.evaluateWorksheetFull(workbook, sheetIndex)
+        val nextFormatted = result.values.mapValues { (_, v) -> wsFormatEvalValue(v) }
+        lastSheetId = sheetId
+        lastSheetCount = workbook.sheets.size
+        lastNamedRanges = HashMap(namedRanges)
+        lastCellsSnapshot = HashMap(cells)
+        rawEvalCache = result.values
+        formattedCache = nextFormatted
+        return nextFormatted
+    }
+
+    private fun diffChangedKeys(prev: Map<String, String>, curr: Map<String, String>): Set<String> {
+        val changed = HashSet<String>()
+        for ((k, v) in curr) {
+            if (prev[k] != v) changed.add(k)
+        }
+        for (k in prev.keys) {
+            if (!curr.containsKey(k)) changed.add(k)
+        }
+        return changed
+    }
+
+    companion object {
+        private const val BULK_REBUILD_THRESHOLD = 25
     }
 }
 

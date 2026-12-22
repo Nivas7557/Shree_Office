@@ -50,11 +50,45 @@ enum class AiTier(val label: String, val badge: String, val description: String)
         "~770 MB • Local",
         "Meta Llama-3.2 1B Q4_K_M open-weight model for rich structured reports, slide decks, and long-document Q&A."
     ),
+    GEMINI_CLOUD(
+        "Built-in Gemini Cloud",
+        "0 MB • Free Tier",
+        "Built-in streaming Gemini AI via Firebase AI Logic — no API key required."
+    ),
     CUSTOM_API(
         "Custom Private AI (API)",
         "BYOK • Cloud/LAN",
         "Connect Gemini, Groq, OpenAI, DeepSeek, OpenRouter, or your home Ollama server."
     )
+}
+
+// Deterministic routing target derived strictly from user's AI settings preference
+enum class AiRouteTarget {
+    OFFLINE_LOCAL,
+    BUILTIN_GEMINI,
+    CUSTOM_PRIVATE_API
+}
+
+// Routes each AI turn strictly according to user's Execution Mode (Offline Only / Smart Hybrid / Cloud First)
+// and active tier (Zero-RAM / Local / Built-in Gemini Cloud / Custom Private API).
+fun resolveChatEngineRoute(
+    config: AiConfig,
+    isConnected: Boolean,
+    hasCustomRemote: Boolean,
+    isComplex: Boolean
+): AiRouteTarget {
+    if (config.executionMode == AiExecutionMode.OFFLINE_FIRST || !isConnected) {
+        return AiRouteTarget.OFFLINE_LOCAL
+    }
+    if (config.executionMode == AiExecutionMode.HYBRID_AUTO && !isComplex) {
+        return AiRouteTarget.OFFLINE_LOCAL
+    }
+    return when {
+        config.activeTier == AiTier.CUSTOM_API && hasCustomRemote -> AiRouteTarget.CUSTOM_PRIVATE_API
+        config.activeTier == AiTier.GEMINI_CLOUD -> AiRouteTarget.BUILTIN_GEMINI
+        hasCustomRemote && config.executionMode == AiExecutionMode.CLOUD_FIRST -> AiRouteTarget.CUSTOM_PRIVATE_API
+        else -> AiRouteTarget.BUILTIN_GEMINI
+    }
 }
 
 enum class AiResponseStyle(val label: String, val hint: String) {

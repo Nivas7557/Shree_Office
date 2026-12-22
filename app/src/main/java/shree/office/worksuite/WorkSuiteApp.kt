@@ -108,6 +108,7 @@ import shree.office.model.SuiteRibbonConfig
 import shree.office.model.TextFormatStyle
 import shree.office.model.WorkspaceRibbonMode
 import shree.office.model.newUid
+import shree.office.engine.AiChatMessage
 import shree.office.engine.AiSheetAction
 import shree.office.engine.AiDocAction
 import shree.office.engine.SpreadsheetUtils
@@ -215,10 +216,16 @@ fun WorkSuiteEditorHost(
     val selectedKey = wsCellKey(selectedRow, selectedCol)
     var formulaText by remember(activeTab.tabId) { mutableStateOf(currentSheet.cells[selectedKey].orEmpty()) }
 
-    // Live 190+ formula engine evaluation memoized per workbook update
+    // Incremental DAG-backed 190+ formula engine: recalculates only changed cells + topological dependents
+    val incrementalEvaluator = remember(activeTab.tabId) { WsIncrementalFormulaEvaluator() }
     val evaluatedValues = remember(sheets.toList(), activeSheetIndex, currentSheet.namedRanges) {
         val tempWb = wb.updateFromWsSheets(sheets.toList(), activeSheetIndex)
-        wsEvaluateSheetWithEngine(tempWb, activeSheetIndex)
+        incrementalEvaluator.evaluate(
+            workbook = tempWb,
+            sheetIndex = activeSheetIndex,
+            cells = currentSheet.cells,
+            namedRanges = currentSheet.namedRanges
+        )
     }
 
     // Re-sync when Undo/Redo changes activeTab.sheetWorkbook externally (all sheet items now persist end-to-end)
@@ -242,6 +249,11 @@ fun WorkSuiteEditorHost(
     // Remember the last inserted row/column count independently for each sheet tab
     val lastInsertRowCounts = remember(activeTab.tabId) { mutableStateMapOf<String, Int>() }
     val lastInsertColCounts = remember(activeTab.tabId) { mutableStateMapOf<String, Int>() }
+
+    // Persistent multi-turn AI Copilot conversation histories scoped to this open tab
+    val sheetChatMessages = remember(activeTab.tabId) { mutableStateListOf<AiChatMessage>() }
+    val docsChatMessages = remember(activeTab.tabId) { mutableStateListOf<AiChatMessage>() }
+    val slidesChatMessages = remember(activeTab.tabId) { mutableStateListOf<AiChatMessage>() }
 
     var activeDrawTool by remember { mutableStateOf(WsDrawTool.SELECT) }
     var viewMode by remember { mutableStateOf(WsSheetViewMode.NORMAL) }
@@ -777,14 +789,21 @@ fun WorkSuiteEditorHost(
                 writerSelection = TextRange.Zero
                 activeBlockIndex = idx + 1
             } else {
-                mutateDoc { d ->
-                    val list = d.blocks.toMutableList()
-                    if (idx in list.indices) {
-                        val cur = list[idx]
+                val maxLen = txt.length
+                writerSelection = TextRange(
+                    writerSelection.start.coerceIn(0, maxLen),
+                    writerSelection.end.coerceIn(0, maxLen)
+                )
+                val existing = docModel.blocks.getOrNull(idx)
+                if (existing != null && existing.text != txt) {
+                    mutateDoc { d ->
+                        val cur = d.blocks.getOrNull(idx) ?: return@mutateDoc d
+                        if (cur.text == txt) return@mutateDoc d
+                        val list = d.blocks.toMutableList()
                         val adjustedSpans = adjustInlineSpansOnTextEdit(cur.inlineSpans, cur.text, txt)
                         list[idx] = cur.copy(text = txt, inlineSpans = adjustedSpans)
+                        d.copy(blocks = list)
                     }
-                    d.copy(blocks = list)
                 }
             }
         },
@@ -2855,7 +2874,11 @@ fun WorkSuiteEditorHost(
                 onDismiss = { showFindDialog = false },
                 onJumpToMatch = { r, c -> selectCell(r, c) },
                 onReplaceOne = { key, find, repl ->
-                    mutateSheet { s -> s.copy(cells = s.cells + (key to s.cells[key].orEmpty().replace(find, repl, ignoreCase = true))) }
+                    mutateSheet { s ->
+                        val replaced = s.cells[key].orEmpty().replace(find, repl, ignoreCase = true)
+                        val next = if (replaced.isEmpty()) s.cells - key else s.cells + (key to replaced)
+                        s.copy(cells = next)
+                    }
                     formulaText = sheets[activeSheetIndex].cells[selectedKey].orEmpty()
                 },
                 onReplaceAll = { find, repl ->
@@ -2863,7 +2886,7 @@ fun WorkSuiteEditorHost(
                     mutateSheet { s ->
                         val next = s.cells.mapValues { (_, v) ->
                             if (v.contains(find, ignoreCase = true)) { count++; v.replace(find, repl, ignoreCase = true) } else v
-                        }
+                        }.filterValues { it.isNotEmpty() }
                         s.copy(cells = next)
                     }
                     formulaText = sheets[activeSheetIndex].cells[selectedKey].orEmpty()
@@ -3366,7 +3389,8 @@ fun WorkSuiteEditorHost(
                         },
                         onOpenSettings = { showAiEngineModal = true },
                         onMinimize = { showAiCopilot = false },
-                        onDismiss = { showAiCopilot = false }
+                        onDismiss = { showAiCopilot = false },
+                        chatMessages = sheetChatMessages
                     )
                 }
 
@@ -3430,7 +3454,8 @@ fun WorkSuiteEditorHost(
                         },
                         onOpenSettings = { showAiEngineModal = true },
                         onMinimize = { showAiCopilot = false },
-                        onDismiss = { showAiCopilot = false }
+                        onDismiss = { showAiCopilot = false },
+                        chatMessages = docsChatMessages
                     )
                 }
 
@@ -3463,7 +3488,8 @@ fun WorkSuiteEditorHost(
                             toast("Added text to slide")
                         },
                         onOpenSettings = { showAiEngineModal = true },
-                        onDismiss = { showAiCopilot = false }
+                        onDismiss = { showAiCopilot = false },
+                        chatMessages = slidesChatMessages
                     )
                 }
             }

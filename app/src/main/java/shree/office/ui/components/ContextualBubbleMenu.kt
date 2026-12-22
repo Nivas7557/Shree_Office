@@ -135,9 +135,16 @@ fun ContextualBubbleMenu(
     val crystal = LocalCrystalTheme.current
     val glassEnabled = LocalGlassPopupsEnabled.current
     val springEnabled = LocalSpringMotionEnabled.current
+    val transparencyPct = LocalOverlayTransparencyPct.current
+    val highContrastText = LocalHighContrastOverlayText.current
+    val overlayAlpha = overlaySurfaceAlpha(transparencyPct)
     val resolvedAccent = shree.office.ui.theme.rememberAdaptiveAccent(accentColor)
-    val cardBg = if (glassEnabled) crystal.glassPopoverBg else crystal.popoverBg
-    val tileBg = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFF0F172A).copy(alpha = 0.055f)
+    val cardBg = if (glassEnabled) {
+        crystal.glassPopoverBg.copy(alpha = overlayAlpha)
+    } else {
+        crystal.popoverBg.copy(alpha = (overlayAlpha + 0.08f).coerceAtMost(0.98f))
+    }
+    val tileBg = if (isDark) Color.White.copy(alpha = if (highContrastText) 0.14f else 0.09f) else Color(0xFF0F172A).copy(alpha = if (highContrastText) 0.09f else 0.055f)
     val rimColor = if (glassEnabled) crystal.glassRimColor else crystal.hairlineBorder.copy(alpha = if (isDark) 0.85f else 0.75f)
     val shape = RoundedCornerShape(18.dp)
 
@@ -206,12 +213,14 @@ fun ContextualBubbleMenu(
                         )
                     }
                     if (!title.isNullOrBlank()) {
+                        val headerShadow = overlayTextShadow(isDark, transparencyPct, highContrastText)
                         Text(
                             text = title.uppercase(),
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.65.sp,
                             color = resolvedAccent,
+                            style = LocalTextStyle.current.copy(shadow = headerShadow),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(
@@ -480,7 +489,13 @@ fun CrystalFloatingPopup(
     val crystal = LocalCrystalTheme.current
     val glassEnabled = LocalGlassPopupsEnabled.current
     val springEnabled = LocalSpringMotionEnabled.current
-    val cardBg = if (glassEnabled) crystal.glassPopoverBg else crystal.popoverBg
+    val transparencyPct = LocalOverlayTransparencyPct.current
+    val overlayAlpha = overlaySurfaceAlpha(transparencyPct)
+    val cardBg = if (glassEnabled) {
+        crystal.glassPopoverBg.copy(alpha = overlayAlpha)
+    } else {
+        crystal.popoverBg.copy(alpha = (overlayAlpha + 0.08f).coerceAtMost(0.98f))
+    }
     val rimColor = if (glassEnabled) crystal.glassRimColor else crystal.hairlineBorder.copy(alpha = if (isDark) 0.85f else 0.75f)
 
     Popup(

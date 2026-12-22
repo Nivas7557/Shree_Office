@@ -306,6 +306,7 @@ fun WsTemplateThumbnail(
         WsSuiteApp.SLIDES -> Color(0xFFD24726)
     }
     val canvasBg = when {
+        templateId == "ppt_strategy_deck" -> Color(0xFF0B1324)
         templateId == "ppt_pitch" -> Color(0xFF0F172A)
         templateId == "ppt_review" -> Color(0xFF172554)
         templateId == "ppt_product" -> Color(0xFF064E3B)
@@ -345,12 +346,14 @@ fun WsTemplateThumbnail(
                         val hdrColor = when (templateId) {
                             "xl_emi" -> Color(0xFF312E81)
                             "xl_sales" -> Color(0xFF065F46)
+                            "xl_project_tracker" -> Color(0xFF0F766E)
                             else -> Color(0xFF1E3A8A)
                         }
                         Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(1.5.dp)).background(hdrColor))
                         val bars = when (templateId) {
                             "xl_gst" -> listOf(0.84f, 0.56f, 0.94f, 0.42f, 0.78f)
                             "xl_sales" -> listOf(0.62f, 0.78f, 0.54f, 0.88f, 0.95f)
+                            "xl_project_tracker" -> listOf(0.88f, 0.72f, 0.96f, 0.64f, 0.80f)
                             "xl_emi" -> listOf(0.92f, 0.82f, 0.72f, 0.62f, 0.52f)
                             else -> listOf(0.55f, 0.85f, 0.42f, 0.72f, 0.62f)
                         }
@@ -383,6 +386,31 @@ fun WsTemplateThumbnail(
             WsSuiteApp.WRITER -> {
                 when (templateId) {
                     "doc_blank" -> Unit
+                    "doc_welcome_guide" -> Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.height(6.dp).fillMaxWidthFraction(0.76f).background(Color(0xFF1D4ED8)))
+                        Spacer(Modifier.height(3.dp))
+                        Box(Modifier.height(2.dp).fillMaxWidthFraction(0.94f).background(Color(0xFFCBD5E1)))
+                        Spacer(Modifier.height(5.dp))
+                        repeat(3) { r ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 1.5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Box(Modifier.weight(1f).height(4.dp).background(if (r == 0) Color(0xFF1D4ED8) else Color(0xFFE2E8F0)))
+                                Box(Modifier.weight(2f).height(4.dp).background(if (r == 0) Color(0xFF3B82F6) else Color(0xFFCBD5E1)))
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        repeat(2) {
+                            Box(Modifier.padding(vertical = 1.5.dp).height(2.5.dp).fillMaxWidthFraction(0.84f).background(Color(0xFF94A3B8)))
+                        }
+                    }
+                    "doc_exec_brief" -> Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.height(6.dp).fillMaxWidthFraction(0.68f).background(Color(0xFF0F172A)))
+                        Spacer(Modifier.height(4.dp))
+                        Box(Modifier.height(10.dp).fillMaxWidth().clip(RoundedCornerShape(2.dp)).background(Color(0xFFDBEAFE)))
+                        Spacer(Modifier.height(5.dp))
+                        repeat(4) { i ->
+                            Box(Modifier.padding(vertical = 1.8.dp).height(2.8.dp).fillMaxWidthFraction(if (i == 3) 0.62f else 0.90f).background(Color(0xFF94A3B8)))
+                        }
+                    }
                     "doc_resume" -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.height(6.dp).fillMaxWidthFraction(0.55f).background(Color(0xFF1E3A8A)))
                         Spacer(Modifier.height(3.dp))
