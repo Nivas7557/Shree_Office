@@ -318,4 +318,52 @@ class AiCopilotEngineAndRoutesTest {
         val shadowDisabled = shree.office.ui.components.overlayTextShadow(isDark = true, transparencyPct = 85, highContrast = false)
         assertEquals(null, shadowDisabled)
     }
+
+    @Test
+    fun headerColorBackgroundIntentResolvesToStyleRowAndAllPresetsHaveModels() {
+        // Verify all 6 custom API presets expose non-empty curated working model options
+        CustomApiPreset.entries.forEach { preset ->
+            assertTrue("Expected curated models for ${preset.name}", preset.recommendedModels.isNotEmpty())
+            assertTrue(preset.recommendedModels.any { it.id == preset.defaultModel })
+        }
+
+        // Verify banner on Row 2 + table headers on Row 3 ("Sl .", "Name of the Mandal", "Name of the RSK")
+        val sheet = Worksheet(
+            name = "WaterTroughs",
+            rowCount = 12,
+            colCount = 4,
+            cells = mapOf(
+                "A2" to SheetCell("Statement showing requirement of New water trough"),
+                "A3" to SheetCell("Sl ."),
+                "B3" to SheetCell("Name of the Mandal"),
+                "C3" to SheetCell("Name of the RSK"),
+                "A4" to SheetCell("1"),
+                "B4" to SheetCell("BHOGAPURAM"),
+                "C4" to SheetCell("GUDIVADA")
+            )
+        )
+        val eval = mapOf(
+            "A2" to EvalValue.Str("Statement showing requirement of New water trough"),
+            "A3" to EvalValue.Str("Sl ."),
+            "B3" to EvalValue.Str("Name of the Mandal"),
+            "C3" to EvalValue.Str("Name of the RSK"),
+            "A4" to EvalValue.Num(1.0),
+            "B4" to EvalValue.Str("BHOGAPURAM"),
+            "C4" to EvalValue.Str("GUDIVADA")
+        )
+
+        // Ensure Telugu/Tanglish header color prompt maps to StyleRow (Row 3 / index 2) rather than InsertRows
+        val styleReply = AiCopilotEngine.generateZeroRamExcelReply(
+            "header row main item titles unna దానికి appropriate color background పెట్టు",
+            sheet,
+            eval,
+            "C10"
+        )
+        val styleAction = styleReply.suggestedAction as? AiSheetAction.StyleRow
+        assertNotNull("Expected StyleRow instead of ${styleReply.suggestedAction}", styleAction)
+        assertEquals(2, styleAction!!.rowIndex)
+        assertEquals(0, styleAction.colStart)
+        assertEquals(2, styleAction.colEnd)
+        assertTrue(styleAction.bold)
+    }
 }

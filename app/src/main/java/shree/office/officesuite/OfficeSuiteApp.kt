@@ -1275,6 +1275,26 @@ fun OfficeSuiteEditorHost(
                                         }
                                         toast("Applied AutoFilter at Row ${action.headerRow + 1} ⚡")
                                     }
+                                    is AiSheetAction.StyleRow -> {
+                                        // Apply fill color, contrasting text color, and bold formatting across the target row range
+                                        val bgColor = Color(action.bgColorHex)
+                                        val fgColor = Color(action.textColorHex)
+                                        sheetsBridge.mutateSheet { s ->
+                                            val updatedStyles = s.styles.toMutableMap()
+                                            val endCol = maxOf(action.colStart, action.colEnd)
+                                            for (c in action.colStart..endCol) {
+                                                val key = wsCellKey(action.rowIndex, c)
+                                                val cur = updatedStyles[key] ?: WsCellStyle()
+                                                updatedStyles[key] = cur.copy(
+                                                    fillColor = bgColor,
+                                                    textColor = fgColor,
+                                                    bold = action.bold
+                                                )
+                                            }
+                                            s.copy(styles = updatedStyles)
+                                        }
+                                        toast("Styled Row ${action.rowIndex + 1} ⚡")
+                                    }
                                     is AiSheetAction.InsertRows -> {
                                         sheetsBridge.mutateSheet {
                                             it.insertRowsAt(action.atRow, action.count)

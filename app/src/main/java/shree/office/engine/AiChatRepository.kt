@@ -83,6 +83,16 @@ object LocalCopilotChatRepository : AiChatRepository {
         return "Sheet: ${sheet.name}, Selected: $activeRange, Non-empty cells: ${sheet.cells.size}. Sample: $sampleEntries"
     }
 
+    // Returns true when Custom Private API points to native Gemini REST API (supports SSE streaming + multi-model failover)
+    private fun shouldUseDirectGeminiStream(cfg: AiConfig): Boolean {
+        val url = cfg.apiBaseUrl.trim()
+        val isOpenAiCompat = url.contains("/openai", ignoreCase = true) ||
+            url.contains("/chat/completions", ignoreCase = true)
+        if (isOpenAiCompat) return false
+        return cfg.preset == CustomApiPreset.GEMINI ||
+            url.contains("generativelanguage.googleapis.com", ignoreCase = true)
+    }
+
     override suspend fun sendSheetTurn(
         context: Context,
         prompt: String,
@@ -100,9 +110,10 @@ object LocalCopilotChatRepository : AiChatRepository {
             hasCustomRemote = AiCopilotEngine.hasConfiguredRemote(cfg),
             isComplex = AiCopilotEngine.isComplexPrompt(prompt)
         )
+        val directAction = AiCopilotEngine.detectDirectSheetAction(prompt, sheet, evaluated, activeRange)
 
-        return when (route) {
-            AiRouteTarget.BUILTIN_GEMINI -> {
+        return when {
+            route == AiRouteTarget.BUILTIN_GEMINI || (route == AiRouteTarget.CUSTOM_PRIVATE_API && shouldUseDirectGeminiStream(cfg)) -> {
                 val sysPrompt = "You are Shree Office Sheets Copilot. Match the user's language (English, Telugu, or Tanglish). ${buildStyleHint(cfg, isSheets = true)} ${summarizeSheetContext(sheet, evaluated, activeRange)}"
                 val result = DirectGeminiChatService.streamChat(
                     config = cfg,
@@ -114,26 +125,41 @@ object LocalCopilotChatRepository : AiChatRepository {
                 result.fold(
                     onSuccess = { (replyText, usedModel) ->
                         val formula = FORMULA_EXTRACT_REGEX.find(replyText)?.groupValues?.get(1)
+                        val tierPrefix = if (route == AiRouteTarget.CUSTOM_PRIVATE_API) {
+                            "✨ Cloud (${cfg.preset.displayName} • $usedModel)"
+                        } else {
+                            "✨ Gemini Cloud ($usedModel)"
+                        }
                         AiReply(
                             text = replyText,
                             suggestedFormula = formula,
-                            sourceTierLabel = "✨ Gemini Cloud ($usedModel)"
+                            sourceTierLabel = tierPrefix,
+                            suggestedAction = directAction
                         )
                     },
                     onFailure = { err ->
-                        AiReply(
-                            text = err.localizedMessage ?: "Gemini Cloud request failed.",
-                            sourceTierLabel = "Gemini Cloud • Error",
-                            errorNotice = "Gemini API error: ${err.localizedMessage ?: "Check API key, connection, or switch mode in Engine."}"
-                        )
+                        val reason = err.localizedMessage ?: "Connection failed"
+                        if (route == AiRouteTarget.CUSTOM_PRIVATE_API) {
+                            AiCopilotEngine.generateZeroRamExcelReply(prompt, sheet, evaluated, activeRange).copy(
+                                sourceTierLabel = "⚡ Local (Offline Fallback)",
+                                errorNotice = "Cloud API failed ($reason). Showing offline AI result."
+                            )
+                        } else {
+                            AiReply(
+                                text = reason,
+                                sourceTierLabel = "Gemini Cloud • Error",
+                                suggestedAction = directAction,
+                                errorNotice = "Gemini API error: $reason"
+                            )
+                        }
                     }
                 )
             }
-            AiRouteTarget.CUSTOM_PRIVATE_API -> {
+            route == AiRouteTarget.CUSTOM_PRIVATE_API -> {
                 val contextualPrompt = buildContextualFollowUpPrompt(prompt, history)
                 AiCopilotEngine.askExcelCopilot(context, contextualPrompt, sheet, evaluated, activeRange)
             }
-            AiRouteTarget.OFFLINE_LOCAL -> {
+            else -> {
                 val followUp = resolveLocalFollowUp(prompt, history)
                 if (followUp != null) {
                     AiReply(text = followUp, sourceTierLabel = "⚡ Local (Chat Follow-Up)")
@@ -160,8 +186,8 @@ object LocalCopilotChatRepository : AiChatRepository {
             isComplex = AiCopilotEngine.isComplexPrompt(prompt)
         )
 
-        return when (route) {
-            AiRouteTarget.BUILTIN_GEMINI -> {
+        return when {
+            route == AiRouteTarget.BUILTIN_GEMINI || (route == AiRouteTarget.CUSTOM_PRIVATE_API && shouldUseDirectGeminiStream(cfg)) -> {
                 val sysPrompt = "You are Shree Office Writer Copilot. Respond cleanly with ready-to-insert document text matching the user's language (English, Telugu, or Tanglish). ${buildStyleHint(cfg)}"
                 val userMsg = if (documentText.isBlank() || history.isNotEmpty()) {
                     prompt
@@ -177,25 +203,38 @@ object LocalCopilotChatRepository : AiChatRepository {
                 )
                 result.fold(
                     onSuccess = { (replyText, usedModel) ->
+                        val tierPrefix = if (route == AiRouteTarget.CUSTOM_PRIVATE_API) {
+                            "✨ Cloud (${cfg.preset.displayName} • $usedModel)"
+                        } else {
+                            "✨ Gemini Cloud ($usedModel)"
+                        }
                         AiReply(
                             text = replyText,
-                            sourceTierLabel = "✨ Gemini Cloud ($usedModel)"
+                            sourceTierLabel = tierPrefix
                         )
                     },
                     onFailure = { err ->
-                        AiReply(
-                            text = err.localizedMessage ?: "Gemini Cloud request failed.",
-                            sourceTierLabel = "Gemini Cloud • Error",
-                            errorNotice = "Gemini API error: ${err.localizedMessage ?: "Check API key, connection, or switch mode in Engine."}"
-                        )
+                        val reason = err.localizedMessage ?: "Connection failed"
+                        if (route == AiRouteTarget.CUSTOM_PRIVATE_API) {
+                            AiCopilotEngine.generateZeroRamDocsReply(prompt, documentText).copy(
+                                sourceTierLabel = "⚡ Local (Offline Fallback)",
+                                errorNotice = "Cloud API failed ($reason). Showing offline AI result."
+                            )
+                        } else {
+                            AiReply(
+                                text = reason,
+                                sourceTierLabel = "Gemini Cloud • Error",
+                                errorNotice = "Gemini API error: $reason"
+                            )
+                        }
                     }
                 )
             }
-            AiRouteTarget.CUSTOM_PRIVATE_API -> {
+            route == AiRouteTarget.CUSTOM_PRIVATE_API -> {
                 val contextualPrompt = buildContextualFollowUpPrompt(prompt, history)
                 AiCopilotEngine.askDocsCopilot(context, contextualPrompt, documentText)
             }
-            AiRouteTarget.OFFLINE_LOCAL -> {
+            else -> {
                 val followUp = resolveLocalFollowUp(prompt, history)
                 if (followUp != null) {
                     AiReply(text = followUp, sourceTierLabel = "⚡ Local (Chat Follow-Up)")
@@ -223,8 +262,8 @@ object LocalCopilotChatRepository : AiChatRepository {
             isComplex = AiCopilotEngine.isComplexPrompt(prompt)
         )
 
-        return when (route) {
-            AiRouteTarget.BUILTIN_GEMINI -> {
+        return when {
+            route == AiRouteTarget.BUILTIN_GEMINI || (route == AiRouteTarget.CUSTOM_PRIVATE_API && shouldUseDirectGeminiStream(cfg)) -> {
                 val safeIdx = activeSlideIndex.coerceIn(0, (deck.slides.size - 1).coerceAtLeast(0))
                 val activeSlide = deck.slides.getOrElse(safeIdx) { SlidePage() }
                 val slideText = activeSlide.elements.mapNotNull { it.text.trim().takeIf { t -> t.isNotEmpty() } }.joinToString("\n")
@@ -241,26 +280,39 @@ object LocalCopilotChatRepository : AiChatRepository {
                     onSuccess = { (replyText, usedModel) ->
                         val q = prompt.lowercase(Locale.US)
                         val notes = if (q.contains("note") || q.contains("script") || q.contains("talking point")) replyText else null
+                        val tierPrefix = if (route == AiRouteTarget.CUSTOM_PRIVATE_API) {
+                            "✨ Cloud (${cfg.preset.displayName} • $usedModel)"
+                        } else {
+                            "✨ Gemini Cloud ($usedModel)"
+                        }
                         AiReply(
                             text = replyText,
-                            sourceTierLabel = "✨ Gemini Cloud ($usedModel)",
+                            sourceTierLabel = tierPrefix,
                             suggestedNotes = notes
                         )
                     },
                     onFailure = { err ->
-                        AiReply(
-                            text = err.localizedMessage ?: "Gemini Cloud request failed.",
-                            sourceTierLabel = "Gemini Cloud • Error",
-                            errorNotice = "Gemini API error: ${err.localizedMessage ?: "Check API key, connection, or switch mode in Engine."}"
-                        )
+                        val reason = err.localizedMessage ?: "Connection failed"
+                        if (route == AiRouteTarget.CUSTOM_PRIVATE_API) {
+                            AiCopilotEngine.generateZeroRamSlidesReply(prompt, deck, safeIdx).copy(
+                                sourceTierLabel = "⚡ Local (Offline Fallback)",
+                                errorNotice = "Cloud API failed ($reason). Showing offline AI result."
+                            )
+                        } else {
+                            AiReply(
+                                text = reason,
+                                sourceTierLabel = "Gemini Cloud • Error",
+                                errorNotice = "Gemini API error: $reason"
+                            )
+                        }
                     }
                 )
             }
-            AiRouteTarget.CUSTOM_PRIVATE_API -> {
+            route == AiRouteTarget.CUSTOM_PRIVATE_API -> {
                 val contextualPrompt = buildContextualFollowUpPrompt(prompt, history)
                 AiCopilotEngine.askSlidesCopilot(context, contextualPrompt, deck, activeSlideIndex)
             }
-            AiRouteTarget.OFFLINE_LOCAL -> {
+            else -> {
                 val followUp = resolveLocalFollowUp(prompt, history)
                 if (followUp != null) {
                     AiReply(text = followUp, sourceTierLabel = "⚡ Local (Chat Follow-Up)")

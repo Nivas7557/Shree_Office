@@ -98,47 +98,93 @@ enum class AiResponseStyle(val label: String, val hint: String) {
     DETAILED("Detailed", "Thorough breakdowns & extra context")
 }
 
+// Represents a working model option with a short capability badge for dropdown selection
+data class PresetModelOption(
+    val id: String,
+    val badge: String
+)
+
 enum class CustomApiPreset(
     val displayName: String,
     val baseUrl: String,
     val defaultModel: String,
-    val setupHint: String
+    val setupHint: String,
+    val recommendedModels: List<PresetModelOption>
 ) {
     GEMINI(
         "Gemini Cloud AI",
         "https://generativelanguage.googleapis.com/v1beta",
         "gemini-2.5-flash",
-        "Paste your Gemini API key below to enable cloud AI."
+        "Paste your Gemini API key below or pick/fetch working Gemini models.",
+        listOf(
+            PresetModelOption("gemini-2.5-flash", "Fast • Recommended"),
+            PresetModelOption("gemini-2.5-pro", "Deep Reasoning"),
+            PresetModelOption("gemini-2.0-flash", "Stable Classic"),
+            PresetModelOption("gemini-2.5-flash-lite", "Ultra Light")
+        )
     ),
     GROQ(
         "Groq (Fast Free Tier)",
         "https://api.groq.com/openai/v1/chat/completions",
         "llama-3.1-8b-instant",
-        "Create a free key at console.groq.com for ultra-fast responses."
+        "Create a free key at console.groq.com for ultra-fast responses.",
+        listOf(
+            PresetModelOption("llama-3.1-8b-instant", "Ultra Fast • Free"),
+            PresetModelOption("llama-3.3-70b-versatile", "High Quality"),
+            PresetModelOption("meta-llama/llama-4-scout-17b-16e-instruct", "Llama 4 Scout"),
+            PresetModelOption("qwen/qwen3-32b", "Reasoning & Code"),
+            PresetModelOption("gemma2-9b-it", "Compact")
+        )
     ),
     OPENAI(
         "OpenAI",
         "https://api.openai.com/v1/chat/completions",
         "gpt-4o-mini",
-        "Use your private OpenAI key from platform.openai.com."
+        "Use your private OpenAI key from platform.openai.com.",
+        listOf(
+            PresetModelOption("gpt-4o-mini", "Fast • Cost-Effective"),
+            PresetModelOption("gpt-4.1-mini", "Balanced Modern"),
+            PresetModelOption("gpt-4o", "Flagship Omni"),
+            PresetModelOption("gpt-4.1", "Complex Tasks"),
+            PresetModelOption("o4-mini", "Reasoning")
+        )
     ),
     DEEPSEEK(
         "DeepSeek",
         "https://api.deepseek.com/chat/completions",
         "deepseek-chat",
-        "Paste your DeepSeek API key from platform.deepseek.com."
+        "Paste your DeepSeek API key from platform.deepseek.com.",
+        listOf(
+            PresetModelOption("deepseek-chat", "V3 • Recommended"),
+            PresetModelOption("deepseek-reasoner", "R1 • Reasoning")
+        )
     ),
     OPENROUTER(
         "OpenRouter",
         "https://openrouter.ai/api/v1/chat/completions",
         "meta-llama/llama-3.2-3b-instruct:free",
-        "Supports free open-source models using an openrouter.ai key."
+        "Supports free open-source models using an openrouter.ai key.",
+        listOf(
+            PresetModelOption("meta-llama/llama-3.2-3b-instruct:free", "Free Tier"),
+            PresetModelOption("google/gemma-3-12b-it:free", "Free • Balanced"),
+            PresetModelOption("qwen/qwen-2.5-72b-instruct:free", "Free • Powerful"),
+            PresetModelOption("deepseek/deepseek-chat-v3-0324:free", "Free • Coding & Data"),
+            PresetModelOption("mistralai/mistral-small-3.1-24b-instruct:free", "Free • Compact")
+        )
     ),
     OLLAMA(
         "Local Ollama (LAN)",
         "http://192.168.1.10:11434/v1/chat/completions",
         "qwen2.5:1.5b",
-        "Run 'ollama serve' on your PC on the same Wi-Fi (no API key needed)."
+        "Run 'ollama serve' on your PC on the same Wi-Fi (no API key needed).",
+        listOf(
+            PresetModelOption("qwen2.5:1.5b", "Fast • Low RAM"),
+            PresetModelOption("qwen2.5:3b", "Balanced"),
+            PresetModelOption("llama3.2:1b", "Lightweight"),
+            PresetModelOption("llama3.2:3b", "General Purpose"),
+            PresetModelOption("gemma3:4b", "Clean Drafting"),
+            PresetModelOption("deepseek-r1:1.5b", "Local Reasoning")
+        )
     )
 }
 
@@ -295,6 +341,19 @@ object AiSettingsStore {
         return if (activePresetName == preset.name) sp.getString(K_KEY, "").orEmpty() else ""
     }
 
+    // Loads saved model ID scoped to a specific provider preset with legacy migration fallback
+    fun loadModelForPreset(context: Context, preset: CustomApiPreset): String {
+        val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val scoped = sp.getString("${K_MODEL}_${preset.name}", null)?.trim()
+        if (!scoped.isNullOrEmpty()) return scoped
+        val activePresetName = sp.getString(K_PRESET, CustomApiPreset.GEMINI.name)
+        if (activePresetName == preset.name) {
+            val legacy = sp.getString(K_MODEL, null)?.trim()
+            if (!legacy.isNullOrEmpty()) return legacy
+        }
+        return preset.defaultModel
+    }
+
     // Loads persisted AI execution mode, tier, BYOK API, and precision/style preferences
     fun load(context: Context): AiConfig {
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -318,13 +377,14 @@ object AiSettingsStore {
             CustomApiPreset.GEMINI.baseUrl
         } else rawUrl
         val resolvedKey = loadKeyForPreset(context, preset)
+        val resolvedModel = loadModelForPreset(context, preset)
         return AiConfig(
             executionMode = execMode,
             activeTier = tier,
             preset = preset,
             apiBaseUrl = resolvedUrl,
             apiKey = resolvedKey,
-            modelId = sp.getString(K_MODEL, preset.defaultModel).orEmpty().ifBlank { preset.defaultModel },
+            modelId = resolvedModel,
             responseStyle = style,
             preciseFormulaMode = sp.getBoolean(K_PRECISE_FORMULA, true),
             executionBackend = backend,
@@ -334,9 +394,10 @@ object AiSettingsStore {
         )
     }
 
-    // Persists active AI execution mode, tier, preset-scoped API key, and precision/style config
+    // Persists active AI execution mode, tier, preset-scoped API key & model, and precision/style config
     fun save(context: Context, config: AiConfig) {
         val cleanKey = config.apiKey.trim()
+        val cleanModel = config.modelId.trim().ifBlank { config.preset.defaultModel }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(K_EXEC_MODE, config.executionMode.name)
             .putString(K_TIER, config.activeTier.name)
@@ -344,7 +405,8 @@ object AiSettingsStore {
             .putString(K_URL, config.apiBaseUrl.trim())
             .putString(K_KEY, cleanKey)
             .putString("${K_KEY}_${config.preset.name}", cleanKey)
-            .putString(K_MODEL, config.modelId.trim())
+            .putString(K_MODEL, cleanModel)
+            .putString("${K_MODEL}_${config.preset.name}", cleanModel)
             .putString(K_STYLE, config.responseStyle.name)
             .putBoolean(K_PRECISE_FORMULA, config.preciseFormulaMode)
             .putString(K_BACKEND, config.executionBackend.name)

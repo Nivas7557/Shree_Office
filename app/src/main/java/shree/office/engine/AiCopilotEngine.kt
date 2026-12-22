@@ -42,6 +42,15 @@ import kotlin.math.sqrt
 sealed class AiSheetAction {
     abstract val label: String
     data class ApplyFilter(val headerRow: Int, override val label: String) : AiSheetAction()
+    data class StyleRow(
+        val rowIndex: Int,
+        val colStart: Int,
+        val colEnd: Int,
+        val bgColorHex: Long,
+        val textColorHex: Long,
+        val bold: Boolean,
+        override val label: String
+    ) : AiSheetAction()
     data class InsertRows(val atRow: Int, val count: Int, override val label: String) : AiSheetAction()
     data class InsertCols(val atCol: Int, val count: Int, override val label: String) : AiSheetAction()
     data class DeleteRows(val range: IntRange, override val label: String) : AiSheetAction()
@@ -80,6 +89,7 @@ private data class SheetColumnInfo(
 )
 
 private data class SheetSchema(
+    val headerRowIndex: Int,
     val firstDataRowOneBased: Int,
     val lastRowOneBased: Int,
     val lastColIndex: Int,
@@ -227,10 +237,12 @@ object AiCopilotEngine {
             if (remote.isSuccess) {
                 val replyText = remote.getOrThrow()
                 val extractedFormula = Regex("""(=[A-Za-z][A-Za-z0-9_.]*\([^\n`]*\))""").find(replyText)?.groupValues?.get(1)
+                val directAction = detectDirectSheetAction(prompt, sheet, evaluated, activeRange)
                 return AiReply(
                     text = replyText,
                     suggestedFormula = extractedFormula,
-                    sourceTierLabel = "✨ Cloud (${cfg.preset.displayName} • ${cfg.modelId})"
+                    sourceTierLabel = "✨ Cloud (${cfg.preset.displayName} • ${cfg.modelId})",
+                    suggestedAction = directAction
                 )
             } else {
                 val reason = remote.exceptionOrNull()?.message ?: "Connection failed"
@@ -402,6 +414,7 @@ object AiCopilotEngine {
             ?: cols.firstOrNull { it.textSamples.isNotEmpty() }
 
         return SheetSchema(
+            headerRowIndex = headerRowIdx,
             firstDataRowOneBased = firstDataRowIdx + 1,
             lastRowOneBased = lastRowOneBased,
             lastColIndex = maxDataColIdx,
@@ -409,6 +422,159 @@ object AiCopilotEngine {
             primaryNumericCol = primaryNum,
             primaryTextCol = primaryTxt
         )
+    }
+
+    // Selects a high-contrast header/row color palette based on user prompt cues
+    private fun pickRowPalette(q: String): Triple<Long, Long, String> = when {
+        anyKeyword(q, "green", "emerald", "పచ్చ", "గ్రీన్") -> Triple(0xFF1B5E20L, 0xFFFFFFFFL, "Forest Green")
+        anyKeyword(q, "teal", "cyan", "aqua", "టీల్") -> Triple(0xFF0F766EL, 0xFFFFFFFFL, "Deep Teal")
+        anyKeyword(q, "blue", "navy", "indigo", "నీలం", "బ్లూ") -> Triple(0xFF1E3A8AL, 0xFFFFFFFFL, "Slate Navy")
+        anyKeyword(q, "yellow", "amber", "gold", "పసుపు", "గోల్డ్") -> Triple(0xFFFEF3C7L, 0xFF78350FL, "Warm Amber")
+        anyKeyword(q, "orange", "coral", "ఆరెంజ్") -> Triple(0xFFC2410CL, 0xFFFFFFFFL, "Deep Terracotta")
+        anyKeyword(q, "purple", "violet", "పర్పుల్") -> Triple(0xFF4338CAL, 0xFFFFFFFFL, "Royal Indigo")
+        anyKeyword(q, "red", "maroon", "ఎరుపు", "రెడ్") -> Triple(0xFF991B1BL, 0xFFFFFFFFL, "Crimson")
+        anyKeyword(q, "gray", "grey", "slate", "dark", "గ్రే") -> Triple(0xFF334155L, 0xFFFFFFFFL, "Executive Slate")
+        else -> Triple(0xFF1E3A8AL, 0xFFFFFFFFL, "Slate Navy")
+    }
+
+    // Parses direct executable sheet commands (row styling, AutoFilter, row/col insert, sort, AutoFit, clear format)
+    fun detectDirectSheetAction(
+        prompt: String,
+        sheet: Worksheet,
+        evaluated: Map<String, EvalValue>,
+        activeRange: String
+    ): AiSheetAction? {
+        val q = prompt.lowercase(Locale.US).trim()
+        if (q.isEmpty()) return null
+        val schema = inspectSheetSchema(sheet, evaluated)
+        val firstRow = schema.firstDataRowOneBased
+        val lastRow = schema.lastRowOneBased.coerceAtLeast(firstRow)
+
+        val matchedCol = schema.columns.firstOrNull { col ->
+            col.header.length >= 2 &&
+                !col.header.startsWith("Column ") &&
+                q.contains(col.header.lowercase(Locale.US))
+        } ?: Regex("""\bcol(?:umn)?\s+([a-z]{1,2})\b""").find(q)?.groupValues?.get(1)?.uppercase(Locale.US)?.let { letter ->
+            schema.columns.firstOrNull { it.colLetter == letter }
+        }
+        val targetNumCol = matchedCol?.takeIf { it.numericValues.isNotEmpty() }
+            ?: matchedCol
+            ?: schema.primaryNumericCol
+            ?: schema.columns.lastOrNull()
+
+        // 1. Direct Intent: Style / Color Header or Target Row (check before InsertRows to avoid "row + పెట్టు" collisions)
+        val hasStylingCue = anyKeyword(
+            q,
+            "color", "colour", "background", "bg", "highlight", "fill", "shading", "style",
+            "రంగు", "కలర్", "బ్యాక్‌గ్రౌండ్", "బ్యాక్ గ్రౌండ్", "హైలైట్"
+        )
+        val hasRowOrHeaderCue = anyKeyword(
+            q,
+            "header", "row", "title", "titles", "heading", "headings", "banner",
+            "హెడర్", "రో", "టైటిల్", "టైటిల్స్"
+        )
+        if (hasStylingCue && hasRowOrHeaderCue && !q.contains("formula") && !q.contains("ఫార్ములా")) {
+            val explicitRow = Regex("""(?:at|on|row|రో)\s*(\d+)(?:st|nd|rd|th|వ)?|\b(\d+)(?:st|nd|rd|th|వ)\s*(?:row|రో)""")
+                .find(q)
+                ?.let { m -> (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull() }
+            val activeCellRow = SpreadsheetUtils.parseCellKey(activeRange.substringBefore(":"))?.first
+            val targetRowIdx = when {
+                explicitRow != null -> (explicitRow - 1).coerceAtLeast(0)
+                anyKeyword(q, "header", "title", "titles", "heading", "headings", "హెడర్", "టైటిల్", "టైటిల్స్") ->
+                    schema.headerRowIndex.takeIf { it >= 0 } ?: (firstRow - 1).coerceAtLeast(0)
+                else -> activeCellRow ?: schema.headerRowIndex.takeIf { it >= 0 } ?: 0
+            }
+            // Span across all populated columns on that row (or overall table columns)
+            val rowCols = sheet.cells.keys.mapNotNull { SpreadsheetUtils.parseCellKey(it) }
+                .filter { it.first == targetRowIdx }
+                .map { it.second }
+            val colStart = rowCols.minOrNull() ?: 0
+            val colEnd = maxOf(rowCols.maxOrNull() ?: schema.lastColIndex, schema.lastColIndex).coerceAtLeast(colStart)
+            val (bgHex, fgHex, colorLabel) = pickRowPalette(q)
+            val rowTitle = if (targetRowIdx == schema.headerRowIndex) "Header Row ${targetRowIdx + 1}" else "Row ${targetRowIdx + 1}"
+            return AiSheetAction.StyleRow(
+                rowIndex = targetRowIdx,
+                colStart = colStart,
+                colEnd = colEnd,
+                bgColorHex = bgHex,
+                textColorHex = fgHex,
+                bold = true,
+                label = "Style $rowTitle ($colorLabel + Bold)"
+            )
+        }
+
+        // 2. Direct Intent: AutoFilter Header (e.g., "3rd row lo filter pettu")
+        val isHeaderFilterIntent = (q.contains("filter") || q.contains("ఫిల్టర్")) &&
+            (anyKeyword(q, "row", "రో", "header", "add", "చేయి", "cheyyi", "పెట్టు", "pettu", "at", "on", "3rd", "2nd", "1st", "4th") ||
+                Regex("""(\d+)(?:st|nd|rd|th|వ)?\s*(?:row|రో)?""").containsMatchIn(q)) &&
+            !anyKeyword(q, "above", "greater", ">", "below", "less", "<", "ekkuva", "filter formula")
+        if (isHeaderFilterIntent) {
+            val rowNum = Regex("""(\d+)""").find(q)?.groupValues?.get(1)?.toIntOrNull()
+                ?: (schema.headerRowIndex.takeIf { it >= 0 }?.plus(1) ?: firstRow)
+            val target0Idx = (rowNum - 1).coerceAtLeast(0)
+            return AiSheetAction.ApplyFilter(target0Idx, "Apply Filter at Row $rowNum")
+        }
+
+        // 3. Direct Intent: Insert Rows (guarded against styling, header, or filter keywords)
+        val hasExplicitRowAction = anyKeyword(q, "add", "insert", "యాడ్", "ఇన్సర్ట్", "create", "కొత్త", "పెట్టుకో") ||
+            Regex("""\b\d+\s*(?:rows?|రో|రోలు|రోస్)\b""").containsMatchIn(q) ||
+            (anyKeyword(q, "పెట్టు", "pettu", "చేయి", "cheyyi") && !anyKeyword(q, "header", "హెడర్", "title", "color", "background"))
+        val isInsertRowsIntent = anyKeyword(q, "row", "rows", "రో", "రోలు", "రోస్") &&
+            hasExplicitRowAction &&
+            !hasStylingCue &&
+            !q.contains("formula") && !q.contains("ఫార్ములా") && !q.contains("filter") && !q.contains("ఫిల్టర్")
+        if (isInsertRowsIntent) {
+            val countMatch = Regex("""(\d+)\s*(?:rows?|రో|రోలు|రోస్)""").find(q)
+            val count = countMatch?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""\b(?:add|insert|యాడ్)\s+(\d+)\b""").find(q)?.groupValues?.get(1)?.toIntOrNull()
+                ?: 1
+            val explicitRow = Regex("""(?:at|on|after|row|రో)\s*(\d+)(?:st|nd|rd|th|వ)?""").findAll(q)
+                .mapNotNull { it.groupValues[1].toIntOrNull() }
+                .firstOrNull { it != count || countMatch == null }
+            val targetRow = (explicitRow?.let { it - 1 } ?: (lastRow - 1)).coerceAtLeast(0)
+            val safeCount = count.coerceIn(1, 50)
+            return AiSheetAction.InsertRows(targetRow, safeCount, "Insert $safeCount Rows at Row ${targetRow + 1}")
+        }
+
+        // 4. Direct Intent: Insert Columns
+        val isInsertColsIntent = anyKeyword(q, "col", "cols", "column", "columns", "కాలమ్", "కాలమ్స్") &&
+            (anyKeyword(q, "add", "insert", "యాడ్", "ఇన్సర్ట్", "create") ||
+                Regex("""\b\d+\s*(?:cols?|columns?|కాలమ్|కాలమ్స్)\b""").containsMatchIn(q)) &&
+            !hasStylingCue &&
+            !q.contains("formula") && !q.contains("ఫార్ములా") && !q.contains("filter") && !q.contains("ఫిల్టర్")
+        if (isInsertColsIntent) {
+            val countMatch = Regex("""(\d+)\s*(?:cols?|columns?|కాలమ్|కాలమ్స్)""").find(q)
+            val count = countMatch?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""\b(?:add|insert|యాడ్)\s+(\d+)\b""").find(q)?.groupValues?.get(1)?.toIntOrNull()
+                ?: 1
+            val safeCount = count.coerceIn(1, 20)
+            val targetCol = (schema.lastColIndex + 1).coerceAtLeast(0)
+            return AiSheetAction.InsertCols(targetCol, safeCount, "Insert $safeCount Columns")
+        }
+
+        // 5. Direct Intent: Sort Column
+        if ((anyKeyword(q, "sort", "సార్ట్", "arrange") && anyKeyword(q, "col", "column", "కాలమ్", "రో", "table", "data")) &&
+            !q.contains("formula") && !q.contains("ఫార్ములా")
+        ) {
+            val desc = anyKeyword(q, "desc", "descending", "high", "top", "తగ్గు", "reverse")
+            val colIdx = targetNumCol?.colIndex ?: 0
+            val colName = targetNumCol?.colLetter ?: "A"
+            return AiSheetAction.SortColumn(colIdx, !desc, "Sort Column $colName (${if (desc) "Z-A" else "A-Z"})")
+        }
+
+        // 6. Direct Intent: AutoFit
+        if (anyKeyword(q, "autofit", "auto fit", "ఆటోఫిట్")) {
+            val isCol = !q.contains("row") && !q.contains("రో")
+            val idx = if (isCol) (targetNumCol?.colIndex ?: 0) else (lastRow - 1).coerceAtLeast(0)
+            return AiSheetAction.AutoFit(isCol, idx, if (isCol) "AutoFit Column ${targetNumCol?.colLetter ?: "A"}" else "AutoFit Row ${idx + 1}")
+        }
+
+        // 7. Direct Intent: Clear Format
+        if (anyKeyword(q, "clear format", "clear formatting", "ఫార్మాట్ క్లియర్", "ఫార్మాటింగ్ క్లియర్", "format remove")) {
+            return AiSheetAction.ClearFormat("Clear Formatting")
+        }
+
+        return null
     }
 
     // Pure Zero-RAM Telugu / Tanglish / English Excel formula generator & schema-aware data analyzer
@@ -439,97 +605,35 @@ object AiCopilotEngine {
         val targetColLetter = targetNumCol?.colLetter ?: "C"
         val targetEndRow = (targetNumCol?.lastRowOneBased ?: lastRow).coerceAtLeast(firstRow)
 
-        // 1. Direct Intent: Insert Rows (Telugu / Tanglish / English)
-        val isInsertRowsIntent = anyKeyword(q, "row", "rows", "రో", "రోలు", "రోస్") &&
-            (anyKeyword(q, "add", "insert", "చేయి", "cheyyi", "పెట్టు", "pettu", "యాడ్", "create", "పెట్టుకో") ||
-                Regex("""\b\d+\s*(?:rows?|రో|రోలు|రోస్)\b""").containsMatchIn(q)) &&
-            !q.contains("formula") && !q.contains("ఫార్ములా") && !q.contains("filter") && !q.contains("ఫిల్టర్")
-        if (isInsertRowsIntent) {
-            val countMatch = Regex("""(\d+)\s*(?:rows?|రో|రోలు|రోస్)""").find(q)
-            val count = countMatch?.groupValues?.get(1)?.toIntOrNull()
-                ?: Regex("""\b(?:add|insert|యాడ్)\s+(\d+)\b""").find(q)?.groupValues?.get(1)?.toIntOrNull()
-                ?: 1
-            val explicitRow = Regex("""(?:at|on|after|row|రో)\s*(\d+)(?:st|nd|rd|th|వ)?""").findAll(q)
-                .mapNotNull { it.groupValues[1].toIntOrNull() }
-                .firstOrNull { it != count || countMatch == null }
-            val targetRow = (explicitRow?.let { it - 1 } ?: (schema.lastRowOneBased - 1)).coerceAtLeast(0)
-            val safeCount = count.coerceIn(1, 50)
-            val action = AiSheetAction.InsertRows(targetRow, safeCount, "Insert $safeCount Rows at Row ${targetRow + 1}")
+        // Execute direct worksheet intents parsed from English, Telugu, or Tanglish prompts
+        detectDirectSheetAction(prompt, sheet, evaluated, activeRange)?.let { action ->
+            val description = when (action) {
+                is AiSheetAction.StyleRow -> {
+                    val startRef = SpreadsheetUtils.toCellKey(action.rowIndex, action.colStart)
+                    val endRef = SpreadsheetUtils.toCellKey(action.rowIndex, action.colEnd)
+                    "Row ${action.rowIndex + 1} ($startRef:$endRef) హెడర్ టైటిల్స్‌కు బ్యాక్‌గ్రౌండ్ కలర్ & బోల్డ్ ఫార్మాట్ అప్లై చేయడానికి సిద్ధం.\nక్రింది '⚡ Run' బటన్ నొక్కితే వెంటనే షీట్‌లో కలర్ మారుతుంది!"
+                }
+                is AiSheetAction.ApplyFilter ->
+                    "Row ${action.headerRow + 1} వద్ద AutoFilter dropdown ఏర్పాటు చేయడానికి సిద్ధం.\nక్రింది '⚡ Run' బటన్ నొక్కితే వెంటనే షీట్‌లో ఫిల్టర్ యాక్టివేట్ అవుతుంది!"
+                is AiSheetAction.InsertRows ->
+                    "Row ${action.atRow + 1} వద్ద ${action.count} కొత్త రో(లు) ఇన్సర్ట్ చేయడానికి సిద్ధంగా ఉంది.\nక్రింది '⚡ Run' బటన్ నొక్కితే నేరుగా షీట్‌లో రోస్ యాడ్ అవుతాయి."
+                is AiSheetAction.InsertCols ->
+                    "${action.count} కొత్త కాలమ్(లు) ఇన్సర్ట్ చేయడానికి సిద్ధంగా ఉంది.\nక్రింది '⚡ Run' బటన్ నొక్కితే నేరుగా కాలమ్స్ యాడ్ అవుతాయి."
+                is AiSheetAction.SortColumn -> {
+                    val colName = SpreadsheetUtils.colIndexToName(action.colIndex)
+                    "Column $colName ని ${if (!action.ascending) "Descending (Z-A)" else "Ascending (A-Z)"} ఆర్డర్‌లో సార్ట్ చేయడానికి సిద్ధం.\nక్రింది '⚡ Run' బటన్ నొక్కండి."
+                }
+                is AiSheetAction.AutoFit ->
+                    "${if (action.isCol) "Column ${SpreadsheetUtils.colIndexToName(action.index)}" else "Row ${action.index + 1}"} పరిమాణాన్ని కంటెంట్‌కి తగ్గట్టుగా AutoFit చేయడానికి సిద్ధం.\nక్రింది '⚡ Run' బటన్ నొక్కండి."
+                is AiSheetAction.ClearFormat ->
+                    "సెల్స్‌లోని రంగులు, బోర్డర్ల ఫార్మాటింగ్‌ను మాత్రమే క్లియర్ చేసి అసలైన డేటాను భద్రపరచడానికి సిద్ధం.\nక్రింది '⚡ Run' బటన్ నొక్కండి."
+                is AiSheetAction.DeleteRows ->
+                    "ఎంచుకున్న రోస్ తొలగించడానికి సిద్ధం.\nక్రింది '⚡ Run' బటన్ నొక్కండి."
+                is AiSheetAction.DeleteCols ->
+                    "ఎంచుకున్న కాలమ్స్ తొలగించడానికి సిద్ధం.\nక్రింది '⚡ Run' బటన్ నొక్కండి."
+            }
             return AiReply(
-                text = "Row ${targetRow + 1} వద్ద $safeCount కొత్త రో(లు) ఇన్సర్ట్ చేయడానికి సిద్ధంగా ఉంది.\nక్రింది '⚡ Execute' బటన్ నొక్కితే నేరుగా షీట్‌లో రోస్ యాడ్ అవుతాయి.",
-                sourceTierLabel = AiTier.ZERO_RAM.label,
-                suggestedAction = action
-            )
-        }
-
-        // 2. Direct Intent: Insert Columns
-        val isInsertColsIntent = anyKeyword(q, "col", "cols", "column", "columns", "కాలమ్", "కాలమ్స్") &&
-            (anyKeyword(q, "add", "insert", "చేయి", "cheyyi", "పెట్టు", "pettu", "యాడ్", "create") ||
-                Regex("""\b\d+\s*(?:cols?|columns?|కాలమ్|కాలమ్స్)\b""").containsMatchIn(q)) &&
-            !q.contains("formula") && !q.contains("ఫార్ములా") && !q.contains("filter") && !q.contains("ఫిల్టర్")
-        if (isInsertColsIntent) {
-            val countMatch = Regex("""(\d+)\s*(?:cols?|columns?|కాలమ్|కాలమ్స్)""").find(q)
-            val count = countMatch?.groupValues?.get(1)?.toIntOrNull()
-                ?: Regex("""\b(?:add|insert|యాడ్)\s+(\d+)\b""").find(q)?.groupValues?.get(1)?.toIntOrNull()
-                ?: 1
-            val safeCount = count.coerceIn(1, 20)
-            val targetCol = (schema.lastColIndex + 1).coerceAtLeast(0)
-            val action = AiSheetAction.InsertCols(targetCol, safeCount, "Insert $safeCount Columns")
-            return AiReply(
-                text = "$safeCount కొత్త కాలమ్(లు) ఇన్సర్ట్ చేయడానికి సిద్ధంగా ఉంది.\nక్రింది '⚡ Execute' బటన్ నొక్కితే నేరుగా కాలమ్స్ యాడ్ అవుతాయి.",
-                sourceTierLabel = AiTier.ZERO_RAM.label,
-                suggestedAction = action
-            )
-        }
-
-        // 3. Direct Intent: AutoFilter Header (e.g., "3rd row lo filter pettu", "filter at 3rd row add cheyyi")
-        val isHeaderFilterIntent = (q.contains("filter") || q.contains("ఫిల్టర్")) &&
-            (anyKeyword(q, "row", "రో", "header", "add", "చేయి", "cheyyi", "పెట్టు", "pettu", "at", "on", "3rd", "2nd", "1st", "4th") ||
-                Regex("""(\d+)(?:st|nd|rd|th|వ)?\s*(?:row|రో)?""").containsMatchIn(q)) &&
-            !anyKeyword(q, "above", "greater", ">", "below", "less", "<", "ekkuva", "filter formula")
-        if (isHeaderFilterIntent) {
-            val rowNum = Regex("""(\d+)""").find(q)?.groupValues?.get(1)?.toIntOrNull() ?: firstRow
-            val target0Idx = (rowNum - 1).coerceAtLeast(0)
-            val action = AiSheetAction.ApplyFilter(target0Idx, "Apply Filter at Row $rowNum")
-            return AiReply(
-                text = "Row $rowNum వద్ద AutoFilter dropdown ఏర్పాటు చేయడానికి సిద్ధం.\nక్రింది '⚡ Execute' బటన్ నొక్కితే వెంటనే షీట్‌లో ఫిల్టర్ యాక్టివేట్ అవుతుంది!",
-                sourceTierLabel = AiTier.ZERO_RAM.label,
-                suggestedAction = action
-            )
-        }
-
-        // 4. Direct Intent: Sort Column
-        if ((anyKeyword(q, "sort", "సార్ట్", "arrange") && anyKeyword(q, "col", "column", "కాలమ్", "రో", "table", "data")) &&
-            !q.contains("formula") && !q.contains("ఫార్ములా")
-        ) {
-            val desc = anyKeyword(q, "desc", "descending", "high", "top", "తగ్గు", "reverse")
-            val colIdx = targetNumCol?.colIndex ?: 0
-            val colName = targetNumCol?.colLetter ?: "A"
-            val action = AiSheetAction.SortColumn(colIdx, !desc, "Sort Column $colName (${if (desc) "Z-A" else "A-Z"})")
-            return AiReply(
-                text = "Column $colName ని ${if (desc) "Descending (Z-A)" else "Ascending (A-Z)"} ఆర్డర్‌లో సార్ట్ చేయడానికి సిద్ధం.\nక్రింది '⚡ Execute' బటన్ నొక్కండి.",
-                sourceTierLabel = AiTier.ZERO_RAM.label,
-                suggestedAction = action
-            )
-        }
-
-        // 5. Direct Intent: AutoFit
-        if (anyKeyword(q, "autofit", "auto fit", "ఆటోఫిట్")) {
-            val isCol = !q.contains("row") && !q.contains("రో")
-            val idx = if (isCol) (targetNumCol?.colIndex ?: 0) else (schema.lastRowOneBased - 1).coerceAtLeast(0)
-            val action = AiSheetAction.AutoFit(isCol, idx, if (isCol) "AutoFit Column ${targetNumCol?.colLetter ?: "A"}" else "AutoFit Row ${idx + 1}")
-            return AiReply(
-                text = "${if (isCol) "Column ${targetNumCol?.colLetter ?: "A"}" else "Row ${idx + 1}"} పరిమాణాన్ని కంటెంట్‌కి తగ్గట్టుగా AutoFit చేయడానికి సిద్ధం.\nక్రింది '⚡ Execute' బటన్ నొక్కండి.",
-                sourceTierLabel = AiTier.ZERO_RAM.label,
-                suggestedAction = action
-            )
-        }
-
-        // 6. Direct Intent: Clear Format
-        if (anyKeyword(q, "clear format", "clear formatting", "ఫార్మాట్ క్లియర్", "ఫార్మాటింగ్ క్లియర్", "format remove")) {
-            val action = AiSheetAction.ClearFormat("Clear Formatting")
-            return AiReply(
-                text = "సెల్స్‌లోని రంగులు, బోర్డర్ల ఫార్మాటింగ్‌ను మాత్రమే క్లియర్ చేసి అసలైన డేటాను భద్రపరచడానికి సిద్ధం.\nక్రింది '⚡ Execute' బటన్ నొక్కండి.",
+                text = description,
                 sourceTierLabel = AiTier.ZERO_RAM.label,
                 suggestedAction = action
             )
@@ -1194,138 +1298,265 @@ object AiCopilotEngine {
     }
 
     // Real HTTP AI client supporting both OpenAI-compatible (/chat/completions) & native Gemini (:generateContent)
+    // Includes generous mobile timeouts and automatic single retry on transient timeout/network hiccups.
     suspend fun callOpenAiCompatibleApi(
         config: AiConfig,
         systemPrompt: String,
         userPrompt: String,
         temperature: Double = 0.3
     ): Result<String> = withContext(Dispatchers.IO) {
-        var conn: HttpURLConnection? = null
-        try {
-            val rawEndpoint = config.apiBaseUrl.trim().ifBlank { config.preset.baseUrl }
-            val modelId = config.modelId.trim().ifBlank { config.preset.defaultModel }
-            val cleanModelId = modelId.removePrefix("models/").trim('/')
-            val isGeminiHost = rawEndpoint.contains("generativelanguage.googleapis.com", ignoreCase = true)
-            val isOpenAiPath = rawEndpoint.contains("/openai", ignoreCase = true) || rawEndpoint.contains("/chat/completions", ignoreCase = true)
-            val isNativeGemini = rawEndpoint.contains(":generateContent", ignoreCase = true) || (isGeminiHost && !isOpenAiPath)
+        val rawEndpoint = config.apiBaseUrl.trim().ifBlank { config.preset.baseUrl }
+        val modelId = config.modelId.trim().ifBlank { config.preset.defaultModel }
+        val cleanModelId = modelId.removePrefix("models/").trim('/')
+        val isGeminiHost = rawEndpoint.contains("generativelanguage.googleapis.com", ignoreCase = true)
+        val isOpenAiPath = rawEndpoint.contains("/openai", ignoreCase = true) || rawEndpoint.contains("/chat/completions", ignoreCase = true)
+        val isNativeGemini = rawEndpoint.contains(":generateContent", ignoreCase = true) || (isGeminiHost && !isOpenAiPath)
 
-            val resolvedEndpoint = if (isNativeGemini) {
-                if (rawEndpoint.contains(":generateContent", ignoreCase = true)) {
-                    rawEndpoint
-                } else {
-                    var base = rawEndpoint.trimEnd('/')
-                    if (!base.contains("/v1beta") && !base.contains("/v1")) {
-                        base = "$base/v1beta"
-                    }
-                    when {
-                        base.contains("/models/") -> "$base:generateContent"
-                        base.endsWith("/models") -> "$base/$cleanModelId:generateContent"
-                        else -> "$base/models/$cleanModelId:generateContent"
-                    }
-                }
-            } else {
+        val resolvedEndpoint = if (isNativeGemini) {
+            if (rawEndpoint.contains(":generateContent", ignoreCase = true)) {
                 rawEndpoint
+            } else {
+                var base = rawEndpoint.trimEnd('/')
+                if (!base.contains("/v1beta") && !base.contains("/v1")) {
+                    base = "$base/v1beta"
+                }
+                when {
+                    base.contains("/models/") -> "$base:generateContent"
+                    base.endsWith("/models") -> "$base/$cleanModelId:generateContent"
+                    else -> "$base/models/$cleanModelId:generateContent"
+                }
             }
+        } else {
+            rawEndpoint
+        }
 
-            val url = URL(resolvedEndpoint)
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 15_000
-                readTimeout = 35_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                if (config.apiKey.isNotBlank()) {
-                    val key = config.apiKey.trim()
-                    if (isNativeGemini) {
-                        setRequestProperty("x-goog-api-key", key)
-                    } else {
-                        setRequestProperty("Authorization", "Bearer $key")
-                        if (isGeminiHost) {
+        val payload = if (isNativeGemini) {
+            buildJsonObject {
+                put("systemInstruction", buildJsonObject {
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", systemPrompt) })
+                    })
+                })
+                put("contents", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("parts", buildJsonArray {
+                            add(buildJsonObject { put("text", userPrompt) })
+                        })
+                    })
+                })
+                put("generationConfig", buildJsonObject {
+                    put("temperature", temperature)
+                })
+            }.toString()
+        } else {
+            buildJsonObject {
+                put("model", modelId)
+                put("temperature", temperature)
+                put("messages", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "system")
+                        put("content", systemPrompt)
+                    })
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("content", userPrompt)
+                    })
+                })
+            }.toString()
+        }
+
+        var lastResult: Result<String> = Result.failure(Exception("Request failed"))
+        repeat(2) { attempt ->
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL(resolvedEndpoint)
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 25_000
+                    readTimeout = 60_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    if (config.apiKey.isNotBlank()) {
+                        val key = config.apiKey.trim()
+                        if (isNativeGemini) {
                             setRequestProperty("x-goog-api-key", key)
+                        } else {
+                            setRequestProperty("Authorization", "Bearer $key")
+                            if (isGeminiHost) {
+                                setRequestProperty("x-goog-api-key", key)
+                            }
                         }
                     }
                 }
+
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() } }.orEmpty()
+                if (code !in 200..299) {
+                    val parsedMsg = runCatching {
+                        val root = json.parseToJsonElement(body)
+                        when {
+                            root is JsonArray -> root.firstOrNull()?.jsonObject?.get("error")?.jsonObject?.get("message")?.jsonPrimitive?.content
+                            else -> root.jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content
+                        }
+                    }.getOrNull()
+                    val detail = parsedMsg?.take(120)?.let { " ($it)" }.orEmpty()
+                    val hint = when (code) {
+                        401, 403 -> "Invalid or unauthorized API key$detail"
+                        404 -> "Model or endpoint URL not found$detail"
+                        429 -> "Rate limit reached — retry shortly$detail"
+                        else -> parsedMsg ?: body.take(140).ifBlank { "HTTP $code" }
+                    }
+                    lastResult = Result.failure(Exception("HTTP $code: $hint"))
+                    if ((code == 429 || code in 500..599) && attempt == 0) {
+                        return@repeat
+                    }
+                    return@withContext lastResult
+                }
+
+                val parsed = json.parseToJsonElement(body).jsonObject
+                val content = if (isNativeGemini) {
+                    parsed["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+                        ?.get("content")?.jsonObject
+                        ?.get("parts")?.jsonArray
+                        ?.mapNotNull { part -> part.jsonObject["text"]?.jsonPrimitive?.content }
+                        ?.joinToString("\n")
+                        ?.takeIf { it.isNotBlank() }
+                } else {
+                    val firstChoice = parsed["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+                    val msgContent = firstChoice?.get("message")?.jsonObject?.get("content")
+                    when (msgContent) {
+                        is JsonPrimitive -> msgContent.content
+                        is JsonArray -> msgContent.mapNotNull { part ->
+                            part.jsonObject["text"]?.jsonPrimitive?.content
+                        }.joinToString("\n").takeIf { it.isNotBlank() }
+                        else -> firstChoice?.get("text")?.jsonPrimitive?.content
+                    }
+                } ?: return@withContext Result.failure(Exception("Unexpected API response format"))
+
+                return@withContext Result.success(content.trim())
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: java.io.IOException) {
+                lastResult = Result.failure(e)
+                if (attempt == 0) return@repeat
+                return@withContext lastResult
+            } catch (e: Exception) {
+                return@withContext Result.failure(e)
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        lastResult
+    }
+
+    // Fetches working chat/generation model IDs live from any supported provider (Gemini, Groq, OpenAI, DeepSeek, OpenRouter, Ollama)
+    suspend fun fetchAvailableModels(config: AiConfig): Result<List<String>> = withContext(Dispatchers.IO) {
+        if (config.apiKey.isBlank() && config.preset != CustomApiPreset.OLLAMA) {
+            return@withContext Result.failure(Exception("Enter API key first to fetch live models"))
+        }
+        val rawEndpoint = config.apiBaseUrl.trim().ifBlank { config.preset.baseUrl }
+        val isGeminiHost = rawEndpoint.contains("generativelanguage.googleapis.com", ignoreCase = true) ||
+            config.preset == CustomApiPreset.GEMINI
+        val isOpenAiCompatPath = rawEndpoint.contains("/openai", ignoreCase = true) ||
+            rawEndpoint.contains("/chat/completions", ignoreCase = true)
+        val isOllama = config.preset == CustomApiPreset.OLLAMA || rawEndpoint.contains(":11434")
+
+        var conn: HttpURLConnection? = null
+        try {
+            val modelsUrl = when {
+                isGeminiHost && !isOpenAiCompatPath -> {
+                    var base = rawEndpoint.trimEnd('/')
+                    if (base.contains(":")) base = base.substringBefore(":")
+                    if (base.contains("/models")) base = base.substringBefore("/models")
+                    if (!base.contains("/v1beta") && !base.contains("/v1")) base = "$base/v1beta"
+                    "$base/models?pageSize=60"
+                }
+                isOllama -> {
+                    val baseRoot = rawEndpoint.trimEnd('/')
+                        .removeSuffix("/v1/chat/completions")
+                        .removeSuffix("/chat/completions")
+                        .removeSuffix("/v1")
+                    "$baseRoot/api/tags"
+                }
+                else -> {
+                    val baseRoot = rawEndpoint.trimEnd('/')
+                        .removeSuffix("/chat/completions")
+                        .removeSuffix("/completions")
+                    if (baseRoot.endsWith("/models")) baseRoot else "$baseRoot/models"
+                }
             }
 
-            val payload = if (isNativeGemini) {
-                buildJsonObject {
-                    put("systemInstruction", buildJsonObject {
-                        put("parts", buildJsonArray {
-                            add(buildJsonObject { put("text", systemPrompt) })
-                        })
-                    })
-                    put("contents", buildJsonArray {
-                        add(buildJsonObject {
-                            put("role", "user")
-                            put("parts", buildJsonArray {
-                                add(buildJsonObject { put("text", userPrompt) })
-                            })
-                        })
-                    })
-                    put("generationConfig", buildJsonObject {
-                        put("temperature", temperature)
-                    })
-                }.toString()
-            } else {
-                buildJsonObject {
-                    put("model", modelId)
-                    put("temperature", temperature)
-                    put("messages", buildJsonArray {
-                        add(buildJsonObject {
-                            put("role", "system")
-                            put("content", systemPrompt)
-                        })
-                        add(buildJsonObject {
-                            put("role", "user")
-                            put("content", userPrompt)
-                        })
-                    })
-                }.toString()
+            conn = (URL(modelsUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 12_000
+                readTimeout = 18_000
+                setRequestProperty("Accept", "application/json")
+                if (config.apiKey.isNotBlank()) {
+                    val key = config.apiKey.trim()
+                    if (isGeminiHost && !isOpenAiCompatPath) {
+                        setRequestProperty("x-goog-api-key", key)
+                    } else {
+                        setRequestProperty("Authorization", "Bearer $key")
+                    }
+                }
             }
 
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() } }.orEmpty()
             if (code !in 200..299) {
-                val parsedMsg = runCatching {
-                    val root = json.parseToJsonElement(body)
-                    when {
-                        root is JsonArray -> root.firstOrNull()?.jsonObject?.get("error")?.jsonObject?.get("message")?.jsonPrimitive?.content
-                        else -> root.jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content
-                    }
-                }.getOrNull()
-                val detail = parsedMsg?.take(120)?.let { " ($it)" }.orEmpty()
-                val hint = when (code) {
-                    401, 403 -> "Invalid or unauthorized API key$detail"
-                    404 -> "Model or endpoint URL not found$detail"
-                    429 -> "Rate limit reached — retry shortly$detail"
-                    else -> parsedMsg ?: body.take(140).ifBlank { "HTTP $code" }
-                }
-                return@withContext Result.failure(Exception("HTTP $code: $hint"))
+                return@withContext Result.failure(Exception("HTTP $code fetching models"))
             }
 
-            val parsed = json.parseToJsonElement(body).jsonObject
-            val content = if (isNativeGemini) {
-                parsed["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
-                    ?.get("content")?.jsonObject
-                    ?.get("parts")?.jsonArray
-                    ?.mapNotNull { part -> part.jsonObject["text"]?.jsonPrimitive?.content }
-                    ?.joinToString("\n")
-                    ?.takeIf { it.isNotBlank() }
-            } else {
-                val firstChoice = parsed["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-                val msgContent = firstChoice?.get("message")?.jsonObject?.get("content")
-                when (msgContent) {
-                    is JsonPrimitive -> msgContent.content
-                    is JsonArray -> msgContent.mapNotNull { part ->
-                        part.jsonObject["text"]?.jsonPrimitive?.content
-                    }.joinToString("\n").takeIf { it.isNotBlank() }
-                    else -> firstChoice?.get("text")?.jsonPrimitive?.content
+            val root = json.parseToJsonElement(body).jsonObject
+            val parsedList = when {
+                isGeminiHost && !isOpenAiCompatPath -> {
+                    root["models"]?.jsonArray?.mapNotNull { el ->
+                        val obj = el.jsonObject
+                        val methods = obj["supportedGenerationMethods"]?.jsonArray
+                            ?.mapNotNull { it.jsonPrimitive.content }
+                            .orEmpty()
+                        if (methods.isNotEmpty() && "generateContent" !in methods) return@mapNotNull null
+                        val id = obj["name"]?.jsonPrimitive?.content?.removePrefix("models/")?.trim().orEmpty()
+                        if (id.isBlank() || id.contains("embedding") || id.contains("imagen") || id.contains("veo") || id.contains("aqa") || id.contains("tts")) {
+                            null
+                        } else id
+                    }.orEmpty()
                 }
-            } ?: return@withContext Result.failure(Exception("Unexpected API response format"))
+                isOllama -> {
+                    val ollamaTags = root["models"]?.jsonArray?.mapNotNull { el ->
+                        el.jsonObject["name"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
+                    }.orEmpty()
+                    if (ollamaTags.isNotEmpty()) ollamaTags else {
+                        root["data"]?.jsonArray?.mapNotNull { el ->
+                            el.jsonObject["id"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
+                        }.orEmpty()
+                    }
+                }
+                else -> {
+                    root["data"]?.jsonArray?.mapNotNull { el ->
+                        val id = el.jsonObject["id"]?.jsonPrimitive?.content?.trim().orEmpty()
+                        val lower = id.lowercase(Locale.US)
+                        val skip = lower.contains("whisper") ||
+                            lower.contains("tts") ||
+                            lower.contains("dall-e") ||
+                            lower.contains("embedding") ||
+                            lower.contains("moderation") ||
+                            lower.contains("realtime") ||
+                            lower.contains("transcribe")
+                        if (id.isBlank() || skip) null else id
+                    }.orEmpty()
+                }
+            }.distinct()
 
-            Result.success(content.trim())
+            if (parsedList.isEmpty()) {
+                Result.failure(Exception("No compatible chat models returned"))
+            } else {
+                Result.success(parsedList)
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
@@ -1339,11 +1570,21 @@ object AiCopilotEngine {
         if (config.apiKey.isBlank() && config.preset != CustomApiPreset.OLLAMA) {
             return Result.failure(Exception("Please enter your API key first"))
         }
-        return callOpenAiCompatibleApi(
+        val res = callOpenAiCompatibleApi(
             config = config,
             systemPrompt = "Reply with OK and your model name in 6 words or less.",
             userPrompt = "Ping"
         )
+        if (res.isSuccess) return res
+        val errMsg = res.exceptionOrNull()?.message.orEmpty()
+        if (errMsg.contains("404")) {
+            val liveModels = fetchAvailableModels(config).getOrNull().orEmpty()
+            if (liveModels.isNotEmpty()) {
+                val hint = liveModels.take(3).joinToString(", ")
+                return Result.failure(Exception("Model '${config.modelId}' unavailable (404). Try: $hint"))
+            }
+        }
+        return res
     }
 
     // Generates a clean content-aware filename title for untitled documents on save/rename

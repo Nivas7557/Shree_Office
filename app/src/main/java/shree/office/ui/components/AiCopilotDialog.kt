@@ -701,11 +701,42 @@ fun AiEngineInteractivePanel(
     var testingApi by remember { mutableStateOf(false) }
     var apiTestMessage by remember { mutableStateOf<String?>(null) }
     var showApiKeyPlain by remember { mutableStateOf(false) }
+    var modelDropdownExpanded by remember { mutableStateOf(false) }
+    var fetchingModels by remember { mutableStateOf(false) }
+    var liveModelsByPreset by remember { mutableStateOf<Map<CustomApiPreset, List<String>>>(emptyMap()) }
+    var modelFetchNotice by remember { mutableStateOf<String?>(null) }
     var activeToast by remember { mutableStateOf<Toast?>(null) }
 
     fun showNotice(msg: String) {
         activeToast?.cancel()
         activeToast = Toast.makeText(context, msg, Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    // Fetches working models live from the user's selected API endpoint and caches per preset
+    fun refreshWorkingModels(targetConfig: AiConfig, openDropdownAfter: Boolean = false) {
+        if (fetchingModels) return
+        if (targetConfig.apiKey.isBlank() && targetConfig.preset != CustomApiPreset.OLLAMA) {
+            modelFetchNotice = "Showing built-in working models (enter API key to fetch live)"
+            if (openDropdownAfter) modelDropdownExpanded = true
+            return
+        }
+        fetchingModels = true
+        modelFetchNotice = null
+        scope.launch {
+            val res = AiCopilotEngine.fetchAvailableModels(targetConfig)
+            fetchingModels = false
+            res.fold(
+                onSuccess = { list ->
+                    liveModelsByPreset = liveModelsByPreset + (targetConfig.preset to list)
+                    modelFetchNotice = "${list.size} live working models loaded"
+                    if (openDropdownAfter) modelDropdownExpanded = true
+                },
+                onFailure = { err ->
+                    modelFetchNotice = "Using built-in list (${err.message ?: "offline"})"
+                    if (openDropdownAfter) modelDropdownExpanded = true
+                }
+            )
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -1338,11 +1369,13 @@ fun AiEngineInteractivePanel(
                                                 config.copy(
                                                     preset = preset,
                                                     apiBaseUrl = preset.baseUrl,
-                                                    modelId = preset.defaultModel,
+                                                    modelId = AiSettingsStore.loadModelForPreset(context, preset),
                                                     apiKey = AiSettingsStore.loadKeyForPreset(context, preset)
                                                 )
                                             )
                                             apiTestMessage = null
+                                            modelFetchNotice = null
+                                            modelDropdownExpanded = false
                                         }
                                         .padding(horizontal = 11.dp, vertical = 6.dp)
                                 )
@@ -1364,15 +1397,136 @@ fun AiEngineInteractivePanel(
                             colors = fieldColors,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
-                            value = config.modelId,
-                            onValueChange = { persist(config.copy(modelId = it)) },
-                            label = { Text("Model ID") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(11.dp),
-                            colors = fieldColors,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        // Editable Model ID selector with live API fetch and curated working models dropdown across all providers
+                        val liveModels = liveModelsByPreset[config.preset].orEmpty()
+                        val recommendedMap = remember(config.preset) {
+                            config.preset.recommendedModels.associateBy { it.id }
+                        }
+                        val dropdownOptions = remember(config.preset, liveModels) {
+                            val combined = LinkedHashMap<String, String>()
+                            liveModels.forEach { id ->
+                                val recBadge = recommendedMap[id]?.badge
+                                combined[id] = if (recBadge != null) "Live • $recBadge" else "Live • Verified"
+                            }
+                            config.preset.recommendedModels.forEach { opt ->
+                                if (!combined.containsKey(opt.id)) {
+                                    combined[opt.id] = opt.badge
+                                }
+                            }
+                            combined.entries.map { PresetModelOption(it.key, it.value) }
+                        }
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(
+                                    value = config.modelId,
+                                    onValueChange = { persist(config.copy(modelId = it)) },
+                                    label = { Text("Model ID") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(11.dp),
+                                    colors = fieldColors,
+                                    trailingIcon = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                enabled = !fetchingModels,
+                                                onClick = { refreshWorkingModels(config, openDropdownAfter = true) },
+                                                modifier = Modifier.testTag("ai_fetch_models_btn")
+                                            ) {
+                                                if (fetchingModels) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(16.dp),
+                                                        strokeWidth = 2.dp,
+                                                        color = slideAccent
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Refresh,
+                                                        contentDescription = "Fetch working models",
+                                                        tint = slideAccent,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    if (!modelDropdownExpanded && liveModels.isEmpty() &&
+                                                        (config.apiKey.isNotBlank() || config.preset == CustomApiPreset.OLLAMA)
+                                                    ) {
+                                                        refreshWorkingModels(config, openDropdownAfter = true)
+                                                    } else {
+                                                        modelDropdownExpanded = !modelDropdownExpanded
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("ai_model_dropdown_btn")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (modelDropdownExpanded) Icons.Default.ArrowDropUp else Icons.Default.ArrowDropDown,
+                                                    contentDescription = "Select working model",
+                                                    tint = colors.onSurface,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("ai_model_id_field")
+                                )
+                                DropdownMenu(
+                                    expanded = modelDropdownExpanded,
+                                    onDismissRequest = { modelDropdownExpanded = false },
+                                    modifier = Modifier
+                                        .widthIn(min = 240.dp, max = 340.dp)
+                                        .heightIn(max = 310.dp)
+                                        .testTag("ai_model_dropdown_menu")
+                                ) {
+                                    dropdownOptions.forEach { option ->
+                                        val isCurrent = config.modelId.trim().equals(option.id, ignoreCase = true)
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    Text(
+                                                        text = option.id,
+                                                        fontFamily = JetBrainsMonoFamily,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (isCurrent) slideAccent else colors.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = option.badge,
+                                                        fontSize = 10.sp,
+                                                        color = if (option.badge.startsWith("Live")) sheetAccent else colors.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            },
+                                            trailingIcon = if (isCurrent) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = "Selected",
+                                                        tint = slideAccent,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            } else null,
+                                            onClick = {
+                                                persist(config.copy(modelId = option.id))
+                                                modelDropdownExpanded = false
+                                                apiTestMessage = null
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = modelFetchNotice ?: "Tap ▾ to pick a working ${config.preset.displayName} model or ↻ to fetch from key",
+                                fontSize = 10.sp,
+                                color = if (modelFetchNotice?.contains("live", ignoreCase = true) == true) sheetAccent else colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         if (config.preset != CustomApiPreset.OLLAMA) {
                             OutlinedTextField(
                                 value = config.apiKey,
@@ -1409,6 +1563,9 @@ fun AiEngineInteractivePanel(
                                             onSuccess = { "Connected: $it" },
                                             onFailure = { "Error: ${it.message}" }
                                         )
+                                        if (liveModelsByPreset[config.preset].isNullOrEmpty()) {
+                                            refreshWorkingModels(config, openDropdownAfter = false)
+                                        }
                                     }
                                 },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
