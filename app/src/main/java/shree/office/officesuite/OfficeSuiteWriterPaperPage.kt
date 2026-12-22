@@ -137,8 +137,9 @@ fun WsPhysicalPaperPage(
 
                 // Desktop-style blue dashed margin & page-height break lines overlay in Page Break view
                 if (isPageBreakMode) {
+                    // Cache dash PathEffect across frames instead of allocating FloatArray inside onDraw.
+                    val pageBreakDash = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) }
                     Canvas(modifier = Modifier.matchParentSize()) {
-                        val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
                         val mH = layout.marginH.coerceAtLeast(10f).dp.toPx()
                         val mT = layout.marginTop.coerceAtLeast(10f).dp.toPx()
                         val mB = layout.marginBottom.coerceAtLeast(10f).dp.toPx()
@@ -148,7 +149,7 @@ fun WsPhysicalPaperPage(
                             color = pageBreakBlue.copy(alpha = 0.72f),
                             topLeft = Offset(mH, mT),
                             size = Size(innerW, innerH),
-                            style = Stroke(width = 1.4.dp.toPx(), pathEffect = dash)
+                            style = Stroke(width = 1.4.dp.toPx(), pathEffect = pageBreakDash)
                         )
                         // Bottom horizontal blue break guide line
                         drawLine(
@@ -156,7 +157,7 @@ fun WsPhysicalPaperPage(
                             start = Offset(0f, size.height - 2f),
                             end = Offset(size.width, size.height - 2f),
                             strokeWidth = 2.4.dp.toPx(),
-                            pathEffect = dash
+                            pathEffect = pageBreakDash
                         )
                     }
                     Text(

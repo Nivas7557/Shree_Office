@@ -468,6 +468,7 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onUpdateWorkbook = { wb -> vm.updateActiveSheet { wb } },
                                         onUpdateDoc = { doc -> vm.updateActiveDoc { doc } },
+                                        onUpdateDocWithCoalesce = { doc, coalesceKey -> vm.updateActiveDoc(coalesceKey = coalesceKey) { doc } },
                                         onUpdateSlides = { deck -> vm.updateActiveSlides { deck } },
                                         onCreateSlidesDeck = { title, deck -> vm.createAndOpenSlideDeck(title, deck) }
                                     )

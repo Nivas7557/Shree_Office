@@ -123,23 +123,27 @@ fun WsEditableDocBlock(
     // Scale document pt typography by 0.82f so 11pt Word paragraphs wrap & fit 1:1 on the 464dp A4 canvas
     val scaledSp = (baseSp * 0.82f * scale).coerceAtLeast(7.5f)
     val lineHeightSp = scaledSp * st.lineSpacing.coerceIn(1.0f, 2.5f)
-    val inkColor = hexToColor(st.textColorHex) ?: if (block.isExplicitStyle) {
-        layout.paperInk
-    } else when (block.type) {
-        DocBlockType.SUBTITLE, DocBlockType.FOOTNOTE -> layout.paperMuted
-        DocBlockType.HEADING_1 -> if (layout.paperInk.red < 0.5f) Color(0xFF1F4E79) else layout.paperInk
-        DocBlockType.HEADING_2 -> if (layout.paperInk.red < 0.5f) Color(0xFF2E75B6) else layout.paperInk
-        else -> layout.paperInk
+    val inkColor = remember(st.textColorHex, layout.paperInk, block.type, block.isExplicitStyle) {
+        hexToColor(st.textColorHex) ?: if (block.isExplicitStyle) {
+            layout.paperInk
+        } else when (block.type) {
+            DocBlockType.SUBTITLE, DocBlockType.FOOTNOTE -> layout.paperMuted
+            DocBlockType.HEADING_1 -> if (layout.paperInk.red < 0.5f) Color(0xFF1F4E79) else layout.paperInk
+            DocBlockType.HEADING_2 -> if (layout.paperInk.red < 0.5f) Color(0xFF2E75B6) else layout.paperInk
+            else -> layout.paperInk
+        }
     }
-    val hlColor = hexToColor(st.highlightColorHex) ?: Color.Transparent
-    val shadingColor = hexToColor(st.paragraphShadingHex) ?: if (block.isExplicitStyle) {
-        Color.Transparent
-    } else when (block.type) {
-        DocBlockType.CALLOUT, DocBlockType.TEXT_BOX -> Color(0xFFEEF2FF)
-        DocBlockType.CODE_BLOCK -> Color(0xFFF1F5F9)
-        DocBlockType.TOC -> Color(0xFFF8FAFC)
-        DocBlockType.EQUATION -> Color(0xFFF5F3FF)
-        else -> Color.Transparent
+    val hlColor = remember(st.highlightColorHex) { hexToColor(st.highlightColorHex) ?: Color.Transparent }
+    val shadingColor = remember(st.paragraphShadingHex, block.type, block.isExplicitStyle) {
+        hexToColor(st.paragraphShadingHex) ?: if (block.isExplicitStyle) {
+            Color.Transparent
+        } else when (block.type) {
+            DocBlockType.CALLOUT, DocBlockType.TEXT_BOX -> Color(0xFFEEF2FF)
+            DocBlockType.CODE_BLOCK -> Color(0xFFF1F5F9)
+            DocBlockType.TOC -> Color(0xFFF8FAFC)
+            DocBlockType.EQUATION -> Color(0xFFF5F3FF)
+            else -> Color.Transparent
+        }
     }
     val textAlign = when (st.align) {
         HorizontalAlign.CENTER -> TextAlign.Center
@@ -160,11 +164,15 @@ fun WsEditableDocBlock(
 
     when (block.type) {
         DocBlockType.DIVIDER -> {
+            // Bypass ripple indication on dividers for instant 0ms block selection response.
             Box(
                 modifier = modifier
                     .fillMaxWidth()
                     .padding(vertical = (6f * scale).dp)
-                    .clickable { uiState.onSelectBlock(blockIndex) }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { uiState.onSelectBlock(blockIndex) }
             ) {
                 HorizontalDivider(
                     color = if (isSelected) p.writerBlue else layout.paperMuted.copy(alpha = 0.45f),
@@ -194,7 +202,10 @@ fun WsEditableDocBlock(
                     modifier = modifier
                         .fillMaxWidth()
                         .padding(top = spBefore, bottom = spAfter)
-                        .clickable { uiState.onSelectBlock(blockIndex) },
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { uiState.onSelectBlock(blockIndex) },
                     contentAlignment = imgAlignment
                 ) {
                     AsyncImage(
@@ -235,7 +246,10 @@ fun WsEditableDocBlock(
                             if (isSelected) p.writerBlue else layout.paperMuted.copy(alpha = 0.4f),
                             RoundedCornerShape(6.dp)
                         )
-                        .clickable { uiState.onSelectBlock(blockIndex) }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { uiState.onSelectBlock(blockIndex) }
                         .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -271,7 +285,41 @@ fun WsEditableDocBlock(
                     modifier = modifier
                 )
             } else {
-                val computed = WsParagraphComputedStyle(
+                val computed = remember(
+                    fontFam, scaledSp, lineHeightSp, inkColor, hlColor, shadingColor,
+                    textAlign, deco, st.leftIndentDp, st.indentLevel, st.rightIndentDp, scale, spBefore, spAfter
+                ) {
+                    WsParagraphComputedStyle(
+                        fontFam = fontFam,
+                        scaledSp = scaledSp,
+                        lineHeightSp = lineHeightSp,
+                        inkColor = inkColor,
+                        hlColor = hlColor,
+                        shadingColor = shadingColor,
+                        textAlign = textAlign,
+                        deco = deco,
+                        indentStart = ((st.leftIndentDp + st.indentLevel * 16f) * scale).dp,
+                        indentEnd = (st.rightIndentDp * scale).dp,
+                        spBefore = spBefore,
+                        spAfter = spAfter
+                    )
+                }
+                WsDocParagraphBlock(
+                    block = block,
+                    blockIndex = blockIndex,
+                    computed = computed,
+                    layout = layout,
+                    uiState = uiState,
+                    modifier = modifier
+                )
+            }
+        }
+        else -> {
+            val computed = remember(
+                fontFam, scaledSp, lineHeightSp, inkColor, hlColor, shadingColor,
+                textAlign, deco, st.leftIndentDp, st.indentLevel, st.rightIndentDp, scale, spBefore, spAfter
+            ) {
+                WsParagraphComputedStyle(
                     fontFam = fontFam,
                     scaledSp = scaledSp,
                     lineHeightSp = lineHeightSp,
@@ -285,31 +333,7 @@ fun WsEditableDocBlock(
                     spBefore = spBefore,
                     spAfter = spAfter
                 )
-                WsDocParagraphBlock(
-                    block = block,
-                    blockIndex = blockIndex,
-                    computed = computed,
-                    layout = layout,
-                    uiState = uiState,
-                    modifier = modifier
-                )
             }
-        }
-        else -> {
-            val computed = WsParagraphComputedStyle(
-                fontFam = fontFam,
-                scaledSp = scaledSp,
-                lineHeightSp = lineHeightSp,
-                inkColor = inkColor,
-                hlColor = hlColor,
-                shadingColor = shadingColor,
-                textAlign = textAlign,
-                deco = deco,
-                indentStart = ((st.leftIndentDp + st.indentLevel * 16f) * scale).dp,
-                indentEnd = (st.rightIndentDp * scale).dp,
-                spBefore = spBefore,
-                spAfter = spAfter
-            )
             WsDocParagraphBlock(
                 block = block,
                 blockIndex = blockIndex,
@@ -338,7 +362,9 @@ private fun WsDocParagraphBlock(
     val isSelected = blockIndex == uiState.safeActiveBlockIndex
     val isReadOnly = uiState.doc.isReadOnly
     val hasEdgeBorders = block.borderTop || block.borderBottom || block.borderLeft || block.borderRight
-    val edgeBorderColor = hexToColor(block.borderColorHex) ?: layout.paperMuted
+    val edgeBorderColor = remember(block.borderColorHex, layout.paperMuted) {
+        hexToColor(block.borderColorHex) ?: layout.paperMuted
+    }
     val edgeBorderWidthDp = (block.borderWidthDp * scale).coerceAtLeast(0.5f).dp
     val isBoxed = computed.shadingColor != Color.Transparent || st.paragraphBorder || hasEdgeBorders ||
         (!block.isExplicitStyle && block.type in listOf(DocBlockType.QUOTE, DocBlockType.CALLOUT, DocBlockType.TEXT_BOX, DocBlockType.SIGNATURE))
@@ -428,7 +454,10 @@ private fun WsDocParagraphBlock(
                         tint = if (block.checked) p.writerBlue else layout.paperMuted,
                         modifier = Modifier
                             .size((13f * scale).coerceAtLeast(11f).dp)
-                            .clickable { uiState.onToggleChecklist(blockIndex) }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { uiState.onToggleChecklist(blockIndex) }
                             .padding(end = 3.dp)
                     )
                 }

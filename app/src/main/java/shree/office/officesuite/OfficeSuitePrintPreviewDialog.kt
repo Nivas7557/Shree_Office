@@ -226,6 +226,8 @@ fun WsPrintPreviewDialog(
             previewBitmap = null
             return@LaunchedEffect
         }
+        // Release stale page bitmap before decoding next page to avoid holding two large bitmaps concurrently.
+        previewBitmap = null
         val bmp = withContext(Dispatchers.IO) {
             try {
                 ParcelFileDescriptor.open(previewFile, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
@@ -233,8 +235,8 @@ fun WsPrintPreviewDialog(
                         val safe = currentPageIdx.coerceIn(0, (r.pageCount - 1).coerceAtLeast(0))
                         val pg = r.openPage(safe)
                         try {
-                            val w = 1080
-                            val h = (w * (pg.height.toFloat() / pg.width.coerceAtLeast(1))).toInt().coerceIn(320, 1620)
+                            val w = 960
+                            val h = (w * (pg.height.toFloat() / pg.width.coerceAtLeast(1))).toInt().coerceIn(320, 1440)
                             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                             out.eraseColor(AndroidColor.WHITE)
                             pg.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)

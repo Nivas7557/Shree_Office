@@ -29,6 +29,8 @@ fun WsPageInkOverlay(
 ) {
     val p = LocalWsPalette.current
     val livePoints = remember { mutableStateListOf<Offset>() }
+    // Reuse a single scratch Path across draw frames to avoid GC churn during ink strokes.
+    val scratchPath = remember { Path() }
     var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
     val drawKind = uiState.drawKind
     val drawActive = drawKind != WsWriterDrawKind.SELECT
@@ -93,29 +95,32 @@ fun WsPageInkOverlay(
                 } else Modifier
             )
     ) {
-        // Render only ink strokes belonging to the current page
-        uiState.doc.inkStrokes
-            .filter { it.pageNumber == pageNumber }
-            .forEach { st ->
-                if (st.points.size < 2) return@forEach
-                val col = (hexToColor(st.colorHex) ?: p.writerBlue).let {
-                    if (st.isHighlighter) it.copy(alpha = 0.38f) else it
-                }
-                val path = Path().apply {
-                    moveTo(st.points.first().x * size.width, st.points.first().y * size.height)
-                    st.points.drop(1).forEach { lineTo(it.x * size.width, it.y * size.height) }
-                }
-                drawPath(path, col, style = Stroke(st.widthDp * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        // Render only ink strokes belonging to the current page using zero-allocation loops.
+        val inkStrokes = uiState.doc.inkStrokes
+        for (sIdx in inkStrokes.indices) {
+            val st = inkStrokes[sIdx]
+            if (st.pageNumber != pageNumber || st.points.size < 2) continue
+            val col = (hexToColor(st.colorHex) ?: p.writerBlue).let {
+                if (st.isHighlighter) it.copy(alpha = 0.38f) else it
             }
+            scratchPath.rewind()
+            val pts = st.points
+            scratchPath.moveTo(pts[0].x * size.width, pts[0].y * size.height)
+            for (i in 1 until pts.size) {
+                scratchPath.lineTo(pts[i].x * size.width, pts[i].y * size.height)
+            }
+            drawPath(scratchPath, col, style = Stroke(st.widthDp * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
         if (livePoints.size > 1) {
             val col = if (drawKind == WsWriterDrawKind.HIGHLIGHTER) Color(0x66FACC15)
             else (hexToColor(uiState.drawColorHex) ?: p.writerBlue)
-            val path = Path().apply {
-                moveTo(livePoints.first().x, livePoints.first().y)
-                livePoints.drop(1).forEach { lineTo(it.x, it.y) }
+            scratchPath.rewind()
+            scratchPath.moveTo(livePoints[0].x, livePoints[0].y)
+            for (i in 1 until livePoints.size) {
+                scratchPath.lineTo(livePoints[i].x, livePoints[i].y)
             }
             val sw = if (drawKind == WsWriterDrawKind.HIGHLIGHTER) uiState.drawWidthPt * 4.5f else uiState.drawWidthPt
-            drawPath(path, col, style = Stroke(sw * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(scratchPath, col, style = Stroke(sw * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }

@@ -1,0 +1,582 @@
+package shree.office.officesuite
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.text.TextRange
+import shree.office.model.DocBlock
+import shree.office.model.DocBlockType
+import shree.office.model.DocDocument
+import shree.office.model.DocRevision
+import shree.office.model.HorizontalAlign
+import shree.office.model.PaperTheme
+import shree.office.model.RibbonDockPosition
+import shree.office.model.SuiteRibbonConfig
+import shree.office.model.TextFormatStyle
+import shree.office.model.newUid
+import kotlin.math.roundToInt
+
+// Stable tab-scoped Writer state holder that isolates document editing, selection,
+// page scroll tracking, and all 45+ callbacks from parent WorkspaceHost recompositions.
+@Stable
+internal class WsWriterHostBridge(
+    initialDoc: DocDocument,
+    initialTitle: String,
+    initialCanUndo: Boolean,
+    initialCanRedo: Boolean,
+    initialWordRibbonConfig: SuiteRibbonConfig,
+    initialRibbonDockPosition: RibbonDockPosition,
+    private val clipboardManager: ClipboardManager,
+    val onUpdateDocAction: (doc: DocDocument, coalesceKey: String?) -> Unit,
+    val onToggleRibbonDock: () -> Unit,
+    val onOpenBackstageRecent: () -> Unit,
+    val onOpenExportDialog: () -> Unit,
+    val onOpenAiStudio: () -> Unit,
+    val onOpenMasterCommands: () -> Unit,
+    val onPickPicture: () -> Unit,
+    val onStartVoiceDictationAction: () -> Unit,
+    val onReadAloudAction: (String) -> Unit,
+    val onUndoAction: () -> Unit,
+    val onRedoAction: () -> Unit,
+    val onToast: (String) -> Unit
+) {
+    // Host-synchronized document metadata and capability flags
+    var doc by mutableStateOf(initialDoc)
+    var lastPushedDoc: DocDocument? = null
+    var documentTitle by mutableStateOf(initialTitle)
+    var canUndo by mutableStateOf(initialCanUndo)
+    var canRedo by mutableStateOf(initialCanRedo)
+    var wordRibbonConfig by mutableStateOf(initialWordRibbonConfig)
+    var ribbonDockPosition by mutableStateOf(initialRibbonDockPosition)
+
+    // Scoped Writer UI, viewport, drawing, and dialog states
+    var activeBlockIndex by mutableIntStateOf(0)
+    var writerSelection by mutableStateOf(TextRange.Zero)
+    var writerTab by mutableStateOf(WsWriterRibbonTab.HOME)
+    var writerViewMode by mutableStateOf(WsWriterViewMode.PRINT_LAYOUT)
+    var writerShowRuler by mutableStateOf(true)
+    var writerShowMarks by mutableStateOf(false)
+    var writerZoomPercent by mutableIntStateOf(100)
+    var writerCurrentPage by mutableIntStateOf(1)
+    var writerTotalPages by mutableIntStateOf(1)
+    var writerJumpPage by mutableStateOf<Int?>(null)
+    var writerDrawKind by mutableStateOf(WsWriterDrawKind.SELECT)
+    var writerDrawColorHex by mutableStateOf("#185ABD")
+    var writerDrawWidthPt by mutableFloatStateOf(2.6f)
+    var writerSearchQuery by mutableStateOf("")
+    var writerFormatPainter by mutableStateOf<TextFormatStyle?>(null)
+    var writerClipboardBlock by mutableStateOf<DocBlock?>(null)
+    var writerDialog by mutableStateOf<String?>(null)
+
+    val safeBlockIndex: Int
+        get() = activeBlockIndex.coerceIn(0, (doc.blocks.size - 1).coerceAtLeast(0))
+
+    val activeBlock: DocBlock
+        get() = doc.blocks.getOrElse(safeBlockIndex) { DocBlock() }
+
+    // Synchronizes external document mutations (Undo/Redo, Voice, AI) while skipping self-pushed instances
+    fun syncFromExternalDoc(nextDoc: DocDocument) {
+        if (nextDoc !== lastPushedDoc && nextDoc != doc) {
+            doc = nextDoc
+        }
+    }
+
+    // Applies an immutable document edit, appends optional revision entry, and forwards to ViewModel
+    fun mutateDoc(
+        summary: String? = null,
+        coalesceKey: String? = null,
+        transform: (DocDocument) -> DocDocument
+    ) {
+        val next = transform(doc)
+        val withRev = if (next.trackChangesEnabled && summary != null) {
+            next.copy(revisions = (next.revisions + DocRevision(summary = summary)).takeLast(40))
+        } else next
+        if (withRev == doc) return
+        lastPushedDoc = withRev
+        doc = withRev
+        onUpdateDocAction(withRev, coalesceKey)
+    }
+
+    // Pre-allocated Writer action callbacks reused across every frame and keystroke
+    private val cbJumpHandled: () -> Unit = { writerJumpPage = null }
+    private val cbSelectRibbonTab: (WsWriterRibbonTab) -> Unit = { writerTab = it }
+    private val cbSelectBlock: (Int) -> Unit = { idx ->
+        if (idx != activeBlockIndex) writerSelection = TextRange.Zero
+        activeBlockIndex = idx
+    }
+    private val cbSelectionChanged: (Int, TextRange) -> Unit = { idx, rng ->
+        if (idx == safeBlockIndex) writerSelection = rng
+    }
+    private val cbUndo: () -> Unit = {
+        onUndoAction()
+        writerSelection = TextRange.Zero
+    }
+    private val cbRedo: () -> Unit = {
+        onRedoAction()
+        writerSelection = TextRange.Zero
+    }
+    private val cbUpdateBlockText: (Int, String) -> Unit = { idx, txt ->
+        if (txt.contains('\n')) {
+            val parts = txt.split('\n', limit = 2)
+            mutateDoc(summary = "New paragraph") { d ->
+                val list = d.blocks.toMutableList()
+                if (idx in list.indices) {
+                    val cur = list[idx]
+                    val adjustedSpans = adjustInlineSpansOnTextEdit(cur.inlineSpans, cur.text, parts[0])
+                    list[idx] = cur.copy(text = parts[0], inlineSpans = adjustedSpans)
+                    val nextType = when (cur.type) {
+                        DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST -> cur.type
+                        else -> DocBlockType.PARAGRAPH
+                    }
+                    list.add(idx + 1, DocBlock(type = nextType, text = parts[1], style = cur.style))
+                }
+                d.copy(blocks = list)
+            }
+            writerSelection = TextRange.Zero
+            activeBlockIndex = idx + 1
+        } else {
+            val maxLen = txt.length
+            writerSelection = TextRange(
+                writerSelection.start.coerceIn(0, maxLen),
+                writerSelection.end.coerceIn(0, maxLen)
+            )
+            val existing = doc.blocks.getOrNull(idx)
+            if (existing != null && existing.text != txt) {
+                // Coalesce rapid plain-text typing on the same block to avoid pushing per-character undo snapshots
+                mutateDoc(coalesceKey = "doc_text_${existing.id}") { d ->
+                    val cur = d.blocks.getOrNull(idx) ?: return@mutateDoc d
+                    if (cur.text == txt) return@mutateDoc d
+                    val list = d.blocks.toMutableList()
+                    val adjustedSpans = adjustInlineSpansOnTextEdit(cur.inlineSpans, cur.text, txt)
+                    list[idx] = cur.copy(text = txt, inlineSpans = adjustedSpans)
+                    d.copy(blocks = list)
+                }
+            }
+        }
+    }
+    private val cbUpdateTableCell: (Int, Int, Int, String) -> Unit = { blkIdx, r, c, v ->
+        mutateDoc { d ->
+            val list = d.blocks.toMutableList()
+            val blk = list.getOrNull(blkIdx) ?: return@mutateDoc d
+            val rows = blk.tableRows.mapIndexed { ri, row ->
+                if (ri == r) row.mapIndexed { ci, cell -> if (ci == c) v else cell } else row
+            }
+            list[blkIdx] = blk.copy(tableRows = rows)
+            d.copy(blocks = list)
+        }
+    }
+    private val cbToggleChecklist: (Int) -> Unit = { idx ->
+        mutateDoc { d ->
+            val list = d.blocks.toMutableList()
+            if (idx in list.indices) list[idx] = list[idx].copy(checked = !list[idx].checked)
+            d.copy(blocks = list)
+        }
+    }
+    private val cbAddParagraphAfter: (Int) -> Unit = { idx ->
+        mutateDoc("Added paragraph") { d ->
+            val list = d.blocks.toMutableList()
+            list.add((idx + 1).coerceIn(0, list.size), DocBlock())
+            d.copy(blocks = list)
+        }
+        activeBlockIndex = idx + 1
+    }
+    private val cbAddInkStroke: (shree.office.model.InkStroke) -> Unit = { stroke ->
+        mutateDoc { it.copy(inkStrokes = it.inkStrokes + stroke) }
+    }
+    private val cbEraseInkNear: (Float, Float, Int) -> Unit = { nx, ny, pageNum ->
+        mutateDoc { d ->
+            d.copy(inkStrokes = d.inkStrokes.filterNot { st ->
+                st.pageNumber == pageNum &&
+                    st.points.any { kotlin.math.hypot((it.x - nx).toDouble(), (it.y - ny).toDouble()) < 0.045 }
+            })
+        }
+    }
+    private val cbPinchZoom: (Float) -> Unit = { factor ->
+        val base = if (writerZoomPercent <= 0) 100f else writerZoomPercent.toFloat()
+        writerZoomPercent = (base * factor).roundToInt().coerceIn(50, 180)
+    }
+    private val cbPageChanged: (Int, Int) -> Unit = { cur, tot ->
+        if (writerCurrentPage != cur) writerCurrentPage = cur
+        if (writerTotalPages != tot) writerTotalPages = tot
+    }
+    private val cbUpdateBlockStyle: (TextFormatStyle.() -> TextFormatStyle) -> Unit = { transform ->
+        val idx = safeBlockIndex
+        val curBlk = activeBlock
+        val sel = writerSelection
+        val applyInline = !sel.collapsed && sel.min < curBlk.text.length
+        mutateDoc(if (applyInline) "Formatted selection" else "Formatted paragraph") { d ->
+            val list = d.blocks.toMutableList()
+            if (list.isEmpty()) list.add(DocBlock())
+            val cur = list[idx]
+            list[idx] = if (applyInline) {
+                applyStyleDeltaToRange(cur, sel.min, sel.max, transform)
+            } else {
+                cur.copy(style = cur.style.transform())
+            }
+            d.copy(blocks = list)
+        }
+    }
+    private val cbApplyBlockType: (DocBlockType) -> Unit = { bt ->
+        val idx = safeBlockIndex
+        mutateDoc("Applied ${bt.label}") { d ->
+            val list = d.blocks.toMutableList()
+            if (list.isEmpty()) list.add(DocBlock())
+            val cur = list[idx]
+            val nextStyle = when (bt) {
+                DocBlockType.TITLE -> cur.style.copy(fontSizeSp = 22f, bold = true, align = HorizontalAlign.CENTER)
+                DocBlockType.SUBTITLE -> cur.style.copy(fontSizeSp = 14f, italic = true, bold = false)
+                DocBlockType.HEADING_1 -> cur.style.copy(fontSizeSp = 17f, bold = true, spaceBeforeDp = 8f)
+                DocBlockType.HEADING_2 -> cur.style.copy(fontSizeSp = 14.5f, bold = true, spaceBeforeDp = 6f)
+                DocBlockType.HEADING_3 -> cur.style.copy(fontSizeSp = 13f, bold = true, spaceBeforeDp = 4f)
+                DocBlockType.PARAGRAPH -> cur.style.copy(fontSizeSp = 11f, bold = false, italic = false)
+                else -> cur.style
+            }
+            list[idx] = cur.copy(type = bt, style = nextStyle)
+            d.copy(blocks = list)
+        }
+    }
+    private val cbClearFormatting: () -> Unit = {
+        val idx = safeBlockIndex
+        val sel = writerSelection
+        val clearInline = !sel.collapsed && sel.min < activeBlock.text.length
+        mutateDoc("Cleared formatting") { d ->
+            val list = d.blocks.toMutableList()
+            if (list.isNotEmpty()) {
+                val cur = list[idx]
+                list[idx] = if (clearInline) {
+                    clearInlineSpansInRange(cur, sel.min, sel.max)
+                } else {
+                    cur.copy(style = TextFormatStyle(), inlineSpans = emptyList())
+                }
+            }
+            d.copy(blocks = list)
+        }
+        onToast(if (clearInline) "Selection formatting cleared" else "Formatting cleared")
+    }
+    private val cbChangeCase: (WsChangeCaseMode) -> Unit = { mode ->
+        val idx = safeBlockIndex
+        mutateDoc("Changed case") { d ->
+            val list = d.blocks.toMutableList()
+            if (list.isNotEmpty()) list[idx] = list[idx].copy(text = applyChangeCase(list[idx].text, mode))
+            d.copy(blocks = list)
+        }
+    }
+    private val cbClipboard: (String) -> Unit = { op ->
+        val idx = safeBlockIndex
+        val curBlk = activeBlock
+        when (op) {
+            "COPY" -> {
+                writerClipboardBlock = curBlk
+                onToast("Paragraph copied")
+            }
+            "CUT" -> {
+                writerClipboardBlock = curBlk
+                mutateDoc("Cut paragraph") { d ->
+                    val list = d.blocks.toMutableList()
+                    if (list.size > 1) list.removeAt(idx) else list[0] = DocBlock()
+                    d.copy(blocks = list)
+                }
+                activeBlockIndex = (idx - 1).coerceAtLeast(0)
+                onToast("Paragraph cut")
+            }
+            "PASTE", "PASTE_PLAIN" -> {
+                val src = writerClipboardBlock ?: DocBlock(text = clipboardManager.getText()?.text.orEmpty())
+                val insertBlk = if (op == "PASTE_PLAIN") DocBlock(text = src.text) else src.copy(id = newUid("blk"))
+                mutateDoc("Pasted paragraph") { d ->
+                    val list = d.blocks.toMutableList()
+                    list.add((idx + 1).coerceIn(0, list.size), insertBlk)
+                    d.copy(blocks = list)
+                }
+                activeBlockIndex = idx + 1
+                onToast(if (op == "PASTE_PLAIN") "Pasted plain text" else "Pasted")
+            }
+            "FORMAT_PAINTER" -> {
+                val fp = writerFormatPainter
+                if (fp == null) {
+                    writerFormatPainter = curBlk.style
+                    onToast("Style copied — tap Format Painter again to apply")
+                } else {
+                    mutateDoc("Applied Format Painter") { d ->
+                        val list = d.blocks.toMutableList()
+                        if (list.isNotEmpty()) list[idx] = list[idx].copy(style = fp)
+                        d.copy(blocks = list)
+                    }
+                    writerFormatPainter = null
+                    onToast("Style applied")
+                }
+            }
+        }
+    }
+    private val cbParagraphTool: (WsParagraphToolAction) -> Unit = { action ->
+        val (nextDoc, msg) = doc.applyParagraphTool(action, safeBlockIndex)
+        lastPushedDoc = nextDoc
+        doc = nextDoc
+        onUpdateDocAction(nextDoc, null)
+        onToast(msg)
+    }
+    private val cbSortParagraphs: (Boolean) -> Unit = { asc ->
+        mutateDoc(if (asc) "Sorted A–Z" else "Sorted Z–A") { d ->
+            val sorted = if (asc) d.blocks.sortedBy { it.text.lowercase() } else d.blocks.sortedByDescending { it.text.lowercase() }
+            d.copy(blocks = sorted)
+        }
+        onToast(if (asc) "Sorted A → Z" else "Sorted Z → A")
+    }
+    private val cbToggleRuler: () -> Unit = { writerShowRuler = !writerShowRuler }
+    private val cbToggleFormattingMarks: () -> Unit = { writerShowMarks = !writerShowMarks }
+    private val cbSetViewMode: (WsWriterViewMode) -> Unit = { writerViewMode = it; onToast(it.label) }
+    private val cbSetZoom: (Int) -> Unit = { writerZoomPercent = it }
+    private val cbOpenDialog: (String) -> Unit = { writerDialog = it }
+    private val cbInsertBlock: (DocBlockType, String) -> Unit = { bt, txt ->
+        val idx = safeBlockIndex
+        mutateDoc("Inserted ${bt.label}") { d ->
+            val list = d.blocks.toMutableList()
+            list.add((idx + 1).coerceIn(0, list.size), DocBlock(type = bt, text = txt))
+            d.copy(blocks = list)
+        }
+        activeBlockIndex = idx + 1
+    }
+    private val cbInsertField: (String) -> Unit = { fKey ->
+        val idx = safeBlockIndex
+        val value = doc.applyQuickField(fKey, documentTitle)
+        mutateDoc("Inserted field") { d ->
+            val list = d.blocks.toMutableList()
+            if (list.isEmpty()) list.add(DocBlock(text = value))
+            else list[idx] = list[idx].copy(text = if (list[idx].text.isBlank()) value else "${list[idx].text} $value")
+            d.copy(blocks = list)
+        }
+    }
+    private val cbInsertShapeBadge: (String) -> Unit = { sh ->
+        val idx = safeBlockIndex
+        mutateDoc("Inserted $sh") { d ->
+            val list = d.blocks.toMutableList()
+            list.add((idx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.CALLOUT, text = "■ $sh\nAdd details here."))
+            d.copy(blocks = list)
+        }
+        activeBlockIndex = idx + 1
+    }
+    private val cbSelectDrawKind: (WsWriterDrawKind) -> Unit = { writerDrawKind = it }
+    private val cbSelectDrawColor: (String) -> Unit = { writerDrawColorHex = it }
+    private val cbSelectDrawWidth: (Float) -> Unit = { writerDrawWidthPt = it }
+    private val cbClearInk: () -> Unit = {
+        mutateDoc("Cleared ink") { it.copy(inkStrokes = emptyList()) }
+        onToast("Ink cleared")
+    }
+    private val cbApplyTheme: (WsWriterThemePreset) -> Unit = { preset ->
+        mutateDoc("Theme ${preset.name}") { it.applyWriterTheme(preset) }
+        onToast("Theme: ${preset.name}")
+    }
+    private val cbApplyStyleSet: (WsWriterStyleSet) -> Unit = { ss ->
+        mutateDoc("Style Set ${ss.name}") { it.applyWriterStyleSet(ss) }
+        onToast("Style Set: ${ss.name}")
+    }
+    private val cbApplyMarginPreset: (String) -> Unit = { m ->
+        mutateDoc("Margins $m") { it.applyMarginPreset(m) }
+        onToast("Margins: $m")
+    }
+    private val cbSetOrientation: (Boolean) -> Unit = { land ->
+        mutateDoc("Orientation") { it.copy(pageSetup = it.pageSetup.copy(isLandscape = land)) }
+    }
+    private val cbSetPaperSize: (String) -> Unit = { sz ->
+        mutateDoc("Paper $sz") { it.copy(pageSetup = it.pageSetup.copy(paperSize = sz)) }
+    }
+    private val cbSetColumns: (Int) -> Unit = { cols ->
+        mutateDoc("Columns $cols") { it.copy(pageSetup = it.pageSetup.copy(columnCount = cols)) }
+    }
+    private val cbToggleLineNumbers: () -> Unit = {
+        mutateDoc("Line numbers") { it.copy(pageSetup = it.pageSetup.copy(showLineNumbers = !it.pageSetup.showLineNumbers)) }
+    }
+    private val cbTogglePageBorder: () -> Unit = {
+        mutateDoc("Page border") { it.copy(pageSetup = it.pageSetup.copy(showPageBorder = !it.pageSetup.showPageBorder)) }
+    }
+    private val cbSetPaperTheme: (PaperTheme) -> Unit = { pt ->
+        mutateDoc("Page color") { it.copy(pageSetup = it.pageSetup.copy(paperTheme = pt)) }
+    }
+    private val cbMoveActiveBlock: (Int) -> Unit = { delta ->
+        val idx = safeBlockIndex
+        val target = (idx + delta).coerceIn(0, (doc.blocks.size - 1).coerceAtLeast(0))
+        if (target != idx) {
+            mutateDoc("Reordered paragraph") { d ->
+                val list = d.blocks.toMutableList()
+                val item = list.removeAt(idx)
+                list.add(target, item)
+                d.copy(blocks = list)
+            }
+            activeBlockIndex = target
+        }
+    }
+    private val cbDuplicateActiveBlock: () -> Unit = {
+        val idx = safeBlockIndex
+        mutateDoc("Duplicated paragraph") { d ->
+            val list = d.blocks.toMutableList()
+            if (list.isNotEmpty()) list.add(idx + 1, list[idx].copy(id = newUid("blk")))
+            d.copy(blocks = list)
+        }
+        activeBlockIndex = idx + 1
+    }
+    private val cbDeleteActiveBlock: () -> Unit = {
+        val idx = safeBlockIndex
+        mutateDoc("Deleted paragraph") { d ->
+            val list = d.blocks.toMutableList()
+            if (list.size > 1) list.removeAt(idx) else list[0] = DocBlock()
+            d.copy(blocks = list)
+        }
+        activeBlockIndex = (idx - 1).coerceAtLeast(0)
+    }
+    private val cbToggleTrackChanges: () -> Unit = {
+        val nextOn = !doc.trackChangesEnabled
+        mutateDoc { it.copy(trackChangesEnabled = !it.trackChangesEnabled) }
+        onToast(if (nextOn) "Track Changes ON" else "Track Changes OFF")
+    }
+    private val cbToggleReadOnly: () -> Unit = {
+        val nextRo = !doc.isReadOnly
+        mutateDoc { it.copy(isReadOnly = !it.isReadOnly) }
+        onToast(if (nextRo) "Document locked (Read-Only)" else "Editing unlocked")
+    }
+    private val cbReadAloud: () -> Unit = {
+        val txt = doc.blocks.joinToString(". ") { it.text }.take(3800)
+        if (txt.isBlank()) onToast("Document is empty")
+        else onReadAloudAction(txt)
+    }
+    private val cbInsertToc: () -> Unit = {
+        mutateDoc("Inserted Table of Contents") { d ->
+            val toc = d.buildTocBlock()
+            val list = d.blocks.toMutableList()
+            list.add(0, toc)
+            d.copy(blocks = list)
+        }
+        activeBlockIndex = 0
+        onToast("Table of Contents inserted")
+    }
+    private val cbAdjustPageHeightPt: (Float) -> Unit = { pt ->
+        mutateDoc { d ->
+            d.copy(pageSetup = d.pageSetup.copy(customPageHeightPt = if (pt <= 0f) null else pt))
+        }
+    }
+    private val cbAdjustIndentDp: (Float) -> Unit = { deltaDp ->
+        val idx = safeBlockIndex
+        mutateDoc("Adjusted indent") { d ->
+            val list = d.blocks.toMutableList()
+            if (list.isNotEmpty()) {
+                val cur = list[idx]
+                val nextIndent = (cur.style.leftIndentDp + deltaDp).coerceIn(0f, 120f)
+                list[idx] = cur.copy(style = cur.style.copy(leftIndentDp = nextIndent))
+            }
+            d.copy(blocks = list)
+        }
+    }
+    private val cbAdjustMarginDp: (Float) -> Unit = { deltaDp ->
+        mutateDoc("Adjusted margin") { d ->
+            val curM = d.pageSetup.customMarginLeftDp ?: d.pageSetup.margin.dpValue.toFloat()
+            val nextM = (curM + deltaDp).coerceIn(10f, 64f)
+            d.copy(pageSetup = d.pageSetup.copy(customMarginLeftDp = nextM, customMarginRightDp = nextM))
+        }
+    }
+
+    // Derived canvas UiState omits scroll-driven currentPage/totalPages so page scrolling never invalidates pages or blocks
+    val canvasUiState: DocsEditorUiState by derivedStateOf {
+        DocsEditorUiState(
+            doc = doc,
+            documentTitle = documentTitle,
+            activeBlockIndex = safeBlockIndex,
+            activeSelection = writerSelection,
+            canUndo = canUndo,
+            canRedo = canRedo,
+            ribbonTab = writerTab,
+            wordRibbonConfig = wordRibbonConfig,
+            ribbonDockPosition = ribbonDockPosition,
+            viewMode = writerViewMode,
+            showRuler = writerShowRuler,
+            showFormattingMarks = writerShowMarks,
+            drawKind = writerDrawKind,
+            drawColorHex = writerDrawColorHex,
+            drawWidthPt = writerDrawWidthPt,
+            searchQuery = writerSearchQuery,
+            zoomPercent = writerZoomPercent,
+            currentPage = 1,
+            totalPages = 1,
+            jumpToPageRequest = writerJumpPage,
+            hasFormatPainter = writerFormatPainter != null,
+            onOpenBackstage = onOpenBackstageRecent,
+            onSelectRibbonTab = cbSelectRibbonTab,
+            onToggleRibbonDock = onToggleRibbonDock,
+            onJumpHandled = cbJumpHandled,
+            onSelectBlock = cbSelectBlock,
+            onSelectionChanged = cbSelectionChanged,
+            onUndo = cbUndo,
+            onRedo = cbRedo,
+            onOpenExportDialog = onOpenExportDialog,
+            onUpdateBlockText = cbUpdateBlockText,
+            onUpdateTableCell = cbUpdateTableCell,
+            onToggleChecklist = cbToggleChecklist,
+            onAddParagraphAfter = cbAddParagraphAfter,
+            onAddInkStroke = cbAddInkStroke,
+            onEraseInkNear = cbEraseInkNear,
+            onPinchZoom = cbPinchZoom,
+            onPageChanged = cbPageChanged,
+            onUpdateBlockStyle = cbUpdateBlockStyle,
+            onApplyBlockType = cbApplyBlockType,
+            onClearFormatting = cbClearFormatting,
+            onChangeCase = cbChangeCase,
+            onClipboard = cbClipboard,
+            onParagraphTool = cbParagraphTool,
+            onSortParagraphs = cbSortParagraphs,
+            onToggleRuler = cbToggleRuler,
+            onToggleFormattingMarks = cbToggleFormattingMarks,
+            onSetViewMode = cbSetViewMode,
+            onSetZoom = cbSetZoom,
+            onOpenDialog = cbOpenDialog,
+            onPickPicture = onPickPicture,
+            onInsertBlock = cbInsertBlock,
+            onInsertField = cbInsertField,
+            onInsertShapeBadge = cbInsertShapeBadge,
+            onSelectDrawKind = cbSelectDrawKind,
+            onSelectDrawColor = cbSelectDrawColor,
+            onSelectDrawWidth = cbSelectDrawWidth,
+            onClearInk = cbClearInk,
+            onApplyTheme = cbApplyTheme,
+            onApplyStyleSet = cbApplyStyleSet,
+            onApplyMarginPreset = cbApplyMarginPreset,
+            onSetOrientation = cbSetOrientation,
+            onSetPaperSize = cbSetPaperSize,
+            onSetColumns = cbSetColumns,
+            onToggleLineNumbers = cbToggleLineNumbers,
+            onTogglePageBorder = cbTogglePageBorder,
+            onSetPaperTheme = cbSetPaperTheme,
+            onMoveActiveBlock = cbMoveActiveBlock,
+            onDuplicateActiveBlock = cbDuplicateActiveBlock,
+            onDeleteActiveBlock = cbDeleteActiveBlock,
+            onToggleTrackChanges = cbToggleTrackChanges,
+            onToggleReadOnly = cbToggleReadOnly,
+            onStartVoiceDictation = onStartVoiceDictationAction,
+            onReadAloud = cbReadAloud,
+            onInsertToc = cbInsertToc,
+            onOpenAiStudio = onOpenAiStudio,
+            onAdjustPageHeightPt = cbAdjustPageHeightPt,
+            onAdjustIndentDp = cbAdjustIndentDp,
+            onAdjustMarginDp = cbAdjustMarginDp,
+            onOpenMasterCommands = onOpenMasterCommands
+        )
+    }
+}
+
+// Isolated Writer workspace pane reading WsWriterHostBridge so Writer edits never recompose the host shell
+@Composable
+internal fun WsWriterWorkspacePane(
+    bridge: WsWriterHostBridge,
+    modifier: Modifier = Modifier
+) {
+    val pageProvider = remember(bridge) { { bridge.writerCurrentPage to bridge.writerTotalPages } }
+    DocsEditorScreen(
+        uiState = bridge.canvasUiState,
+        livePageProvider = pageProvider,
+        modifier = modifier
+    )
+}

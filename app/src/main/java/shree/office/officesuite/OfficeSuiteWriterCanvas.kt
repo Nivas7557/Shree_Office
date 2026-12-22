@@ -39,6 +39,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,11 +66,12 @@ import shree.office.ui.screens.computeDocPageMetrics
 import shree.office.ui.screens.paginateDocBlocks
 import kotlin.math.roundToInt
 
-// Lightweight, single-parameter Document Editor screen backed by DocsEditorUiState
+// Lightweight, single-parameter Document Editor screen backed by DocsEditorUiState with isolated page-scroll updates
 @Composable
 fun DocsEditorScreen(
     uiState: DocsEditorUiState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    livePageProvider: (() -> Pair<Int, Int>)? = null
 ) {
     var ribbonPinned by remember { mutableStateOf(true) }
     var transientRibbonOpen by remember { mutableStateOf(false) }
@@ -256,18 +258,33 @@ fun DocsEditorScreen(
 
         // Cache word count per block list change instead of rescanning every paragraph on selection/zoom/page updates
         val cachedWordCount = remember(uiState.doc.blocks) { uiState.doc.countWords() }
-        // Fixed unscaled bottom status bar
-        WsWriterStatusBar(
-            currentPage = uiState.currentPage,
-            totalPages = uiState.totalPages,
+        // Isolate live page-number reads into the status bar so scrolling never recomposes DocsEditorScreen or pages
+        WsWriterLiveStatusBar(
+            uiState = uiState,
             wordCount = cachedWordCount,
-            viewMode = uiState.viewMode,
-            zoomPercent = uiState.zoomPercent,
-            onOpenEditor = { uiState.onOpenDialog("EDITOR") },
-            onSetViewMode = uiState.onSetViewMode,
-            onZoomChange = uiState.onSetZoom
+            livePageProvider = livePageProvider
         )
     }
+}
+
+// Scoped status bar wrapper reading live page numbers without forcing parent screen recompositions
+@Composable
+private fun WsWriterLiveStatusBar(
+    uiState: DocsEditorUiState,
+    wordCount: Int,
+    livePageProvider: (() -> Pair<Int, Int>)?
+) {
+    val (curPg, totPg) = livePageProvider?.invoke() ?: (uiState.currentPage to uiState.totalPages)
+    WsWriterStatusBar(
+        currentPage = curPg,
+        totalPages = totPg,
+        wordCount = wordCount,
+        viewMode = uiState.viewMode,
+        zoomPercent = uiState.zoomPercent,
+        onOpenEditor = { uiState.onOpenDialog("EDITOR") },
+        onSetViewMode = uiState.onSetViewMode,
+        onZoomChange = uiState.onSetZoom
+    )
 }
 
 // Slim Desktop Print Layout & Page Break Paginated Canvas
@@ -305,9 +322,12 @@ fun WsWriterDesktopCanvas(
 
     val deskColor = if (p.isDark) Color(0xFF111622) else Color(0xFFE4E9F2)
     val listState = rememberLazyListState()
+    val visiblePageNum by remember(pages.size) {
+        derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceIn(1, pages.size.coerceAtLeast(1)) }
+    }
 
-    LaunchedEffect(listState.firstVisibleItemIndex, pages.size) {
-        uiState.onPageChanged((listState.firstVisibleItemIndex + 1).coerceIn(1, pages.size), pages.size)
+    LaunchedEffect(visiblePageNum, pages.size) {
+        uiState.onPageChanged(visiblePageNum, pages.size)
     }
 
     LaunchedEffect(uiState.jumpToPageRequest) {
@@ -482,25 +502,41 @@ fun WsWriterDesktopCanvas(
                         }
                     }
 
-                    // Floating translucent Page X / Y badge on Print/Page Break canvas
+                    // Floating translucent Page X / Y badge isolated into its own scope so scroll updates stay zero-cost
                     if (pages.size > 1 || uiState.viewMode == WsWriterViewMode.PRINT_LAYOUT) {
-                        Text(
-                            text = "Page ${(listState.firstVisibleItemIndex + 1).coerceIn(1, pages.size)} / ${pages.size}",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
+                        WsWriterCanvasPageBadge(
+                            pageNumProvider = { visiblePageNum },
+                            totalPages = pages.size,
+                            onClick = { uiState.onOpenDialog("PAGE_SETUP") },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(top = 8.dp, end = 10.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xB80F172A))
-                                .border(0.6.dp, Color.White.copy(alpha = 0.2f), CircleShape)
-                                .clickable { uiState.onOpenDialog("PAGE_SETUP") }
-                                .padding(horizontal = 9.dp, vertical = 3.dp)
                         )
                     }
                 }
             }
         }
     }
+}
+
+// Isolated floating page counter pill so firstVisibleItemIndex changes never recompose the LazyColumn
+@Composable
+private fun WsWriterCanvasPageBadge(
+    pageNumProvider: () -> Int,
+    totalPages: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = "Page ${pageNumProvider()} / $totalPages",
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = Color.White,
+        modifier = modifier
+            .clip(CircleShape)
+            .background(Color(0xB80F172A))
+            .border(0.6.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 3.dp)
+    )
 }

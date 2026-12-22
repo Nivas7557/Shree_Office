@@ -131,11 +131,16 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     private val pendingSaveJobs = ConcurrentHashMap<String, Job>()
     // Debounced background global content search job across all local files
     private var globalSearchJob: Job? = null
+    // Tracks rapid typing bursts per block so undo retains whole-edit steps without heap churn
+    private var lastDocEditTabId: String? = null
+    private var lastDocEditKey: String? = null
+    private var lastDocEditAtMs: Long = 0L
 
     companion object {
         // Bounded undo stack (12 deep snapshots per active tab) cuts peak RAM usage by over 50%.
         private const val MAX_HISTORY = 12
         private const val AUTOSAVE_DEBOUNCE_MS = 850L
+        private const val UNDO_COALESCE_WINDOW_MS = 1200L
     }
 
     init {
@@ -1313,9 +1318,19 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     // DOCUMENT / WORKBOOK / DECK MUTATIONS WITH ZERO-LAG DEBOUNCED AUTO-SAVE
     // ========================================================================
 
-    // Updates the active DocDocument, pushing the previous snapshot onto its bounded undo stack and scheduling debounced save
-    fun updateActiveDoc(recordUndo: Boolean = true, transform: (DocDocument) -> DocDocument) {
+    // Updates the active DocDocument, pushing a bounded undo snapshot while coalescing rapid typing bursts
+    fun updateActiveDoc(
+        recordUndo: Boolean = true,
+        coalesceKey: String? = null,
+        transform: (DocDocument) -> DocDocument
+    ) {
         val tabId = _uiState.value.activeTabId ?: return
+        val nowMs = System.currentTimeMillis()
+        val shouldCoalesce = recordUndo &&
+            coalesceKey != null &&
+            coalesceKey == lastDocEditKey &&
+            tabId == lastDocEditTabId &&
+            (nowMs - lastDocEditAtMs) < UNDO_COALESCE_WINDOW_MS
         var updatedTab: OpenTab? = null
         _uiState.update { state ->
             val nextTabs = state.openTabs.map { tab ->
@@ -1324,7 +1339,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                     val nextDoc = transform(prev)
                     if (nextDoc == prev) tab
                     else {
-                        val nextUndo = if (recordUndo) (tab.undoStack + prev).takeLast(MAX_HISTORY) else tab.undoStack
+                        val pushUndo = recordUndo && (!shouldCoalesce || tab.undoStack.isEmpty())
+                        val nextUndo = if (pushUndo) (tab.undoStack + prev).takeLast(MAX_HISTORY) else tab.undoStack
                         tab.copy(
                             docDocument = nextDoc,
                             isDirty = true,
@@ -1336,7 +1352,14 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             }
             state.copy(openTabs = nextTabs)
         }
-        updatedTab?.let { scheduleDebouncedSave(it) }
+        if (updatedTab != null) {
+            if (recordUndo) {
+                lastDocEditTabId = tabId
+                lastDocEditKey = coalesceKey
+                lastDocEditAtMs = nowMs
+            }
+            scheduleDebouncedSave(updatedTab!!)
+        }
     }
 
     // Updates the active SheetWorkbook, pushing the previous snapshot onto its bounded undo stack and scheduling debounced save
@@ -1394,6 +1417,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     // Steps backward one state in the active window's Undo stack and marks tab dirty so restored state persists
     fun undoActiveTab() {
         val tabId = _uiState.value.activeTabId ?: return
+        lastDocEditKey = null
         var restoredTab: OpenTab? = null
         _uiState.update { state ->
             val nextTabs = state.openTabs.map { tab ->
@@ -1404,17 +1428,17 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                         OfficeFileType.DOC -> {
                             val cur = tab.docDocument ?: return@map tab
                             val prevDoc = previous as? DocDocument ?: return@map tab
-                            tab.copy(docDocument = prevDoc, isDirty = true, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
+                            tab.copy(docDocument = prevDoc, isDirty = true, undoStack = newUndo, redoStack = (tab.redoStack + cur).takeLast(MAX_HISTORY)).also { restoredTab = it }
                         }
                         OfficeFileType.SHEET -> {
                             val cur = tab.sheetWorkbook ?: return@map tab
                             val prevWb = previous as? SheetWorkbook ?: return@map tab
-                            tab.copy(sheetWorkbook = prevWb, isDirty = true, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
+                            tab.copy(sheetWorkbook = prevWb, isDirty = true, undoStack = newUndo, redoStack = (tab.redoStack + cur).takeLast(MAX_HISTORY)).also { restoredTab = it }
                         }
                         OfficeFileType.SLIDE -> {
                             val cur = tab.slideDeck ?: return@map tab
                             val prevDeck = previous as? SlideDeck ?: return@map tab
-                            tab.copy(slideDeck = prevDeck, isDirty = true, undoStack = newUndo, redoStack = tab.redoStack + cur).also { restoredTab = it }
+                            tab.copy(slideDeck = prevDeck, isDirty = true, undoStack = newUndo, redoStack = (tab.redoStack + cur).takeLast(MAX_HISTORY)).also { restoredTab = it }
                         }
                         OfficeFileType.PDF -> tab
                     }
@@ -1428,6 +1452,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     // Steps forward one state in the active window's Redo stack and marks tab dirty so reapplied state persists
     fun redoActiveTab() {
         val tabId = _uiState.value.activeTabId ?: return
+        lastDocEditKey = null
         var restoredTab: OpenTab? = null
         _uiState.update { state ->
             val nextTabs = state.openTabs.map { tab ->
@@ -1438,17 +1463,17 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                         OfficeFileType.DOC -> {
                             val cur = tab.docDocument ?: return@map tab
                             val nextDoc = nextItem as? DocDocument ?: return@map tab
-                            tab.copy(docDocument = nextDoc, isDirty = true, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
+                            tab.copy(docDocument = nextDoc, isDirty = true, undoStack = (tab.undoStack + cur).takeLast(MAX_HISTORY), redoStack = newRedo).also { restoredTab = it }
                         }
                         OfficeFileType.SHEET -> {
                             val cur = tab.sheetWorkbook ?: return@map tab
                             val nextWb = nextItem as? SheetWorkbook ?: return@map tab
-                            tab.copy(sheetWorkbook = nextWb, isDirty = true, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
+                            tab.copy(sheetWorkbook = nextWb, isDirty = true, undoStack = (tab.undoStack + cur).takeLast(MAX_HISTORY), redoStack = newRedo).also { restoredTab = it }
                         }
                         OfficeFileType.SLIDE -> {
                             val cur = tab.slideDeck ?: return@map tab
                             val nextDeck = nextItem as? SlideDeck ?: return@map tab
-                            tab.copy(slideDeck = nextDeck, isDirty = true, undoStack = tab.undoStack + cur, redoStack = newRedo).also { restoredTab = it }
+                            tab.copy(slideDeck = nextDeck, isDirty = true, undoStack = (tab.undoStack + cur).takeLast(MAX_HISTORY), redoStack = newRedo).also { restoredTab = it }
                         }
                         OfficeFileType.PDF -> tab
                     }

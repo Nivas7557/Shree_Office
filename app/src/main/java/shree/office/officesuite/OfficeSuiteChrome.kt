@@ -96,7 +96,11 @@ fun WsOpenTabsBar(
                 .size(34.dp)
                 .springPressScale(pressedScale = 0.90f)
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onHomeClick)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onHomeClick
+                )
                 .testTag("ws_home_btn"),
             contentAlignment = Alignment.Center
         ) {
@@ -166,7 +170,11 @@ fun WsOpenTabsBar(
                         .clip(RoundedCornerShape(10.dp))
                         .background(activePill)
                         .border(0.75.dp, tabBorder, RoundedCornerShape(10.dp))
-                        .clickable { onSelectTab(tab.tabId) }
+                        // Use indication = null so springPressScale + color anim fire at 0ms without ripple delay.
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onSelectTab(tab.tabId) }
                         .padding(start = 8.dp, end = 4.dp)
                         .testTag("ws_open_tab_${tab.tabId}"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -195,7 +203,10 @@ fun WsOpenTabsBar(
                             .size(20.dp)
                             .springPressScale(pressedScale = 0.85f)
                             .clip(CircleShape)
-                            .clickable { onCloseTab(tab.tabId) }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onCloseTab(tab.tabId) }
                             .testTag("ws_close_tab_${tab.tabId}"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -222,7 +233,10 @@ fun WsOpenTabsBar(
                     .clip(RoundedCornerShape(9.dp))
                     .background(p.ribbonBg.copy(alpha = if (p.isGlossy) 0.50f else 0.7f))
                     .border(0.7.dp, p.divider, RoundedCornerShape(9.dp))
-                    .clickable { showNewMenu = true }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showNewMenu = true }
                     .testTag("ws_new_tab_btn"),
                 contentAlignment = Alignment.Center
             ) {

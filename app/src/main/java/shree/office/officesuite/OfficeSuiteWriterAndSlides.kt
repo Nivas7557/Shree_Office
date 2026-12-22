@@ -259,6 +259,8 @@ fun WsWriterCanvas(
     val p = LocalWsPalette.current
     val scale = (zoomPercent / 100f).coerceIn(0.6f, 1.8f)
     val livePoints = remember { mutableStateListOf<Offset>() }
+    // Reuse scratch Path across frames to avoid allocations during ink drawing.
+    val writerScratchPath = remember { Path() }
     val paperHeight = if (style.orientation == "Landscape") 460.dp else 660.dp
 
     val composeFamily = when (style.fontFamily) {
@@ -362,13 +364,17 @@ fun WsWriterCanvas(
                 ) {
                     fun draw(pts: List<Offset>, col: Color, w: Float) {
                         if (pts.size < 2) return
-                        val path = Path().apply {
-                            moveTo(pts.first().x, pts.first().y)
-                            pts.drop(1).forEach { lineTo(it.x, it.y) }
+                        writerScratchPath.rewind()
+                        writerScratchPath.moveTo(pts[0].x, pts[0].y)
+                        for (i in 1 until pts.size) {
+                            writerScratchPath.lineTo(pts[i].x, pts[i].y)
                         }
-                        drawPath(path, col, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        drawPath(writerScratchPath, col, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
-                    strokes.forEach { draw(it.points, it.color, it.widthPx) }
+                    for (sIdx in strokes.indices) {
+                        val st = strokes[sIdx]
+                        draw(st.points, st.color, st.widthPx)
+                    }
                     if (livePoints.size > 1) {
                         draw(livePoints, if (drawTool == WsDrawTool.HIGHLIGHTER) Color(0x66FACC15) else Color(0xFF2563EB), if (drawTool == WsDrawTool.HIGHLIGHTER) 24f else 5f)
                     }
@@ -504,6 +510,10 @@ fun WsSlidesCanvas(
 ) {
     val p = LocalWsPalette.current
     val livePoints = remember { mutableStateListOf<Offset>() }
+    // Cache scratch Path and guide dash effects outside Canvas draw scopes.
+    val slideScratchPath = remember { Path() }
+    val slideGuideDash = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
+    val slideBreakDash = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) }
     val slideScale = (zoomPercent / 100f).coerceIn(0.6f, 1.8f)
     val isPageBreakMode = viewMode == WsSlidesViewMode.PAGE_BREAK
     val pageBreakBlue = Color(0xFF2563EB)
@@ -567,20 +577,19 @@ fun WsSlidesCanvas(
                     // Subtle smart alignment center crosshairs
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val guideColor = slideText.copy(alpha = 0.08f)
-                        val guideDash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
                         drawLine(
                             color = guideColor,
                             start = Offset(size.width / 2f, 8f),
                             end = Offset(size.width / 2f, size.height - 8f),
                             strokeWidth = 1f,
-                            pathEffect = guideDash
+                            pathEffect = slideGuideDash
                         )
                         drawLine(
                             color = guideColor,
                             start = Offset(8f, size.height / 2f),
                             end = Offset(size.width - 8f, size.height / 2f),
                             strokeWidth = 1f,
-                            pathEffect = guideDash
+                            pathEffect = slideGuideDash
                         )
                     }
                     // Subtle accent bar at top
@@ -674,30 +683,36 @@ fun WsSlidesCanvas(
                     ) {
                         fun draw(pts: List<Offset>, col: Color, w: Float) {
                             if (pts.size < 2) return
-                            val path = Path().apply { moveTo(pts.first().x, pts.first().y); pts.drop(1).forEach { lineTo(it.x, it.y) } }
-                            drawPath(path, col, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            slideScratchPath.rewind()
+                            slideScratchPath.moveTo(pts[0].x, pts[0].y)
+                            for (i in 1 until pts.size) {
+                                slideScratchPath.lineTo(pts[i].x, pts[i].y)
+                            }
+                            drawPath(slideScratchPath, col, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
                         }
-                        strokes.filter { it.pageIndex == idx }.forEach { draw(it.points, it.color, it.widthPx) }
+                        for (sIdx in strokes.indices) {
+                            val st = strokes[sIdx]
+                            if (st.pageIndex == idx) draw(st.points, st.color, st.widthPx)
+                        }
                         if (livePoints.size > 1) draw(livePoints, Color(0xFFD24726), 5f)
                     }
                     // Desktop-style blue dashed safe-print margin & page-break boundary lines
                     if (isPageBreakMode) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
                             val insetX = size.width * 0.055f
                             val insetY = size.height * 0.07f
                             drawRect(
                                 color = pageBreakBlue.copy(alpha = 0.78f),
                                 topLeft = Offset(insetX, insetY),
                                 size = Size((size.width - insetX * 2f).coerceAtLeast(12f), (size.height - insetY * 2f).coerceAtLeast(12f)),
-                                style = Stroke(width = 1.6.dp.toPx(), pathEffect = dash)
+                                style = Stroke(width = 1.6.dp.toPx(), pathEffect = slideBreakDash)
                             )
                             drawLine(
                                 color = pageBreakBlue,
                                 start = Offset(0f, size.height - 2f),
                                 end = Offset(size.width, size.height - 2f),
                                 strokeWidth = 2.4.dp.toPx(),
-                                pathEffect = dash
+                                pathEffect = slideBreakDash
                             )
                         }
                         Text(
@@ -809,6 +824,8 @@ fun WsSlideshowPlayer(
     var penActive by remember { mutableStateOf(false) }
     val slideInk = remember { mutableStateListOf<List<Offset>>() }
     val currentStroke = remember { mutableStateListOf<Offset>() }
+    // Reuse scratch Path across slideshow laser annotation frames.
+    val laserScratchPath = remember { Path() }
 
     Dialog(onDismissRequest = onExit, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -881,10 +898,14 @@ fun WsSlideshowPlayer(
             ) {
                 fun drawLaser(pts: List<Offset>) {
                     if (pts.size < 2) return
-                    val path = Path().apply { moveTo(pts.first().x, pts.first().y); pts.drop(1).forEach { lineTo(it.x, it.y) } }
-                    drawPath(path, Color(0xFFEF4444).copy(alpha = 0.85f), style = Stroke(6.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    laserScratchPath.rewind()
+                    laserScratchPath.moveTo(pts[0].x, pts[0].y)
+                    for (i in 1 until pts.size) {
+                        laserScratchPath.lineTo(pts[i].x, pts[i].y)
+                    }
+                    drawPath(laserScratchPath, Color(0xFFEF4444).copy(alpha = 0.85f), style = Stroke(6.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
-                slideInk.forEach(::drawLaser)
+                for (i in slideInk.indices) drawLaser(slideInk[i])
                 if (currentStroke.size > 1) drawLaser(currentStroke)
             }
 

@@ -219,12 +219,12 @@ fun PdfViewerArea(
     val listState = rememberLazyListState()
     val thumbListState = rememberLazyListState()
 
-    // Allocate main page and thumbnail LRU budgets proportionally to the device heap ceiling.
+    // Keep thumbnail LRU compact while sizing main page cache to device heap ceiling.
     val bitmapCache = remember(file.absolutePath) {
         createPdfBitmapCache(computePdfCacheBudgetBytes(fractionDivisor = 8L, minMb = 12, maxMb = 32))
     }
     val thumbCache = remember(file.absolutePath) {
-        createPdfBitmapCache(computePdfCacheBudgetBytes(fractionDivisor = 32L, minMb = 3, maxMb = 6))
+        createPdfBitmapCache(computePdfCacheBudgetBytes(fractionDivisor = 36L, minMb = 2, maxMb = 5))
     }
 
     val fileSizeLabel = remember(file.absolutePath) {
@@ -412,7 +412,9 @@ fun PdfViewerArea(
                 val hScroll = rememberScrollState()
                 val pageWidthDp = contentWidthDp * animatedDoubleTapScale
                 val containerWidthDp = pageWidthDp + hPad * 2
-                val targetPageWidthPx = (viewportWidthPx * (zoomPercent / 100f)).toInt().coerceIn(480, 2000)
+                // Cap default 100% page render width at 1360px to cut bitmap RAM ~50% on QHD/4K screens, scaling up to 1920px only when zoomed.
+                val maxRenderPx = if (zoomPercent <= 105) 1360 else 1920
+                val targetPageWidthPx = (viewportWidthPx * (zoomPercent / 100f)).toInt().coerceIn(480, maxRenderPx)
 
                 // Full-bleed uninterrupted PDF canvas — horizontalScroll stays mounted permanently so pinch NEVER resets LazyColumn
                 Box(
@@ -1183,9 +1185,10 @@ private fun PdfThumbnailTile(
                 try {
                     session.renderer.openPage(pageIndex).use { page ->
                         val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                        val w = 112
-                        val h = (w * aspect).toInt().coerceIn(72, 180)
-                        val out = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
+                        // PdfRenderer requires ARGB_8888; use lean 96px width (~52 KB per tile) to minimize thumbnail RAM.
+                        val w = 96
+                        val h = (w * aspect).toInt().coerceIn(64, 154)
+                        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                         Canvas(out).drawColor(AndroidColor.WHITE)
                         page.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         if (!session.isClosed) cache.put(key, out)
