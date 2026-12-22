@@ -11,6 +11,8 @@ build/
 
 # Local IDE / SDK / Secrets
 local.properties
+.env
+.env.local
 .idea/
 *.iml
 .cxx/

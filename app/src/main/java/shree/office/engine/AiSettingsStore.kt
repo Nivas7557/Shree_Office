@@ -52,8 +52,8 @@ enum class AiTier(val label: String, val badge: String, val description: String)
     ),
     GEMINI_CLOUD(
         "Built-in Gemini Cloud",
-        "0 MB • Free Tier",
-        "Built-in streaming Gemini AI via Firebase AI Logic — no API key required."
+        "0 MB • Direct API",
+        "Streaming Gemini REST API (no Firebase or google-services.json) using build secret or your saved API key."
     ),
     CUSTOM_API(
         "Custom Private AI (API)",

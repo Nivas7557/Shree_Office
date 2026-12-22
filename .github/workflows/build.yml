@@ -205,30 +205,10 @@ jobs:
             fi
           fi
 
-      # Restore optional Firebase config from secrets.GOOGLE_SERVICES_JSON (raw JSON or base64) if not present in checkout.
-      - name: Restore Firebase google-services.json (Optional)
-        working-directory: ${{ env.ANDROID_DIR }}
-        env:
-          GOOGLE_SERVICES_JSON_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          set -euo pipefail
-          if [ -s app/google-services.json ]; then
-            echo "Found app/google-services.json in repository checkout."
-          elif [ -n "${GOOGLE_SERVICES_JSON_SECRET:-}" ]; then
-            TRIMMED="${GOOGLE_SERVICES_JSON_SECRET#"${GOOGLE_SERVICES_JSON_SECRET%%[![:space:]]*}"}"
-            if [ "${TRIMMED:0:1}" = "{" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON_SECRET" > app/google-services.json
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret (raw JSON)."
-            else
-              printf '%s' "$GOOGLE_SERVICES_JSON_SECRET" | tr -d '[:space:]' | base64 -d > app/google-services.json
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret (base64)."
-            fi
-          else
-            echo "::warning::app/google-services.json not found and GOOGLE_SERVICES_JSON secret is not set. Building without Built-in Gemini Cloud (Offline/Local & Private API modes remain enabled)."
-          fi
-
       - name: Test & Build Fast Release APK
         working-directory: ${{ env.ANDROID_DIR }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           gradle :app:testDebugUnitTest :app:assembleRelease \
             -PappVersionCode=${{ steps.meta.outputs.code }} \

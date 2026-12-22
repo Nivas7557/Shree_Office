@@ -70,7 +70,7 @@ class AiChatContextTest {
             resolveChatEngineRoute(hybridGemini, isConnected = true, hasCustomRemote = false, isComplex = true)
         )
 
-        // Cloud First with Built-in Gemini uses Firebase AI Logic with no key, and falls back offline if disconnected
+        // Cloud First with Built-in Gemini uses Direct Gemini REST API (no Firebase), and falls back offline if disconnected
         val cloudGemini = AiConfig(executionMode = AiExecutionMode.CLOUD_FIRST, activeTier = AiTier.GEMINI_CLOUD)
         assertEquals(
             AiRouteTarget.BUILTIN_GEMINI,

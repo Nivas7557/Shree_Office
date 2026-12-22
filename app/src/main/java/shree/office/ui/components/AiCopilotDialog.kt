@@ -1237,7 +1237,7 @@ fun AiEngineInteractivePanel(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(AiTier.GEMINI_CLOUD.label, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colors.onSurface)
                                 Text(
-                                    text = "0 MB RAM • Free Tier • No API key",
+                                    text = "0 MB RAM • Direct REST API • No Firebase",
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = geminiAccent
@@ -1249,7 +1249,7 @@ fun AiEngineInteractivePanel(
                         }
                         Text(
                             text = if (modeAllowsCloud) {
-                                "Streams multi-turn replies directly in Telugu, Tanglish & English via Firebase AI Logic with App Check protection."
+                                "Streams multi-turn replies directly in Telugu, Tanglish & English over Gemini REST API (no google-services.json needed). Uses your saved API key or optional build-time GEMINI_API_KEY."
                             } else {
                                 "Strategy is currently set to Offline Only. Activate below to switch to Smart Hybrid or Cloud First when online."
                             },

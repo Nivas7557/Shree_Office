@@ -6,19 +6,25 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val hasRootGoogleServices = file("google-services.json").exists()
-val hasDebugGoogleServices = file("src/debug/google-services.json").exists() || file("src/Debug/google-services.json").exists()
-val hasReleaseGoogleServices = file("src/release/google-services.json").exists() || file("src/Release/google-services.json").exists()
-val hasGoogleServicesConfig = hasRootGoogleServices || (hasDebugGoogleServices && hasReleaseGoogleServices)
-
-if (hasGoogleServicesConfig) {
-    apply(plugin = "com.google.gms.google-services")
-} else {
-    logger.warn(
-        "Shree Office: google-services.json not found; skipping com.google.gms.google-services plugin. " +
-            "Built-in Gemini Cloud will be disabled in this build (Offline/Local & Private API remain active)."
-    )
+fun readOptionalGeminiApiKey(): String {
+    val envKey = System.getenv("GEMINI_API_KEY")?.trim().orEmpty()
+    if (envKey.isNotEmpty()) return envKey
+    val propKey = (project.findProperty("GEMINI_API_KEY") as? String)?.trim().orEmpty()
+    if (propKey.isNotEmpty()) return propKey
+    val envFile = rootProject.file(".env")
+    if (envFile.exists()) {
+        val line = envFile.readLines()
+            .firstOrNull { it.trimStart().startsWith("GEMINI_API_KEY=") }
+        if (line != null) {
+            return line.substringAfter("=", "").trim().trim('"', '\'')
+        }
+    }
+    return ""
 }
+
+val escapedGeminiApiKey = readOptionalGeminiApiKey()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
 
 android {
     namespace = "shree.office"
@@ -30,6 +36,7 @@ android {
         targetSdk = 34
         versionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 1
         versionName = (project.findProperty("appVersionName") as? String) ?: "0.0.1"
+        buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
     }
 
     signingConfigs {
@@ -90,10 +97,5 @@ dependencies {
     ksp("androidx.room:room-compiler:$roomVersion")
     // Replaced by native ComponentActivity.enableEdgeToEdge() bar styling
     // implementation("com.google.accompanist:accompanist-systemuicontroller:0.36.0")
-    // Firebase AI Logic (built-in Gemini, no API key needed) & App Check
-    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
-    implementation("com.google.firebase:firebase-ai")
-    implementation("com.google.firebase:firebase-appcheck-recaptcha")
-    implementation("com.google.firebase:firebase-appcheck-debug")
     testImplementation("junit:junit:4.13.2")
 }

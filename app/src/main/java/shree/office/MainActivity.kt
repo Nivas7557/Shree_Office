@@ -78,7 +78,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import shree.office.engine.CrashLogger
-import shree.office.engine.configureAppCheck
 import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
 import shree.office.navigation.AppRoute
@@ -126,7 +125,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
         CrashLogger.install(applicationContext)
         enableEdgeToEdge()
         if (savedInstanceState == null) {

@@ -58,7 +58,7 @@ interface AiChatRepository {
     ): AiReply
 }
 
-// Preference-aware router supporting Offline Only, Local Models, Smart Hybrid, Built-in Gemini Cloud (Firebase AI Logic), and Private API keys.
+// Preference-aware router supporting Offline Only, Local Models, Smart Hybrid, direct Gemini REST API (no Firebase), and Private API keys.
 object LocalCopilotChatRepository : AiChatRepository {
 
     private val FORMULA_EXTRACT_REGEX = Regex("""(=[A-Za-z][A-Za-z0-9_.]*\([^\n`]*\))""")
@@ -104,7 +104,8 @@ object LocalCopilotChatRepository : AiChatRepository {
         return when (route) {
             AiRouteTarget.BUILTIN_GEMINI -> {
                 val sysPrompt = "You are Shree Office Sheets Copilot. Match the user's language (English, Telugu, or Tanglish). ${buildStyleHint(cfg, isSheets = true)} ${summarizeSheetContext(sheet, evaluated, activeRange)}"
-                val result = FirebaseGeminiChatService.streamChat(
+                val result = DirectGeminiChatService.streamChat(
+                    config = cfg,
                     systemInstruction = sysPrompt,
                     history = history,
                     userMessage = prompt,
@@ -123,7 +124,7 @@ object LocalCopilotChatRepository : AiChatRepository {
                         AiReply(
                             text = err.localizedMessage ?: "Gemini Cloud request failed.",
                             sourceTierLabel = "Gemini Cloud • Error",
-                            errorNotice = "Built-in Gemini error: ${err.localizedMessage ?: "Check connection or switch mode in Engine."}"
+                            errorNotice = "Gemini API error: ${err.localizedMessage ?: "Check API key, connection, or switch mode in Engine."}"
                         )
                     }
                 )
@@ -167,7 +168,8 @@ object LocalCopilotChatRepository : AiChatRepository {
                 } else {
                     "$prompt\n\nDocument:\n${documentText.take(6500)}"
                 }
-                val result = FirebaseGeminiChatService.streamChat(
+                val result = DirectGeminiChatService.streamChat(
+                    config = cfg,
                     systemInstruction = sysPrompt,
                     history = history,
                     userMessage = userMsg,
@@ -184,7 +186,7 @@ object LocalCopilotChatRepository : AiChatRepository {
                         AiReply(
                             text = err.localizedMessage ?: "Gemini Cloud request failed.",
                             sourceTierLabel = "Gemini Cloud • Error",
-                            errorNotice = "Built-in Gemini error: ${err.localizedMessage ?: "Check connection or switch mode in Engine."}"
+                            errorNotice = "Gemini API error: ${err.localizedMessage ?: "Check API key, connection, or switch mode in Engine."}"
                         )
                     }
                 )
@@ -228,7 +230,8 @@ object LocalCopilotChatRepository : AiChatRepository {
                 val slideText = activeSlide.elements.mapNotNull { it.text.trim().takeIf { t -> t.isNotEmpty() } }.joinToString("\n")
                 val sysPrompt = "You are Shree Office Slides Copilot. Keep replies presentation-ready (max 5 short bullets per slide). Match user's language. ${buildStyleHint(cfg)}"
                 val userMsg = "Request: $prompt\n\nActive Slide (${safeIdx + 1}/${deck.slides.size}):\n$slideText\nSpeaker Notes: ${activeSlide.speakerNotes}"
-                val result = FirebaseGeminiChatService.streamChat(
+                val result = DirectGeminiChatService.streamChat(
+                    config = cfg,
                     systemInstruction = sysPrompt,
                     history = history,
                     userMessage = userMsg,
@@ -248,7 +251,7 @@ object LocalCopilotChatRepository : AiChatRepository {
                         AiReply(
                             text = err.localizedMessage ?: "Gemini Cloud request failed.",
                             sourceTierLabel = "Gemini Cloud • Error",
-                            errorNotice = "Built-in Gemini error: ${err.localizedMessage ?: "Check connection or switch mode in Engine."}"
+                            errorNotice = "Gemini API error: ${err.localizedMessage ?: "Check API key, connection, or switch mode in Engine."}"
                         )
                     }
                 )
