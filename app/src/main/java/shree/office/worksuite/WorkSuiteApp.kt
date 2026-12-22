@@ -115,6 +115,7 @@ import shree.office.engine.SpreadsheetUtils
 import shree.office.ui.components.AiEngineInteractivePanel
 import shree.office.ui.components.DocsAiCopilotDialog
 import shree.office.ui.components.MotionTokens
+import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.components.SheetAiCopilotDialog
 import shree.office.ui.components.SlidesAiCopilotDialog
 import shree.office.ui.components.WsAiFloatingFab
@@ -1304,8 +1305,13 @@ fun WorkSuiteEditorHost(
                 // Keep the live workspace mounted even when the left-side File overlay drawer opens
                 AnimatedContent(
                     targetState = activeTab.tabId,
-                    transitionSpec = { MotionTokens.horizontalTabEnter(true).togetherWith(MotionTokens.horizontalTabExit(true)) },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    transitionSpec = {
+                        val fromIdx = openTabs.indexOfFirst { it.tabId == initialState }
+                        val toIdx = openTabs.indexOfFirst { it.tabId == targetState }
+                        val forward = if (fromIdx >= 0 && toIdx >= 0) toIdx >= fromIdx else true
+                        MotionTokens.horizontalTabEnter(forward).togetherWith(MotionTokens.horizontalTabExit(forward))
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth().gpuAcceleratedLayer(),
                     label = "ws_workspace_transition"
                 ) { slotTabId ->
                     val slotTab = openTabs.find { it.tabId == slotTabId } ?: activeTab
@@ -1342,8 +1348,8 @@ fun WorkSuiteEditorHost(
             // Dimmed scrim over live editor + slide-in left-side File overlay drawer
             AnimatedVisibility(
                 visible = showBackstage,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(160))
+                enter = fadeIn(tween(200, easing = MotionTokens.FluidDecelEasing)),
+                exit = fadeOut(tween(155, easing = MotionTokens.FluidExitEasing))
             ) {
                 Box(
                     modifier = Modifier
@@ -1361,13 +1367,13 @@ fun WorkSuiteEditorHost(
                 visible = showBackstage,
                 enter = slideInHorizontally(
                     initialOffsetX = { -it },
-                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)
-                ) + fadeIn(tween(160)),
+                    animationSpec = MotionTokens.ScreenSlideSpring
+                ) + fadeIn(tween(180, easing = MotionTokens.FluidDecelEasing)),
                 exit = slideOutHorizontally(
                     targetOffsetX = { -it },
-                    animationSpec = tween(180)
-                ) + fadeOut(tween(140)),
-                modifier = Modifier.align(Alignment.CenterStart)
+                    animationSpec = tween(185, easing = MotionTokens.FluidExitEasing)
+                ) + fadeOut(tween(145, easing = MotionTokens.FluidExitEasing)),
+                modifier = Modifier.align(Alignment.CenterStart).gpuAcceleratedLayer()
             ) {
                 Surface(
                     modifier = Modifier

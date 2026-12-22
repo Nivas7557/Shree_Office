@@ -6,7 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +37,7 @@ import shree.office.viewmodel.OfficeUiState
 fun FileManagerScreen(
     state: OfficeUiState,
     embeddedInHome: Boolean = false,
+    listState: LazyListState = rememberLazyListState(),
     onOpenEntry: (FileEntry) -> Unit,
     onOpenFolder: (String) -> Unit,
     onNavigateUp: () -> Unit,
@@ -206,25 +209,28 @@ fun FileManagerScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(state.folderEntries, key = { it.path }) { entry ->
-                        Box(modifier = Modifier.gpu120HzScrollLayer()) {
-                            OfficeFileRowCard(
-                                entry = entry,
-                                onOpen = { onOpenEntry(entry) },
-                                onTogglePin = { onTogglePin(entry) },
-                                onRename = { renameTarget = entry; renameValue = entry.title },
-                                onDuplicate = { onDuplicate(entry) },
-                                onMove = { moveTarget = entry },
-                                onExportPdfShare = { onExportPdfShare(entry) },
-                                onSavePdfToDevice = { onSavePdfToDevice(entry) },
-                                onPreviewPdf = onPreviewPdf?.let { cb -> { cb(entry) } },
-                                onDelete = { onDelete(entry) }
-                            )
-                        }
+                    items(
+                        items = state.folderEntries,
+                        key = { it.path },
+                        contentType = { if (it.isFolder) "folder" else "file" }
+                    ) { entry ->
+                        OfficeFileRowCard(
+                            entry = entry,
+                            onOpen = { onOpenEntry(entry) },
+                            onTogglePin = { onTogglePin(entry) },
+                            onRename = { renameTarget = entry; renameValue = entry.title },
+                            onDuplicate = { onDuplicate(entry) },
+                            onMove = { moveTarget = entry },
+                            onExportPdfShare = { onExportPdfShare(entry) },
+                            onSavePdfToDevice = { onSavePdfToDevice(entry) },
+                            onPreviewPdf = onPreviewPdf?.let { cb -> { cb(entry) } },
+                            onDelete = { onDelete(entry) }
+                        )
                     }
                 }
             }

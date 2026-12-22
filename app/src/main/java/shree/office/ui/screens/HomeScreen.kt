@@ -115,6 +115,7 @@ fun HomeScreen(
     var renameText by remember { mutableStateOf("") }
     var showOpenTabsOverlay by remember { mutableStateOf(false) }
     val recentListState = rememberLazyListState()
+    val filesListState = rememberLazyListState()
     val compiledSearch = remember(state.searchQuery, state.searchUseRegex, state.searchMatchCase) {
         if (state.searchQuery.isBlank()) null
         else SearchEngine.compile(
@@ -154,8 +155,9 @@ fun HomeScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .crystalBackground()
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(bottom = 66.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         val hPad = (maxWidth * 0.045f).coerceIn(14.dp, 28.dp)
@@ -227,6 +229,7 @@ fun HomeScreen(
                     FileManagerScreen(
                         state = state,
                         embeddedInHome = true,
+                        listState = filesListState,
                         onOpenEntry = onOpenFile,
                         onOpenFolder = onOpenFolder,
                         onNavigateUp = onNavigateUpFolder,
@@ -341,9 +344,7 @@ fun HomeScreen(
                         } else {
                             items(filteredFiles, key = { it.path }, contentType = { "file_row" }) { entry ->
                                 Box(
-                                    modifier = Modifier
-                                        .padding(horizontal = hPad)
-                                        .gpu120HzScrollLayer()
+                                    modifier = Modifier.padding(horizontal = hPad)
                                 ) {
                                     OfficeFileRowCard(
                                         entry = entry,
@@ -649,6 +650,10 @@ fun HomeScreen(
                     border = androidx.compose.foundation.BorderStroke(0.75.dp, crystal.hairlineBorder),
                     shadowElevation = 18.dp,
                     modifier = Modifier
+                        .animateEnterExit(
+                            enter = MotionTokens.rollupEnter(pivotY = 1f, pivotX = 0.2f),
+                            exit = MotionTokens.rollupExit(pivotY = 1f, pivotX = 0.2f)
+                        )
                         .fillMaxWidth(0.92f)
                         .widthIn(max = 440.dp)
                         .padding(bottom = 76.dp)

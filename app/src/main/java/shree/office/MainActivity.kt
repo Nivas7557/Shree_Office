@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -58,10 +59,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -76,7 +76,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.toRoute
 import shree.office.engine.CrashLogger
 import shree.office.model.FileEntry
 import shree.office.model.OfficeFileType
@@ -275,17 +274,13 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // Drive NavController routes only when editor/tab/top-level destination actually changes
-                LaunchedEffect(state.isViewingEditor, state.activeTabId, state.selectedHomeTab) {
-                    val targetTabId = state.activeTabId
-                    if (state.isViewingEditor && targetTabId != null) {
-                        val currentEntry = navController.currentBackStackEntry
-                        val currentEditorId = if (currentEntry?.destination?.hasRoute<AppRoute.Editor>() == true) {
-                            currentEntry.toRoute<AppRoute.Editor>().tabId
-                        } else null
-                        if (currentEditorId != targetTabId) {
-                            navController.navigate(AppRoute.Editor(targetTabId)) {
-                                popUpTo<AppRoute.Editor> { inclusive = true }
+                // Drive NavController routes cleanly: Editor is a singleton route so switching tabs never recreates the editor host
+                LaunchedEffect(state.isViewingEditor, state.activeTabId != null, state.selectedHomeTab) {
+                    val hasTab = state.activeTabId != null
+                    if (state.isViewingEditor && hasTab) {
+                        val alreadyInEditor = navController.currentDestination?.hasRoute<AppRoute.Editor>() == true
+                        if (!alreadyInEditor) {
+                            navController.navigate(AppRoute.Editor) {
                                 launchSingleTop = true
                             }
                         }
@@ -294,26 +289,19 @@ class MainActivity : ComponentActivity() {
                             HomeNavTab.HOME -> AppRoute.Home
                             HomeNavTab.TOOLS -> AppRoute.Tools
                         }
-                        val alreadyAtTarget = when (targetRoute) {
+                        if (navController.currentDestination?.hasRoute<AppRoute.Editor>() == true) {
+                            navController.popBackStack<AppRoute.Editor>(inclusive = true)
+                        }
+                        val nowAtTarget = when (targetRoute) {
                             AppRoute.Home -> navController.currentDestination?.hasRoute<AppRoute.Home>() == true
                             AppRoute.Tools -> navController.currentDestination?.hasRoute<AppRoute.Tools>() == true
-                            is AppRoute.Editor -> false
+                            AppRoute.Editor -> false
                         }
-                        if (!alreadyAtTarget) {
-                            if (navController.currentDestination?.hasRoute<AppRoute.Editor>() == true) {
-                                navController.popBackStack<AppRoute.Editor>(inclusive = true)
-                            }
-                            val nowAtTarget = when (targetRoute) {
-                                AppRoute.Home -> navController.currentDestination?.hasRoute<AppRoute.Home>() == true
-                                AppRoute.Tools -> navController.currentDestination?.hasRoute<AppRoute.Tools>() == true
-                                is AppRoute.Editor -> false
-                            }
-                            if (!nowAtTarget) {
-                                navController.navigate(targetRoute) {
-                                    popUpTo<AppRoute.Home> { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
+                        if (!nowAtTarget) {
+                            navController.navigate(targetRoute) {
+                                popUpTo<AppRoute.Home> { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
                             }
                         }
                     }
@@ -328,154 +316,34 @@ class MainActivity : ComponentActivity() {
                 val fabAccent = MaterialTheme.colorScheme.primary
                 val showHomeChrome = !isEditorRoute && !state.isViewingEditor
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Scaffold(
-                        modifier = Modifier.fillMaxSize().crystalBackground(),
-                        containerColor = Color.Transparent,
-                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                        bottomBar = {
-                            if (showHomeChrome) {
-                                // Lightweight floating crystal bottom dock pairing Home & Tools tabs with inline New action
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .navigationBarsPadding()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .widthIn(max = 460.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        val homeSelected = !isToolsRoute && state.selectedHomeTab == HomeNavTab.HOME
-                                        val toolsSelected = isToolsRoute || state.selectedHomeTab == HomeNavTab.TOOLS
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(50.dp)
-                                                .shadow(
-                                                    elevation = if (crystalChrome.isDark) 6.dp else 8.dp,
-                                                    shape = RoundedCornerShape(25.dp),
-                                                    ambientColor = Color.Black.copy(alpha = 0.16f),
-                                                    spotColor = fabAccent.copy(alpha = 0.14f)
-                                                )
-                                                .clip(RoundedCornerShape(25.dp))
-                                                .background(crystalChrome.popoverBg.copy(alpha = if (crystalChrome.isDark) 0.90f else 0.95f))
-                                                .border(0.55.dp, crystalChrome.hairlineBorder, RoundedCornerShape(25.dp))
-                                                .padding(horizontal = 3.dp, vertical = 1.dp)
-                                                .testTag("home_bottom_nav"),
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            StudioBottomDockItem(
-                                                label = "Home",
-                                                selectedIcon = Icons.Default.Home,
-                                                unselectedIcon = Icons.Outlined.Home,
-                                                selected = homeSelected,
-                                                accent = fabAccent,
-                                                tag = "nav_home",
-                                                modifier = Modifier.weight(1f),
-                                                onClick = {
-                                                    createRollupOpen = false
-                                                    vm.selectHomeNav(HomeNavTab.HOME)
-                                                }
-                                            )
-                                            StudioBottomDockItem(
-                                                label = "Tools",
-                                                selectedIcon = Icons.Default.Build,
-                                                unselectedIcon = Icons.Outlined.Build,
-                                                selected = toolsSelected,
-                                                accent = fabAccent,
-                                                tag = "nav_tools",
-                                                modifier = Modifier.weight(1f),
-                                                onClick = {
-                                                    createRollupOpen = false
-                                                    vm.selectHomeNav(HomeNavTab.TOOLS)
-                                                }
-                                            )
-                                        }
+                // Full-bleed edge-to-edge host: bottom dock floats above content via GPU AnimatedVisibility so opening/closing Editor never triggers a 70dp layout jump
+                Box(modifier = Modifier.fillMaxSize().crystalBackground()) {
+                    fun routeIndex(dest: androidx.navigation.NavDestination?): Int = when {
+                        dest?.hasRoute<AppRoute.Tools>() == true -> 1
+                        else -> 0
+                    }
 
-                                        // Sleek Create action pill aligned on the same bottom baseline
-                                        Row(
-                                            modifier = Modifier
-                                                .height(50.dp)
-                                                .minimumInteractiveComponentSize()
-                                                .springPressScale()
-                                                .shadow(
-                                                    elevation = 6.dp,
-                                                    shape = RoundedCornerShape(25.dp),
-                                                    spotColor = fabAccent.copy(alpha = 0.32f)
-                                                )
-                                                .glossyPill(
-                                                    shape = RoundedCornerShape(25.dp),
-                                                    colors = listOf(
-                                                        fabAccent,
-                                                        state.themePalette.swatchStops.lastOrNull() ?: fabAccent
-                                                    ),
-                                                    borderColor = Color.White.copy(alpha = if (crystalChrome.isDark) 0.28f else 0.55f),
-                                                    borderWidth = 0.55.dp
-                                                )
-                                                .clickable { createRollupOpen = !createRollupOpen }
-                                                .padding(horizontal = 16.dp)
-                                                .testTag("home_create_fab"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Add,
-                                                contentDescription = if (createRollupOpen) "Close create menu" else "Create Document, Sheet, or Slide",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(19.dp).rotate(fabRotation)
-                                            )
-                                            Text(
-                                                text = if (createRollupOpen) "Close" else "New",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                    NavHost(
+                        navController = navController,
+                        startDestination = AppRoute.Home,
+                        modifier = Modifier.fillMaxSize().gpuAcceleratedLayer(),
+                        enterTransition = {
+                            val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
+                            MotionTokens.horizontalTabEnter(forward)
+                        },
+                        exitTransition = {
+                            val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
+                            MotionTokens.horizontalTabExit(forward)
+                        },
+                        popEnterTransition = {
+                            val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
+                            MotionTokens.horizontalTabEnter(forward)
+                        },
+                        popExitTransition = {
+                            val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
+                            MotionTokens.horizontalTabExit(forward)
                         }
-                    ) { innerPadding ->
-                        val contentModifier = if (showHomeChrome) {
-                            Modifier.fillMaxSize().padding(innerPadding).gpuAcceleratedLayer()
-                        } else {
-                            Modifier.fillMaxSize().gpuAcceleratedLayer()
-                        }
-
-                        // Map top-level routes to directional tab indices for horizontal shared-axis transitions
-                        fun routeIndex(dest: androidx.navigation.NavDestination?): Int = when {
-                            dest?.hasRoute<AppRoute.Tools>() == true -> 1
-                            else -> 0
-                        }
-
-                        NavHost(
-                            navController = navController,
-                            startDestination = AppRoute.Home,
-                            modifier = contentModifier,
-                            enterTransition = {
-                                val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
-                                MotionTokens.horizontalTabEnter(forward)
-                            },
-                            exitTransition = {
-                                val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
-                                MotionTokens.horizontalTabExit(forward)
-                            },
-                            popEnterTransition = {
-                                val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
-                                MotionTokens.horizontalTabEnter(forward)
-                            },
-                            popExitTransition = {
-                                val forward = routeIndex(targetState.destination) >= routeIndex(initialState.destination)
-                                MotionTokens.horizontalTabExit(forward)
-                            }
-                        ) {
+                    ) {
                             composable<AppRoute.Home> {
                                 HomeScreen(
                                     state = state,
@@ -549,7 +417,11 @@ class MainActivity : ComponentActivity() {
                                 popEnterTransition = { MotionTokens.documentWindowEnter() },
                                 popExitTransition = { MotionTokens.documentWindowExit() }
                             ) {
-                                val tab = state.activeTab
+                                var retainedTab by remember { mutableStateOf(state.activeTab) }
+                                if (state.activeTab != null) {
+                                    retainedTab = state.activeTab
+                                }
+                                val tab = state.activeTab ?: retainedTab
                                 if (tab != null) {
                                     WorkSuiteEditorHost(
                                         openTabs = state.openTabs,
@@ -598,6 +470,120 @@ class MainActivity : ComponentActivity() {
                                         onUpdateDoc = { doc -> vm.updateActiveDoc { doc } },
                                         onUpdateSlides = { deck -> vm.updateActiveSlides { deck } },
                                         onCreateSlidesDeck = { title, deck -> vm.createAndOpenSlideDeck(title, deck) }
+                                    )
+                                }
+                            }
+                    }
+
+                    // Smooth GPU-gliding floating crystal bottom dock (zero layout jump during Home <-> Editor transitions)
+                    AnimatedVisibility(
+                        visible = showHomeChrome,
+                        enter = MotionTokens.floatingDockEnter(),
+                        exit = MotionTokens.floatingDockExit(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .gpuAcceleratedLayer()
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 460.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val homeSelected = !isToolsRoute && state.selectedHomeTab == HomeNavTab.HOME
+                                val toolsSelected = isToolsRoute || state.selectedHomeTab == HomeNavTab.TOOLS
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp)
+                                        .shadow(
+                                            elevation = if (crystalChrome.isDark) 6.dp else 8.dp,
+                                            shape = RoundedCornerShape(25.dp),
+                                            ambientColor = Color.Black.copy(alpha = 0.16f),
+                                            spotColor = fabAccent.copy(alpha = 0.14f)
+                                        )
+                                        .clip(RoundedCornerShape(25.dp))
+                                        .background(crystalChrome.popoverBg.copy(alpha = if (crystalChrome.isDark) 0.94f else 0.97f))
+                                        .border(0.55.dp, crystalChrome.hairlineBorder, RoundedCornerShape(25.dp))
+                                        .padding(horizontal = 3.dp, vertical = 1.dp)
+                                        .testTag("home_bottom_nav"),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    StudioBottomDockItem(
+                                        label = "Home",
+                                        selectedIcon = Icons.Default.Home,
+                                        unselectedIcon = Icons.Outlined.Home,
+                                        selected = homeSelected,
+                                        accent = fabAccent,
+                                        tag = "nav_home",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            createRollupOpen = false
+                                            vm.selectHomeNav(HomeNavTab.HOME)
+                                        }
+                                    )
+                                    StudioBottomDockItem(
+                                        label = "Tools",
+                                        selectedIcon = Icons.Default.Build,
+                                        unselectedIcon = Icons.Outlined.Build,
+                                        selected = toolsSelected,
+                                        accent = fabAccent,
+                                        tag = "nav_tools",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            createRollupOpen = false
+                                            vm.selectHomeNav(HomeNavTab.TOOLS)
+                                        }
+                                    )
+                                }
+
+                                // Sleek Create action pill aligned on the same bottom baseline
+                                Row(
+                                    modifier = Modifier
+                                        .height(50.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .springPressScale()
+                                        .shadow(
+                                            elevation = 6.dp,
+                                            shape = RoundedCornerShape(25.dp),
+                                            spotColor = fabAccent.copy(alpha = 0.32f)
+                                        )
+                                        .glossyPill(
+                                            shape = RoundedCornerShape(25.dp),
+                                            colors = listOf(
+                                                fabAccent,
+                                                state.themePalette.swatchStops.lastOrNull() ?: fabAccent
+                                            ),
+                                            borderColor = Color.White.copy(alpha = if (crystalChrome.isDark) 0.28f else 0.55f),
+                                            borderWidth = 0.55.dp
+                                        )
+                                        .clickable { createRollupOpen = !createRollupOpen }
+                                        .padding(horizontal = 16.dp)
+                                        .testTag("home_create_fab"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = if (createRollupOpen) "Close create menu" else "Create Document, Sheet, or Slide",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp).graphicsLayer { rotationZ = fabRotation }
+                                    )
+                                    Text(
+                                        text = if (createRollupOpen) "Close" else "New",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -719,7 +705,10 @@ private fun StudioBottomDockItem(
             imageVector = if (selected) selectedIcon else unselectedIcon,
             contentDescription = label,
             tint = contentTint,
-            modifier = Modifier.size(18.dp).scale(iconScale)
+            modifier = Modifier.size(18.dp).graphicsLayer {
+                scaleX = iconScale
+                scaleY = iconScale
+            }
         )
         Spacer(Modifier.width(5.dp))
         Text(

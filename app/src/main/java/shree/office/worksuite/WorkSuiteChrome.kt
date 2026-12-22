@@ -115,6 +115,7 @@ fun WsOpenTabsBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             openTabs.forEach { tab ->
+                androidx.compose.runtime.key(tab.tabId) {
                 val active = tab.tabId == activeTabId
                 val suite = when (tab.type) {
                     OfficeFileType.DOC -> WsSuiteApp.WRITER
@@ -202,6 +203,7 @@ fun WsOpenTabsBar(
                             modifier = Modifier.size(13.dp)
                         )
                     }
+                }
                 }
             }
         }

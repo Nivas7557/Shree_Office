@@ -9,13 +9,17 @@ import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -24,8 +28,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -103,6 +108,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -299,8 +305,22 @@ fun PdfViewerArea(
         label = "pdf_paper_bg"
     )
 
-    val effectiveZoomPct = (zoomPercent * livePinchScale).roundToInt().coerceIn(50, 300)
-    val isZoomed = zoomPercent != 100 || abs(livePinchScale - 1f) > 0.03f
+    val effectiveZoomPct by remember {
+        derivedStateOf { (zoomPercent * livePinchScale).roundToInt().coerceIn(50, 300) }
+    }
+    val isZoomed by remember {
+        derivedStateOf { zoomPercent != 100 || abs(livePinchScale - 1f) > 0.03f }
+    }
+    val animatedDoubleTapScale by animateFloatAsState(
+        targetValue = zoomPercent / 100f,
+        animationSpec = MotionTokens.ScreenScaleSpring,
+        label = "pdf_double_tap_zoom"
+    )
+    val animatedBottomPadding by animateDpAsState(
+        targetValue = if (showThumbnails && pageCount > 1) 196.dp else 96.dp,
+        animationSpec = spring(dampingRatio = 0.92f, stiffness = 400f),
+        label = "pdf_bottom_pad"
+    )
 
     fun jumpToPage(oneBased: Int) {
         if (pageCount <= 0) return
@@ -376,18 +396,18 @@ fun PdfViewerArea(
 
             activeSession != null && pageCount > 0 -> {
                 val hScroll = rememberScrollState()
-                val pageWidthDp = contentWidthDp * (zoomPercent / 100f)
+                val pageWidthDp = contentWidthDp * animatedDoubleTapScale
                 val containerWidthDp = pageWidthDp + hPad * 2
                 val targetPageWidthPx = (viewportWidthPx * (zoomPercent / 100f)).toInt().coerceIn(480, 2000)
 
-                // Full-bleed uninterrupted PDF canvas
+                // Full-bleed uninterrupted PDF canvas — horizontalScroll stays mounted permanently so pinch NEVER resets LazyColumn
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onDoubleTap = {
-                                    if (zoomPercent != 100 || livePinchScale != 1f) {
+                                    if (zoomPercent != 100 || abs(livePinchScale - 1f) > 0.03f) {
                                         resetZoom()
                                     } else {
                                         zoomPercent = 165
@@ -397,16 +417,21 @@ fun PdfViewerArea(
                             )
                         }
                         .pointerInput(Unit) {
-                            detectTransformGestures { _, _, zoom, _ ->
-                                if (zoom != 1f) {
-                                    livePinchScale = (livePinchScale * zoom).coerceIn(0.75f, 2.8f)
-                                }
+                            awaitEachGesture {
+                                do {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2) {
+                                        val zoom = event.calculateZoom()
+                                        if (zoom != 1f) {
+                                            livePinchScale = (livePinchScale * zoom).coerceIn(0.75f, 2.8f)
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
                             }
                         }
-                        .let {
-                            if (zoomPercent > 100 || livePinchScale > 1.03f) it.horizontalScroll(hScroll)
-                            else it
-                        },
+                        .horizontalScroll(hScroll, enabled = isZoomed),
                     contentAlignment = Alignment.TopCenter
                 ) {
                     LazyColumn(
@@ -414,7 +439,6 @@ fun PdfViewerArea(
                         modifier = Modifier
                             .fillMaxHeight()
                             .width(containerWidthDp)
-                            .renderNodeScrollLayer()
                             .renderNodeZoomLayer(
                                 scaleProvider = { livePinchScale },
                                 origin = TransformOrigin(0.5f, 0f)
@@ -423,7 +447,7 @@ fun PdfViewerArea(
                             start = hPad,
                             end = hPad,
                             top = 12.dp,
-                            bottom = if (showThumbnails) 196.dp else 96.dp
+                            bottom = animatedBottomPadding
                         ),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -685,14 +709,23 @@ fun PdfViewerArea(
                                 )
                             }
 
-                            // Conditional 100% Reset pill — ONLY visible when zoomed away from 100%!
+                            // Conditional 100% Reset pill — smoothly expands capsule ONLY when zoomed away from 100%
                             AnimatedVisibility(
                                 visible = isZoomed,
-                                enter = fadeIn(tween(150)) + scaleIn(
-                                    animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f),
-                                    initialScale = 0.85f
+                                enter = expandHorizontally(
+                                    animationSpec = MotionTokens.DockSizeSpring,
+                                    expandFrom = Alignment.CenterHorizontally
+                                ) + fadeIn(tween(180, easing = MotionTokens.FluidDecelEasing)) + scaleIn(
+                                    animationSpec = MotionTokens.FloatingPillSpring,
+                                    initialScale = 0.88f
                                 ),
-                                exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.85f)
+                                exit = shrinkHorizontally(
+                                    animationSpec = tween(150, easing = MotionTokens.FluidExitEasing),
+                                    shrinkTowards = Alignment.CenterHorizontally
+                                ) + fadeOut(tween(110, easing = MotionTokens.FluidExitEasing)) + scaleOut(
+                                    animationSpec = tween(140, easing = MotionTokens.FluidExitEasing),
+                                    targetScale = 0.88f
+                                )
                             ) {
                                 Row(
                                     modifier = Modifier

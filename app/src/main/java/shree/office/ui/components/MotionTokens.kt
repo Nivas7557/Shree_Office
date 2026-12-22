@@ -84,108 +84,123 @@ fun overlayInnerCapsuleAlpha(surfaceAlpha: Float, highContrast: Boolean): Float 
 // Centralized spring physics and GPU-accelerated transitions for fluid 60/120Hz navigation and overlays
 object MotionTokens {
 
+    // Material 3 emphasized easing curves for silky, fluid 60/120Hz glides without harsh stops
+    val FluidDecelEasing = androidx.compose.animation.core.CubicBezierEasing(0.20f, 0.90f, 0.25f, 1.0f)
+    val FluidExitEasing = androidx.compose.animation.core.CubicBezierEasing(0.40f, 0.0f, 0.85f, 0.25f)
+
     // Smooth critically-damped spring for floating roll-up menus and bottom dock sheets
     val RibbonSlideSpring: FiniteAnimationSpec<IntOffset> = spring(
-        dampingRatio = 0.84f,
-        stiffness = 460f
+        dampingRatio = 0.90f,
+        stiffness = 430f
     )
 
     val RibbonScaleSpring: FiniteAnimationSpec<Float> = spring(
-        dampingRatio = 0.84f,
-        stiffness = 480f
-    )
-
-    val RibbonFadeSpring: FiniteAnimationSpec<Float> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 500f
-    )
-
-    // Snappy spring for floating pills, FAB rotation, and active tab indicators
-    val FloatingPillSpring: FiniteAnimationSpec<Float> = spring(
-        dampingRatio = 0.78f,
-        stiffness = 520f
-    )
-
-    // Tactile micro-interaction spring scaling pressed buttons smoothly from 0.95 -> 1.0 (zero haptics)
-    val PressScaleSpring: FiniteAnimationSpec<Float> = spring(
-        dampingRatio = 0.72f,
-        stiffness = 560f
-    )
-
-    // Smooth vertical expand/collapse spring for keyboard-aware bottom dock tucking
-    val DockSizeSpring: FiniteAnimationSpec<IntSize> = spring(
         dampingRatio = 0.90f,
         stiffness = 440f
     )
 
-    // Shared-axis spring physics for top-level tab and sub-screen transitions
-    val ScreenSlideSpring: FiniteAnimationSpec<IntOffset> = spring(
+    val RibbonFadeSpring: FiniteAnimationSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 460f
+    )
+
+    // Snappy critically-damped spring for floating pills, FAB rotation, and active tab indicators
+    val FloatingPillSpring: FiniteAnimationSpec<Float> = spring(
         dampingRatio = 0.88f,
-        stiffness = 400f
+        stiffness = 480f
+    )
+
+    // Tactile micro-interaction spring scaling pressed buttons smoothly from 0.95 -> 1.0
+    val PressScaleSpring: FiniteAnimationSpec<Float> = spring(
+        dampingRatio = 0.86f,
+        stiffness = 520f
+    )
+
+    // Smooth vertical expand/collapse spring for keyboard-aware bottom dock tucking
+    val DockSizeSpring: FiniteAnimationSpec<IntSize> = spring(
+        dampingRatio = 0.95f,
+        stiffness = 420f
+    )
+
+    // Shared-axis critically-damped springs for top-level tab and sub-screen transitions
+    val ScreenSlideSpring: FiniteAnimationSpec<IntOffset> = spring(
+        dampingRatio = 0.94f,
+        stiffness = 380f
     )
 
     val ScreenScaleSpring: FiniteAnimationSpec<Float> = spring(
-        dampingRatio = 0.88f,
-        stiffness = 410f
+        dampingRatio = 0.94f,
+        stiffness = 390f
     )
 
     // Hardware-accelerated GPU enter transition for roll-up ribbons & creation overlays
     fun rollupEnter(pivotY: Float = 1f, pivotX: Float = 0.5f): EnterTransition =
-        slideInVertically(animationSpec = RibbonSlideSpring) { it / 4 } +
+        slideInVertically(animationSpec = RibbonSlideSpring) { it / 5 } +
             scaleIn(
                 animationSpec = RibbonScaleSpring,
-                initialScale = 0.92f,
+                initialScale = 0.94f,
                 transformOrigin = TransformOrigin(pivotX, pivotY)
             ) +
-            fadeIn(animationSpec = RibbonFadeSpring)
+            fadeIn(animationSpec = tween(190, easing = FluidDecelEasing))
 
-    // Fast clean GPU exit transition for roll-up ribbons & floating creation overlays
+    // Clean GPU exit transition for roll-up ribbons & floating creation overlays
     fun rollupExit(pivotY: Float = 1f, pivotX: Float = 0.5f): ExitTransition =
-        slideOutVertically(animationSpec = tween(150)) { it / 5 } +
+        slideOutVertically(animationSpec = tween(155, easing = FluidExitEasing)) { it / 6 } +
             scaleOut(
-                animationSpec = tween(150),
-                targetScale = 0.94f,
+                animationSpec = tween(155, easing = FluidExitEasing),
+                targetScale = 0.95f,
                 transformOrigin = TransformOrigin(pivotX, pivotY)
             ) +
-            fadeOut(animationSpec = tween(115))
+            fadeOut(animationSpec = tween(125, easing = FluidExitEasing))
 
     // Hardware-accelerated spring enter/exit for floating pills and dock controls
     fun floatingPillEnter(): EnterTransition =
-        scaleIn(animationSpec = FloatingPillSpring, initialScale = 0.88f) +
-            fadeIn(animationSpec = RibbonFadeSpring)
+        scaleIn(animationSpec = FloatingPillSpring, initialScale = 0.91f) +
+            fadeIn(animationSpec = tween(180, easing = FluidDecelEasing))
 
     fun floatingPillExit(): ExitTransition =
-        scaleOut(animationSpec = tween(120), targetScale = 0.90f) +
-            fadeOut(animationSpec = tween(100))
+        scaleOut(animationSpec = tween(130, easing = FluidExitEasing), targetScale = 0.92f) +
+            fadeOut(animationSpec = tween(105, easing = FluidExitEasing))
 
-    // Shared-axis horizontal glide with subtle depth scaling for Home <-> Tools and sub-tab switches
+    // Shared-axis horizontal glide with subtle depth scaling for Home <-> Tools and tab switches
     fun horizontalTabEnter(forward: Boolean): EnterTransition =
-        slideInHorizontally(animationSpec = ScreenSlideSpring) { if (forward) it / 6 else -it / 6 } +
-            scaleIn(animationSpec = ScreenScaleSpring, initialScale = 0.975f) +
-            fadeIn(animationSpec = tween(210))
+        slideInHorizontally(animationSpec = ScreenSlideSpring) { if (forward) it / 10 else -it / 10 } +
+            scaleIn(animationSpec = ScreenScaleSpring, initialScale = 0.985f) +
+            fadeIn(animationSpec = tween(220, easing = FluidDecelEasing))
 
     fun horizontalTabExit(forward: Boolean): ExitTransition =
-        slideOutHorizontally(animationSpec = tween(175)) { if (forward) -it / 8 else it / 8 } +
-            scaleOut(animationSpec = tween(175), targetScale = 0.975f) +
-            fadeOut(animationSpec = tween(140))
+        slideOutHorizontally(animationSpec = tween(175, easing = FluidExitEasing)) { if (forward) -it / 14 else it / 14 } +
+            scaleOut(animationSpec = tween(175, easing = FluidExitEasing), targetScale = 0.985f) +
+            fadeOut(animationSpec = tween(145, easing = FluidExitEasing))
 
-    // Spring-driven depth elevation transition when opening or closing a document editor
+    // Subtle GPU-composited depth glide when opening or closing the document editor workspace
     fun documentWindowEnter(): EnterTransition =
-        slideInVertically(animationSpec = ScreenSlideSpring) { it / 16 } +
-            scaleIn(animationSpec = ScreenScaleSpring, initialScale = 0.94f) +
-            fadeIn(animationSpec = tween(220))
+        slideInVertically(animationSpec = ScreenSlideSpring) { it / 28 } +
+            scaleIn(animationSpec = ScreenScaleSpring, initialScale = 0.97f) +
+            fadeIn(animationSpec = tween(230, easing = FluidDecelEasing))
 
     fun documentWindowExit(): ExitTransition =
-        slideOutVertically(animationSpec = tween(165)) { it / 18 } +
-            scaleOut(animationSpec = tween(165), targetScale = 0.96f) +
-            fadeOut(animationSpec = tween(135))
+        slideOutVertically(animationSpec = tween(175, easing = FluidExitEasing)) { it / 32 } +
+            scaleOut(animationSpec = tween(175, easing = FluidExitEasing), targetScale = 0.975f) +
+            fadeOut(animationSpec = tween(145, easing = FluidExitEasing))
 
-    // Smooth IME-aware bottom dock visibility
+    // Smooth dock glide using pure GPU transform for floating overlays (zero layout thrash)
+    fun floatingDockEnter(): EnterTransition =
+        slideInVertically(animationSpec = RibbonSlideSpring) { it / 2 } +
+            fadeIn(animationSpec = tween(210, easing = FluidDecelEasing))
+
+    fun floatingDockExit(): ExitTransition =
+        slideOutVertically(animationSpec = tween(160, easing = FluidExitEasing)) { it / 2 } +
+            fadeOut(animationSpec = tween(125, easing = FluidExitEasing))
+
+    // Smooth inline vertical reveal for anchored filter strips (no bouncy overshoot)
     fun dockEnter(): EnterTransition =
-        expandVertically(animationSpec = DockSizeSpring) + fadeIn(animationSpec = RibbonFadeSpring)
+        expandVertically(animationSpec = DockSizeSpring) +
+            fadeIn(animationSpec = tween(200, easing = FluidDecelEasing))
 
     fun dockExit(): ExitTransition =
-        shrinkVertically(animationSpec = tween(140)) + fadeOut(animationSpec = tween(110))
+        shrinkVertically(animationSpec = tween(160, easing = FluidExitEasing)) +
+            fadeOut(animationSpec = tween(120, easing = FluidExitEasing))
 }
 
 // Passively observes touch down/up to apply a smooth 0.95 -> 1.0 spring press scale without consuming child click/drag gestures or triggering haptics

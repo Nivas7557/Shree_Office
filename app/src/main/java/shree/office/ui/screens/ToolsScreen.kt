@@ -134,8 +134,9 @@ fun ToolsScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .crystalBackground()
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(bottom = 66.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         val hPad = (maxWidth * 0.05f).coerceIn(16.dp, 28.dp)
@@ -899,10 +900,16 @@ fun ToolsScreen(
                         animationSpec = spring(stiffness = 500f),
                         label = "tools_tab_tint"
                     )
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.08f else 1f,
+                        animationSpec = MotionTokens.FloatingPillSpring,
+                        label = "tools_tab_icon_scale"
+                    )
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
+                            .springPressScale(pressedScale = 0.96f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(pillColor)
                             .then(
@@ -916,7 +923,15 @@ fun ToolsScreen(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(tab.icon, contentDescription = tab.label, tint = tintColor, modifier = Modifier.size(16.dp))
+                        Icon(
+                            tab.icon,
+                            contentDescription = tab.label,
+                            tint = tintColor,
+                            modifier = Modifier.size(16.dp).graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            }
+                        )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = tab.label,

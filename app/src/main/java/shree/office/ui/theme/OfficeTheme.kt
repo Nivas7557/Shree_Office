@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -322,46 +323,43 @@ private fun buildCrystalTokens(
     )
 }
 
-// Paints the active solid or flowing gradient crystal backdrop with soft atmospheric ambient glow behind any screen
+// Paints the active solid or flowing gradient crystal backdrop with cached ambient radial glows behind any screen
 fun Modifier.crystalBackground(): Modifier = composed {
     val crystal = LocalCrystalTheme.current
     val primaryGlow = crystal.palette.swatchStops.firstOrNull() ?: crystal.accent
     val secondaryGlow = crystal.palette.swatchStops.lastOrNull() ?: crystal.accent
+    val topAlpha = when {
+        crystal.glossyPolymorphic && crystal.isDark -> 0.16f
+        crystal.glossyPolymorphic -> 0.13f
+        crystal.isDark -> 0.07f
+        else -> 0.06f
+    }
+    val bottomAlpha = when {
+        crystal.glossyPolymorphic && crystal.isDark -> 0.11f
+        crystal.glossyPolymorphic -> 0.09f
+        else -> 0.03f
+    }
     this
         .background(crystal.backgroundBrush)
-        .drawBehind {
-            // Subtle ambient radial halo at top-right and bottom-left for spatial depth without reducing legibility
-            val topAlpha = when {
-                crystal.glossyPolymorphic && crystal.isDark -> 0.16f
-                crystal.glossyPolymorphic -> 0.13f
-                crystal.isDark -> 0.07f
-                else -> 0.06f
-            }
-            val bottomAlpha = when {
-                crystal.glossyPolymorphic && crystal.isDark -> 0.11f
-                crystal.glossyPolymorphic -> 0.09f
-                else -> 0.03f
-            }
+        .drawWithCache {
+            val topCenter = Offset(size.width * 0.92f, size.height * 0.08f)
+            val bottomCenter = Offset(size.width * 0.10f, size.height * 0.88f)
             val topRadius = size.maxDimension * 0.62f
             val bottomRadius = size.maxDimension * 0.54f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(primaryGlow.copy(alpha = topAlpha), Color.Transparent),
-                    center = Offset(size.width * 0.92f, size.height * 0.08f),
-                    radius = topRadius
-                ),
-                radius = topRadius,
-                center = Offset(size.width * 0.92f, size.height * 0.08f)
+            val topBrush = Brush.radialGradient(
+                colors = listOf(primaryGlow.copy(alpha = topAlpha), Color.Transparent),
+                center = topCenter,
+                radius = topRadius
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(secondaryGlow.copy(alpha = bottomAlpha), Color.Transparent),
-                    center = Offset(size.width * 0.10f, size.height * 0.88f),
-                    radius = bottomRadius
-                ),
-                radius = bottomRadius,
-                center = Offset(size.width * 0.10f, size.height * 0.88f)
+            val bottomBrush = Brush.radialGradient(
+                colors = listOf(secondaryGlow.copy(alpha = bottomAlpha), Color.Transparent),
+                center = bottomCenter,
+                radius = bottomRadius
             )
+            onDrawBehind {
+                drawCircle(brush = topBrush, radius = topRadius, center = topCenter)
+                drawCircle(brush = bottomBrush, radius = bottomRadius, center = bottomCenter)
+            }
         }
 }
 

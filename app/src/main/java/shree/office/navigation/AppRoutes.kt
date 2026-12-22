@@ -12,5 +12,5 @@ sealed interface AppRoute {
     data object Tools : AppRoute
 
     @Serializable
-    data class Editor(val tabId: String) : AppRoute
+    data object Editor : AppRoute
 }
