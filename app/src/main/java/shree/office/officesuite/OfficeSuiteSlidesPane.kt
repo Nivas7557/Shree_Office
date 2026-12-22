@@ -15,7 +15,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,36 +35,86 @@ import shree.office.ui.screens.PdfViewerArea
 import java.io.File
 import kotlin.math.roundToInt
 import shree.office.model.RibbonDockPosition
+import shree.office.model.SlideDeck
 
-// Host bridge isolating PDF and Slides pane rendering from OfficeSuiteApp.kt to keep Compose bytecode compact.
+// Stable state-holder bridge isolating PDF and Slides pane rendering from OfficeSuiteApp.kt.
+@Stable
 internal class WsSlidesHostBridge(
-    val palette: WsPalette,
-    val slidesTab: WsSlidesRibbonTab,
-    val activeDrawTool: WsDrawTool,
-    val slideTransition: WsSlideTransition,
-    val slideItems: SnapshotStateList<WsSlideItem>,
-    val activeSlideIndex: Int,
-    val slideStrokes: SnapshotStateList<WsInkStroke>,
-    val slideZoomPercent: Int,
-    val slidesViewMode: WsSlidesViewMode,
-    val ribbonPinned: Boolean,
-    val transientRibbonOpen: Boolean,
-    val ribbonDockPosition: RibbonDockPosition,
-    val onSetSlidesTab: (WsSlidesRibbonTab) -> Unit,
-    val onSetActiveDrawTool: (WsDrawTool) -> Unit,
-    val onSetActiveSlideIndex: (Int) -> Unit,
-    val onSetSlideZoomPercent: (Int) -> Unit,
-    val onSetSlidesViewMode: (WsSlidesViewMode) -> Unit,
-    val onSetRibbonPinned: (Boolean) -> Unit,
-    val onSetTransientRibbonOpen: (Boolean) -> Unit,
+    initialPalette: WsPalette,
+    initialDeck: SlideDeck,
+    initialRibbonDockPosition: RibbonDockPosition,
+    val onUpdateSlidesAction: (SlideDeck) -> Unit,
     val onToggleRibbonDock: () -> Unit,
     val onOpenBackstageRecent: () -> Unit,
     val onPickPicture: () -> Unit,
     val onStartSlideshow: () -> Unit,
     val onOpenAiCopilot: () -> Unit,
-    val onSyncSlidesToDeck: () -> Unit,
     val onToast: (String) -> Unit
-)
+) {
+    // Host-synchronized display properties
+    var palette by mutableStateOf(initialPalette)
+    var ribbonDockPosition by mutableStateOf(initialRibbonDockPosition)
+
+    // Ribbon & viewport state
+    var slidesTab by mutableStateOf(WsSlidesRibbonTab.HOME)
+    var activeDrawTool by mutableStateOf(WsDrawTool.SELECT)
+    var slideZoomPercent by mutableIntStateOf(100)
+    var slidesViewMode by mutableStateOf(WsSlidesViewMode.NORMAL)
+    var ribbonPinned by mutableStateOf(true)
+    var transientRibbonOpen by mutableStateOf(false)
+
+    // Live slide deck state synced without echoing self-initiated mutations
+    var slideDeck by mutableStateOf(initialDeck)
+    var lastPushedDeck: SlideDeck? = null
+    val slideItems: SnapshotStateList<WsSlideItem> = mutableStateListOf<WsSlideItem>().apply {
+        addAll(initialDeck.toWsSlides())
+    }
+    var activeSlideIndex by mutableIntStateOf(
+        initialDeck.activeSlideIndex.coerceIn(0, (slideItems.size - 1).coerceAtLeast(0))
+    )
+    val slideStrokes: SnapshotStateList<WsInkStroke> = mutableStateListOf<WsInkStroke>().apply {
+        addAll(initialDeck.extractWsInkStrokes())
+    }
+    val slideTransition: WsSlideTransition
+        get() = slideItems.getOrElse(activeSlideIndex) { WsSlideItem() }.transition
+
+    // Syncs external SlideDeck updates (e.g. Undo/Redo/AI insert) while ignoring self-pushed instances
+    fun syncFromExternalDeck(nextDeck: SlideDeck) {
+        slideDeck = nextDeck
+        if (nextDeck === lastPushedDeck) return
+        val mapped = nextDeck.toWsSlides()
+        val mappedStrokes = nextDeck.extractWsInkStrokes()
+        if (mapped != slideItems.toList()) {
+            slideItems.clear()
+            slideItems.addAll(mapped)
+            activeSlideIndex = nextDeck.activeSlideIndex.coerceIn(0, (slideItems.size - 1).coerceAtLeast(0))
+        }
+        if (mappedStrokes != slideStrokes.toList()) {
+            slideStrokes.clear()
+            slideStrokes.addAll(mappedStrokes)
+        }
+    }
+
+    // Commits current slides and ink strokes back to persistent tab storage
+    fun syncSlidesToDeck() {
+        val next = slideDeck
+            .withUpdatedWsSlides(slideItems.toList(), activeSlideIndex)
+            .withUpdatedWsInkStrokes(slideStrokes.toList())
+        lastPushedDeck = next
+        slideDeck = next
+        onUpdateSlidesAction(next)
+    }
+
+    // Setter helpers for child Slides pane composables
+    val onSetSlidesTab: (WsSlidesRibbonTab) -> Unit = { slidesTab = it }
+    val onSetActiveDrawTool: (WsDrawTool) -> Unit = { activeDrawTool = it }
+    val onSetActiveSlideIndex: (Int) -> Unit = { activeSlideIndex = it }
+    val onSetSlideZoomPercent: (Int) -> Unit = { slideZoomPercent = it }
+    val onSetSlidesViewMode: (WsSlidesViewMode) -> Unit = { slidesViewMode = it }
+    val onSetRibbonPinned: (Boolean) -> Unit = { ribbonPinned = it }
+    val onSetTransientRibbonOpen: (Boolean) -> Unit = { transientRibbonOpen = it }
+    val onSyncSlidesToDeck: () -> Unit = ::syncSlidesToDeck
+}
 
 @Composable
 internal fun WsPdfWorkspacePane(

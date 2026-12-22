@@ -734,10 +734,17 @@ internal fun WsSheetsCellRangeOverlay(
                     )
                 }
 
+                // Separate Blue Auto-Fill Handle from bottom-right Green (+) handle on narrow cells
+                val selWidthDp = selRightDp - selLeftDp
+                val fillHandleX = if (selWidthDp < 92.dp) {
+                    ((selLeftDp + selRightDp) / 2f - 24.dp).coerceAtMost(selRightDp - 52.dp).coerceAtLeast(0.dp)
+                } else {
+                    ((selLeftDp + selRightDp) / 2f - 24.dp).coerceAtLeast(0.dp)
+                }
                 Box(
                     modifier = Modifier
                         .offset(
-                            x = ((selLeftDp + selRightDp) / 2 - 24.dp).coerceAtLeast(0.dp),
+                            x = fillHandleX,
                             y = (selBotDp - 24.dp).coerceAtLeast(0.dp)
                         )
                         .size(48.dp)

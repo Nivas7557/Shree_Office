@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -700,6 +701,12 @@ fun AiEngineInteractivePanel(
     var testingApi by remember { mutableStateOf(false) }
     var apiTestMessage by remember { mutableStateOf<String?>(null) }
     var showApiKeyPlain by remember { mutableStateOf(false) }
+    var activeToast by remember { mutableStateOf<Toast?>(null) }
+
+    fun showNotice(msg: String) {
+        activeToast?.cancel()
+        activeToast = Toast.makeText(context, msg, Toast.LENGTH_SHORT).also { it.show() }
+    }
 
     LaunchedEffect(Unit) {
         AiModelTransferManager.syncFromDisk(context)
@@ -713,7 +720,7 @@ fun AiEngineInteractivePanel(
         pendingUploadSpec = null
         if (uri != null && spec != null) {
             AiModelTransferManager.importLocalModel(context, spec, uri) { ok, msg ->
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                showNotice(msg)
                 if (ok) {
                     config = config.copy(activeTier = spec.tier)
                     onConfigChanged?.invoke(config)
@@ -895,13 +902,13 @@ fun AiEngineInteractivePanel(
             }
         }
 
+        // Clip tier panel transitions and sequence fadeOut -> fadeIn to eliminate text overlap
         AnimatedContent(
             targetState = selectedSection,
             transitionSpec = {
-                val forward = targetState > initialState
-                MotionTokens.horizontalTabEnter(forward).togetherWith(MotionTokens.horizontalTabExit(forward))
+                fadeIn(tween(180, delayMillis = 60)) togetherWith fadeOut(tween(110))
             },
-            modifier = Modifier.fillMaxWidth().gpuAcceleratedLayer(),
+            modifier = Modifier.fillMaxWidth().clipToBounds().gpuAcceleratedLayer(),
             label = "ai_tier_section"
         ) { section ->
             when (section) {
@@ -1003,7 +1010,10 @@ fun AiEngineInteractivePanel(
                                         )
                                         Text(
                                             text = when {
-                                                isDownloaded -> "Ready Offline • $sizeText"
+                                                isDownloaded -> {
+                                                    if (LocalModelRuntimeBridge.isNativeRuntimeAvailable()) "Ready Offline • $sizeText"
+                                                    else "Weights Cached • Semantic Mode ($sizeText)"
+                                                }
                                                 isDownloading -> "Downloading • ${spec.approxSizeLabel}"
                                                 isPaused -> "Paused • Resumable"
                                                 isVerifying -> "Verifying..."
@@ -1269,7 +1279,7 @@ fun AiEngineInteractivePanel(
                                             executionMode = AiExecutionMode.HYBRID_AUTO
                                         )
                                     )
-                                    Toast.makeText(context, "Smart Hybrid (Local + Gemini) active", Toast.LENGTH_SHORT).show()
+                                    showNotice("Smart Hybrid (Local + Gemini) active")
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(0.6.dp, if (geminiSelected && config.executionMode == AiExecutionMode.HYBRID_AUTO) geminiAccent else crystal.hairlineBorder),
@@ -1283,7 +1293,7 @@ fun AiEngineInteractivePanel(
                                             executionMode = AiExecutionMode.CLOUD_FIRST
                                         )
                                     )
-                                    Toast.makeText(context, "Built-in Gemini Cloud activated", Toast.LENGTH_SHORT).show()
+                                    showNotice("Built-in Gemini Cloud activated")
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.AccentViolet, contentColor = Color.White),
@@ -1328,7 +1338,8 @@ fun AiEngineInteractivePanel(
                                                 config.copy(
                                                     preset = preset,
                                                     apiBaseUrl = preset.baseUrl,
-                                                    modelId = preset.defaultModel
+                                                    modelId = preset.defaultModel,
+                                                    apiKey = AiSettingsStore.loadKeyForPreset(context, preset)
                                                 )
                                             )
                                             apiTestMessage = null
@@ -1407,7 +1418,7 @@ fun AiEngineInteractivePanel(
                                 colors = ButtonDefaults.buttonColors(containerColor = OfficeTokens.SlideOrange, contentColor = Color.White),
                                 onClick = {
                                     persist(config.copy(activeTier = AiTier.CUSTOM_API))
-                                    Toast.makeText(context, "Custom AI activated", Toast.LENGTH_SHORT).show()
+                                    showNotice("Custom AI activated")
                                 },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) { Text(if (apiSelected) "Active" else "Activate", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }

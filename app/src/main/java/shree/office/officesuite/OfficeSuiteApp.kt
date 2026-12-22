@@ -90,6 +90,7 @@ import android.app.Activity
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import shree.office.engine.AiCopilotEngine
 import shree.office.engine.FormulaEngine
 import shree.office.engine.PrintEngine
@@ -112,14 +113,12 @@ import shree.office.engine.AiChatMessage
 import shree.office.engine.AiSheetAction
 import shree.office.engine.AiDocAction
 import shree.office.engine.SpreadsheetUtils
-import shree.office.ui.components.AiEngineInteractivePanel
+import shree.office.ui.components.AiEngineSettingsDialog
 import shree.office.ui.components.DocsAiCopilotDialog
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.components.SheetAiCopilotDialog
 import shree.office.ui.components.SlidesAiCopilotDialog
-import shree.office.ui.components.WsAiFloatingFab
-import shree.office.ui.components.twoFingerPinchZoom
 import shree.office.ui.theme.LocalCrystalTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -182,89 +181,16 @@ fun OfficeSuiteEditorHost(
 
     var showBackstage by remember { mutableStateOf(false) }
     var backstageSection by remember { mutableStateOf(WsBackstageSection.RECENT) }
-    var sheetsTab by remember { mutableStateOf(WsSheetsRibbonTab.HOME) }
     val visibleSheetsTabs = remember(excelRibbonConfig) { wsSheetsVisibleTabs(excelRibbonConfig) }
-    LaunchedEffect(visibleSheetsTabs) {
-        if (sheetsTab !in visibleSheetsTabs) {
-            sheetsTab = visibleSheetsTabs.firstOrNull() ?: WsSheetsRibbonTab.HOME
-        }
-    }
     var writerTab by remember { mutableStateOf(WsWriterRibbonTab.HOME) }
-    var slidesTab by remember { mutableStateOf(WsSlidesRibbonTab.HOME) }
-    var ribbonPinned by remember { mutableStateOf(true) }
-    var transientRibbonOpen by remember { mutableStateOf(false) }
-
-    // Sheets live state synced with activeTab.sheetWorkbook (including workbook namedRanges)
-    val wb = activeTab.sheetWorkbook ?: SheetWorkbook()
-    val sheets = remember(activeTab.tabId) {
-        mutableStateListOf<WsSheetData>().apply {
-            addAll(wb.sheets.map { it.toWsSheetData(wb.namedRanges) }.ifEmpty { listOf(WsSheetData("s1", "Sheet1")) })
-        }
-    }
-    var activeSheetIndex by remember(activeTab.tabId) {
-        mutableIntStateOf(wb.activeSheetIndex.coerceIn(0, (sheets.size - 1).coerceAtLeast(0)))
-    }
-    var selectedRow by remember(activeTab.tabId) { mutableIntStateOf(0) }
-    var selectedCol by remember(activeTab.tabId) { mutableIntStateOf(0) }
-    var selectedRowRange by remember(activeTab.tabId) { mutableStateOf<IntRange?>(null) }
-    var selectedColRange by remember(activeTab.tabId) { mutableStateOf<IntRange?>(null) }
-    var selectedCellRange by remember(activeTab.tabId) { mutableStateOf<WsCellRange?>(null) }
-    val selectedFullRow = selectedRowRange?.first
-    val selectedFullCol = selectedColRange?.first
-    var selectAll by remember(activeTab.tabId) { mutableStateOf(false) }
-    var isInlineEditing by remember(activeTab.tabId) { mutableStateOf(false) }
-
-    val currentSheet = sheets.getOrElse(activeSheetIndex) { sheets.first() }
-    val selectedKey = wsCellKey(selectedRow, selectedCol)
-    var formulaText by remember(activeTab.tabId) { mutableStateOf(currentSheet.cells[selectedKey].orEmpty()) }
-
-    // Incremental DAG-backed 190+ formula engine: recalculates only changed cells + topological dependents
-    val incrementalEvaluator = remember(activeTab.tabId) { WsIncrementalFormulaEvaluator() }
-    val evaluatedValues = remember(sheets.toList(), activeSheetIndex, currentSheet.namedRanges) {
-        val tempWb = wb.updateFromWsSheets(sheets.toList(), activeSheetIndex)
-        incrementalEvaluator.evaluate(
-            workbook = tempWb,
-            sheetIndex = activeSheetIndex,
-            cells = currentSheet.cells,
-            namedRanges = currentSheet.namedRanges
-        )
-    }
-
-    // Re-sync when Undo/Redo changes activeTab.sheetWorkbook externally (all sheet items now persist end-to-end)
-    LaunchedEffect(activeTab.sheetWorkbook) {
-        val nextWb = activeTab.sheetWorkbook ?: return@LaunchedEffect
-        val mapped = nextWb.sheets.map { it.toWsSheetData(nextWb.namedRanges) }
-        if (mapped.isNotEmpty() && mapped != sheets.toList()) {
-            sheets.clear()
-            sheets.addAll(mapped)
-            activeSheetIndex = nextWb.activeSheetIndex.coerceIn(0, sheets.lastIndex)
-            formulaText = sheets[activeSheetIndex].cells[wsCellKey(selectedRow, selectedCol)].orEmpty()
-            isInlineEditing = false
-            selectedCellRange = null
-        }
-    }
-
-    var clipboardVal by remember { mutableStateOf("") }
-    var clipboardComputed by remember { mutableStateOf("") }
-    var clipboardStyle by remember { mutableStateOf<WsCellStyle?>(null) }
-    var sheetFormatPainterStyle by remember(activeTab.tabId) { mutableStateOf<WsCellStyle?>(null) }
-    // Remember the last inserted row/column count independently for each sheet tab
-    val lastInsertRowCounts = remember(activeTab.tabId) { mutableStateMapOf<String, Int>() }
-    val lastInsertColCounts = remember(activeTab.tabId) { mutableStateMapOf<String, Int>() }
 
     // Persistent multi-turn AI Copilot conversation histories scoped to this open tab
     val sheetChatMessages = remember(activeTab.tabId) { mutableStateListOf<AiChatMessage>() }
     val docsChatMessages = remember(activeTab.tabId) { mutableStateListOf<AiChatMessage>() }
     val slidesChatMessages = remember(activeTab.tabId) { mutableStateListOf<AiChatMessage>() }
 
-    var activeDrawTool by remember { mutableStateOf(WsDrawTool.SELECT) }
-    var viewMode by remember { mutableStateOf(WsSheetViewMode.NORMAL) }
-    var zoomPercent by remember { mutableIntStateOf(100) }
-    var showFormulas by remember { mutableStateOf(false) }
-    val pageSetup = currentSheet.pageSetup
-    var tracePrecedents by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var traceDependents by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var customStatusMsg by remember { mutableStateOf<String?>(null) }
+    // Track active Toast so rapid feedback replaces cleanly without stacking delays
+    var activeToast by remember { mutableStateOf<Toast?>(null) }
 
     // Interactive Dialog Flags
     var showPageSetupDialog by remember { mutableStateOf(false) }
@@ -358,36 +284,112 @@ fun OfficeSuiteEditorHost(
         }
     }
 
-    val slideDeck = activeTab.slideDeck ?: SlideDeck(slides = listOf())
-    val slideItems = remember(activeTab.tabId) {
-        mutableStateListOf<WsSlideItem>().apply { addAll(slideDeck.toWsSlides()) }
-    }
-    var activeSlideIndex by remember(activeTab.tabId) {
-        mutableIntStateOf(slideDeck.activeSlideIndex.coerceIn(0, (slideItems.size - 1).coerceAtLeast(0)))
-    }
-    val slideTransition = slideItems.getOrElse(activeSlideIndex) { WsSlideItem() }.transition
-    var slideZoomPercent by remember(activeTab.tabId) { mutableIntStateOf(100) }
-    val slideStrokes = remember(activeTab.tabId) {
-        mutableStateListOf<WsInkStroke>().apply { addAll(slideDeck.extractWsInkStrokes()) }
-    }
-    LaunchedEffect(activeTab.slideDeck) {
-        val nextDeck = activeTab.slideDeck ?: return@LaunchedEffect
-        val mapped = nextDeck.toWsSlides()
-        val mappedStrokes = nextDeck.extractWsInkStrokes()
-        if (mapped != slideItems.toList()) {
-            slideItems.clear()
-            slideItems.addAll(mapped)
-            activeSlideIndex = nextDeck.activeSlideIndex.coerceIn(0, (slideItems.size - 1).coerceAtLeast(0))
+    // Tab-scoped @Stable Sheets & Slides bridges isolating canvas state from host recompositions
+    lateinit var sheetsBridgeRef: WsSheetsHostBridge
+    lateinit var slidesBridgeRef: WsSlidesHostBridge
+
+    // Shows single non-stacking Toast feedback and updates Sheets status message if active
+    fun toast(msg: String) {
+        activeToast?.cancel()
+        if (activeSuite == WsSuiteApp.SHEETS) {
+            sheetsBridgeRef.customStatusMsg = msg
         }
-        if (mappedStrokes != slideStrokes.toList()) {
-            slideStrokes.clear()
-            slideStrokes.addAll(mappedStrokes)
-        }
+        val t = Toast.makeText(context, msg, Toast.LENGTH_SHORT)
+        activeToast = t
+        t.show()
     }
 
-    fun toast(msg: String) {
-        customStatusMsg = msg
-        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    // Deferred photo picker callback populated after launcher registration below
+    var photoPickerLaunch: () -> Unit = {}
+
+    val sheetsBridge = remember(activeTab.tabId) {
+        WsSheetsHostBridge(
+            context = context,
+            clipboardManager = clipboardManager,
+            initialKeyboard = keyboard,
+            initialFocusManager = focusManager,
+            initialPalette = palette,
+            initialExcelRibbonConfig = excelRibbonConfig,
+            initialRibbonDockPosition = ribbonDockPosition,
+            initialVisibleSheetsTabs = visibleSheetsTabs,
+            initialWorkbook = activeTab.sheetWorkbook ?: SheetWorkbook(),
+            onUpdateWorkbookAction = onUpdateWorkbook,
+            onToggleRibbonDock = onToggleRibbonDock,
+            onOpenBackstageRecent = {
+                backstageSection = WsBackstageSection.RECENT
+                showBackstage = true
+            },
+            onOpenPrintPreview = { showPrintPreview = true },
+            onOpenLinkDialog = { target -> linkTargetKey = target; showLinkDialog = true },
+            onOpenCommentDialog = { key -> commentTargetKey = key; showCommentDialog = true },
+            onOpenTextBoxDialog = { showTextBoxDialog = true },
+            onOpenHeaderFooterDialog = { showHeaderFooterDialog = true },
+            onOpenPageSetupDialog = { showPageSetupDialog = true },
+            onOpenFunctionPicker = { showFunctionPicker = true },
+            onOpenNameManager = { showNameManager = true },
+            onOpenErrorCheckDialog = { showErrorCheckDialog = true },
+            onOpenEvaluateDialog = { showEvaluateDialog = true },
+            onOpenFindDialog = { replace -> findStartReplace = replace; showFindDialog = true },
+            onOpenGoToDialog = { showGoToDialog = true },
+            onOpenAdvFilterDialog = { showAdvFilterDialog = true },
+            onOpenTextToColsDialog = { showTextToColsDialog = true },
+            onOpenValidationDialog = { showValidationDialog = true },
+            onOpenGoalSeekDialog = { showGoalSeekDialog = true },
+            onOpenRowHeightDialog = { showRowHeightDialog = true },
+            onOpenColWidthDialog = { showColWidthDialog = true },
+            onOpenRenameSheetDialog = { idx -> renameSheetIdx = idx; showRenameSheetDialog = true },
+            onOpenFormatCellsDialog = { r, c -> formatCellsTarget = r to c; showFormatCellsDialog = true },
+            onOpenAiCopilot = { showAiCopilot = true },
+            onPickPicture = { photoPickerLaunch() },
+            onImportFile = onImportFile,
+            onShare = onShare,
+            onToast = ::toast
+        )
+    }
+    sheetsBridgeRef = sheetsBridge
+
+    val slidesBridge = remember(activeTab.tabId) {
+        WsSlidesHostBridge(
+            initialPalette = palette,
+            initialDeck = activeTab.slideDeck ?: SlideDeck(slides = listOf()),
+            initialRibbonDockPosition = ribbonDockPosition,
+            onUpdateSlidesAction = onUpdateSlides,
+            onToggleRibbonDock = onToggleRibbonDock,
+            onOpenBackstageRecent = {
+                backstageSection = WsBackstageSection.RECENT
+                showBackstage = true
+            },
+            onPickPicture = { photoPickerLaunch() },
+            onStartSlideshow = { showSlideshow = true },
+            onOpenAiCopilot = { showAiCopilot = true },
+            onToast = ::toast
+        )
+    }
+    slidesBridgeRef = slidesBridge
+
+    // Synchronize host props cleanly into bridges without recreating bridge objects
+    SideEffect {
+        sheetsBridge.keyboard = keyboard
+        sheetsBridge.focusManager = focusManager
+        sheetsBridge.palette = palette
+        sheetsBridge.excelRibbonConfig = excelRibbonConfig
+        sheetsBridge.ribbonDockPosition = ribbonDockPosition
+        sheetsBridge.visibleSheetsTabs = visibleSheetsTabs
+        sheetsBridge.isImeOpen = isImeOpen
+        slidesBridge.palette = palette
+        slidesBridge.ribbonDockPosition = ribbonDockPosition
+    }
+
+    LaunchedEffect(visibleSheetsTabs) {
+        if (sheetsBridge.sheetsTab !in visibleSheetsTabs) {
+            sheetsBridge.sheetsTab = visibleSheetsTabs.firstOrNull() ?: WsSheetsRibbonTab.HOME
+        }
+    }
+    LaunchedEffect(activeTab.sheetWorkbook) {
+        activeTab.sheetWorkbook?.let { sheetsBridge.syncFromExternalWorkbook(it) }
+    }
+    LaunchedEffect(activeTab.slideDeck) {
+        activeTab.slideDeck?.let { slidesBridge.syncFromExternalDeck(it) }
     }
 
     fun mutateDoc(summary: String? = null, transform: (DocDocument) -> DocDocument) {
@@ -398,29 +400,6 @@ fun OfficeSuiteEditorHost(
         onUpdateDoc(withRev)
     }
 
-    fun pushWorkbook() {
-        onUpdateWorkbook(wb.updateFromWsSheets(sheets.toList(), activeSheetIndex))
-    }
-
-    fun mutateSheet(transform: (WsSheetData) -> WsSheetData) {
-        val next = transform(sheets[activeSheetIndex])
-        sheets[activeSheetIndex] = next
-        pushWorkbook()
-    }
-
-    fun mutatePageSetup(transform: (WsPageSetup) -> WsPageSetup) {
-        mutateSheet { s -> s.copy(pageSetup = transform(s.pageSetup)) }
-    }
-
-    // Enforce active sheet protection before cell/structure mutations
-    fun guardEditable(): Boolean {
-        if (currentSheet.isProtected) {
-            toast("Sheet is protected — unprotect in Review tab to edit")
-            return false
-        }
-        return true
-    }
-
     // Zero-Permission Android Photo Picker for Pictures button across Sheets / Writer / Slides
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -428,7 +407,7 @@ fun OfficeSuiteEditorHost(
         if (uri != null) {
             when (activeSuite) {
                 WsSuiteApp.SHEETS -> {
-                    mutateSheet { it.copy(pictureUris = it.pictureUris + uri.toString(), textBoxes = it.textBoxes + "📷 Image attached (${uri.lastPathSegment?.takeLast(12) ?: "Photo"})") }
+                    sheetsBridge.mutateSheet { it.copy(pictureUris = it.pictureUris + uri.toString(), textBoxes = it.textBoxes + "📷 Image attached (${uri.lastPathSegment?.takeLast(12) ?: "Photo"})") }
                     toast("Image added to sheet")
                 }
                 WsSuiteApp.WRITER -> {
@@ -442,278 +421,16 @@ fun OfficeSuiteEditorHost(
                     toast("Image inserted")
                 }
                 WsSuiteApp.SLIDES -> {
-                    val idx = activeSlideIndex.coerceIn(0, slideItems.lastIndex)
-                    slideItems[idx] = slideItems[idx].copy(pictureUri = uri.toString(), shapes = slideItems[idx].shapes + "📷 Photo")
-                    onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex).withUpdatedWsInkStrokes(slideStrokes.toList()))
+                    val idx = slidesBridge.activeSlideIndex.coerceIn(0, slidesBridge.slideItems.lastIndex)
+                    slidesBridge.slideItems[idx] = slidesBridge.slideItems[idx].copy(pictureUri = uri.toString(), shapes = slidesBridge.slideItems[idx].shapes + "📷 Photo")
+                    slidesBridge.syncSlidesToDeck()
                     toast("Image added to slide")
                 }
                 WsSuiteApp.PDF -> { /* Read-only PDF mode */ }
             }
         }
     }
-
-    fun commitPendingCell(row: Int = selectedRow, col: Int = selectedCol) {
-        val key = wsCellKey(row, col)
-        val latest = sheets.getOrElse(activeSheetIndex) { sheets.first() }
-        val existing = latest.cells[key].orEmpty()
-        if (formulaText != existing && latest.isProtected) {
-            formulaText = existing
-            isInlineEditing = false
-            toast("Sheet is protected — unprotect in Review tab to edit")
-            return
-        }
-        val rule = latest.validations[key]
-        if (rule?.type == "NUMBER" && formulaText.isNotBlank()) {
-            val v = formulaText.toDoubleOrNull()
-            if (v == null || (rule.minVal != null && v < rule.minVal) || (rule.maxVal != null && v > rule.maxVal)) {
-                toast("Invalid value (allowed ${rule.minVal ?: "-∞"}..${rule.maxVal ?: "∞"})")
-                return
-            }
-        }
-        if (formulaText != existing) {
-            mutateSheet { s ->
-                val map = s.cells.toMutableMap()
-                if (formulaText.isEmpty()) map.remove(key) else map[key] = formulaText
-                s.copy(cells = map)
-            }
-        }
-        isInlineEditing = false
-    }
-
-    fun selectCell(r: Int, c: Int) {
-        if (r != selectedRow || c != selectedCol) {
-            commitPendingCell(selectedRow, selectedCol)
-        }
-        val latest = sheets.getOrElse(activeSheetIndex) { sheets.first() }
-        val maxR = (latest.effectiveRowCount() - 1).coerceAtLeast(0)
-        val maxC = (latest.effectiveColCount() - 1).coerceAtLeast(0)
-        selectedRow = r.coerceIn(0, maxR)
-        selectedCol = c.coerceIn(0, maxC)
-        selectedRowRange = null
-        selectedColRange = null
-        selectedCellRange = null
-        selectAll = false
-        customStatusMsg = null
-        val targetKey = wsCellKey(selectedRow, selectedCol)
-        // Apply pending single-shot Format Painter style when user taps destination cell
-        val paintStyle = sheetFormatPainterStyle
-        if (paintStyle != null && !latest.isProtected) {
-            mutateSheet { s -> s.copy(styles = s.styles + (targetKey to paintStyle)) }
-            sheetFormatPainterStyle = null
-            toast("Applied format to $targetKey")
-        }
-        formulaText = latest.cells[targetKey].orEmpty()
-    }
-
-    fun performEscKey() {
-        escDismissSignal++
-        if (isInlineEditing || isFormulaBarFocused || formulaText != currentSheet.cells[selectedKey].orEmpty()) {
-            formulaText = currentSheet.cells[selectedKey].orEmpty()
-            isInlineEditing = false
-        }
-        selectedRowRange = null
-        selectedColRange = null
-        selectedCellRange = null
-        selectAll = false
-        sheetFormatPainterStyle = null
-        isFormulaBarFocused = false
-        focusManager.clearFocus(force = true)
-        keyboard?.hide()
-    }
-
-    fun performTabKey() {
-        val keepInlineEdit = isInlineEditing
-        escDismissSignal++
-        commitPendingCell()
-        val maxC = (currentSheet.effectiveColCount() - 1).coerceAtLeast(0)
-        val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
-        val (nextR, nextC) = if (selectedCol < maxC) {
-            selectedRow to (selectedCol + 1)
-        } else {
-            (selectedRow + 1).coerceAtMost(maxR) to 0
-        }
-        selectCell(nextR, nextC)
-        if (keepInlineEdit && !currentSheet.isProtected) {
-            isInlineEditing = true
-        }
-    }
-
-    // Commits pending cell input and moves down one row (classic spreadsheet Enter behavior)
-    fun performEnterKey() {
-        val keepInlineEdit = isInlineEditing
-        escDismissSignal++
-        commitPendingCell()
-        val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
-        val nextR = (selectedRow + 1).coerceAtMost(maxR)
-        selectCell(nextR, selectedCol)
-        if (keepInlineEdit && !currentSheet.isProtected) {
-            isInlineEditing = true
-        }
-    }
-
-    // Copies rectangular range, row, col, or single cell into internal & Android clipboards
-    fun copyCellRangeToClipboard(rng: WsCellRange) {
-        val n = rng.normalized()
-        val originKey = wsCellKey(n.startRow, n.startCol)
-        clipboardVal = currentSheet.cells[originKey].orEmpty()
-        clipboardComputed = evaluatedValues[originKey] ?: clipboardVal
-        clipboardStyle = currentSheet.styles[originKey]
-        val tsv = buildString {
-            for (r in n.startRow..n.endRow) {
-                if (r > n.startRow) append('\n')
-                for (c in n.startCol..n.endCol) {
-                    if (c > n.startCol) append('\t')
-                    val k = wsCellKey(r, c)
-                    append(evaluatedValues[k] ?: currentSheet.cells[k].orEmpty())
-                }
-            }
-        }
-        clipboardManager.setText(AnnotatedString(tsv))
-        toast("Copied ${n.formatRef()}")
-    }
-
-    fun copyRowToClipboard(rowIdx: Int) {
-        val maxCol = (currentSheet.cells.keys.mapNotNull { wsParseCellKey(it) }
-            .filter { it.first == rowIdx }.maxOfOrNull { it.second } ?: 0).coerceAtMost(25)
-        val firstPopCol = (0..maxCol).firstOrNull { !currentSheet.cells[wsCellKey(rowIdx, it)].isNullOrBlank() } ?: 0
-        val seedKey = wsCellKey(rowIdx, firstPopCol)
-        clipboardVal = currentSheet.cells[seedKey].orEmpty()
-        clipboardComputed = evaluatedValues[seedKey] ?: clipboardVal
-        clipboardStyle = currentSheet.styles[seedKey]
-        val tsv = (0..maxCol).joinToString("\t") { cc ->
-            val k = wsCellKey(rowIdx, cc)
-            evaluatedValues[k] ?: currentSheet.cells[k].orEmpty()
-        }
-        clipboardManager.setText(AnnotatedString(tsv))
-        toast("Copied Row ${rowIdx + 1}")
-    }
-
-    fun copyColToClipboard(colIdx: Int) {
-        val maxRow = (currentSheet.cells.keys.mapNotNull { wsParseCellKey(it) }
-            .filter { it.second == colIdx }.maxOfOrNull { it.first } ?: 0).coerceAtMost(60)
-        val firstPopRow = (0..maxRow).firstOrNull { !currentSheet.cells[wsCellKey(it, colIdx)].isNullOrBlank() } ?: 0
-        val seedKey = wsCellKey(firstPopRow, colIdx)
-        clipboardVal = currentSheet.cells[seedKey].orEmpty()
-        clipboardComputed = evaluatedValues[seedKey] ?: clipboardVal
-        clipboardStyle = currentSheet.styles[seedKey]
-        val tsv = (0..maxRow).joinToString("\n") { rr ->
-            val k = wsCellKey(rr, colIdx)
-            evaluatedValues[k] ?: currentSheet.cells[k].orEmpty()
-        }
-        clipboardManager.setText(AnnotatedString(tsv))
-        toast("Copied Column ${wsColLetter(colIdx)}")
-    }
-
-    fun insertFormulaHelper(rawFn: String) {
-        val isAuto = rawFn.startsWith("AUTO_")
-        val fn = rawFn.removePrefix("AUTO_")
-        val expr = if (isAuto) {
-            val range = currentSheet.autoDetectRange(selectedRow, selectedCol, evaluatedValues)
-            "=$fn($range)"
-        } else {
-            when (fn) {
-                "SUM", "AVERAGE", "COUNT", "MIN", "MAX", "MEDIAN", "STDEV", "UNIQUE" -> {
-                    val range = currentSheet.autoDetectRange(selectedRow, selectedCol, evaluatedValues)
-                    "=$fn($range)"
-                }
-                "IF" -> "=IF(A1>0, \"Yes\", \"No\")"
-                "PMT" -> "=PMT(0.08/12, 12, -10000)"
-                "TODAY" -> "=TODAY()"
-                "NOW" -> "=NOW()"
-                else -> "=$fn()"
-            }
-        }
-        formulaText = expr
-        if (isAuto || fn in setOf("TODAY", "NOW", "SUM", "AVERAGE", "COUNT", "MIN", "MAX")) {
-            commitPendingCell()
-            toast("Applied $expr")
-        } else {
-            isInlineEditing = true
-        }
-    }
-
-    val liveSelectionStatus = remember(currentSheet, selectedRow, selectedCol, selectedRowRange, selectedColRange, selectedCellRange, selectAll, evaluatedValues, customStatusMsg) {
-        customStatusMsg ?: currentSheet.computeSelectionStatus(
-            selectedRow = selectedRow,
-            selectedCol = selectedCol,
-            selectedFullRow = selectedFullRow,
-            selectedFullCol = selectedFullCol,
-            selectAll = selectAll,
-            evaluated = evaluatedValues,
-            selectedRowRange = selectedRowRange,
-            selectedColRange = selectedColRange,
-            selectedCellRange = selectedCellRange
-        )
-    }
-
-    // Build suite-filtered recent files list combining active tabs and saved disk entries
-    val recentDocs = remember(openTabs, recentFiles, activeTab.type, activeSuite) {
-        fun fmtSize(bytes: Long): String = when {
-            bytes >= 1024L * 1024L -> "${"%.1f".format(Locale.US, bytes / (1024.0 * 1024.0))} MB"
-            bytes >= 1024L -> "${bytes / 1024L} KB"
-            else -> "${bytes.coerceAtLeast(1)} B"
-        }
-        val openFilePaths = mutableSetOf<String>()
-        val list = mutableListOf<WsRecentDoc>()
-        openTabs.filter { it.type == activeTab.type }.forEach { t ->
-            openFilePaths.add(t.fileEntry.path)
-            list.add(
-                WsRecentDoc(
-                    id = t.tabId,
-                    title = t.fileEntry.title,
-                    suite = activeSuite,
-                    subtitle = "Open tab • ${fmtSize(t.fileEntry.sizeBytes)}",
-                    timestampLabel = if (t.isSleeping) "Sleeping" else "Active"
-                )
-            )
-        }
-        recentFiles.filter { it.type == activeTab.type && it.path !in openFilePaths }.forEach { entry ->
-            list.add(
-                WsRecentDoc(
-                    id = entry.path,
-                    title = entry.title,
-                    suite = activeSuite,
-                    subtitle = "${entry.relativeFolder.ifBlank { "Root" }} • ${fmtSize(entry.sizeBytes)}",
-                    timestampLabel = "Saved",
-                    fileEntry = entry
-                )
-            )
-        }
-        list
-    }
-
-    // Live metadata summary displayed inside File -> Info
-    val docSummaryText = remember(activeSuite, docModel, sheets.toList(), slideItems.toList(), activeTab.fileEntry, openTabs.size) {
-        val kbSize = "${(activeTab.fileEntry.sizeBytes / 1024L).coerceAtLeast(1)} KB"
-        when (activeSuite) {
-            WsSuiteApp.WRITER -> {
-                val words = docModel.blocks.sumOf { b ->
-                    b.text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
-                }
-                "Format: ${activeTab.type.displayName}\nParagraphs: ${docModel.blocks.size} • Words: $words\nSize: $kbSize • Open Tabs: ${openTabs.size}"
-            }
-            WsSuiteApp.SHEETS -> {
-                val cellCount = sheets.sumOf { it.cells.size }
-                "Format: ${activeTab.type.displayName}\nWorksheets: ${sheets.size} • Populated Cells: $cellCount\nSize: $kbSize • Open Tabs: ${openTabs.size}"
-            }
-            WsSuiteApp.SLIDES -> {
-                "Format: ${activeTab.type.displayName}\nSlides: ${slideItems.size} • Ratio: 16:9 Widescreen\nSize: $kbSize • Open Tabs: ${openTabs.size}"
-            }
-            WsSuiteApp.PDF -> {
-                "Format: PDF Document (.pdf)\nViewer: PDF Studio (Read, Warm/Night, Rotate)\nSize: $kbSize • Open Tabs: ${openTabs.size}"
-            }
-        }
-    }
-
-    // Page setup summary displayed inside File -> Print
-    val pageSetupSummaryText = remember(activeSuite, docModel.pageSetup, pageSetup, slideItems.size) {
-        when (activeSuite) {
-            WsSuiteApp.WRITER -> "Paper: ${docModel.pageSetup.paperSize} (${if (docModel.pageSetup.isLandscape) "Landscape" else "Portrait"})\nMargins: ${docModel.pageSetup.margin.label} • Columns: ${docModel.pageSetup.columnCount}"
-            WsSuiteApp.SHEETS -> "Paper: ${pageSetup.paperSize} (${pageSetup.orientation})\nMargins: ${pageSetup.marginPreset} • Gridlines: ${if (currentSheet.showGridlines) "Shown" else "Hidden"}"
-            WsSuiteApp.SLIDES -> "Output: 16:9 Landscape Slide Deck\nTotal Slides: ${slideItems.size} • Fit to Page Enabled"
-            WsSuiteApp.PDF -> "Output: Standard PDF Document\nScale: 100% Vector Fit • High Definition Rendering"
-        }
-    }
+    photoPickerLaunch = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 
     BackHandler(enabled = true) {
         when {
@@ -733,12 +450,10 @@ fun OfficeSuiteEditorHost(
             showCommentDialog -> showCommentDialog = false
             showLinkDialog -> showLinkDialog = false
             showBackstage -> showBackstage = false
-            isInlineEditing -> { commitPendingCell(); keyboard?.hide() }
-            else -> { if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onHomeClick() }
+            sheetsBridge.isInlineEditing -> { sheetsBridge.commitPendingCell(); keyboard?.hide() }
+            else -> { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onHomeClick() }
         }
     }
-
-    val selectedStyle = currentSheet.styles[selectedKey] ?: WsCellStyle()
 
     val docsUiState = DocsEditorUiState(
         doc = docModel,
@@ -926,7 +641,7 @@ fun OfficeSuiteEditorHost(
                     toast("Paragraph cut")
                 }
                 "PASTE", "PASTE_PLAIN" -> {
-                    val src = writerClipboardBlock ?: DocBlock(text = clipboardVal)
+                    val src = writerClipboardBlock ?: DocBlock(text = clipboardManager.getText()?.text.orEmpty())
                     val insertBlk = if (op == "PASTE_PLAIN") DocBlock(text = src.text) else src.copy(id = newUid("blk"))
                     mutateDoc("Pasted paragraph") { d ->
                         val list = d.blocks.toMutableList()
@@ -1106,10 +821,10 @@ fun OfficeSuiteEditorHost(
                 WsOpenTabsBar(
                     openTabs = openTabs,
                     activeTabId = activeTab.tabId,
-                    onHomeClick = { if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onHomeClick() },
-                    onSelectTab = { targetId -> if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onSelectTab(targetId) },
+                    onHomeClick = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onHomeClick() },
+                    onSelectTab = { targetId -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSelectTab(targetId) },
                     onCloseTab = onCloseTab,
-                    onCreateNew = { type -> if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onCreateNew(type) }
+                    onCreateNew = { type -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onCreateNew(type) }
                 )
 
                 if (activeSuite != WsSuiteApp.PDF) {
@@ -1119,13 +834,13 @@ fun OfficeSuiteEditorHost(
                         canRedo = activeTab.redoStack.isNotEmpty(),
                         isDark = isDark,
                         onToggleAutoSave = { onToggleAutoSave(); toast(if (!autoSave) "AutoSave On" else "AutoSave Off") },
-                        onUndo = { onUndo(); customStatusMsg = "Undone" },
-                        onRedo = { onRedo(); customStatusMsg = "Redone" },
-                        onSave = { if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell(); onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
+                        onUndo = { onUndo(); if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.customStatusMsg = "Undone" },
+                        onRedo = { onRedo(); if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.customStatusMsg = "Redone" },
+                        onSave = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
                         onPrint = { showPrintPreview = true },
                         onComments = {
                             when (activeSuite) {
-                                WsSuiteApp.SHEETS -> { commentTargetKey = selectedKey; showCommentDialog = true }
+                                WsSuiteApp.SHEETS -> { commentTargetKey = sheetsBridge.selectedKey; showCommentDialog = true }
                                 WsSuiteApp.WRITER -> { writerDialog = "ADD_COMMENT" }
                                 WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
                                 WsSuiteApp.PDF -> Unit
@@ -1145,162 +860,6 @@ fun OfficeSuiteEditorHost(
                         }
                     )
                 }
-
-                val sheetsBridge = WsSheetsHostBridge(
-                    context = context,
-                    clipboardManager = clipboardManager,
-                    keyboard = keyboard,
-                    focusManager = focusManager,
-                    palette = palette,
-                    excelRibbonConfig = excelRibbonConfig,
-                    ribbonDockPosition = ribbonDockPosition,
-                    ribbonPinned = ribbonPinned,
-                    transientRibbonOpen = transientRibbonOpen,
-                    sheetsTab = sheetsTab,
-                    visibleSheetsTabs = visibleSheetsTabs,
-                    sheets = sheets,
-                    activeSheetIndex = activeSheetIndex,
-                    currentSheet = currentSheet,
-                    selectedRow = selectedRow,
-                    selectedCol = selectedCol,
-                    selectedKey = selectedKey,
-                    selectedStyle = selectedStyle,
-                    selectedFullRow = selectedFullRow,
-                    selectedFullCol = selectedFullCol,
-                    selectedRowRange = selectedRowRange,
-                    selectedColRange = selectedColRange,
-                    selectedCellRange = selectedCellRange,
-                    selectAll = selectAll,
-                    isInlineEditing = isInlineEditing,
-                    isFormulaBarFocused = isFormulaBarFocused,
-                    isImeOpen = isImeOpen,
-                    isSheetContextMenuOpen = isSheetContextMenuOpen,
-                    formulaText = formulaText,
-                    evaluatedValues = evaluatedValues,
-                    clipboardVal = clipboardVal,
-                    clipboardComputed = clipboardComputed,
-                    clipboardStyle = clipboardStyle,
-                    sheetFormatPainterStyle = sheetFormatPainterStyle,
-                    lastInsertRowCounts = lastInsertRowCounts,
-                    lastInsertColCounts = lastInsertColCounts,
-                    activeDrawTool = activeDrawTool,
-                    viewMode = viewMode,
-                    zoomPercent = zoomPercent,
-                    showFormulas = showFormulas,
-                    pageSetup = pageSetup,
-                    tracePrecedents = tracePrecedents,
-                    traceDependents = traceDependents,
-                    escDismissSignal = escDismissSignal,
-                    liveSelectionStatus = liveSelectionStatus,
-                    onSetRibbonPinned = { ribbonPinned = it },
-                    onSetTransientRibbonOpen = { transientRibbonOpen = it },
-                    onToggleRibbonDock = onToggleRibbonDock,
-                    onSetSheetsTab = { sheetsTab = it },
-                    onSetActiveSheetIndex = { activeSheetIndex = it },
-                    onSetSelectedRow = { selectedRow = it },
-                    onSetSelectedCol = { selectedCol = it },
-                    onSetSelectedRowRange = { selectedRowRange = it },
-                    onSetSelectedColRange = { selectedColRange = it },
-                    onSetSelectedCellRange = { selectedCellRange = it },
-                    onSetSelectAll = { selectAll = it },
-                    onSetIsInlineEditing = { isInlineEditing = it },
-                    onSetIsFormulaBarFocused = { isFormulaBarFocused = it },
-                    onSetIsSheetContextMenuOpen = { isSheetContextMenuOpen = it },
-                    onSetFormulaText = { formulaText = it },
-                    onSetClipboard = { valStr, computedStr, st ->
-                        clipboardVal = valStr
-                        clipboardComputed = computedStr
-                        clipboardStyle = st
-                    },
-                    onSetSheetFormatPainterStyle = { sheetFormatPainterStyle = it },
-                    onSetActiveDrawTool = { activeDrawTool = it },
-                    onSetViewMode = { viewMode = it },
-                    onSetZoomPercent = { zoomPercent = it },
-                    onSetShowFormulas = { showFormulas = it },
-                    onSetTracePrecedents = { tracePrecedents = it },
-                    onSetTraceDependents = { traceDependents = it },
-                    onSetCustomStatusMsg = { customStatusMsg = it },
-                    onOpenBackstageRecent = {
-                        backstageSection = WsBackstageSection.RECENT
-                        showBackstage = true
-                    },
-                    onOpenPrintPreview = { showPrintPreview = true },
-                    onOpenLinkDialog = { target -> linkTargetKey = target; showLinkDialog = true },
-                    onOpenCommentDialog = { key -> commentTargetKey = key; showCommentDialog = true },
-                    onOpenTextBoxDialog = { showTextBoxDialog = true },
-                    onOpenHeaderFooterDialog = { showHeaderFooterDialog = true },
-                    onOpenPageSetupDialog = { showPageSetupDialog = true },
-                    onOpenFunctionPicker = { showFunctionPicker = true },
-                    onOpenNameManager = { showNameManager = true },
-                    onOpenErrorCheckDialog = { showErrorCheckDialog = true },
-                    onOpenEvaluateDialog = { showEvaluateDialog = true },
-                    onOpenFindDialog = { replace -> findStartReplace = replace; showFindDialog = true },
-                    onOpenGoToDialog = { showGoToDialog = true },
-                    onOpenAdvFilterDialog = { showAdvFilterDialog = true },
-                    onOpenTextToColsDialog = { showTextToColsDialog = true },
-                    onOpenValidationDialog = { showValidationDialog = true },
-                    onOpenGoalSeekDialog = { showGoalSeekDialog = true },
-                    onOpenRowHeightDialog = { showRowHeightDialog = true },
-                    onOpenColWidthDialog = { showColWidthDialog = true },
-                    onOpenRenameSheetDialog = { idx -> renameSheetIdx = idx; showRenameSheetDialog = true },
-                    onOpenFormatCellsDialog = { r, c -> formatCellsTarget = r to c; showFormatCellsDialog = true },
-                    onOpenAiCopilot = { showAiCopilot = true },
-                    onPickPicture = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    onImportFile = onImportFile,
-                    onShare = onShare,
-                    onToast = ::toast,
-                    onPushWorkbook = ::pushWorkbook,
-                    onMutateSheet = { transform -> mutateSheet(transform) },
-                    onMutatePageSetup = { transform -> mutatePageSetup(transform) },
-                    onGuardEditable = ::guardEditable,
-                    onCommitPendingCell = { commitPendingCell() },
-                    onSelectCell = ::selectCell,
-                    onPerformEscKey = ::performEscKey,
-                    onPerformTabKey = ::performTabKey,
-                    onPerformEnterKey = ::performEnterKey,
-                    onCopyCellRangeToClipboard = ::copyCellRangeToClipboard,
-                    onCopyRowToClipboard = ::copyRowToClipboard,
-                    onCopyColToClipboard = ::copyColToClipboard,
-                    onInsertFormulaHelper = ::insertFormulaHelper
-                )
-
-                val slidesBridge = WsSlidesHostBridge(
-                    palette = palette,
-                    slidesTab = slidesTab,
-                    activeDrawTool = activeDrawTool,
-                    slideTransition = slideTransition,
-                    slideItems = slideItems,
-                    activeSlideIndex = activeSlideIndex,
-                    slideStrokes = slideStrokes,
-                    slideZoomPercent = slideZoomPercent,
-                    slidesViewMode = slidesViewMode,
-                    ribbonPinned = ribbonPinned,
-                    transientRibbonOpen = transientRibbonOpen,
-                    ribbonDockPosition = ribbonDockPosition,
-                    onSetSlidesTab = { slidesTab = it },
-                    onSetActiveDrawTool = { activeDrawTool = it },
-                    onSetActiveSlideIndex = { activeSlideIndex = it },
-                    onSetSlideZoomPercent = { slideZoomPercent = it },
-                    onSetSlidesViewMode = { slidesViewMode = it },
-                    onSetRibbonPinned = { ribbonPinned = it },
-                    onSetTransientRibbonOpen = { transientRibbonOpen = it },
-                    onToggleRibbonDock = onToggleRibbonDock,
-                    onOpenBackstageRecent = {
-                        backstageSection = WsBackstageSection.RECENT
-                        showBackstage = true
-                    },
-                    onPickPicture = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    onStartSlideshow = { showSlideshow = true },
-                    onOpenAiCopilot = { showAiCopilot = true },
-                    onSyncSlidesToDeck = {
-                        onUpdateSlides(
-                            slideDeck
-                                .withUpdatedWsSlides(slideItems.toList(), activeSlideIndex)
-                                .withUpdatedWsInkStrokes(slideStrokes.toList())
-                        )
-                    },
-                    onToast = ::toast
-                )
 
                 // Keep the live workspace mounted even when the left-side File overlay drawer opens
                 AnimatedContent(
@@ -1391,22 +950,85 @@ fun OfficeSuiteEditorHost(
                     color = palette.surfaceBg,
                     shape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp)
                 ) {
+                    // Compute Backstage summaries and recent docs only when overlay is visible
+                    val backstageSheetSnapshot = sheetsBridge.currentSheet
+                    val backstageRecentDocs = remember(openTabs, recentFiles, activeTab.type, activeSuite) {
+                        fun fmtSize(bytes: Long): String = when {
+                            bytes >= 1024L * 1024L -> "${"%.1f".format(Locale.US, bytes / (1024.0 * 1024.0))} MB"
+                            bytes >= 1024L -> "${bytes / 1024L} KB"
+                            else -> "${bytes.coerceAtLeast(1)} B"
+                        }
+                        val openFilePaths = mutableSetOf<String>()
+                        val list = mutableListOf<WsRecentDoc>()
+                        openTabs.filter { it.type == activeTab.type }.forEach { t ->
+                            openFilePaths.add(t.fileEntry.path)
+                            list.add(
+                                WsRecentDoc(
+                                    id = t.tabId,
+                                    title = t.fileEntry.title,
+                                    suite = activeSuite,
+                                    subtitle = "Open tab • ${fmtSize(t.fileEntry.sizeBytes)}",
+                                    timestampLabel = if (t.isSleeping) "Sleeping" else "Active"
+                                )
+                            )
+                        }
+                        recentFiles.filter { it.type == activeTab.type && it.path !in openFilePaths }.forEach { entry ->
+                            list.add(
+                                WsRecentDoc(
+                                    id = entry.path,
+                                    title = entry.title,
+                                    suite = activeSuite,
+                                    subtitle = "${entry.relativeFolder.ifBlank { "Root" }} • ${fmtSize(entry.sizeBytes)}",
+                                    timestampLabel = "Saved",
+                                    fileEntry = entry
+                                )
+                            )
+                        }
+                        list
+                    }
+                    val backstageDocSummary = remember(activeSuite, docModel, sheetsBridge.sheets.size, slidesBridge.slideItems.size, activeTab.fileEntry, openTabs.size) {
+                        val kbSize = "${(activeTab.fileEntry.sizeBytes / 1024L).coerceAtLeast(1)} KB"
+                        when (activeSuite) {
+                            WsSuiteApp.WRITER -> {
+                                val words = docModel.countWords()
+                                "Format: ${activeTab.type.displayName}\nParagraphs: ${docModel.blocks.size} • Words: $words\nSize: $kbSize • Open Tabs: ${openTabs.size}"
+                            }
+                            WsSuiteApp.SHEETS -> {
+                                val cellCount = sheetsBridge.sheets.sumOf { it.cells.size }
+                                "Format: ${activeTab.type.displayName}\nWorksheets: ${sheetsBridge.sheets.size} • Populated Cells: $cellCount\nSize: $kbSize • Open Tabs: ${openTabs.size}"
+                            }
+                            WsSuiteApp.SLIDES -> {
+                                "Format: ${activeTab.type.displayName}\nSlides: ${slidesBridge.slideItems.size} • Ratio: 16:9 Widescreen\nSize: $kbSize • Open Tabs: ${openTabs.size}"
+                            }
+                            WsSuiteApp.PDF -> {
+                                "Format: PDF Document (.pdf)\nViewer: PDF Studio (Read, Warm/Night, Rotate)\nSize: $kbSize • Open Tabs: ${openTabs.size}"
+                            }
+                        }
+                    }
+                    val backstagePageSummary = remember(activeSuite, docModel.pageSetup, backstageSheetSnapshot.pageSetup, backstageSheetSnapshot.showGridlines, slidesBridge.slideItems.size) {
+                        when (activeSuite) {
+                            WsSuiteApp.WRITER -> "Paper: ${docModel.pageSetup.paperSize} (${if (docModel.pageSetup.isLandscape) "Landscape" else "Portrait"})\nMargins: ${docModel.pageSetup.margin.label} • Columns: ${docModel.pageSetup.columnCount}"
+                            WsSuiteApp.SHEETS -> "Paper: ${backstageSheetSnapshot.pageSetup.paperSize} (${backstageSheetSnapshot.pageSetup.orientation})\nMargins: ${backstageSheetSnapshot.pageSetup.marginPreset} • Gridlines: ${if (backstageSheetSnapshot.showGridlines) "Shown" else "Hidden"}"
+                            WsSuiteApp.SLIDES -> "Output: 16:9 Landscape Slide Deck\nTotal Slides: ${slidesBridge.slideItems.size} • Fit to Page Enabled"
+                            WsSuiteApp.PDF -> "Output: Standard PDF Document\nScale: 100% Vector Fit • High Definition Rendering"
+                        }
+                    }
                     WsBackstageView(
                         suite = activeSuite,
                         documentTitle = activeTab.fileEntry.title,
-                        documentSummary = docSummaryText,
-                        pageSetupSummary = pageSetupSummaryText,
+                        documentSummary = backstageDocSummary,
+                        pageSetupSummary = backstagePageSummary,
                         autoSave = autoSave,
                         activeSection = backstageSection,
-                        recentDocs = recentDocs,
+                        recentDocs = backstageRecentDocs,
                         onBack = { showBackstage = false },
                         onSelectSection = { backstageSection = it },
                         onOpenRecentDoc = { tabId ->
-                            if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell()
+                            if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell()
                             onSelectTab(tabId)
                         },
                         onOpenRecentFile = { entry ->
-                            if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell()
+                            if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell()
                             onOpenFileEntry(entry)
                         },
                         onImportDeviceFile = onImportFile,
@@ -1421,12 +1043,12 @@ fun OfficeSuiteEditorHost(
                             onCreateFromTemplate(type, tplId)
                         },
                         onSaveNow = {
-                            if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell()
+                            if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell()
                             onSaveNow()
                             toast("Saved ${activeTab.fileEntry.title}")
                         },
                         onRenameSaveAs = { newTitle ->
-                            if (activeSuite == WsSuiteApp.SHEETS) commitPendingCell()
+                            if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell()
                             onRenameActiveDoc(newTitle)
                             onSaveNow()
                             toast("Saved as $newTitle")
@@ -1449,67 +1071,67 @@ fun OfficeSuiteEditorHost(
         // ---------- All Interactive Desktop Office Dialogs ----------
         if (showPageSetupDialog) {
             WsPageSetupDialog(
-                initial = pageSetup,
+                initial = sheetsBridge.pageSetup,
                 onDismiss = { showPageSetupDialog = false },
                 onOpenPrintPreview = {
-                    commitPendingCell()
+                    sheetsBridge.commitPendingCell()
                     showPageSetupDialog = false
                     showPrintPreview = true
                 }
             ) {
-                mutatePageSetup { _ -> it }
-                mutateSheet { s -> s.copy(headerText = it.headerText, footerText = it.footerText) }
+                sheetsBridge.mutatePageSetup { _ -> it }
+                sheetsBridge.mutateSheet { s -> s.copy(headerText = it.headerText, footerText = it.footerText) }
                 showPageSetupDialog = false
                 toast("Page Setup applied (${it.paperSize}, ${it.orientation})")
             }
         }
         if (showFindDialog) {
             WsFindReplaceDialog(
-                sheet = currentSheet,
+                sheet = sheetsBridge.currentSheet,
                 initialTabReplace = findStartReplace,
                 onDismiss = { showFindDialog = false },
-                onJumpToMatch = { r, c -> selectCell(r, c) },
+                onJumpToMatch = { r, c -> sheetsBridge.selectCell(r, c) },
                 onReplaceOne = { key, find, repl ->
-                    mutateSheet { s ->
+                    sheetsBridge.mutateSheet { s ->
                         val replaced = s.cells[key].orEmpty().replace(find, repl, ignoreCase = true)
                         val next = if (replaced.isEmpty()) s.cells - key else s.cells + (key to replaced)
                         s.copy(cells = next)
                     }
-                    formulaText = sheets[activeSheetIndex].cells[selectedKey].orEmpty()
+                    sheetsBridge.formulaText = sheetsBridge.currentSheet.cells[sheetsBridge.selectedKey].orEmpty()
                 },
                 onReplaceAll = { find, repl ->
                     var count = 0
-                    mutateSheet { s ->
+                    sheetsBridge.mutateSheet { s ->
                         val next = s.cells.mapValues { (_, v) ->
                             if (v.contains(find, ignoreCase = true)) { count++; v.replace(find, repl, ignoreCase = true) } else v
                         }.filterValues { it.isNotEmpty() }
                         s.copy(cells = next)
                     }
-                    formulaText = sheets[activeSheetIndex].cells[selectedKey].orEmpty()
+                    sheetsBridge.formulaText = sheetsBridge.currentSheet.cells[sheetsBridge.selectedKey].orEmpty()
                     toast("Replaced $count occurrence(s)")
                 }
             )
         }
         if (showFunctionPicker) {
-            WsInsertFunctionDialog({ showFunctionPicker = false }) { fn -> insertFormulaHelper(fn) }
+            WsInsertFunctionDialog({ showFunctionPicker = false }) { fn -> sheetsBridge.insertFormulaHelper(fn) }
         }
         if (showNameManager) {
             WsNameManagerDialog(
-                namedRanges = currentSheet.namedRanges,
-                defaultRef = "$selectedKey:$selectedKey",
+                namedRanges = sheetsBridge.currentSheet.namedRanges,
+                defaultRef = "${sheetsBridge.selectedKey}:${sheetsBridge.selectedKey}",
                 onDismiss = { showNameManager = false },
-                onAdd = { n, r -> mutateSheet { it.copy(namedRanges = it.namedRanges + (n to r)) }; toast("Defined $n") },
-                onDelete = { n -> mutateSheet { it.copy(namedRanges = it.namedRanges - n) } },
-                onJump = { ref -> wsParseCellKey(ref.substringBefore(":"))?.let { (r, c) -> selectCell(r, c) } }
+                onAdd = { n, r -> sheetsBridge.mutateSheet { it.copy(namedRanges = it.namedRanges + (n to r)) }; toast("Defined $n") },
+                onDelete = { n -> sheetsBridge.mutateSheet { it.copy(namedRanges = it.namedRanges - n) } },
+                onJump = { ref -> wsParseCellKey(ref.substringBefore(":"))?.let { (r, c) -> sheetsBridge.selectCell(r, c) } }
             )
         }
         if (showCommentDialog) {
             WsCommentDialog(
                 cellKey = commentTargetKey,
-                initial = currentSheet.comments[commentTargetKey].orEmpty(),
+                initial = sheetsBridge.currentSheet.comments[commentTargetKey].orEmpty(),
                 onDismiss = { showCommentDialog = false },
                 onSave = { note ->
-                    mutateSheet { s ->
+                    sheetsBridge.mutateSheet { s ->
                         val nc = if (note.isEmpty()) s.comments - commentTargetKey else s.comments + (commentTargetKey to note)
                         s.copy(comments = nc)
                     }
@@ -1517,15 +1139,15 @@ fun OfficeSuiteEditorHost(
             )
         }
         if (showLinkDialog) {
-            val tgtKey = linkTargetKey ?: selectedKey
+            val tgtKey = linkTargetKey ?: sheetsBridge.selectedKey
             WsHyperlinkDialog(
                 cellKey = tgtKey,
-                initialText = currentSheet.cells[tgtKey].orEmpty(),
-                initialUrl = currentSheet.links[tgtKey].orEmpty(),
+                initialText = sheetsBridge.currentSheet.cells[tgtKey].orEmpty(),
+                initialUrl = sheetsBridge.currentSheet.links[tgtKey].orEmpty(),
                 onDismiss = { showLinkDialog = false; linkTargetKey = null },
                 onSave = { lbl, url ->
-                    mutateSheet { s -> s.copy(cells = s.cells + (tgtKey to lbl), links = s.links + (tgtKey to url)) }
-                    if (tgtKey == selectedKey) formulaText = lbl
+                    sheetsBridge.mutateSheet { s -> s.copy(cells = s.cells + (tgtKey to lbl), links = s.links + (tgtKey to url)) }
+                    if (tgtKey == sheetsBridge.selectedKey) sheetsBridge.formulaText = lbl
                     linkTargetKey = null
                 }
             )
@@ -1534,38 +1156,41 @@ fun OfficeSuiteEditorHost(
             val tgtKey = wsCellKey(formatCellsTarget.first, formatCellsTarget.second)
             WsFormatCellsDialog(
                 cellKey = tgtKey,
-                initial = currentSheet.styles[tgtKey] ?: WsCellStyle(),
+                initial = sheetsBridge.currentSheet.styles[tgtKey] ?: WsCellStyle(),
                 onDismiss = { showFormatCellsDialog = false },
                 onApply = { updatedStyle ->
-                    mutateSheet { s -> s.copy(styles = s.styles + (tgtKey to updatedStyle)) }
+                    sheetsBridge.mutateSheet { s -> s.copy(styles = s.styles + (tgtKey to updatedStyle)) }
                     toast("Formatted $tgtKey")
                 }
             )
         }
         if (showRowHeightDialog) {
-            WsRowColSizeDialog("Row ${selectedRow + 1} Height", currentSheet.rowHeightsDp[selectedRow] ?: 24f, { showRowHeightDialog = false }) { h ->
-                mutateSheet { it.copy(rowHeightsDp = it.rowHeightsDp + (selectedRow to h.coerceIn(18f, 120f))) }
+            val targetRow = sheetsBridge.selectedRow
+            WsRowColSizeDialog("Row ${targetRow + 1} Height", sheetsBridge.currentSheet.rowHeightsDp[targetRow] ?: 24f, { showRowHeightDialog = false }) { h ->
+                sheetsBridge.mutateSheet { it.copy(rowHeightsDp = it.rowHeightsDp + (targetRow to h.coerceIn(18f, 120f))) }
             }
         }
         if (showColWidthDialog) {
-            WsRowColSizeDialog("Column ${wsColLetter(selectedCol)} Width", currentSheet.colWidthsDp[selectedCol] ?: 74f, { showColWidthDialog = false }) { w ->
-                mutateSheet { it.copy(colWidthsDp = it.colWidthsDp + (selectedCol to w.coerceIn(44f, 260f))) }
+            val targetCol = sheetsBridge.selectedCol
+            WsRowColSizeDialog("Column ${wsColLetter(targetCol)} Width", sheetsBridge.currentSheet.colWidthsDp[targetCol] ?: 74f, { showColWidthDialog = false }) { w ->
+                sheetsBridge.mutateSheet { it.copy(colWidthsDp = it.colWidthsDp + (targetCol to w.coerceIn(44f, 260f))) }
             }
         }
         if (showValidationDialog) {
-            WsDataValidationDialog(selectedKey, currentSheet.validations[selectedKey], { showValidationDialog = false }) { rule ->
-                mutateSheet { s ->
-                    s.copy(validations = if (rule == null) s.validations - selectedKey else s.validations + (selectedKey to rule))
+            val targetKey = sheetsBridge.selectedKey
+            WsDataValidationDialog(targetKey, sheetsBridge.currentSheet.validations[targetKey], { showValidationDialog = false }) { rule ->
+                sheetsBridge.mutateSheet { s ->
+                    s.copy(validations = if (rule == null) s.validations - targetKey else s.validations + (targetKey to rule))
                 }
-                toast(if (rule == null) "Validation cleared" else "Validation applied to $selectedKey")
+                toast(if (rule == null) "Validation cleared" else "Validation applied to $targetKey")
             }
         }
         if (showGoalSeekDialog) {
-            WsGoalSeekDialog(selectedKey, { showGoalSeekDialog = false }) { fKey, target, iKey ->
-                val solved = currentSheet.solveGoalSeek(fKey, iKey, target)
+            WsGoalSeekDialog(sheetsBridge.selectedKey, { showGoalSeekDialog = false }) { fKey, target, iKey ->
+                val solved = sheetsBridge.currentSheet.solveGoalSeek(fKey, iKey, target)
                 if (solved != null) {
-                    mutateSheet { s -> s.copy(cells = s.cells + (iKey to solved.toString())) }
-                    if (iKey == selectedKey) formulaText = solved.toString()
+                    sheetsBridge.mutateSheet { s -> s.copy(cells = s.cells + (iKey to solved.toString())) }
+                    if (iKey == sheetsBridge.selectedKey) sheetsBridge.formulaText = solved.toString()
                     toast("Goal Seek set $iKey = $solved")
                 } else {
                     toast("Ensure $fKey is a formula referencing $iKey")
@@ -1573,39 +1198,42 @@ fun OfficeSuiteEditorHost(
             }
         }
         if (showTextToColsDialog) {
-            WsTextToColumnsDialog(wsColLetter(selectedCol), { showTextToColsDialog = false }) { delim ->
-                val (next, cnt) = currentSheet.textToColumns(selectedCol, delim)
-                mutateSheet { next }
+            val targetCol = sheetsBridge.selectedCol
+            WsTextToColumnsDialog(wsColLetter(targetCol), { showTextToColsDialog = false }) { delim ->
+                val (next, cnt) = sheetsBridge.currentSheet.textToColumns(targetCol, delim)
+                sheetsBridge.mutateSheet { next }
                 toast("Split $cnt row(s)")
             }
         }
         if (showAdvFilterDialog) {
-            WsAdvancedFilterDialog(wsColLetter(selectedCol), currentSheet.filterQuery.orEmpty(), { showAdvFilterDialog = false }) { q ->
-                mutateSheet { it.copy(hasFilter = q.isNotBlank(), filterColumn = if (q.isNotBlank()) selectedCol else null, filterQuery = q.ifBlank { null }) }
+            val targetCol = sheetsBridge.selectedCol
+            WsAdvancedFilterDialog(wsColLetter(targetCol), sheetsBridge.currentSheet.filterQuery.orEmpty(), { showAdvFilterDialog = false }) { q ->
+                sheetsBridge.mutateSheet { it.copy(hasFilter = q.isNotBlank(), filterColumn = if (q.isNotBlank()) targetCol else null, filterQuery = q.ifBlank { null }) }
             }
         }
         if (showHeaderFooterDialog) {
-            WsHeaderFooterDialog(currentSheet.headerText, currentSheet.footerText, { showHeaderFooterDialog = false }) { h, f ->
-                mutateSheet { it.copy(headerText = h, footerText = f) }
-                viewMode = WsSheetViewMode.PAGE_LAYOUT
+            WsHeaderFooterDialog(sheetsBridge.currentSheet.headerText, sheetsBridge.currentSheet.footerText, { showHeaderFooterDialog = false }) { h, f ->
+                sheetsBridge.mutateSheet { it.copy(headerText = h, footerText = f) }
+                sheetsBridge.viewMode = WsSheetViewMode.PAGE_LAYOUT
             }
         }
         if (showEvaluateDialog) {
-            val raw = currentSheet.cells[selectedKey].orEmpty()
-            val ev = evaluatedValues[selectedKey] ?: raw
-            WsEvaluateFormulaDialog(selectedKey, raw, ev, wsExtractPrecedents(raw)) { showEvaluateDialog = false }
+            val targetKey = sheetsBridge.selectedKey
+            val raw = sheetsBridge.currentSheet.cells[targetKey].orEmpty()
+            val ev = sheetsBridge.evaluatedValues[targetKey] ?: raw
+            WsEvaluateFormulaDialog(targetKey, raw, ev, wsExtractPrecedents(raw)) { showEvaluateDialog = false }
         }
         if (showErrorCheckDialog) {
-            val errs = wsFindFormulaErrors(currentSheet, evaluatedValues)
+            val errs = wsFindFormulaErrors(sheetsBridge.currentSheet, sheetsBridge.evaluatedValues)
             WsErrorCheckDialog(errs, { showErrorCheckDialog = false }) { key ->
-                wsParseCellKey(key)?.let { (r, c) -> selectCell(r, c) }
+                wsParseCellKey(key)?.let { (r, c) -> sheetsBridge.selectCell(r, c) }
             }
         }
         if (showTextBoxDialog) {
             WsSingleTextDialog("Insert Text Box", "Note text", "", { showTextBoxDialog = false }) { txt ->
                 if (txt.isNotBlank()) {
                     if (activeSuite == WsSuiteApp.SHEETS) {
-                        mutateSheet { it.copy(textBoxes = it.textBoxes + txt) }
+                        sheetsBridge.mutateSheet { it.copy(textBoxes = it.textBoxes + txt) }
                     } else if (activeSuite == WsSuiteApp.WRITER) {
                         mutateDoc("Inserted text box") { d ->
                             val list = d.blocks.toMutableList()
@@ -1613,19 +1241,19 @@ fun OfficeSuiteEditorHost(
                             d.copy(blocks = list)
                         }
                     } else {
-                        val cur = slideItems[activeSlideIndex]
-                        slideItems[activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + txt)
-                        onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                        val cur = slidesBridge.slideItems[slidesBridge.activeSlideIndex]
+                        slidesBridge.slideItems[slidesBridge.activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + txt)
+                        slidesBridge.syncSlidesToDeck()
                     }
                 }
             }
         }
         if (showRenameSheetDialog) {
-            val curName = sheets.getOrNull(renameSheetIdx)?.name.orEmpty()
+            val curName = sheetsBridge.sheets.getOrNull(renameSheetIdx)?.name.orEmpty()
             WsSingleTextDialog("Rename Sheet", "Sheet name", curName, { showRenameSheetDialog = false }) { newName ->
                 if (newName.isNotBlank()) {
-                    sheets[renameSheetIdx] = sheets[renameSheetIdx].copy(name = newName)
-                    pushWorkbook()
+                    sheetsBridge.sheets[renameSheetIdx] = sheetsBridge.sheets[renameSheetIdx].copy(name = newName)
+                    sheetsBridge.pushWorkbook()
                 }
             }
         }
@@ -1646,9 +1274,9 @@ fun OfficeSuiteEditorHost(
         }
         // Go To Cell dialog for Find & Select -> Go To Cell
         if (showGoToDialog) {
-            WsSingleTextDialog("Go To Cell", "Cell address (e.g. C12)", selectedKey, { showGoToDialog = false }) { addr ->
+            WsSingleTextDialog("Go To Cell", "Cell address (e.g. C12)", sheetsBridge.selectedKey, { showGoToDialog = false }) { addr ->
                 val parsed = wsParseCellKey(addr.trim())
-                if (parsed != null) selectCell(parsed.first, parsed.second)
+                if (parsed != null) sheetsBridge.selectCell(parsed.first, parsed.second)
                 else toast("Invalid cell reference: $addr")
             }
         }
@@ -1657,13 +1285,13 @@ fun OfficeSuiteEditorHost(
             WsSingleTextDialog("Find in Slides", "Search title, subtitle, or notes", "", { showSlideSearchDialog = false }) { query ->
                 val q = query.trim()
                 if (q.isNotEmpty()) {
-                    val found = slideItems.indexOfFirst { s ->
+                    val found = slidesBridge.slideItems.indexOfFirst { s ->
                         s.title.contains(q, ignoreCase = true) ||
                             s.subtitle.contains(q, ignoreCase = true) ||
                             s.extraNotes.any { it.contains(q, ignoreCase = true) }
                     }
                     if (found >= 0) {
-                        activeSlideIndex = found
+                        slidesBridge.activeSlideIndex = found
                         toast("Jumped to Slide ${found + 1}")
                     } else {
                         toast("No slide matched \"$q\"")
@@ -1806,27 +1434,11 @@ fun OfficeSuiteEditorHost(
             )
         }
         if (showSlideshow) {
-            WsSlideshowPlayer(slideItems, slideTransition) { showSlideshow = false }
+            WsSlideshowPlayer(slidesBridge.slideItems, slidesBridge.slideTransition) { showSlideshow = false }
         }
         if (showMasterCommands) {
             val isDocMode = activeSuite == WsSuiteApp.WRITER
-            val cmdList = remember(
-                activeSuite,
-                docModel,
-                safeBlockIdx,
-                writerViewMode,
-                writerShowRuler,
-                writerShowMarks,
-                writerDrawKind,
-                writerFormatPainter,
-                currentSheet,
-                selectedRow,
-                selectedCol,
-                pageSetup,
-                viewMode,
-                showFormulas,
-                zoomPercent
-            ) {
+            val cmdList = remember(isDocMode, docModel, safeBlockIdx, sheetsBridge.activeSheetIndex) {
                 if (isDocMode) {
                     buildWriterMasterCommands(
                         uiState = docsUiState,
@@ -1838,46 +1450,51 @@ fun OfficeSuiteEditorHost(
                     )
                 } else {
                     buildSheetsMasterCommands(
-                        currentSheet = currentSheet,
-                        selectedRow = selectedRow,
-                        selectedCol = selectedCol,
-                        selectedKey = selectedKey,
-                        evaluatedValues = evaluatedValues,
-                        pageSetup = pageSetup,
-                        viewMode = viewMode,
-                        showFormulas = showFormulas,
-                        zoomPercent = zoomPercent,
+                        currentSheet = sheetsBridge.currentSheet,
+                        selectedRow = sheetsBridge.selectedRow,
+                        selectedCol = sheetsBridge.selectedCol,
+                        selectedKey = sheetsBridge.selectedKey,
+                        evaluatedValues = sheetsBridge.evaluatedValues,
+                        pageSetup = sheetsBridge.pageSetup,
+                        viewMode = sheetsBridge.viewMode,
+                        showFormulas = sheetsBridge.showFormulas,
+                        zoomPercent = sheetsBridge.zoomPercent,
                         onPrintPreview = { showPrintPreview = true },
-                        onSave = { commitPendingCell(); onSaveNow(); toast("Saved") },
+                        onSave = { sheetsBridge.commitPendingCell(); onSaveNow(); toast("Saved") },
                         onShare = onShare,
                         onImportCsv = onImportFile,
                         onOpenFindReplace = { repl -> findStartReplace = repl; showFindDialog = true },
-                        onMutateSheet = ::mutateSheet,
+                        onMutateSheet = { t -> sheetsBridge.mutateSheet(t) },
                         onAddPivotSheet = {
-                            val p = currentSheet.buildPivotSheet("Pivot_${sheets.size}", (selectedCol - 1).coerceAtLeast(0), selectedCol, evaluatedValues)
-                            sheets.add(p)
-                            activeSheetIndex = sheets.lastIndex
-                            pushWorkbook()
+                            val p = sheetsBridge.currentSheet.buildPivotSheet(
+                                "Pivot_${sheetsBridge.sheets.size}",
+                                (sheetsBridge.selectedCol - 1).coerceAtLeast(0),
+                                sheetsBridge.selectedCol,
+                                sheetsBridge.evaluatedValues
+                            )
+                            sheetsBridge.sheets.add(p)
+                            sheetsBridge.activeSheetIndex = sheetsBridge.sheets.lastIndex
+                            sheetsBridge.pushWorkbook()
                             toast("Created Pivot sheet")
                         },
                         onAddStatsSheet = {
-                            val st = currentSheet.buildStatsSheet("Stats_${sheets.size}", selectedCol, evaluatedValues)
-                            sheets.add(st)
-                            activeSheetIndex = sheets.lastIndex
-                            pushWorkbook()
+                            val st = sheetsBridge.currentSheet.buildStatsSheet("Stats_${sheetsBridge.sheets.size}", sheetsBridge.selectedCol, sheetsBridge.evaluatedValues)
+                            sheetsBridge.sheets.add(st)
+                            sheetsBridge.activeSheetIndex = sheetsBridge.sheets.lastIndex
+                            sheetsBridge.pushWorkbook()
                             toast("Descriptive Statistics sheet created")
                         },
                         onAddForecastSheet = {
-                            val fc = currentSheet.buildForecastSheet("Forecast_${sheets.size}", selectedCol, evaluatedValues)
-                            sheets.add(fc)
-                            activeSheetIndex = sheets.lastIndex
-                            pushWorkbook()
+                            val fc = sheetsBridge.currentSheet.buildForecastSheet("Forecast_${sheetsBridge.sheets.size}", sheetsBridge.selectedCol, sheetsBridge.evaluatedValues)
+                            sheetsBridge.sheets.add(fc)
+                            sheetsBridge.activeSheetIndex = sheetsBridge.sheets.lastIndex
+                            sheetsBridge.pushWorkbook()
                             toast("Forecast sheet created")
                         },
                         onOpenDialog = { dlg ->
                             when (dlg) {
                                 "LINK" -> showLinkDialog = true
-                                "COMMENT" -> { commentTargetKey = selectedKey; showCommentDialog = true }
+                                "COMMENT" -> { commentTargetKey = sheetsBridge.selectedKey; showCommentDialog = true }
                                 "TEXTBOX" -> showTextBoxDialog = true
                                 "PAGE_SETUP" -> showPageSetupDialog = true
                                 "FUNCTIONS" -> showFunctionPicker = true
@@ -1889,11 +1506,11 @@ fun OfficeSuiteEditorHost(
                                 "GOAL_SEEK" -> showGoalSeekDialog = true
                             }
                         },
-                        onInsertFormula = ::insertFormulaHelper,
-                        onUpdatePageSetup = { transform -> mutatePageSetup(transform) },
-                        onSetViewMode = { viewMode = it },
-                        onToggleShowFormulas = { showFormulas = !showFormulas },
-                        onSetZoom = { zoomPercent = it },
+                        onInsertFormula = sheetsBridge::insertFormulaHelper,
+                        onUpdatePageSetup = { transform -> sheetsBridge.mutatePageSetup(transform) },
+                        onSetViewMode = { sheetsBridge.viewMode = it },
+                        onToggleShowFormulas = { sheetsBridge.showFormulas = !sheetsBridge.showFormulas },
+                        onSetZoom = { sheetsBridge.zoomPercent = it },
                         onToast = ::toast
                     )
                 }
@@ -1908,74 +1525,78 @@ fun OfficeSuiteEditorHost(
 
         // In-editor AI Copilot modal wired directly to the floating workspace AI button
         if (showAiCopilot) {
+            val openSettingsClean: () -> Unit = {
+                showAiCopilot = false
+                showAiEngineModal = true
+            }
             when (activeSuite) {
                 WsSuiteApp.SHEETS -> {
-                    val tempWb = remember(sheets.toList(), activeSheetIndex) {
-                        wb.updateFromWsSheets(sheets.toList(), activeSheetIndex)
+                    val tempWb = remember(sheetsBridge.sheets.toList(), sheetsBridge.activeSheetIndex) {
+                        sheetsBridge.workbook.updateFromWsSheets(sheetsBridge.sheets.toList(), sheetsBridge.activeSheetIndex)
                     }
-                    val modelSheet = tempWb.sheets.getOrElse(activeSheetIndex) { tempWb.sheets.first() }
-                    val evalTyped = remember(tempWb, activeSheetIndex) {
-                        FormulaEngine.evaluateWorksheet(tempWb, activeSheetIndex)
+                    val modelSheet = tempWb.sheets.getOrElse(sheetsBridge.activeSheetIndex) { tempWb.sheets.first() }
+                    val evalTyped = remember(tempWb, sheetsBridge.activeSheetIndex) {
+                        FormulaEngine.evaluateWorksheet(tempWb, sheetsBridge.activeSheetIndex)
                     }
                     SheetAiCopilotDialog(
                         sheet = modelSheet,
                         evaluated = evalTyped,
-                        activeRange = selectedKey,
+                        activeRange = sheetsBridge.selectedKey,
                         onInsertFormula = { formula ->
-                            if (guardEditable()) {
-                                formulaText = formula
-                                commitPendingCell()
+                            if (sheetsBridge.guardEditable()) {
+                                sheetsBridge.formulaText = formula
+                                sheetsBridge.commitPendingCell()
                                 toast("Inserted $formula")
                             }
                         },
                         onExecuteAction = { action ->
-                            if (guardEditable()) {
+                            if (sheetsBridge.guardEditable()) {
                                 when (action) {
                                     is AiSheetAction.ApplyFilter -> {
-                                        mutateSheet {
+                                        sheetsBridge.mutateSheet {
                                             it.copy(hasFilter = true, filterHeaderRow = action.headerRow)
                                         }
                                         toast("Applied AutoFilter at Row ${action.headerRow + 1} ⚡")
                                     }
                                     is AiSheetAction.InsertRows -> {
-                                        mutateSheet {
+                                        sheetsBridge.mutateSheet {
                                             it.insertRowsAt(action.atRow, action.count)
                                         }
                                         toast("Inserted ${action.count} rows at Row ${action.atRow + 1} ⚡")
                                     }
                                     is AiSheetAction.InsertCols -> {
-                                        mutateSheet {
+                                        sheetsBridge.mutateSheet {
                                             it.insertColsAt(action.atCol, action.count)
                                         }
                                         toast("Inserted ${action.count} columns ⚡")
                                     }
                                     is AiSheetAction.DeleteRows -> {
-                                        mutateSheet {
+                                        sheetsBridge.mutateSheet {
                                             it.deleteRowRange(action.range)
                                         }
                                         toast("Deleted rows ⚡")
                                     }
                                     is AiSheetAction.DeleteCols -> {
-                                        mutateSheet {
+                                        sheetsBridge.mutateSheet {
                                             it.deleteColRange(action.range)
                                         }
                                         toast("Deleted columns ⚡")
                                     }
                                     is AiSheetAction.SortColumn -> {
                                         val colName = SpreadsheetUtils.colIndexToName(action.colIndex)
-                                        mutateSheet {
+                                        sheetsBridge.mutateSheet {
                                             it.sortByColumn(action.colIndex, action.ascending)
                                         }
                                         toast("Sorted column $colName ⚡")
                                     }
                                     is AiSheetAction.AutoFit -> {
-                                        mutateSheet {
+                                        sheetsBridge.mutateSheet {
                                             if (action.isCol) it.autoFitCol(action.index) else it.autoFitRow(action.index)
                                         }
                                         toast("AutoFit applied ⚡")
                                     }
                                     is AiSheetAction.ClearFormat -> {
-                                        mutateSheet {
+                                        sheetsBridge.mutateSheet {
                                             it.copy(styles = emptyMap())
                                         }
                                         toast("Cleared formatting ⚡")
@@ -1983,7 +1604,7 @@ fun OfficeSuiteEditorHost(
                                 }
                             }
                         },
-                        onOpenSettings = { showAiEngineModal = true },
+                        onOpenSettings = openSettingsClean,
                         onMinimize = { showAiCopilot = false },
                         onDismiss = { showAiCopilot = false },
                         chatMessages = sheetChatMessages
@@ -2048,7 +1669,7 @@ fun OfficeSuiteEditorHost(
                                 }
                             }
                         },
-                        onOpenSettings = { showAiEngineModal = true },
+                        onOpenSettings = openSettingsClean,
                         onMinimize = { showAiCopilot = false },
                         onDismiss = { showAiCopilot = false },
                         chatMessages = docsChatMessages
@@ -2056,34 +1677,34 @@ fun OfficeSuiteEditorHost(
                 }
 
                 WsSuiteApp.SLIDES -> {
-                    val latestDeck = remember(slideItems.toList(), activeSlideIndex) {
-                        slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex)
+                    val latestDeck = remember(slidesBridge.slideItems.toList(), slidesBridge.activeSlideIndex) {
+                        slidesBridge.slideDeck.withUpdatedWsSlides(slidesBridge.slideItems.toList(), slidesBridge.activeSlideIndex)
                     }
                     SlidesAiCopilotDialog(
                         deck = latestDeck,
-                        activeSlideIndex = activeSlideIndex,
+                        activeSlideIndex = slidesBridge.activeSlideIndex,
                         onInsertSlide = { slidePage ->
                             val updatedSlides = latestDeck.slides.toMutableList().apply {
-                                add((activeSlideIndex + 1).coerceIn(0, size), slidePage)
+                                add((slidesBridge.activeSlideIndex + 1).coerceIn(0, size), slidePage)
                             }
-                            val nextIdx = (activeSlideIndex + 1).coerceIn(0, updatedSlides.lastIndex)
+                            val nextIdx = (slidesBridge.activeSlideIndex + 1).coerceIn(0, updatedSlides.lastIndex)
                             onUpdateSlides(latestDeck.copy(slides = updatedSlides, activeSlideIndex = nextIdx))
-                            activeSlideIndex = nextIdx
+                            slidesBridge.activeSlideIndex = nextIdx
                             toast("Added AI slide")
                         },
                         onSaveSpeakerNotes = { notes ->
-                            val cur = slideItems[activeSlideIndex]
-                            slideItems[activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + notes)
-                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                            val cur = slidesBridge.slideItems[slidesBridge.activeSlideIndex]
+                            slidesBridge.slideItems[slidesBridge.activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + notes)
+                            slidesBridge.syncSlidesToDeck()
                             toast("Saved speaker notes")
                         },
                         onAddTextToSlide = { txt ->
-                            val cur = slideItems[activeSlideIndex]
-                            slideItems[activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + txt)
-                            onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex))
+                            val cur = slidesBridge.slideItems[slidesBridge.activeSlideIndex]
+                            slidesBridge.slideItems[slidesBridge.activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + txt)
+                            slidesBridge.syncSlidesToDeck()
                             toast("Added text to slide")
                         },
-                        onOpenSettings = { showAiEngineModal = true },
+                        onOpenSettings = openSettingsClean,
                         onDismiss = { showAiCopilot = false },
                         chatMessages = slidesChatMessages
                     )
@@ -2096,7 +1717,7 @@ fun OfficeSuiteEditorHost(
                         onReplaceBlock = { toast("PDF is view-only") },
                         onGenerateSlidesDeck = { /* no-op */ },
                         onExecuteDocAction = { /* no-op */ },
-                        onOpenSettings = { showAiEngineModal = true },
+                        onOpenSettings = openSettingsClean,
                         onMinimize = { showAiCopilot = false },
                         onDismiss = { showAiCopilot = false },
                         chatMessages = docsChatMessages
@@ -2105,56 +1726,9 @@ fun OfficeSuiteEditorHost(
             }
         }
 
-        // Inline AI Engine Settings modal so users can switch Zero-RAM / Local / Private API without leaving the workspace
+        // Unified AI Engine Studio modal with explicit Done button and zero ghost-dialog freeze
         if (showAiEngineModal) {
-            Dialog(
-                onDismissRequest = { showAiEngineModal = false },
-                properties = DialogProperties(usePlatformDefaultWidth = false)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = crystal.popoverBg,
-                    shadowElevation = 14.dp,
-                    border = androidx.compose.foundation.BorderStroke(0.55.dp, crystal.hairlineBorder),
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .widthIn(max = 520.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.themeAccent.copy(alpha = 0.14f))
-                                    .border(0.55.dp, palette.themeAccent.copy(alpha = 0.30f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = palette.themeAccent, modifier = Modifier.size(18.dp))
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("AI Profile Settings", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                                Text("Zero-RAM • Local • Private API", fontSize = 11.sp, color = palette.textSecondary)
-                            }
-                            IconButton(onClick = { showAiEngineModal = false }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Close", tint = palette.textSecondary)
-                            }
-                        }
-                        HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder)
-                        AiEngineInteractivePanel()
-                    }
-                }
-            }
+            AiEngineSettingsDialog(onDismiss = { showAiEngineModal = false })
         }
     }
 }

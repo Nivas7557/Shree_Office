@@ -387,7 +387,7 @@ fun HomeScreen(
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = hPad),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             HomeEditorialFilterPill(
@@ -1226,9 +1226,9 @@ private fun HomeEditorialFilterPill(
             .clip(CircleShape)
             .background(pillBg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         if (icon != null) {
             Icon(
@@ -1243,6 +1243,7 @@ private fun HomeEditorialFilterPill(
             fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) accent else colors.onSurfaceVariant,
+            softWrap = false,
             maxLines = 1
         )
     }

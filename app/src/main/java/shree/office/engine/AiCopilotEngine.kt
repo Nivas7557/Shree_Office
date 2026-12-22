@@ -1204,6 +1204,7 @@ object AiCopilotEngine {
         try {
             val rawEndpoint = config.apiBaseUrl.trim().ifBlank { config.preset.baseUrl }
             val modelId = config.modelId.trim().ifBlank { config.preset.defaultModel }
+            val cleanModelId = modelId.removePrefix("models/").trim('/')
             val isGeminiHost = rawEndpoint.contains("generativelanguage.googleapis.com", ignoreCase = true)
             val isOpenAiPath = rawEndpoint.contains("/openai", ignoreCase = true) || rawEndpoint.contains("/chat/completions", ignoreCase = true)
             val isNativeGemini = rawEndpoint.contains(":generateContent", ignoreCase = true) || (isGeminiHost && !isOpenAiPath)
@@ -1216,9 +1217,11 @@ object AiCopilotEngine {
                     if (!base.contains("/v1beta") && !base.contains("/v1")) {
                         base = "$base/v1beta"
                     }
-                    if (base.contains("/models/")) "$base:generateContent"
-                    else if (base.endsWith("/models")) "$base/$modelId:generateContent"
-                    else "$base/models/$modelId:generateContent"
+                    when {
+                        base.contains("/models/") -> "$base:generateContent"
+                        base.endsWith("/models") -> "$base/$cleanModelId:generateContent"
+                        else -> "$base/models/$cleanModelId:generateContent"
+                    }
                 }
             } else {
                 rawEndpoint
@@ -1292,10 +1295,11 @@ object AiCopilotEngine {
                         else -> root.jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content
                     }
                 }.getOrNull()
+                val detail = parsedMsg?.take(120)?.let { " ($it)" }.orEmpty()
                 val hint = when (code) {
-                    401, 403 -> "Invalid or unauthorized API key"
-                    404 -> "Model or endpoint URL not found"
-                    429 -> "Rate limit reached — retry shortly"
+                    401, 403 -> "Invalid or unauthorized API key$detail"
+                    404 -> "Model or endpoint URL not found$detail"
+                    429 -> "Rate limit reached — retry shortly$detail"
                     else -> parsedMsg ?: body.take(140).ifBlank { "HTTP $code" }
                 }
                 return@withContext Result.failure(Exception("HTTP $code: $hint"))

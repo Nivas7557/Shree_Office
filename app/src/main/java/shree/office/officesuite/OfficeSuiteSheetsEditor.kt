@@ -1,5 +1,6 @@
 package shree.office.officesuite
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,6 +16,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -86,9 +88,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -152,6 +156,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import shree.office.engine.FormulaCatalog
 import shree.office.engine.PrintEngine
+import shree.office.engine.SheetPageBreakPlan
 import shree.office.model.SheetCell
 import shree.office.model.Worksheet
 import shree.office.ui.components.CrystalFloatingPopup
@@ -538,6 +543,9 @@ fun WsSheetsGrid(
     var showQuickPageLayoutMenu by remember { mutableStateOf(false) }
     var activeResizingCol by remember { mutableStateOf<Pair<Int, Float>?>(null) }
     var activeResizingRow by remember { mutableStateOf<Pair<Int, Float>?>(null) }
+    // Track last tapped cell/timestamp so single-taps fire at 0ms while double-taps trigger inline edit
+    var lastTapCellKey by remember { mutableStateOf<String?>(null) }
+    var lastTapUptimeMs by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(escDismissSignal) {
         if (escDismissSignal > 0) {
@@ -563,13 +571,33 @@ fun WsSheetsGrid(
         }
     }
 
-    // Precompute conditional formatting stats once per sheet/eval update
-    val allNums = remember(sheet.cells, evaluatedValues) {
-        sheet.cells.keys.mapNotNull { k -> (evaluatedValues[k] ?: sheet.cells[k])?.toDoubleOrNull() }
+    // Precompute conditional formatting stats only when rules exist to skip full-sheet scans on normal edits
+    val allNums = remember(sheet.cells, evaluatedValues, sheet.condRules) {
+        if (sheet.condRules.isEmpty()) emptyList()
+        else sheet.cells.keys.mapNotNull { k -> (evaluatedValues[k] ?: sheet.cells[k])?.toDoubleOrNull() }
     }
     val maxAll = remember(allNums) { allNums.maxOrNull() ?: 1.0 }
     val minAll = remember(allNums) { allNums.minOrNull() ?: 0.0 }
-    val top3Cutoff = remember(allNums) { allNums.sortedDescending().getOrNull(2) ?: Double.MAX_VALUE }
+    val top3Cutoff = remember(allNums) {
+        if (allNums.isEmpty()) Double.MAX_VALUE else allNums.sortedDescending().getOrNull(2) ?: Double.MAX_VALUE
+    }
+    // Precompute cell->merge lookup once per sheet.merged update instead of linear searching per rendered cell
+    val mergedAt = remember(sheet.merged) {
+        buildMap<Long, WsMergedRegion> {
+            sheet.merged.forEach { m ->
+                for (mr in m.startRow..m.endRow) {
+                    for (mc in m.startCol..m.endCol) {
+                        put((mr.toLong() shl 20) or (mc.toLong() and 0xFFFFFL), m)
+                    }
+                }
+            }
+        }
+    }
+    // Extract active formula references once per formula text change rather than inside the cell grid loop
+    val liveFormulaRefs = remember(liveFormulaText) {
+        if (liveFormulaText.trimStart().startsWith("=")) extractFormulaRefHighlights(liveFormulaText)
+        else emptyList()
+    }
 
     // Determine visible rows based on real Filter (anchored at filterHeaderRow) / Slicer / Collapsed Group
     val visibleRows = remember(numRows, sheet.cells, sheet.hasFilter, sheet.filterHeaderRow, sheet.filterColumn, sheet.filterValue, sheet.filterQuery, sheet.slicerColumn, sheet.groupedRows, sheet.groupCollapsed, evaluatedValues) {
@@ -596,7 +624,7 @@ fun WsSheetsGrid(
         }
     }
 
-    // Compute authentic dynamic Page Break Plan from real paper size, orientation, margins, and col/row dimensions
+    // Compute Page Break Plan only in PAGE_BREAK mode; avoid copying sheet.cells during normal grid interaction
     val breakPlan = remember(
         numRows,
         numCols,
@@ -607,23 +635,40 @@ fun WsSheetsGrid(
         pageSetup,
         viewMode
     ) {
-        val modelSheet = Worksheet(
-            id = sheet.id,
-            name = sheet.name,
-            rowCount = numRows,
-            colCount = numCols,
-            cells = sheet.cells.mapValues { SheetCell(rawValue = it.value) },
-            colWidthsDp = sheet.colWidthsDp,
-            rowHeightsDp = sheet.rowHeightsDp,
-            hiddenRows = sheet.hiddenRows,
-            pageSetup = pageSetup.toSheetPageSetup()
-        )
-        PrintEngine.computeSheetPageBreakPlan(
-            sheet = modelSheet,
-            baseColWidthDp = defaultColW,
-            baseRowHeightDp = defaultRowH,
-            effectiveRowCount = numRows
-        )
+        if (viewMode != WsSheetViewMode.PAGE_BREAK) {
+            SheetPageBreakPlan(
+                colBreakAfter = emptySet(),
+                rowBreakAfter = emptySet(),
+                colChunks = emptyList(),
+                rowChunks = emptyList(),
+                printMinRow = 0,
+                printMaxRow = (numRows - 1).coerceAtLeast(0),
+                printMinCol = 0,
+                printMaxCol = (numCols - 1).coerceAtLeast(0),
+                colsPerPage = numCols,
+                rowsPerPage = numRows,
+                totalPages = 1,
+                pageLabel = "Page 1"
+            )
+        } else {
+            val modelSheet = Worksheet(
+                id = sheet.id,
+                name = sheet.name,
+                rowCount = numRows,
+                colCount = numCols,
+                cells = sheet.cells.mapValues { SheetCell(rawValue = it.value) },
+                colWidthsDp = sheet.colWidthsDp,
+                rowHeightsDp = sheet.rowHeightsDp,
+                hiddenRows = sheet.hiddenRows,
+                pageSetup = pageSetup.toSheetPageSetup()
+            )
+            PrintEngine.computeSheetPageBreakPlan(
+                sheet = modelSheet,
+                baseColWidthDp = defaultColW,
+                baseRowHeightDp = defaultRowH,
+                effectiveRowCount = numRows
+            )
+        }
     }
 
     Column(modifier = modifier.background(p.gridBg)) {
@@ -816,6 +861,8 @@ fun WsSheetsGrid(
                                                         color = if (isFullBlueCol) Color(0xFF2563EB) else p.gridLine
                                                     )
                                                     .combinedClickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
                                                         onClick = {
                                                             if (tapAgainEnabled && effectiveColRange != null && c in effectiveColRange && effectiveColRange.first == effectiveColRange.last) {
                                                                 contextCol = c
@@ -935,28 +982,32 @@ fun WsSheetsGrid(
                                                 }
                                             }
                                         }
-                                        WsSheetsColContextMenu(
-                                            col = c,
-                                            expanded = contextCol == c,
-                                            initialColWidthDp = sheet.colWidthsDp[c] ?: defaultColW,
-                                            lastInsertColCount = lastInsertColCount,
-                                            hasClipboard = hasClipboard,
-                                            showClearSelection = effectiveColRange != null || selectAll,
-                                            onDismiss = { contextCol = null },
-                                            onColAction = onColAction,
-                                            onInsertColsCount = onInsertColsCount,
-                                            onSetColWidth = onSetColWidth,
-                                            onClearSelection = onClearSelection
-                                        )
-                                        CrystalFloatingPopup(expanded = openFilterCol == c, onDismissRequest = { openFilterCol = null }) {
-                                            val uniques = sheet.uniqueValuesInCol(c, evaluatedValues)
-                                            WsMenuItem("(Show All)", { onSetFilter(null, null); openFilterCol = null }, selected = sheet.filterColumn != c || sheet.filterValue == null)
-                                            HorizontalDivider(color = p.divider)
-                                            if (uniques.isEmpty()) {
-                                                WsMenuItem("No values in column", { openFilterCol = null })
-                                            } else {
-                                                uniques.forEach { v ->
-                                                    WsMenuItem(v, { onSetFilter(c, v); openFilterCol = null }, selected = sheet.filterColumn == c && sheet.filterValue == v)
+                                        if (contextCol == c) {
+                                            WsSheetsColContextMenu(
+                                                col = c,
+                                                expanded = true,
+                                                initialColWidthDp = sheet.colWidthsDp[c] ?: defaultColW,
+                                                lastInsertColCount = lastInsertColCount,
+                                                hasClipboard = hasClipboard,
+                                                showClearSelection = effectiveColRange != null || selectAll,
+                                                onDismiss = { contextCol = null },
+                                                onColAction = onColAction,
+                                                onInsertColsCount = onInsertColsCount,
+                                                onSetColWidth = onSetColWidth,
+                                                onClearSelection = onClearSelection
+                                            )
+                                        }
+                                        if (openFilterCol == c) {
+                                            CrystalFloatingPopup(expanded = true, onDismissRequest = { openFilterCol = null }) {
+                                                val uniques = sheet.uniqueValuesInCol(c, evaluatedValues)
+                                                WsMenuItem("(Show All)", { onSetFilter(null, null); openFilterCol = null }, selected = sheet.filterColumn != c || sheet.filterValue == null)
+                                                HorizontalDivider(color = p.divider)
+                                                if (uniques.isEmpty()) {
+                                                    WsMenuItem("No values in column", { openFilterCol = null })
+                                                } else {
+                                                    uniques.forEach { v ->
+                                                        WsMenuItem(v, { onSetFilter(c, v); openFilterCol = null }, selected = sheet.filterColumn == c && sheet.filterValue == v)
+                                                    }
                                                 }
                                             }
                                         }
@@ -1012,12 +1063,56 @@ fun WsSheetsGrid(
                     }
                 }
 
-                // Scrollable Grid Rows
-                Row(modifier = Modifier.weight(1f).renderNodeScrollLayer().verticalScroll(vScroll)) {
+                // Scrollable Grid Rows windowed to active viewport height so offscreen rows stay uncomposed
+                BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    val viewportHeightDp = maxHeight.value
+                    val visWindow by remember(visibleRows, rowTopOffsetsDp, viewportHeightDp, sheet.merged) {
+                        derivedStateOf {
+                            if (visibleRows.isEmpty()) 0..-1
+                            else {
+                                val scrollTopDp = with(density) { vScroll.value.toDp().value }
+                                val scrollBotDp = scrollTopDp + viewportHeightDp
+                                var startIdx = 0
+                                while (startIdx < visibleRows.lastIndex && rowTopOffsetsDp[startIdx + 1] < scrollTopDp) {
+                                    startIdx++
+                                }
+                                var endIdx = startIdx
+                                while (endIdx < visibleRows.lastIndex && rowTopOffsetsDp[endIdx] < scrollBotDp) {
+                                    endIdx++
+                                }
+                                var s = (startIdx - 6).coerceAtLeast(0)
+                                val e = (endIdx + 6).coerceAtMost(visibleRows.lastIndex)
+                                // Keep origin row in window when a vertical merge spans across the top window boundary
+                                if (sheet.merged.isNotEmpty() && s > 0) {
+                                    val firstRow = visibleRows[s]
+                                    sheet.merged.forEach { m ->
+                                        if (m.startRow < firstRow && m.endRow >= firstRow) {
+                                            val mIdx = visibleRowIndexMap[m.startRow]
+                                            if (mIdx != null && mIdx < s) s = mIdx
+                                        }
+                                    }
+                                }
+                                s..e
+                            }
+                        }
+                    }
+                    val windowRows = remember(visibleRows, visWindow) {
+                        if (visWindow.isEmpty()) emptyList() else visibleRows.subList(visWindow.first, visWindow.last + 1)
+                    }
+                    val topSpacerDp = remember(rowTopOffsetsDp, visWindow) {
+                        if (visWindow.isEmpty()) 0f.dp else rowTopOffsetsDp[visWindow.first].dp
+                    }
+                    val bottomSpacerDp = remember(rowTopOffsetsDp, visWindow) {
+                        if (visWindow.isEmpty()) 0f.dp
+                        else (rowTopOffsetsDp[rowTopOffsetsDp.lastIndex] - rowTopOffsetsDp[visWindow.last + 1]).coerceAtLeast(0f).dp
+                    }
+
+                    Row(modifier = Modifier.fillMaxSize().renderNodeScrollLayer().verticalScroll(vScroll)) {
                     if (sheet.showHeadings) {
                         Box {
                             Column(modifier = Modifier.width(rowHeaderWidthDp)) {
-                                visibleRows.forEach { r ->
+                                if (topSpacerDp > 0.dp) Spacer(Modifier.height(topSpacerDp))
+                                windowRows.forEach { r ->
                                     val rawRowH = sheet.rowHeightsDp[r] ?: defaultRowH
                                     val rowH = (rawRowH * scale).dp
                                     val isInBlueRowRange = effectiveRowRange != null && r in effectiveRowRange
@@ -1050,6 +1145,8 @@ fun WsSheetsGrid(
                                                         color = if (isFullBlueRow) Color(0xFF2563EB) else p.gridLine
                                                     )
                                                     .combinedClickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
                                                         onClick = {
                                                             if (tapAgainEnabled && effectiveRowRange != null && r in effectiveRowRange && effectiveRowRange.first == effectiveRowRange.last) {
                                                                 contextRow = r
@@ -1173,76 +1270,79 @@ fun WsSheetsGrid(
                                                 }
                                             }
                                         }
-                                        // Official Crystal Glass Row Menu (structured header, Copy/Paste/Below/Clear/Del, Clear Format Only, Steppers)
-                                        CrystalFloatingPopup(expanded = contextRow == r, onDismissRequest = { contextRow = null }) {
-                                            var insRows by remember(contextRow, lastInsertRowCount) { mutableIntStateOf(lastInsertRowCount.coerceIn(1, 99)) }
-                                            var rowHVal by remember(contextRow, r) { mutableIntStateOf((sheet.rowHeightsDp[r] ?: defaultRowH).roundToInt()) }
-                                            Row(
-                                                modifier = Modifier
-                                                    .width(244.dp)
-                                                    .background(p.sheetsGreen.copy(alpha = if (p.isDark) 0.16f else 0.08f))
-                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text("Row ${r + 1}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
-                                                Text("${rowHVal} dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
-                                            }
-                                            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                                            Row(
-                                                modifier = Modifier.width(244.dp).padding(horizontal = 6.dp, vertical = 4.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onRowAction("COPY_ROW", r); contextRow = null }
-                                                if (hasClipboard) {
-                                                    WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onRowAction("PASTE_ROW", r); contextRow = null }
+                                        // Official Crystal Glass Row Menu (composed only for the active context row)
+                                        if (contextRow == r) {
+                                            CrystalFloatingPopup(expanded = true, onDismissRequest = { contextRow = null }) {
+                                                var insRows by remember(contextRow, lastInsertRowCount) { mutableIntStateOf(lastInsertRowCount.coerceIn(1, 99)) }
+                                                var rowHVal by remember(contextRow, r) { mutableIntStateOf((sheet.rowHeightsDp[r] ?: defaultRowH).roundToInt()) }
+                                                Row(
+                                                    modifier = Modifier
+                                                        .width(244.dp)
+                                                        .background(p.sheetsGreen.copy(alpha = if (p.isDark) 0.16f else 0.08f))
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("Row ${r + 1}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
+                                                    Text("${rowHVal} dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
                                                 }
-                                                WsContextMiniAction(Icons.Outlined.Add, "Below", p.sheetsGreen) { onRowAction("INSERT_BELOW", r); contextRow = null }
-                                                WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", p.textPrimary) { onRowAction("CLEAR", r); contextRow = null }
-                                                WsContextMiniAction(Icons.Outlined.DeleteOutline, "Del", Color(0xFFDC2626)) { onRowAction("DELETE", r); contextRow = null }
-                                            }
-                                            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                                            WsInlineStepperActionRow(
-                                                label = "Insert",
-                                                unit = "Row(s)",
-                                                value = insRows,
-                                                minVal = 1,
-                                                maxVal = 99,
-                                                accent = p.sheetsGreen,
-                                                onValueChange = { insRows = it },
-                                                onApply = {
-                                                    if (onInsertRowsCount != null) onInsertRowsCount(r, insRows)
-                                                    else repeat(insRows) { onRowAction("INSERT_ABOVE", r) }
-                                                    contextRow = null
-                                                }
-                                            )
-                                            WsInlineStepperActionRow(
-                                                label = "Height",
-                                                unit = "dp",
-                                                value = rowHVal,
-                                                minVal = 16,
-                                                maxVal = 140,
-                                                accent = p.themeAccent,
-                                                onValueChange = { next ->
-                                                    rowHVal = next
-                                                    if (onSetRowHeight != null) onSetRowHeight(r, next.toFloat())
-                                                },
-                                                onApply = {
-                                                    if (onSetRowHeight != null) onSetRowHeight(r, rowHVal.toFloat())
-                                                    contextRow = null
-                                                }
-                                            )
-                                            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                                            WsHybridMenuItem(Icons.Outlined.Tune, "AutoFit Row", p.sheetsGreen) { onRowAction("AUTOFIT_ROW", r); contextRow = null }
-                                            WsHybridMenuItem(Icons.Outlined.FormatClear, "Clear Format Only", p.textPrimary) { onRowAction("CLEAR_FORMAT", r); contextRow = null }
-                                            if (onClearSelection != null && (effectiveRowRange != null || selectAll)) {
                                                 HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                                                WsHybridMenuItem(Icons.Outlined.Close, "Clear Selection", Color(0xFF2563EB)) { onClearSelection(); contextRow = null }
+                                                Row(
+                                                    modifier = Modifier.width(244.dp).padding(horizontal = 6.dp, vertical = 4.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onRowAction("COPY_ROW", r); contextRow = null }
+                                                    if (hasClipboard) {
+                                                        WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onRowAction("PASTE_ROW", r); contextRow = null }
+                                                    }
+                                                    WsContextMiniAction(Icons.Outlined.Add, "Below", p.sheetsGreen) { onRowAction("INSERT_BELOW", r); contextRow = null }
+                                                    WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", p.textPrimary) { onRowAction("CLEAR", r); contextRow = null }
+                                                    WsContextMiniAction(Icons.Outlined.DeleteOutline, "Del", Color(0xFFDC2626)) { onRowAction("DELETE", r); contextRow = null }
+                                                }
+                                                HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                                                WsInlineStepperActionRow(
+                                                    label = "Insert",
+                                                    unit = "Row(s)",
+                                                    value = insRows,
+                                                    minVal = 1,
+                                                    maxVal = 99,
+                                                    accent = p.sheetsGreen,
+                                                    onValueChange = { insRows = it },
+                                                    onApply = {
+                                                        if (onInsertRowsCount != null) onInsertRowsCount(r, insRows)
+                                                        else repeat(insRows) { onRowAction("INSERT_ABOVE", r) }
+                                                        contextRow = null
+                                                    }
+                                                )
+                                                WsInlineStepperActionRow(
+                                                    label = "Height",
+                                                    unit = "dp",
+                                                    value = rowHVal,
+                                                    minVal = 16,
+                                                    maxVal = 140,
+                                                    accent = p.themeAccent,
+                                                    onValueChange = { next ->
+                                                        rowHVal = next
+                                                        if (onSetRowHeight != null) onSetRowHeight(r, next.toFloat())
+                                                    },
+                                                    onApply = {
+                                                        if (onSetRowHeight != null) onSetRowHeight(r, rowHVal.toFloat())
+                                                        contextRow = null
+                                                    }
+                                                )
+                                                HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                                                WsHybridMenuItem(Icons.Outlined.Tune, "AutoFit Row", p.sheetsGreen) { onRowAction("AUTOFIT_ROW", r); contextRow = null }
+                                                WsHybridMenuItem(Icons.Outlined.FormatClear, "Clear Format Only", p.textPrimary) { onRowAction("CLEAR_FORMAT", r); contextRow = null }
+                                                if (onClearSelection != null && (effectiveRowRange != null || selectAll)) {
+                                                    HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                                                    WsHybridMenuItem(Icons.Outlined.Close, "Clear Selection", Color(0xFF2563EB)) { onClearSelection(); contextRow = null }
+                                                }
                                             }
                                         }
                                     }
                                 }
+                                if (bottomSpacerDp > 0.dp) Spacer(Modifier.height(bottomSpacerDp))
                             }
                             // Stable Multi-Row Range Drag Handle overlaid on Row Header Column so dragging NEVER unmounts mid-gesture
                             if (effectiveRowRange != null && onSelectRowRange != null && rowTopOffsetsDp.size > 1) {
@@ -1294,12 +1394,13 @@ fun WsSheetsGrid(
                     }
                     Box(modifier = Modifier.renderNodeScrollLayer().horizontalScroll(hScroll)) {
                         Column {
-                        visibleRows.forEach { r ->
+                        if (topSpacerDp > 0.dp) Spacer(Modifier.height(topSpacerDp))
+                        windowRows.forEach { r ->
                             val rowH = ((sheet.rowHeightsDp[r] ?: defaultRowH) * scale).dp
                             Row {
                                 for (c in 0 until numCols) {
-                                    // Preserve grid alignment when rectangular merges span multiple rows or columns
-                                    val merge = sheet.merged.find { it.contains(r, c) }
+                                    // Preserve grid alignment via O(1) precomputed merge lookup map
+                                    val merge = mergedAt[(r.toLong() shl 20) or (c.toLong() and 0xFFFFFL)]
                                     if (merge != null && !merge.isOrigin(r, c)) {
                                         if (r > merge.startRow && c == merge.startCol) {
                                             var skipWVal = 0f
@@ -1401,10 +1502,6 @@ fun WsSheetsGrid(
                                     val blueBreakColor = Color(0xFF2563EB)
                                     val breakOverlayMod = Modifier
 
-                                    val liveFormulaRefs = remember(liveFormulaText) {
-                                        if (liveFormulaText.trimStart().startsWith("=")) extractFormulaRefHighlights(liveFormulaText)
-                                        else emptyList()
-                                    }
                                     val matchingFormulaRef = liveFormulaRefs.firstOrNull { it.range.contains(r, c) }
                                     val borderMod = when {
                                         isSelected -> Modifier.border(2.dp, p.sheetsGreen)
@@ -1472,11 +1569,22 @@ fun WsSheetsGrid(
                                                 )
                                                 .then(
                                                     if (activeDrawTool == WsDrawTool.SELECT) {
+                                                        // Use indication = null and uptime-based double-tap so single cell taps respond in 0ms with no ripple flash
                                                         Modifier.combinedClickable(
+                                                            interactionSource = remember { MutableInteractionSource() },
+                                                            indication = null,
                                                             onClick = {
+                                                                val now = SystemClock.uptimeMillis()
+                                                                val isDoubleTap = lastTapCellKey == key && (now - lastTapUptimeMs) in 1L..280L
+                                                                lastTapCellKey = key
+                                                                lastTapUptimeMs = now
                                                                 if (isCheckbox) {
                                                                     val next = if (raw.equals("TRUE", true)) "FALSE" else "TRUE"
                                                                     onSetCellValueDirect(r, c, next)
+                                                                } else if (isDoubleTap && !sheet.isProtected) {
+                                                                    lastTapCellKey = null
+                                                                    contextCell = null
+                                                                    onStartInlineEdit(r, c)
                                                                 } else if (validation?.type == "LIST" && isSelected && !sheet.isProtected) {
                                                                     openValidationKey = key
                                                                 } else if (tapAgainEnabled && isSelected && !isInlineEditing && effectiveRowRange == null && effectiveColRange == null && !selectAll) {
@@ -1486,7 +1594,6 @@ fun WsSheetsGrid(
                                                                     onSelectCell(r, c)
                                                                 }
                                                             },
-                                                            onDoubleClick = { onStartInlineEdit(r, c) },
                                                             onLongClick = { onSelectCell(r, c); contextCell = r to c }
                                                         )
                                                     } else Modifier
@@ -1637,43 +1744,48 @@ fun WsSheetsGrid(
                                             }
                                         }
 
-                                        // Data Validation List Picker
-                                        CrystalFloatingPopup(
-                                            expanded = openValidationKey == key && validation?.type == "LIST",
-                                            onDismissRequest = { openValidationKey = null }
-                                        ) {
-                                            validation?.options?.forEach { opt ->
-                                                WsMenuItem(opt, {
-                                                    onSetCellValueDirect(r, c, opt)
-                                                    openValidationKey = null
-                                                }, selected = raw == opt)
+                                        // Data Validation List Picker (composed only when active for this cell)
+                                        if (openValidationKey == key && validation?.type == "LIST") {
+                                            CrystalFloatingPopup(
+                                                expanded = true,
+                                                onDismissRequest = { openValidationKey = null }
+                                            ) {
+                                                validation?.options?.forEach { opt ->
+                                                    WsMenuItem(opt, {
+                                                        onSetCellValueDirect(r, c, opt)
+                                                        openValidationKey = null
+                                                    }, selected = raw == opt)
+                                                }
                                             }
                                         }
 
-                                        WsSheetsCellContextMenu(
-                                            row = r,
-                                            col = c,
-                                            expanded = contextCell == (r to c),
-                                            style = style,
-                                            linkUrl = linkUrl,
-                                            lastInsertRowCount = lastInsertRowCount,
-                                            onDismiss = { contextCell = null },
-                                            onCellAction = onCellAction,
-                                            onRowAction = onRowAction,
-                                            onColAction = onColAction,
-                                            onStartInlineEdit = onStartInlineEdit,
-                                            onSetCellFillColor = onSetCellFillColor,
-                                            onSetCellTextColor = onSetCellTextColor,
-                                            onInsertRowsCount = onInsertRowsCount,
-                                            onInsertColsCount = onInsertColsCount,
-                                            onOpenFormatCells = onOpenFormatCells,
-                                            onOpenHyperlink = onOpenHyperlink,
-                                            onOpenLink = onOpenLink
-                                        )
+                                        if (contextCell == (r to c)) {
+                                            WsSheetsCellContextMenu(
+                                                row = r,
+                                                col = c,
+                                                expanded = true,
+                                                style = style,
+                                                linkUrl = linkUrl,
+                                                lastInsertRowCount = lastInsertRowCount,
+                                                onDismiss = { contextCell = null },
+                                                onCellAction = onCellAction,
+                                                onRowAction = onRowAction,
+                                                onColAction = onColAction,
+                                                onStartInlineEdit = onStartInlineEdit,
+                                                onSetCellFillColor = onSetCellFillColor,
+                                                onSetCellTextColor = onSetCellTextColor,
+                                                onInsertRowsCount = onInsertRowsCount,
+                                                onInsertColsCount = onInsertColsCount,
+                                                onOpenFormatCells = onOpenFormatCells,
+                                                onOpenHyperlink = onOpenHyperlink,
+                                                onOpenLink = onOpenLink
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
+                        if (bottomSpacerDp > 0.dp) Spacer(Modifier.height(bottomSpacerDp))
                         } // End cell Column
 
                         WsSheetsCellRangeOverlay(
@@ -1754,6 +1866,7 @@ fun WsSheetsGrid(
                         }
                     } // End horizontalScroll Box
                 }
+                } // End BoxWithConstraints viewport windowing
             }
 
             // Ink Draw & Ink-to-Shape overlay

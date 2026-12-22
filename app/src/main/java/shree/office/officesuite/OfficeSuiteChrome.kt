@@ -1,12 +1,13 @@
 package shree.office.officesuite
 
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
@@ -47,6 +49,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,7 +59,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -394,6 +397,9 @@ fun WsRibbonTabStrip(
     isBottomDocked: Boolean = false
 ) {
     val p = LocalWsPalette.current
+    val tabScrollState = rememberScrollState()
+    var lastTapIdx by remember { mutableIntStateOf(-1) }
+    var lastTapUptimeMs by remember { mutableLongStateOf(0L) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -406,32 +412,39 @@ fun WsRibbonTabStrip(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(tabScrollState),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             tabs.forEachIndexed { idx, label ->
                 val isFile = idx == 0
                 val active = idx == selectedIndex && !isFile && (isPinned || isOverlayOpen)
-                val baseModifier = Modifier
-                    .height(27.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(if (active) p.activeTabBg else Color.Transparent)
-                val interactionMod = if (onTogglePin != null && !isFile) {
-                    Modifier.pointerInput(idx, onTogglePin, onSelectTab) {
-                        detectTapGestures(
-                            onTap = { onSelectTab(idx) },
-                            onDoubleTap = { onTogglePin() }
-                        )
-                    }
-                } else {
-                    Modifier.clickable {
-                        if (isFile) onFileClick() else onSelectTab(idx)
-                    }
-                }
+                val tabInteraction = remember { MutableInteractionSource() }
                 Box(
-                    modifier = baseModifier
-                        .then(interactionMod)
+                    modifier = Modifier
+                        .height(27.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (active) p.activeTabBg else Color.Transparent)
+                        .clickable(
+                            interactionSource = tabInteraction,
+                            indication = null
+                        ) {
+                            if (isFile) {
+                                onFileClick()
+                            } else {
+                                // Fire tab switch immediately at 0ms while detecting quick double-taps to toggle pin
+                                val now = SystemClock.uptimeMillis()
+                                val isDoubleTap = lastTapIdx == idx && (now - lastTapUptimeMs) in 1L..280L
+                                lastTapIdx = idx
+                                lastTapUptimeMs = now
+                                if (isDoubleTap && onTogglePin != null) {
+                                    lastTapIdx = -1
+                                    onTogglePin()
+                                } else {
+                                    onSelectTab(idx)
+                                }
+                            }
+                        }
                         .padding(horizontal = 11.dp)
                         .testTag("ws_tab_${label.lowercase().replace(" ", "_")}"),
                     contentAlignment = Alignment.Center
@@ -445,6 +458,15 @@ fun WsRibbonTabStrip(
                     )
                 }
             }
+        }
+        // Subtle overflow chevron when additional ribbon tabs extend past the right edge
+        if (tabScrollState.canScrollForward) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = "More ribbon tabs",
+                tint = p.textMuted.copy(alpha = 0.72f),
+                modifier = Modifier.size(14.dp)
+            )
         }
         // Quick Top/Bottom Thumb-Zone Dock toggle button
         if (onToggleDock != null) {

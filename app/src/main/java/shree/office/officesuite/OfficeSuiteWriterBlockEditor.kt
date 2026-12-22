@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -376,6 +377,8 @@ private fun WsDocParagraphBlock(
             .background(computed.shadingColor, RoundedCornerShape(3.dp))
             .then(if (isBoxed) Modifier.padding(horizontal = (7f * scale).dp, vertical = (5f * scale).dp) else Modifier)
             .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
                 onClick = { uiState.onSelectBlock(blockIndex) },
                 onLongClick = {
                     uiState.onSelectBlock(blockIndex)
@@ -512,7 +515,8 @@ private fun WsDocParagraphBlock(
                                 val prevSel = safeTfValue.selection
                                 tfValue = nextVal
                                 lastDispatchedText = nextVal.text
-                                if (nextVal.selection != prevSel || nextVal.selection != uiState.activeSelection) {
+                                // Skip host selection callbacks for collapsed caret movement during typing so parent views do not recompose per keystroke
+                                if (nextVal.selection != prevSel && (!nextVal.selection.collapsed || !prevSel.collapsed || !uiState.activeSelection.collapsed)) {
                                     uiState.onSelectionChanged(blockIndex, nextVal.selection)
                                 }
                                 if (nextVal.text != block.text) {

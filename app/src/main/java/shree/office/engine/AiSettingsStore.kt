@@ -286,6 +286,15 @@ object AiSettingsStore {
         )
     )
 
+    // Loads saved API key scoped to a specific provider preset with legacy migration fallback
+    fun loadKeyForPreset(context: Context, preset: CustomApiPreset): String {
+        val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val scoped = sp.getString("${K_KEY}_${preset.name}", null)
+        if (scoped != null) return scoped
+        val activePresetName = sp.getString(K_PRESET, CustomApiPreset.GEMINI.name)
+        return if (activePresetName == preset.name) sp.getString(K_KEY, "").orEmpty() else ""
+    }
+
     // Loads persisted AI execution mode, tier, BYOK API, and precision/style preferences
     fun load(context: Context): AiConfig {
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -303,12 +312,18 @@ object AiSettingsStore {
         val defaultThreads = (maxCores / 2).coerceIn(1, 4)
         val threads = sp.getInt(K_THREADS, defaultThreads).coerceIn(1, maxCores)
         val ctxLen = sp.getInt(K_CTX_LEN, 1024).let { if (it in listOf(512, 1024, 2048)) it else 1024 }
+        // Auto-upgrade legacy Gemini root URL without version suffix to /v1beta so REST calls succeed
+        val rawUrl = sp.getString(K_URL, preset.baseUrl).orEmpty().ifBlank { preset.baseUrl }
+        val resolvedUrl = if (preset == CustomApiPreset.GEMINI && rawUrl.trimEnd('/') == "https://generativelanguage.googleapis.com") {
+            CustomApiPreset.GEMINI.baseUrl
+        } else rawUrl
+        val resolvedKey = loadKeyForPreset(context, preset)
         return AiConfig(
             executionMode = execMode,
             activeTier = tier,
             preset = preset,
-            apiBaseUrl = sp.getString(K_URL, preset.baseUrl).orEmpty().ifBlank { preset.baseUrl },
-            apiKey = sp.getString(K_KEY, "").orEmpty(),
+            apiBaseUrl = resolvedUrl,
+            apiKey = resolvedKey,
             modelId = sp.getString(K_MODEL, preset.defaultModel).orEmpty().ifBlank { preset.defaultModel },
             responseStyle = style,
             preciseFormulaMode = sp.getBoolean(K_PRECISE_FORMULA, true),
@@ -319,14 +334,16 @@ object AiSettingsStore {
         )
     }
 
-    // Persists active AI execution mode, tier, private API, and precision/style configuration
+    // Persists active AI execution mode, tier, preset-scoped API key, and precision/style config
     fun save(context: Context, config: AiConfig) {
+        val cleanKey = config.apiKey.trim()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(K_EXEC_MODE, config.executionMode.name)
             .putString(K_TIER, config.activeTier.name)
             .putString(K_PRESET, config.preset.name)
             .putString(K_URL, config.apiBaseUrl.trim())
-            .putString(K_KEY, config.apiKey.trim())
+            .putString(K_KEY, cleanKey)
+            .putString("${K_KEY}_${config.preset.name}", cleanKey)
             .putString(K_MODEL, config.modelId.trim())
             .putString(K_STYLE, config.responseStyle.name)
             .putBoolean(K_PRECISE_FORMULA, config.preciseFormulaMode)
@@ -503,13 +520,21 @@ object AiModelTransferManager {
             val modelFile = AiSettingsStore.modelFile(appCtx, spec)
             val partFile = AiSettingsStore.partFile(appCtx, spec)
             next[spec.tier] = when {
-                AiSettingsStore.hasValidModelHeader(modelFile, spec) -> ModelTransferStatus(
-                    state = ModelDownloadState.READY,
-                    progressPercent = 100,
-                    downloadedBytes = modelFile.length(),
-                    totalBytes = modelFile.length(),
-                    message = "Ready offline (${AiSettingsStore.downloadedSizeMb(appCtx, spec)})"
-                )
+                AiSettingsStore.hasValidModelHeader(modelFile, spec) -> {
+                    val size = AiSettingsStore.downloadedSizeMb(appCtx, spec)
+                    val readyLabel = if (LocalModelRuntimeBridge.isNativeRuntimeAvailable()) {
+                        "Ready offline ($size)"
+                    } else {
+                        "Weights Cached • Semantic Mode ($size)"
+                    }
+                    ModelTransferStatus(
+                        state = ModelDownloadState.READY,
+                        progressPercent = 100,
+                        downloadedBytes = modelFile.length(),
+                        totalBytes = modelFile.length(),
+                        message = readyLabel
+                    )
+                }
                 partFile.exists() && partFile.length() > 0L -> ModelTransferStatus(
                     state = ModelDownloadState.PAUSED,
                     progressPercent = -1,
@@ -658,6 +683,12 @@ object AiModelTransferManager {
                 }
                 val cfg = AiSettingsStore.load(appCtx).copy(activeTier = spec.tier)
                 AiSettingsStore.save(appCtx, cfg)
+                val sizeLabel = AiSettingsStore.downloadedSizeMb(appCtx, spec)
+                val readyMsg = if (LocalModelRuntimeBridge.isNativeRuntimeAvailable()) {
+                    "Ready offline ($sizeLabel)"
+                } else {
+                    "Weights Cached • Semantic Mode ($sizeLabel)"
+                }
                 updateStatus(
                     spec.tier,
                     ModelTransferStatus(
@@ -665,7 +696,7 @@ object AiModelTransferManager {
                         progressPercent = 100,
                         downloadedBytes = target.length(),
                         totalBytes = target.length(),
-                        message = "Ready offline (${AiSettingsStore.downloadedSizeMb(appCtx, spec)})"
+                        message = readyMsg
                     )
                 )
                 withContext(Dispatchers.Main) {
@@ -773,6 +804,11 @@ object AiModelTransferManager {
                 val cfg = AiSettingsStore.load(appCtx).copy(activeTier = spec.tier)
                 AiSettingsStore.save(appCtx, cfg)
                 val sizeMsg = AiSettingsStore.downloadedSizeMb(appCtx, spec)
+                val importedMsg = if (LocalModelRuntimeBridge.isNativeRuntimeAvailable()) {
+                    "Imported locally ($sizeMsg)"
+                } else {
+                    "Imported • Semantic Mode ($sizeMsg)"
+                }
                 updateStatus(
                     spec.tier,
                     ModelTransferStatus(
@@ -780,7 +816,7 @@ object AiModelTransferManager {
                         progressPercent = 100,
                         downloadedBytes = target.length(),
                         totalBytes = target.length(),
-                        message = "Imported locally ($sizeMsg)"
+                        message = importedMsg
                     )
                 )
                 withContext(Dispatchers.Main) {

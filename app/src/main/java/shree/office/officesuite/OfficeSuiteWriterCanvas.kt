@@ -254,11 +254,13 @@ fun DocsEditorScreen(
             WsRichTextFormattingBar(uiState = scopedUiState)
         }
 
+        // Cache word count per block list change instead of rescanning every paragraph on selection/zoom/page updates
+        val cachedWordCount = remember(uiState.doc.blocks) { uiState.doc.countWords() }
         // Fixed unscaled bottom status bar
         WsWriterStatusBar(
             currentPage = uiState.currentPage,
             totalPages = uiState.totalPages,
-            wordCount = uiState.doc.countWords(),
+            wordCount = cachedWordCount,
             viewMode = uiState.viewMode,
             zoomPercent = uiState.zoomPercent,
             onOpenEditor = { uiState.onOpenDialog("EDITOR") },

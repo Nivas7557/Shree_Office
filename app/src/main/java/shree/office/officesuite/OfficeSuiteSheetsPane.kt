@@ -33,7 +33,15 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
@@ -53,83 +61,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import shree.office.model.RibbonDockPosition
+import shree.office.model.SheetWorkbook
 import shree.office.model.SuiteRibbonConfig
 import shree.office.engine.PrintEngine
 import shree.office.ui.components.WsAiFloatingFab
 import shree.office.ui.components.twoFingerPinchZoom
 import kotlin.math.roundToInt
 
-// Host bridge isolating Sheets workspace composables from OfficeSuiteApp.kt so ART verifies compact DEX methods cleanly.
+// Stable state-holder bridge isolating Sheets workspace composables from OfficeSuiteApp.kt so cell taps recompose only affected grid/bar subtrees.
+@Stable
 internal class WsSheetsHostBridge(
     val context: Context,
     val clipboardManager: ClipboardManager,
-    val keyboard: SoftwareKeyboardController?,
-    val focusManager: FocusManager,
-    val palette: WsPalette,
-    val excelRibbonConfig: SuiteRibbonConfig,
-    val ribbonDockPosition: RibbonDockPosition,
-    val ribbonPinned: Boolean,
-    val transientRibbonOpen: Boolean,
-    val sheetsTab: WsSheetsRibbonTab,
-    val visibleSheetsTabs: List<WsSheetsRibbonTab>,
-    val sheets: SnapshotStateList<WsSheetData>,
-    val activeSheetIndex: Int,
-    val currentSheet: WsSheetData,
-    val selectedRow: Int,
-    val selectedCol: Int,
-    val selectedKey: String,
-    val selectedStyle: WsCellStyle,
-    val selectedFullRow: Int?,
-    val selectedFullCol: Int?,
-    val selectedRowRange: IntRange?,
-    val selectedColRange: IntRange?,
-    val selectedCellRange: WsCellRange?,
-    val selectAll: Boolean,
-    val isInlineEditing: Boolean,
-    val isFormulaBarFocused: Boolean,
-    val isImeOpen: Boolean,
-    val isSheetContextMenuOpen: Boolean,
-    val formulaText: String,
-    val evaluatedValues: Map<String, String>,
-    val clipboardVal: String,
-    val clipboardComputed: String,
-    val clipboardStyle: WsCellStyle?,
-    val sheetFormatPainterStyle: WsCellStyle?,
-    val lastInsertRowCounts: SnapshotStateMap<String, Int>,
-    val lastInsertColCounts: SnapshotStateMap<String, Int>,
-    val activeDrawTool: WsDrawTool,
-    val viewMode: WsSheetViewMode,
-    val zoomPercent: Int,
-    val showFormulas: Boolean,
-    val pageSetup: WsPageSetup,
-    val tracePrecedents: Set<String>,
-    val traceDependents: Set<String>,
-    val escDismissSignal: Int,
-    val liveSelectionStatus: String,
-    val onSetRibbonPinned: (Boolean) -> Unit,
-    val onSetTransientRibbonOpen: (Boolean) -> Unit,
+    initialKeyboard: SoftwareKeyboardController?,
+    initialFocusManager: FocusManager,
+    initialPalette: WsPalette,
+    initialExcelRibbonConfig: SuiteRibbonConfig,
+    initialRibbonDockPosition: RibbonDockPosition,
+    initialVisibleSheetsTabs: List<WsSheetsRibbonTab>,
+    initialWorkbook: SheetWorkbook,
+    val onUpdateWorkbookAction: (SheetWorkbook) -> Unit,
     val onToggleRibbonDock: () -> Unit,
-    val onSetSheetsTab: (WsSheetsRibbonTab) -> Unit,
-    val onSetActiveSheetIndex: (Int) -> Unit,
-    val onSetSelectedRow: (Int) -> Unit,
-    val onSetSelectedCol: (Int) -> Unit,
-    val onSetSelectedRowRange: (IntRange?) -> Unit,
-    val onSetSelectedColRange: (IntRange?) -> Unit,
-    val onSetSelectedCellRange: (WsCellRange?) -> Unit,
-    val onSetSelectAll: (Boolean) -> Unit,
-    val onSetIsInlineEditing: (Boolean) -> Unit,
-    val onSetIsFormulaBarFocused: (Boolean) -> Unit,
-    val onSetIsSheetContextMenuOpen: (Boolean) -> Unit,
-    val onSetFormulaText: (String) -> Unit,
-    val onSetClipboard: (String, String, WsCellStyle?) -> Unit,
-    val onSetSheetFormatPainterStyle: (WsCellStyle?) -> Unit,
-    val onSetActiveDrawTool: (WsDrawTool) -> Unit,
-    val onSetViewMode: (WsSheetViewMode) -> Unit,
-    val onSetZoomPercent: (Int) -> Unit,
-    val onSetShowFormulas: (Boolean) -> Unit,
-    val onSetTracePrecedents: (Set<String>) -> Unit,
-    val onSetTraceDependents: (Set<String>) -> Unit,
-    val onSetCustomStatusMsg: (String?) -> Unit,
     val onOpenBackstageRecent: () -> Unit,
     val onOpenPrintPreview: () -> Unit,
     val onOpenLinkDialog: (String?) -> Unit,
@@ -155,23 +107,382 @@ internal class WsSheetsHostBridge(
     val onPickPicture: () -> Unit,
     val onImportFile: () -> Unit,
     val onShare: () -> Unit,
-    val onToast: (String) -> Unit,
-    val onPushWorkbook: () -> Unit,
-    private val onMutateSheet: ((WsSheetData) -> WsSheetData) -> Unit,
-    private val onMutatePageSetup: ((WsPageSetup) -> WsPageSetup) -> Unit,
-    val onGuardEditable: () -> Boolean,
-    val onCommitPendingCell: () -> Unit,
-    val onSelectCell: (Int, Int) -> Unit,
-    val onPerformEscKey: () -> Unit,
-    val onPerformTabKey: () -> Unit,
-    val onPerformEnterKey: () -> Unit,
-    val onCopyCellRangeToClipboard: (WsCellRange) -> Unit,
-    val onCopyRowToClipboard: (Int) -> Unit,
-    val onCopyColToClipboard: (Int) -> Unit,
-    val onInsertFormulaHelper: (String) -> Unit
+    val onToast: (String) -> Unit
 ) {
-    fun mutateSheet(transform: (WsSheetData) -> WsSheetData) = onMutateSheet(transform)
-    fun mutatePageSetup(transform: (WsPageSetup) -> WsPageSetup) = onMutatePageSetup(transform)
+    // Host-synchronized UI services & theme props
+    var keyboard by mutableStateOf(initialKeyboard)
+    var focusManager by mutableStateOf(initialFocusManager)
+    var palette by mutableStateOf(initialPalette)
+    var excelRibbonConfig by mutableStateOf(initialExcelRibbonConfig)
+    var ribbonDockPosition by mutableStateOf(initialRibbonDockPosition)
+    var visibleSheetsTabs by mutableStateOf(initialVisibleSheetsTabs)
+    var isImeOpen by mutableStateOf(false)
+
+    // Ribbon chrome & toolbar state
+    var ribbonPinned by mutableStateOf(true)
+    var transientRibbonOpen by mutableStateOf(false)
+    var sheetsTab by mutableStateOf(WsSheetsRibbonTab.HOME)
+
+    // Workbook & active sheet data state
+    var workbook by mutableStateOf(initialWorkbook)
+    var lastPushedWorkbook: SheetWorkbook? = null
+    val sheets: SnapshotStateList<WsSheetData> = mutableStateListOf<WsSheetData>().apply {
+        addAll(initialWorkbook.sheets.map { it.toWsSheetData(initialWorkbook.namedRanges) }.ifEmpty { listOf(WsSheetData("s1", "Sheet1")) })
+    }
+    var activeSheetIndex by mutableIntStateOf(
+        initialWorkbook.activeSheetIndex.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
+    )
+    val currentSheet: WsSheetData
+        get() = sheets.getOrElse(activeSheetIndex) { sheets.first() }
+
+    // Active cell & range selection state
+    var selectedRow by mutableIntStateOf(0)
+    var selectedCol by mutableIntStateOf(0)
+    val selectedKey: String
+        get() = wsCellKey(selectedRow, selectedCol)
+    val selectedStyle: WsCellStyle
+        get() = currentSheet.styles[selectedKey] ?: WsCellStyle()
+    val selectedFullRow: Int?
+        get() = selectedRowRange?.first
+    val selectedFullCol: Int?
+        get() = selectedColRange?.first
+    var selectedRowRange by mutableStateOf<IntRange?>(null)
+    var selectedColRange by mutableStateOf<IntRange?>(null)
+    var selectedCellRange by mutableStateOf<WsCellRange?>(null)
+    var selectAll by mutableStateOf(false)
+    var isInlineEditing by mutableStateOf(false)
+    var isFormulaBarFocused by mutableStateOf(false)
+    var isSheetContextMenuOpen by mutableStateOf(false)
+    var formulaText by mutableStateOf(currentSheet.cells[selectedKey].orEmpty())
+
+    // Incremental DAG formula evaluation state updated strictly on sheet content changes
+    val incrementalEvaluator = WsIncrementalFormulaEvaluator()
+    var evaluatedValues by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    // Internal clipboard & format painter state
+    var clipboardVal by mutableStateOf("")
+    var clipboardComputed by mutableStateOf("")
+    var clipboardStyle by mutableStateOf<WsCellStyle?>(null)
+    var sheetFormatPainterStyle by mutableStateOf<WsCellStyle?>(null)
+    val lastInsertRowCounts: SnapshotStateMap<String, Int> = mutableStateMapOf()
+    val lastInsertColCounts: SnapshotStateMap<String, Int> = mutableStateMapOf()
+
+    // Grid view, draw & audit overlay state
+    var activeDrawTool by mutableStateOf(WsDrawTool.SELECT)
+    var viewMode by mutableStateOf(WsSheetViewMode.NORMAL)
+    var zoomPercent by mutableIntStateOf(100)
+    var showFormulas by mutableStateOf(false)
+    val pageSetup: WsPageSetup
+        get() = currentSheet.pageSetup
+    var tracePrecedents by mutableStateOf<Set<String>>(emptySet())
+    var traceDependents by mutableStateOf<Set<String>>(emptySet())
+    var escDismissSignal by mutableIntStateOf(0)
+    var customStatusMsg by mutableStateOf<String?>(null)
+
+    init {
+        // Evaluate initial workbook formulas once without triggering extra passes
+        recomputeEvaluated(workbook)
+    }
+
+    // Computes live selection math summary dynamically for the bottom status bar
+    val liveSelectionStatus: String
+        get() = customStatusMsg ?: currentSheet.computeSelectionStatus(
+            selectedRow = selectedRow,
+            selectedCol = selectedCol,
+            selectedFullRow = selectedFullRow,
+            selectedFullCol = selectedFullCol,
+            selectAll = selectAll,
+            evaluated = evaluatedValues,
+            selectedRowRange = selectedRowRange,
+            selectedColRange = selectedColRange,
+            selectedCellRange = selectedCellRange
+        )
+
+    // Re-evaluates active sheet formulas only when workbook data or active sheet changes
+    fun recomputeEvaluated(sourceWb: SheetWorkbook = workbook.updateFromWsSheets(sheets.toList(), activeSheetIndex)) {
+        val active = currentSheet
+        evaluatedValues = incrementalEvaluator.evaluate(
+            workbook = sourceWb,
+            sheetIndex = activeSheetIndex,
+            cells = active.cells,
+            namedRanges = active.namedRanges
+        )
+    }
+
+    // Applies external workbook updates (such as Undo/Redo) while skipping self-pushed echoes
+    fun syncFromExternalWorkbook(nextWb: SheetWorkbook) {
+        workbook = nextWb
+        if (nextWb === lastPushedWorkbook) return
+        val mapped = nextWb.sheets.map { it.toWsSheetData(nextWb.namedRanges) }
+        if (mapped.isNotEmpty() && mapped != sheets.toList()) {
+            sheets.clear()
+            sheets.addAll(mapped)
+            activeSheetIndex = nextWb.activeSheetIndex.coerceIn(0, sheets.lastIndex)
+            formulaText = sheets[activeSheetIndex].cells[wsCellKey(selectedRow, selectedCol)].orEmpty()
+            isInlineEditing = false
+            selectedCellRange = null
+            recomputeEvaluated(nextWb)
+        }
+    }
+
+    // Mutates workbook state, refreshes evaluated values, and notifies persistent tab storage
+    fun pushWorkbook() {
+        val nextWb = workbook.updateFromWsSheets(sheets.toList(), activeSheetIndex)
+        lastPushedWorkbook = nextWb
+        workbook = nextWb
+        recomputeEvaluated(nextWb)
+        onUpdateWorkbookAction(nextWb)
+    }
+
+    // Applies an immutable transform to the active worksheet and commits to workbook history
+    fun mutateSheet(transform: (WsSheetData) -> WsSheetData) {
+        val next = transform(sheets[activeSheetIndex])
+        sheets[activeSheetIndex] = next
+        pushWorkbook()
+    }
+
+    // Applies a page setup mutation cleanly to the active worksheet
+    fun mutatePageSetup(transform: (WsPageSetup) -> WsPageSetup) {
+        mutateSheet { s -> s.copy(pageSetup = transform(s.pageSetup)) }
+    }
+
+    // Blocks cell/structure edits when active worksheet protection is enabled
+    fun guardEditable(): Boolean {
+        if (currentSheet.isProtected) {
+            onToast("Sheet is protected — unprotect in Review tab to edit")
+            return false
+        }
+        return true
+    }
+
+    // Commits pending formula/inline edit into the worksheet if valid and changed
+    fun commitPendingCell(row: Int = selectedRow, col: Int = selectedCol) {
+        val key = wsCellKey(row, col)
+        val latest = currentSheet
+        val existing = latest.cells[key].orEmpty()
+        if (formulaText != existing && latest.isProtected) {
+            formulaText = existing
+            isInlineEditing = false
+            onToast("Sheet is protected — unprotect in Review tab to edit")
+            return
+        }
+        val rule = latest.validations[key]
+        if (rule?.type == "NUMBER" && formulaText.isNotBlank()) {
+            val v = formulaText.toDoubleOrNull()
+            if (v == null || (rule.minVal != null && v < rule.minVal) || (rule.maxVal != null && v > rule.maxVal)) {
+                onToast("Invalid value (allowed ${rule.minVal ?: "-∞"}..${rule.maxVal ?: "∞"})")
+                return
+            }
+        }
+        if (formulaText != existing) {
+            mutateSheet { s ->
+                val map = s.cells.toMutableMap()
+                if (formulaText.isEmpty()) map.remove(key) else map[key] = formulaText
+                s.copy(cells = map)
+            }
+        }
+        isInlineEditing = false
+    }
+
+    // Selects target cell immediately with pending edit commit & optional Format Painter apply
+    fun selectCell(r: Int, c: Int) {
+        if (r != selectedRow || c != selectedCol) {
+            commitPendingCell(selectedRow, selectedCol)
+        }
+        val latest = currentSheet
+        val maxR = (latest.effectiveRowCount() - 1).coerceAtLeast(0)
+        val maxC = (latest.effectiveColCount() - 1).coerceAtLeast(0)
+        val nextR = r.coerceIn(0, maxR)
+        val nextC = c.coerceIn(0, maxC)
+        selectedRow = nextR
+        selectedCol = nextC
+        selectedRowRange = null
+        selectedColRange = null
+        selectedCellRange = null
+        selectAll = false
+        customStatusMsg = null
+        val targetKey = wsCellKey(nextR, nextC)
+        val paintStyle = sheetFormatPainterStyle
+        if (paintStyle != null && !latest.isProtected) {
+            mutateSheet { s -> s.copy(styles = s.styles + (targetKey to paintStyle)) }
+            sheetFormatPainterStyle = null
+            onToast("Applied format to $targetKey")
+        }
+        formulaText = currentSheet.cells[targetKey].orEmpty()
+    }
+
+    // Reverts active edit, dismisses contextual menus, and clears selections
+    fun performEscKey() {
+        escDismissSignal++
+        if (isInlineEditing || isFormulaBarFocused || formulaText != currentSheet.cells[selectedKey].orEmpty()) {
+            formulaText = currentSheet.cells[selectedKey].orEmpty()
+            isInlineEditing = false
+        }
+        selectedRowRange = null
+        selectedColRange = null
+        selectedCellRange = null
+        selectAll = false
+        sheetFormatPainterStyle = null
+        isFormulaBarFocused = false
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+    }
+
+    // Commits current cell and advances selection rightward across columns
+    fun performTabKey() {
+        val keepInlineEdit = isInlineEditing
+        escDismissSignal++
+        commitPendingCell()
+        val maxC = (currentSheet.effectiveColCount() - 1).coerceAtLeast(0)
+        val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
+        val (nextR, nextC) = if (selectedCol < maxC) {
+            selectedRow to (selectedCol + 1)
+        } else {
+            (selectedRow + 1).coerceAtMost(maxR) to 0
+        }
+        selectCell(nextR, nextC)
+        if (keepInlineEdit && !currentSheet.isProtected) {
+            isInlineEditing = true
+        }
+    }
+
+    // Commits pending cell input and advances selection down one row
+    fun performEnterKey() {
+        val keepInlineEdit = isInlineEditing
+        escDismissSignal++
+        commitPendingCell()
+        val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
+        val nextR = (selectedRow + 1).coerceAtMost(maxR)
+        selectCell(nextR, selectedCol)
+        if (keepInlineEdit && !currentSheet.isProtected) {
+            isInlineEditing = true
+        }
+    }
+
+    // Copies rectangular range values to internal & Android clipboards
+    fun copyCellRangeToClipboard(rng: WsCellRange) {
+        val n = rng.normalized()
+        val originKey = wsCellKey(n.startRow, n.startCol)
+        clipboardVal = currentSheet.cells[originKey].orEmpty()
+        clipboardComputed = evaluatedValues[originKey] ?: clipboardVal
+        clipboardStyle = currentSheet.styles[originKey]
+        val tsv = buildString {
+            for (r in n.startRow..n.endRow) {
+                if (r > n.startRow) append('\n')
+                for (c in n.startCol..n.endCol) {
+                    if (c > n.startCol) append('\t')
+                    val k = wsCellKey(r, c)
+                    append(evaluatedValues[k] ?: currentSheet.cells[k].orEmpty())
+                }
+            }
+        }
+        clipboardManager.setText(AnnotatedString(tsv))
+        onToast("Copied ${n.formatRef()}")
+    }
+
+    // Copies populated cells from a full row into internal & Android clipboards
+    fun copyRowToClipboard(rowIdx: Int) {
+        val maxCol = (currentSheet.cells.keys.mapNotNull { wsParseCellKey(it) }
+            .filter { it.first == rowIdx }.maxOfOrNull { it.second } ?: 0).coerceAtMost(25)
+        val firstPopCol = (0..maxCol).firstOrNull { !currentSheet.cells[wsCellKey(rowIdx, it)].isNullOrBlank() } ?: 0
+        val seedKey = wsCellKey(rowIdx, firstPopCol)
+        clipboardVal = currentSheet.cells[seedKey].orEmpty()
+        clipboardComputed = evaluatedValues[seedKey] ?: clipboardVal
+        clipboardStyle = currentSheet.styles[seedKey]
+        val tsv = (0..maxCol).joinToString("\t") { cc ->
+            val k = wsCellKey(rowIdx, cc)
+            evaluatedValues[k] ?: currentSheet.cells[k].orEmpty()
+        }
+        clipboardManager.setText(AnnotatedString(tsv))
+        onToast("Copied Row ${rowIdx + 1}")
+    }
+
+    // Copies populated cells from a full column into internal & Android clipboards
+    fun copyColToClipboard(colIdx: Int) {
+        val maxRow = (currentSheet.cells.keys.mapNotNull { wsParseCellKey(it) }
+            .filter { it.second == colIdx }.maxOfOrNull { it.first } ?: 0).coerceAtMost(60)
+        val firstPopRow = (0..maxRow).firstOrNull { !currentSheet.cells[wsCellKey(it, colIdx)].isNullOrBlank() } ?: 0
+        val seedKey = wsCellKey(firstPopRow, colIdx)
+        clipboardVal = currentSheet.cells[seedKey].orEmpty()
+        clipboardComputed = evaluatedValues[seedKey] ?: clipboardVal
+        clipboardStyle = currentSheet.styles[seedKey]
+        val tsv = (0..maxRow).joinToString("\n") { rr ->
+            val k = wsCellKey(rr, colIdx)
+            evaluatedValues[k] ?: currentSheet.cells[k].orEmpty()
+        }
+        clipboardManager.setText(AnnotatedString(tsv))
+        onToast("Copied Column ${wsColLetter(colIdx)}")
+    }
+
+    // Inserts auto-detected formula helper expression into selected cell
+    fun insertFormulaHelper(rawFn: String) {
+        val isAuto = rawFn.startsWith("AUTO_")
+        val fn = rawFn.removePrefix("AUTO_")
+        val expr = if (isAuto) {
+            val range = currentSheet.autoDetectRange(selectedRow, selectedCol, evaluatedValues)
+            "=$fn($range)"
+        } else {
+            when (fn) {
+                "SUM", "AVERAGE", "COUNT", "MIN", "MAX", "MEDIAN", "STDEV", "UNIQUE" -> {
+                    val range = currentSheet.autoDetectRange(selectedRow, selectedCol, evaluatedValues)
+                    "=$fn($range)"
+                }
+                "IF" -> "=IF(A1>0, \"Yes\", \"No\")"
+                "PMT" -> "=PMT(0.08/12, 12, -10000)"
+                "TODAY" -> "=TODAY()"
+                "NOW" -> "=NOW()"
+                else -> "=$fn()"
+            }
+        }
+        formulaText = expr
+        if (isAuto || fn in setOf("TODAY", "NOW", "SUM", "AVERAGE", "COUNT", "MIN", "MAX")) {
+            commitPendingCell()
+            onToast("Applied $expr")
+        } else {
+            isInlineEditing = true
+        }
+    }
+
+    // Setter helpers preserving clean sub-pane call sites
+    val onSetRibbonPinned: (Boolean) -> Unit = { ribbonPinned = it }
+    val onSetTransientRibbonOpen: (Boolean) -> Unit = { transientRibbonOpen = it }
+    val onSetSheetsTab: (WsSheetsRibbonTab) -> Unit = { sheetsTab = it }
+    val onSetActiveSheetIndex: (Int) -> Unit = { activeSheetIndex = it }
+    val onSetSelectedRow: (Int) -> Unit = { selectedRow = it }
+    val onSetSelectedCol: (Int) -> Unit = { selectedCol = it }
+    val onSetSelectedRowRange: (IntRange?) -> Unit = { selectedRowRange = it }
+    val onSetSelectedColRange: (IntRange?) -> Unit = { selectedColRange = it }
+    val onSetSelectedCellRange: (WsCellRange?) -> Unit = { selectedCellRange = it }
+    val onSetSelectAll: (Boolean) -> Unit = { selectAll = it }
+    val onSetIsInlineEditing: (Boolean) -> Unit = { isInlineEditing = it }
+    val onSetIsFormulaBarFocused: (Boolean) -> Unit = { isFormulaBarFocused = it }
+    val onSetIsSheetContextMenuOpen: (Boolean) -> Unit = { isSheetContextMenuOpen = it }
+    val onSetFormulaText: (String) -> Unit = { formulaText = it }
+    val onSetClipboard: (String, String, WsCellStyle?) -> Unit = { valStr, computedStr, st ->
+        clipboardVal = valStr
+        clipboardComputed = computedStr
+        clipboardStyle = st
+    }
+    val onSetSheetFormatPainterStyle: (WsCellStyle?) -> Unit = { sheetFormatPainterStyle = it }
+    val onSetActiveDrawTool: (WsDrawTool) -> Unit = { activeDrawTool = it }
+    val onSetViewMode: (WsSheetViewMode) -> Unit = { viewMode = it }
+    val onSetZoomPercent: (Int) -> Unit = { zoomPercent = it }
+    val onSetShowFormulas: (Boolean) -> Unit = { showFormulas = it }
+    val onSetTracePrecedents: (Set<String>) -> Unit = { tracePrecedents = it }
+    val onSetTraceDependents: (Set<String>) -> Unit = { traceDependents = it }
+    val onSetCustomStatusMsg: (String?) -> Unit = { customStatusMsg = it }
+    val onPushWorkbook: () -> Unit = ::pushWorkbook
+    val onGuardEditable: () -> Boolean = ::guardEditable
+    val onCommitPendingCell: () -> Unit = { commitPendingCell() }
+    val onSelectCell: (Int, Int) -> Unit = ::selectCell
+    val onPerformEscKey: () -> Unit = ::performEscKey
+    val onPerformTabKey: () -> Unit = ::performTabKey
+    val onPerformEnterKey: () -> Unit = ::performEnterKey
+    val onCopyCellRangeToClipboard: (WsCellRange) -> Unit = ::copyCellRangeToClipboard
+    val onCopyRowToClipboard: (Int) -> Unit = ::copyRowToClipboard
+    val onCopyColToClipboard: (Int) -> Unit = ::copyColToClipboard
+    val onInsertFormulaHelper: (String) -> Unit = ::insertFormulaHelper
 }
 
 @Composable
@@ -303,12 +614,10 @@ private fun WsSheetsRibbonChrome(
 
 @Composable
 private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
-    val currentSheet = bridge.currentSheet
-    val selectedKey = bridge.selectedKey
-    val selectedRow = bridge.selectedRow
-    val selectedCol = bridge.selectedCol
+    // Derive active sheet and style cleanly so moving between similarly styled cells skips ribbon recomposition
+    val currentSheet by remember(bridge) { derivedStateOf { bridge.currentSheet } }
+    val activeStyle by remember(bridge) { derivedStateOf { bridge.selectedStyle } }
     val sheets = bridge.sheets
-    val evaluatedValues = bridge.evaluatedValues
 
     AnimatedContent(
         targetState = bridge.sheetsTab,
@@ -318,7 +627,7 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
         WsSheetsRibbon(
             tab = currentRibbon,
             ribbonConfig = bridge.excelRibbonConfig,
-            activeStyle = bridge.selectedStyle,
+            activeStyle = activeStyle,
             activeDrawTool = bridge.activeDrawTool,
             pageSetup = bridge.pageSetup,
             showGridlines = currentSheet.showGridlines,
@@ -335,29 +644,29 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                     val nextStyles = s.styles.toMutableMap()
                     when (mode) {
                         "ALL" -> {
-                            if (bridge.clipboardVal.isEmpty()) nextCells.remove(selectedKey) else nextCells[selectedKey] = bridge.clipboardVal
-                            bridge.clipboardStyle?.let { nextStyles[selectedKey] = it }
+                            if (bridge.clipboardVal.isEmpty()) nextCells.remove(bridge.selectedKey) else nextCells[bridge.selectedKey] = bridge.clipboardVal
+                            bridge.clipboardStyle?.let { nextStyles[bridge.selectedKey] = it }
                         }
                         "VALUES" -> {
-                            if (bridge.clipboardComputed.isEmpty()) nextCells.remove(selectedKey) else nextCells[selectedKey] = bridge.clipboardComputed
+                            if (bridge.clipboardComputed.isEmpty()) nextCells.remove(bridge.selectedKey) else nextCells[bridge.selectedKey] = bridge.clipboardComputed
                         }
                         "FORMULAS" -> {
-                            if (bridge.clipboardVal.isEmpty()) nextCells.remove(selectedKey) else nextCells[selectedKey] = bridge.clipboardVal
+                            if (bridge.clipboardVal.isEmpty()) nextCells.remove(bridge.selectedKey) else nextCells[bridge.selectedKey] = bridge.clipboardVal
                         }
                         "FORMAT" -> {
-                            bridge.clipboardStyle?.let { nextStyles[selectedKey] = it }
+                            bridge.clipboardStyle?.let { nextStyles[bridge.selectedKey] = it }
                         }
                     }
                     s.copy(cells = nextCells, styles = nextStyles)
                 }
-                bridge.onSetFormulaText(sheets[bridge.activeSheetIndex].cells[selectedKey].orEmpty())
+                bridge.onSetFormulaText(sheets[bridge.activeSheetIndex].cells[bridge.selectedKey].orEmpty())
                 bridge.onToast("Pasted ($mode)")
             },
             onCut = {
                 if (!bridge.onGuardEditable()) return@WsSheetsRibbon
-                val raw = currentSheet.cells[selectedKey].orEmpty()
-                bridge.onSetClipboard(raw, evaluatedValues[selectedKey] ?: raw, currentSheet.styles[selectedKey])
-                bridge.mutateSheet { it.copy(cells = it.cells - selectedKey) }
+                val raw = currentSheet.cells[bridge.selectedKey].orEmpty()
+                bridge.onSetClipboard(raw, bridge.evaluatedValues[bridge.selectedKey] ?: raw, currentSheet.styles[bridge.selectedKey])
+                bridge.mutateSheet { it.copy(cells = it.cells - bridge.selectedKey) }
                 bridge.onSetFormulaText("")
             },
             onCopy = {
@@ -365,11 +674,11 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                 if (rng != null) {
                     bridge.onCopyCellRangeToClipboard(rng)
                 } else {
-                    val raw = currentSheet.cells[selectedKey].orEmpty()
-                    val comp = evaluatedValues[selectedKey] ?: raw
-                    bridge.onSetClipboard(raw, comp, currentSheet.styles[selectedKey])
+                    val raw = currentSheet.cells[bridge.selectedKey].orEmpty()
+                    val comp = bridge.evaluatedValues[bridge.selectedKey] ?: raw
+                    bridge.onSetClipboard(raw, comp, currentSheet.styles[bridge.selectedKey])
                     bridge.clipboardManager.setText(AnnotatedString(comp))
-                    bridge.onToast("Copied $selectedKey")
+                    bridge.onToast("Copied ${bridge.selectedKey}")
                 }
             },
             onToggleFormatPainter = {
@@ -377,7 +686,7 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                     bridge.onSetSheetFormatPainterStyle(null)
                     bridge.onToast("Format Painter canceled")
                 } else {
-                    bridge.onSetSheetFormatPainterStyle(currentSheet.styles[selectedKey] ?: WsCellStyle())
+                    bridge.onSetSheetFormatPainterStyle(currentSheet.styles[bridge.selectedKey] ?: WsCellStyle())
                     bridge.onToast("Format Painter ready — tap a cell to apply")
                 }
             },
@@ -385,6 +694,9 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                 if (!bridge.onGuardEditable()) return@WsSheetsRibbon
                 bridge.mutateSheet { s ->
                     val next = s.styles.toMutableMap()
+                    val cellRange = bridge.selectedCellRange
+                    val rowRange = bridge.selectedRowRange
+                    val colRange = bridge.selectedColRange
                     val targets = when {
                         bridge.selectAll -> {
                             val maxR = minOf(maxOf(s.effectiveRowCount(), 45), 80)
@@ -397,30 +709,28 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                                 }
                             }
                         }
-                        bridge.selectedCellRange != null -> bridge.selectedCellRange.cellKeys()
-                        bridge.selectedRowRange != null -> {
-                            val rRange = bridge.selectedRowRange
+                        cellRange != null -> cellRange.cellKeys()
+                        rowRange != null -> {
                             val maxC = maxOf(s.effectiveColCount(), 16)
                             buildSet {
-                                for (rr in rRange) {
+                                for (rr in rowRange) {
                                     for (cc in 0 until maxC) add(wsCellKey(rr, cc))
                                 }
-                                s.cells.keys.filter { (wsParseCellKey(it)?.first ?: -1) in rRange }.forEach(::add)
-                                s.styles.keys.filter { (wsParseCellKey(it)?.first ?: -1) in rRange }.forEach(::add)
+                                s.cells.keys.filter { (wsParseCellKey(it)?.first ?: -1) in rowRange }.forEach(::add)
+                                s.styles.keys.filter { (wsParseCellKey(it)?.first ?: -1) in rowRange }.forEach(::add)
                             }
                         }
-                        bridge.selectedColRange != null -> {
-                            val cRange = bridge.selectedColRange
+                        colRange != null -> {
                             val maxR = maxOf(s.effectiveRowCount(), 45)
                             buildSet {
-                                for (cc in cRange) {
+                                for (cc in colRange) {
                                     for (rr in 0 until maxR) add(wsCellKey(rr, cc))
                                 }
-                                s.cells.keys.filter { (wsParseCellKey(it)?.second ?: -1) in cRange }.forEach(::add)
-                                s.styles.keys.filter { (wsParseCellKey(it)?.second ?: -1) in cRange }.forEach(::add)
+                                s.cells.keys.filter { (wsParseCellKey(it)?.second ?: -1) in colRange }.forEach(::add)
+                                s.styles.keys.filter { (wsParseCellKey(it)?.second ?: -1) in colRange }.forEach(::add)
                             }
                         }
-                        else -> setOf(selectedKey)
+                        else -> setOf(bridge.selectedKey)
                     }
                     targets.forEach { key ->
                         val cur = next[key] ?: WsCellStyle()
@@ -443,22 +753,22 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                                         m.startCol <= normRange.endCol && m.endCol >= normRange.startCol
                                 })
                             } else {
-                                s.copy(merged = s.merged.filterNot { it.contains(selectedRow, selectedCol) })
+                                s.copy(merged = s.merged.filterNot { it.contains(bridge.selectedRow, bridge.selectedCol) })
                             }
                         }
                         normRange != null -> s.mergeCellRange(normRange, centerAlign = act == "MERGE_CENTER")
                         act == "MERGE_CENTER" || act == "MERGE_ACROSS" -> {
-                            val region = WsMergedRegion(selectedRow, selectedCol, selectedRow, (selectedCol + 1).coerceAtMost(maxC))
+                            val region = WsMergedRegion(bridge.selectedRow, bridge.selectedCol, bridge.selectedRow, (bridge.selectedCol + 1).coerceAtMost(maxC))
                             val st = s.styles.toMutableMap()
-                            val cur = st[selectedKey] ?: WsCellStyle()
-                            st[selectedKey] = if (act == "MERGE_CENTER") cur.copy(hAlign = WsHAlign.CENTER) else cur
-                            s.copy(merged = s.merged.filterNot { it.contains(selectedRow, selectedCol) } + region, styles = st)
+                            val cur = st[bridge.selectedKey] ?: WsCellStyle()
+                            st[bridge.selectedKey] = if (act == "MERGE_CENTER") cur.copy(hAlign = WsHAlign.CENTER) else cur
+                            s.copy(merged = s.merged.filterNot { it.contains(bridge.selectedRow, bridge.selectedCol) } + region, styles = st)
                         }
                         act == "MERGE_BLOCK" -> {
-                            val region = WsMergedRegion(selectedRow, selectedCol, (selectedRow + 1).coerceAtMost(maxR), (selectedCol + 1).coerceAtMost(maxC))
-                            s.copy(merged = s.merged.filterNot { it.contains(selectedRow, selectedCol) } + region)
+                            val region = WsMergedRegion(bridge.selectedRow, bridge.selectedCol, (bridge.selectedRow + 1).coerceAtMost(maxR), (bridge.selectedCol + 1).coerceAtMost(maxC))
+                            s.copy(merged = s.merged.filterNot { it.contains(bridge.selectedRow, bridge.selectedCol) } + region)
                         }
-                        else -> s.copy(merged = s.merged.filterNot { it.contains(selectedRow, selectedCol) })
+                        else -> s.copy(merged = s.merged.filterNot { it.contains(bridge.selectedRow, bridge.selectedCol) })
                     }
                 }
                 bridge.onToast(if (act == "UNMERGE") "Unmerged" else "Cells merged")
@@ -480,8 +790,8 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
             onInsertAction = { act ->
                 when {
                     act == "PIVOT" -> {
-                        val labelCol = (selectedCol - 1).coerceAtLeast(0)
-                        val pivot = currentSheet.buildPivotSheet("Pivot_${sheets.size}", labelCol, selectedCol, evaluatedValues)
+                        val labelCol = (bridge.selectedCol - 1).coerceAtLeast(0)
+                        val pivot = currentSheet.buildPivotSheet("Pivot_${sheets.size}", labelCol, bridge.selectedCol, bridge.evaluatedValues)
                         sheets.add(pivot)
                         bridge.onSetActiveSheetIndex(sheets.lastIndex)
                         bridge.onPushWorkbook()
@@ -500,31 +810,31 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                         bridge.onToast("Inserted $kind")
                     }
                     act == "SLICER" -> {
-                        bridge.mutateSheet { it.copy(slicerColumn = if (it.slicerColumn == selectedCol) null else selectedCol) }
-                        bridge.onToast(if (currentSheet.slicerColumn == selectedCol) "Slicer removed" else "Slicer added for Col ${wsColLetter(selectedCol)}")
+                        bridge.mutateSheet { it.copy(slicerColumn = if (it.slicerColumn == bridge.selectedCol) null else bridge.selectedCol) }
+                        bridge.onToast(if (currentSheet.slicerColumn == bridge.selectedCol) "Slicer removed" else "Slicer added for Col ${wsColLetter(bridge.selectedCol)}")
                     }
                     act == "SPARKLINE" -> {
-                        val pts = (0 until selectedCol).mapNotNull { cc ->
-                            (evaluatedValues[wsCellKey(selectedRow, cc)] ?: currentSheet.cells[wsCellKey(selectedRow, cc)])?.toFloatOrNull()
+                        val pts = (0 until bridge.selectedCol).mapNotNull { cc ->
+                            (bridge.evaluatedValues[wsCellKey(bridge.selectedRow, cc)] ?: currentSheet.cells[wsCellKey(bridge.selectedRow, cc)])?.toFloatOrNull()
                         }.ifEmpty { listOf(10f, 25f, 18f, 32f, 28f, 45f) }
-                        bridge.mutateSheet { it.copy(sparklines = it.sparklines + (selectedKey to pts)) }
-                        bridge.onToast("Sparkline added in $selectedKey")
+                        bridge.mutateSheet { it.copy(sparklines = it.sparklines + (bridge.selectedKey to pts)) }
+                        bridge.onToast("Sparkline added in ${bridge.selectedKey}")
                     }
                     act == "CTRL_BUTTON" || act == "CTRL_SLIDER" || act == "CTRL_SPIN" -> {
                         val kind = act.removePrefix("CTRL_")
-                        bridge.mutateSheet { it.copy(formControls = it.formControls + WsFormControl("fc_${System.currentTimeMillis()}", kind, selectedKey, "$kind → $selectedKey")) }
-                        bridge.onToast("$kind linked to $selectedKey")
+                        bridge.mutateSheet { it.copy(formControls = it.formControls + WsFormControl("fc_${System.currentTimeMillis()}", kind, bridge.selectedKey, "$kind → ${bridge.selectedKey}")) }
+                        bridge.onToast("$kind linked to ${bridge.selectedKey}")
                     }
                     act == "CHECKBOX" -> {
                         bridge.mutateSheet { s ->
-                            val togglingOff = selectedKey in s.checkboxes
-                            val nextChecks = if (togglingOff) s.checkboxes - selectedKey else s.checkboxes + selectedKey
-                            val nextCells = if (!togglingOff && s.cells[selectedKey].isNullOrBlank()) s.cells + (selectedKey to "FALSE") else s.cells
+                            val togglingOff = bridge.selectedKey in s.checkboxes
+                            val nextChecks = if (togglingOff) s.checkboxes - bridge.selectedKey else s.checkboxes + bridge.selectedKey
+                            val nextCells = if (!togglingOff && s.cells[bridge.selectedKey].isNullOrBlank()) s.cells + (bridge.selectedKey to "FALSE") else s.cells
                             s.copy(checkboxes = nextChecks, cells = nextCells)
                         }
                     }
                     act == "LINK" -> bridge.onOpenLinkDialog(null)
-                    act == "COMMENT" -> bridge.onOpenCommentDialog(selectedKey)
+                    act == "COMMENT" -> bridge.onOpenCommentDialog(bridge.selectedKey)
                     act == "TEXTBOX" -> bridge.onOpenTextBoxDialog()
                     act == "HEADER_FOOTER" -> bridge.onOpenHeaderFooterDialog()
                     act == "EQUATION" -> {
@@ -534,7 +844,7 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                 }
             },
             onInsertChart = { cType ->
-                val chart = currentSheet.buildChartFromColumn(cType, selectedCol, evaluatedValues)
+                val chart = currentSheet.buildChartFromColumn(cType, bridge.selectedCol, bridge.evaluatedValues)
                 bridge.mutateSheet { it.copy(charts = it.charts + chart) }
                 bridge.onToast("${cType.label} chart created")
             },
@@ -549,8 +859,8 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
             onOpenPrintPreview = { bridge.onCommitPendingCell(); bridge.onOpenPrintPreview() },
             onPageBreakOp = { op ->
                 when (op) {
-                    "INSERT" -> { bridge.mutatePageSetup { it.copy(pageBreaks = it.pageBreaks + selectedRow) }; bridge.onSetViewMode(WsSheetViewMode.PAGE_BREAK); bridge.onToast("Page break at row ${selectedRow + 1}") }
-                    "REMOVE" -> { bridge.mutatePageSetup { it.copy(pageBreaks = it.pageBreaks - selectedRow, colPageBreaks = it.colPageBreaks - selectedCol) }; bridge.onToast("Break removed") }
+                    "INSERT" -> { bridge.mutatePageSetup { it.copy(pageBreaks = it.pageBreaks + bridge.selectedRow) }; bridge.onSetViewMode(WsSheetViewMode.PAGE_BREAK); bridge.onToast("Page break at row ${bridge.selectedRow + 1}") }
+                    "REMOVE" -> { bridge.mutatePageSetup { it.copy(pageBreaks = it.pageBreaks - bridge.selectedRow, colPageBreaks = it.colPageBreaks - bridge.selectedCol) }; bridge.onToast("Break removed") }
                     "RESET" -> { bridge.mutatePageSetup { it.copy(pageBreaks = emptySet(), colPageBreaks = emptySet()) }; bridge.onToast("All breaks reset") }
                 }
             },
@@ -558,7 +868,7 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                 val area = bridge.selectedCellRange?.takeUnless { it.isSingleCell }?.formatRef()
                     ?: bridge.selectedRowRange?.let { "A${it.first + 1}:${wsColLetter((currentSheet.effectiveColCount() - 1).coerceAtLeast(0))}${it.last + 1}" }
                     ?: bridge.selectedColRange?.let { "${wsColLetter(it.first)}1:${wsColLetter(it.last)}${currentSheet.effectiveRowCount()}" }
-                    ?: "A1:$selectedKey"
+                    ?: "A1:${bridge.selectedKey}"
                 bridge.mutatePageSetup { it.copy(printArea = if (set) area else null) }
                 bridge.onToast(if (set) "Print Area: $area" else "Print Area cleared")
             },
@@ -592,14 +902,14 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                         bridge.onToast("Created ${added.size} named range(s)")
                     }
                     act == "TRACE_PREC" -> {
-                        val precs = wsExtractPrecedents(currentSheet.cells[selectedKey].orEmpty())
+                        val precs = wsExtractPrecedents(currentSheet.cells[bridge.selectedKey].orEmpty())
                         bridge.onSetTracePrecedents(precs)
-                        bridge.onToast(if (precs.isEmpty()) "No precedents for $selectedKey" else "Tracing ${precs.size} precedent(s)")
+                        bridge.onToast(if (precs.isEmpty()) "No precedents for ${bridge.selectedKey}" else "Tracing ${precs.size} precedent(s)")
                     }
                     act == "TRACE_DEP" -> {
-                        val deps = currentSheet.findDependents(selectedKey)
+                        val deps = currentSheet.findDependents(bridge.selectedKey)
                         bridge.onSetTraceDependents(deps)
-                        bridge.onToast(if (deps.isEmpty()) "No dependents for $selectedKey" else "Tracing ${deps.size} dependent(s)")
+                        bridge.onToast(if (deps.isEmpty()) "No dependents for ${bridge.selectedKey}" else "Tracing ${deps.size} dependent(s)")
                     }
                     act == "CLEAR_TRACE" -> {
                         bridge.onSetTracePrecedents(emptySet())
@@ -612,11 +922,11 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
             },
             onSortColumn = { asc ->
                 if (!bridge.onGuardEditable()) return@WsSheetsRibbon
-                bridge.mutateSheet { it.sortByColumn(selectedCol, asc) }
-                bridge.onToast(if (asc) "Sorted ${wsColLetter(selectedCol)} A–Z" else "Sorted ${wsColLetter(selectedCol)} Z–A")
+                bridge.mutateSheet { it.sortByColumn(bridge.selectedCol, asc) }
+                bridge.onToast(if (asc) "Sorted ${wsColLetter(bridge.selectedCol)} A–Z" else "Sorted ${wsColLetter(bridge.selectedCol)} Z–A")
             },
             onToggleFilter = {
-                val targetHeader = currentSheet.detectBestFilterHeaderRow(selectedRow)
+                val targetHeader = currentSheet.detectBestFilterHeaderRow(bridge.selectedRow)
                 bridge.mutateSheet { s ->
                     val enabling = !s.hasFilter
                     s.copy(
@@ -640,9 +950,9 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                     "TEXT_TO_COLS" -> if (bridge.onGuardEditable()) bridge.onOpenTextToColsDialog()
                     "FLASH_FILL" -> {
                         if (!bridge.onGuardEditable()) return@WsSheetsRibbon
-                        val (next, cnt) = currentSheet.flashFillColumn(selectedCol)
+                        val (next, cnt) = currentSheet.flashFillColumn(bridge.selectedCol)
                         if (cnt > 0) { bridge.mutateSheet { next }; bridge.onToast("Flash filled $cnt row(s)") }
-                        else bridge.onToast("Add 1 example in $selectedKey beside source column")
+                        else bridge.onToast("Add 1 example in ${bridge.selectedKey} beside source column")
                     }
                     "REMOVE_DUPES" -> {
                         if (!bridge.onGuardEditable()) return@WsSheetsRibbon
@@ -653,7 +963,7 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                     "VALIDATION" -> if (bridge.onGuardEditable()) bridge.onOpenValidationDialog()
                     "GOAL_SEEK" -> if (bridge.onGuardEditable()) bridge.onOpenGoalSeekDialog()
                     "FORECAST" -> {
-                        val fc = currentSheet.buildForecastSheet("Forecast_${sheets.size}", selectedCol, evaluatedValues)
+                        val fc = currentSheet.buildForecastSheet("Forecast_${sheets.size}", bridge.selectedCol, bridge.evaluatedValues)
                         sheets.add(fc)
                         bridge.onSetActiveSheetIndex(sheets.lastIndex)
                         bridge.onPushWorkbook()
@@ -661,19 +971,19 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                     }
                     "GROUP" -> {
                         val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
-                        val rng = (selectedRow..(selectedRow + 3).coerceAtMost(maxR)).toSet()
+                        val rng = (bridge.selectedRow..(bridge.selectedRow + 3).coerceAtMost(maxR)).toSet()
                         bridge.mutateSheet { it.copy(groupedRows = it.groupedRows + rng) }
-                        bridge.onToast("Grouped rows ${selectedRow + 1}–${(selectedRow + 4).coerceAtMost(maxR + 1)}")
+                        bridge.onToast("Grouped rows ${bridge.selectedRow + 1}–${(bridge.selectedRow + 4).coerceAtMost(maxR + 1)}")
                     }
                     "UNGROUP" -> { bridge.mutateSheet { it.copy(groupedRows = emptySet(), groupCollapsed = false) }; bridge.onToast("Ungrouped rows") }
                     "SUBTOTAL" -> {
                         if (!bridge.onGuardEditable()) return@WsSheetsRibbon
-                        val range = currentSheet.autoDetectRange(selectedRow, selectedCol, evaluatedValues)
+                        val range = currentSheet.autoDetectRange(bridge.selectedRow, bridge.selectedCol, bridge.evaluatedValues)
                         val targetRow = (currentSheet.cells.keys.mapNotNull { wsParseCellKey(it)?.first }.maxOrNull() ?: 0) + 1
-                        val key = wsCellKey(targetRow, selectedCol)
+                        val key = wsCellKey(targetRow, bridge.selectedCol)
                         bridge.mutateSheet { s ->
                             s.copy(
-                                cells = s.cells + (key to "=SUM($range)") + (wsCellKey(targetRow, (selectedCol - 1).coerceAtLeast(0)) to "Subtotal"),
+                                cells = s.cells + (key to "=SUM($range)") + (wsCellKey(targetRow, (bridge.selectedCol - 1).coerceAtLeast(0)) to "Subtotal"),
                                 styles = s.styles + (key to WsCellStyle(bold = true, borderMode = WsBorderMode.THICK_BOX, fillColor = Color(0xFFF3F4F6)))
                             )
                         }
@@ -683,7 +993,7 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                     "HIDE_DETAIL" -> { bridge.mutateSheet { it.copy(groupCollapsed = true) }; bridge.onToast("Grouped rows collapsed") }
                     "OUTLINE_SETTINGS" -> bridge.onOpenPageSetupDialog()
                     "STATS" -> {
-                        val st = currentSheet.buildStatsSheet("Stats_${sheets.size}", selectedCol, evaluatedValues)
+                        val st = currentSheet.buildStatsSheet("Stats_${sheets.size}", bridge.selectedCol, bridge.evaluatedValues)
                         sheets.add(st)
                         bridge.onSetActiveSheetIndex(sheets.lastIndex)
                         bridge.onPushWorkbook()
@@ -694,28 +1004,31 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
             onInsertRowOrCol = { op ->
                 if (op != "SHEET_INSERT" && !bridge.onGuardEditable()) return@WsSheetsRibbon
                 when (op) {
-                    "ROW_INSERT" -> { bridge.mutateSheet { it.insertRowAt(selectedRow) }; bridge.onToast("Inserted row") }
+                    "ROW_INSERT" -> { bridge.mutateSheet { it.insertRowAt(bridge.selectedRow) }; bridge.onToast("Inserted row") }
                     "ROW_DELETE" -> {
-                        val rRng = bridge.selectedRowRange ?: (selectedRow..selectedRow)
+                        val rRng = bridge.selectedRowRange ?: (bridge.selectedRow..bridge.selectedRow)
                         bridge.mutateSheet { it.deleteRowRange(rRng) }
                         bridge.onSetSelectedRowRange(null)
                         bridge.onToast("Deleted row(s)")
                     }
-                    "COL_INSERT" -> { bridge.mutateSheet { it.insertColAt(selectedCol) }; bridge.onToast("Inserted column") }
+                    "COL_INSERT" -> { bridge.mutateSheet { it.insertColAt(bridge.selectedCol) }; bridge.onToast("Inserted column") }
                     "COL_DELETE" -> {
-                        val cRng = bridge.selectedColRange ?: (selectedCol..selectedCol)
+                        val cRng = bridge.selectedColRange ?: (bridge.selectedCol..bridge.selectedCol)
                         bridge.mutateSheet { it.deleteColRange(cRng) }
                         bridge.onSetSelectedColRange(null)
                         bridge.onToast("Deleted column(s)")
                     }
                     "CLEAR_CELL" -> {
                         bridge.mutateSheet { s ->
+                            val cellRange = bridge.selectedCellRange
+                            val rowRange = bridge.selectedRowRange
+                            val colRange = bridge.selectedColRange
                             val targets = when {
                                 bridge.selectAll -> s.cells.keys
-                                bridge.selectedCellRange != null -> bridge.selectedCellRange.cellKeys()
-                                bridge.selectedRowRange != null -> s.cells.keys.filter { (wsParseCellKey(it)?.first ?: -1) in bridge.selectedRowRange }.toSet()
-                                bridge.selectedColRange != null -> s.cells.keys.filter { (wsParseCellKey(it)?.second ?: -1) in bridge.selectedColRange }.toSet()
-                                else -> setOf(selectedKey)
+                                cellRange != null -> cellRange.cellKeys()
+                                rowRange != null -> s.cells.keys.filter { (wsParseCellKey(it)?.first ?: -1) in rowRange }.toSet()
+                                colRange != null -> s.cells.keys.filter { (wsParseCellKey(it)?.second ?: -1) in colRange }.toSet()
+                                else -> setOf(bridge.selectedKey)
                             }
                             s.copy(cells = s.cells - targets)
                         }
@@ -723,12 +1036,15 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                     }
                     "CLEAR_FORMAT" -> {
                         bridge.mutateSheet { s ->
+                            val cellRange = bridge.selectedCellRange
+                            val rowRange = bridge.selectedRowRange
+                            val colRange = bridge.selectedColRange
                             val targets = when {
                                 bridge.selectAll -> s.styles.keys
-                                bridge.selectedCellRange != null -> bridge.selectedCellRange.cellKeys()
-                                bridge.selectedRowRange != null -> s.styles.keys.filter { (wsParseCellKey(it)?.first ?: -1) in bridge.selectedRowRange }.toSet()
-                                bridge.selectedColRange != null -> s.styles.keys.filter { (wsParseCellKey(it)?.second ?: -1) in bridge.selectedColRange }.toSet()
-                                else -> setOf(selectedKey)
+                                cellRange != null -> cellRange.cellKeys()
+                                rowRange != null -> s.styles.keys.filter { (wsParseCellKey(it)?.first ?: -1) in rowRange }.toSet()
+                                colRange != null -> s.styles.keys.filter { (wsParseCellKey(it)?.second ?: -1) in colRange }.toSet()
+                                else -> setOf(bridge.selectedKey)
                             }
                             s.copy(styles = s.styles - targets)
                         }
@@ -737,12 +1053,15 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                     "CLEAR_ALL" -> {
                         bridge.mutateSheet { s ->
                             val allKeys = (s.cells.keys + s.styles.keys + s.comments.keys)
+                            val cellRange = bridge.selectedCellRange
+                            val rowRange = bridge.selectedRowRange
+                            val colRange = bridge.selectedColRange
                             val targets = when {
                                 bridge.selectAll -> allKeys
-                                bridge.selectedCellRange != null -> bridge.selectedCellRange.cellKeys()
-                                bridge.selectedRowRange != null -> allKeys.filter { (wsParseCellKey(it)?.first ?: -1) in bridge.selectedRowRange }.toSet()
-                                bridge.selectedColRange != null -> allKeys.filter { (wsParseCellKey(it)?.second ?: -1) in bridge.selectedColRange }.toSet()
-                                else -> setOf(selectedKey)
+                                cellRange != null -> cellRange.cellKeys()
+                                rowRange != null -> allKeys.filter { (wsParseCellKey(it)?.first ?: -1) in rowRange }.toSet()
+                                colRange != null -> allKeys.filter { (wsParseCellKey(it)?.second ?: -1) in colRange }.toSet()
+                                else -> setOf(bridge.selectedKey)
                             }
                             s.copy(cells = s.cells - targets, styles = s.styles - targets, comments = s.comments - targets)
                         }
@@ -761,14 +1080,14 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                 if (!bridge.onGuardEditable()) return@WsSheetsRibbon
                 when (act) {
                     "FILL_DOWN" -> {
-                        if (selectedRow <= 0) {
+                        if (bridge.selectedRow <= 0) {
                             bridge.onToast("No cell above to fill from")
                         } else {
-                            val aboveKey = wsCellKey(selectedRow - 1, selectedCol)
+                            val aboveKey = wsCellKey(bridge.selectedRow - 1, bridge.selectedCol)
                             val aboveVal = currentSheet.cells[aboveKey].orEmpty()
                             bridge.mutateSheet { s ->
                                 val next = s.cells.toMutableMap()
-                                if (aboveVal.isEmpty()) next.remove(selectedKey) else next[selectedKey] = aboveVal
+                                if (aboveVal.isEmpty()) next.remove(bridge.selectedKey) else next[bridge.selectedKey] = aboveVal
                                 s.copy(cells = next)
                             }
                             bridge.onSetFormulaText(aboveVal)
@@ -776,14 +1095,14 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                         }
                     }
                     "FILL_RIGHT" -> {
-                        if (selectedCol <= 0) {
+                        if (bridge.selectedCol <= 0) {
                             bridge.onToast("No cell to the left to fill from")
                         } else {
-                            val leftKey = wsCellKey(selectedRow, selectedCol - 1)
+                            val leftKey = wsCellKey(bridge.selectedRow, bridge.selectedCol - 1)
                             val leftVal = currentSheet.cells[leftKey].orEmpty()
                             bridge.mutateSheet { s ->
                                 val next = s.cells.toMutableMap()
-                                if (leftVal.isEmpty()) next.remove(selectedKey) else next[selectedKey] = leftVal
+                                if (leftVal.isEmpty()) next.remove(bridge.selectedKey) else next[bridge.selectedKey] = leftVal
                                 s.copy(cells = next)
                             }
                             bridge.onSetFormulaText(leftVal)
@@ -791,9 +1110,9 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                         }
                     }
                     "FLASH_FILL" -> {
-                        val (next, cnt) = currentSheet.flashFillColumn(selectedCol)
+                        val (next, cnt) = currentSheet.flashFillColumn(bridge.selectedCol)
                         if (cnt > 0) { bridge.mutateSheet { next }; bridge.onToast("Flash filled $cnt row(s)") }
-                        else bridge.onToast("Add 1 example in $selectedKey beside source column")
+                        else bridge.onToast("Add 1 example in ${bridge.selectedKey} beside source column")
                     }
                 }
             },
@@ -801,7 +1120,7 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                 when (act) {
                     "ROW_HEIGHT" -> bridge.onOpenRowHeightDialog()
                     "COL_WIDTH" -> bridge.onOpenColWidthDialog()
-                    "AUTOFIT" -> { bridge.mutateSheet { it.autoFitCol(selectedCol).autoFitRow(selectedRow) }; bridge.onToast("AutoFit applied") }
+                    "AUTOFIT" -> { bridge.mutateSheet { it.autoFitCol(bridge.selectedCol).autoFitRow(bridge.selectedRow) }; bridge.onToast("AutoFit applied") }
                 }
             },
             onFindAction = { act ->
@@ -817,7 +1136,7 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                 when (act) {
                     "TOP_ROW" -> { bridge.mutateSheet { it.copy(frozenRows = 1, frozenCols = 0) }; bridge.onToast("Top row frozen") }
                     "FIRST_COL" -> { bridge.mutateSheet { it.copy(frozenRows = 0, frozenCols = 1) }; bridge.onToast("First column frozen") }
-                    "AT_CELL" -> { bridge.mutateSheet { it.copy(frozenRows = selectedRow, frozenCols = selectedCol) }; bridge.onToast("Frozen at $selectedKey") }
+                    "AT_CELL" -> { bridge.mutateSheet { it.copy(frozenRows = bridge.selectedRow, frozenCols = bridge.selectedCol) }; bridge.onToast("Frozen at ${bridge.selectedKey}") }
                     else -> { bridge.mutateSheet { it.copy(frozenRows = 0, frozenCols = 0) }; bridge.onToast("Panes unfrozen") }
                 }
             },
@@ -830,7 +1149,7 @@ private fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                         bridge.onToast(if (nextProtected) "Sheet protected (read-only)" else "Sheet unprotected")
                     }
                     "TOGGLE_FILTER_LOCK" -> {
-                        val targetHeader = currentSheet.detectBestFilterHeaderRow(selectedRow)
+                        val targetHeader = currentSheet.detectBestFilterHeaderRow(bridge.selectedRow)
                         bridge.mutateSheet { s ->
                             val enabling = !s.hasFilter
                             s.copy(hasFilter = enabling, filterHeaderRow = if (enabling) targetHeader else 0)
@@ -1120,10 +1439,13 @@ private fun WsSheetsGridSection(
                 bridge.onToast("Print Area: $area")
             },
             onCopySelection = {
+                val cellRange = bridge.selectedCellRange
+                val rowRange = bridge.selectedRowRange
+                val colRange = bridge.selectedColRange
                 when {
-                    bridge.selectedCellRange != null && !bridge.selectedCellRange.isSingleCell -> bridge.onCopyCellRangeToClipboard(bridge.selectedCellRange)
-                    bridge.selectedRowRange != null -> bridge.onCopyRowToClipboard(bridge.selectedRowRange.first)
-                    bridge.selectedColRange != null -> bridge.onCopyColToClipboard(bridge.selectedColRange.first)
+                    cellRange != null && !cellRange.isSingleCell -> bridge.onCopyCellRangeToClipboard(cellRange)
+                    rowRange != null -> bridge.onCopyRowToClipboard(rowRange.first)
+                    colRange != null -> bridge.onCopyColToClipboard(colRange.first)
                     else -> {
                         val raw = currentSheet.cells[selectedKey].orEmpty()
                         val comp = evaluatedValues[selectedKey] ?: raw
@@ -1389,10 +1711,13 @@ private fun WsSheetsSelectionBarSection(bridge: WsSheetsHostBridge) {
         hasClipboard = bridge.clipboardVal.isNotEmpty() || bridge.clipboardStyle != null,
         selectedCellRange = bridge.selectedCellRange,
         onCopySelectionRange = {
+            val cellRange = bridge.selectedCellRange
+            val rowRange = bridge.selectedRowRange
+            val colRange = bridge.selectedColRange
             when {
-                bridge.selectedCellRange != null && !bridge.selectedCellRange.isSingleCell -> bridge.onCopyCellRangeToClipboard(bridge.selectedCellRange)
-                bridge.selectedRowRange != null -> bridge.onCopyRowToClipboard(bridge.selectedRowRange.first)
-                bridge.selectedColRange != null -> bridge.onCopyColToClipboard(bridge.selectedColRange.first)
+                cellRange != null && !cellRange.isSingleCell -> bridge.onCopyCellRangeToClipboard(cellRange)
+                rowRange != null -> bridge.onCopyRowToClipboard(rowRange.first)
+                colRange != null -> bridge.onCopyColToClipboard(colRange.first)
             }
         },
         onMergeCellRange = { rng ->
@@ -1403,12 +1728,15 @@ private fun WsSheetsSelectionBarSection(bridge: WsSheetsHostBridge) {
         },
         onClearSelectionFormatOnly = {
             if (bridge.onGuardEditable()) {
+                val cellRange = bridge.selectedCellRange
+                val rowRange = bridge.selectedRowRange
+                val colRange = bridge.selectedColRange
                 bridge.mutateSheet { s ->
                     when {
                         bridge.selectAll -> s.copy(styles = emptyMap())
-                        bridge.selectedCellRange != null -> s.clearCellRangeFormat(bridge.selectedCellRange)
-                        bridge.selectedRowRange != null -> s.clearRowRangeFormat(bridge.selectedRowRange)
-                        bridge.selectedColRange != null -> s.clearColRangeFormat(bridge.selectedColRange)
+                        cellRange != null -> s.clearCellRangeFormat(cellRange)
+                        rowRange != null -> s.clearRowRangeFormat(rowRange)
+                        colRange != null -> s.clearColRangeFormat(colRange)
                         else -> s
                     }
                 }
@@ -1503,12 +1831,15 @@ private fun WsSheetsSelectionBarSection(bridge: WsSheetsHostBridge) {
         },
         onClearSelectionCells = {
             if (bridge.onGuardEditable()) {
+                val cellRange = bridge.selectedCellRange
+                val rowRange = bridge.selectedRowRange
+                val colRange = bridge.selectedColRange
                 bridge.mutateSheet { s ->
                     when {
                         bridge.selectAll -> s.copy(cells = emptyMap())
-                        bridge.selectedCellRange != null -> s.clearCellRange(bridge.selectedCellRange)
-                        bridge.selectedRowRange != null -> s.clearRowRange(bridge.selectedRowRange)
-                        bridge.selectedColRange != null -> s.clearColRange(bridge.selectedColRange)
+                        cellRange != null -> s.clearCellRange(cellRange)
+                        rowRange != null -> s.clearRowRange(rowRange)
+                        colRange != null -> s.clearColRange(colRange)
                         else -> s
                     }
                 }
@@ -1518,16 +1849,16 @@ private fun WsSheetsSelectionBarSection(bridge: WsSheetsHostBridge) {
         },
         onDeleteSelectionRange = {
             if (bridge.onGuardEditable()) {
+                val rowRange = bridge.selectedRowRange
+                val colRange = bridge.selectedColRange
                 when {
-                    bridge.selectedRowRange != null -> {
-                        val rng = bridge.selectedRowRange
-                        bridge.mutateSheet { it.deleteRowRange(rng) }
+                    rowRange != null -> {
+                        bridge.mutateSheet { it.deleteRowRange(rowRange) }
                         bridge.onSetSelectedRowRange(null)
                         bridge.onToast("Deleted selected row(s)")
                     }
-                    bridge.selectedColRange != null -> {
-                        val rng = bridge.selectedColRange
-                        bridge.mutateSheet { it.deleteColRange(rng) }
+                    colRange != null -> {
+                        bridge.mutateSheet { it.deleteColRange(colRange) }
                         bridge.onSetSelectedColRange(null)
                         bridge.onToast("Deleted selected column(s)")
                     }
@@ -1545,7 +1876,6 @@ private fun WsSheetsSelectionBarSection(bridge: WsSheetsHostBridge) {
 @Composable
 private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
     val sheets = bridge.sheets
-    val currentSheet = bridge.currentSheet
 
     WsSheetTabStrip(
         sheets = sheets,
@@ -1602,19 +1932,25 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
         }
     )
 
-    val sheetsShowEditKeys = bridge.isInlineEditing ||
-        bridge.isFormulaBarFocused ||
-        bridge.isImeOpen ||
-        bridge.formulaText != currentSheet.cells[bridge.selectedKey].orEmpty() ||
-        bridge.selectedRowRange != null ||
-        bridge.selectedColRange != null ||
-        bridge.selectedCellRange != null ||
-        bridge.selectAll ||
-        bridge.sheetFormatPainterStyle != null ||
-        bridge.isSheetContextMenuOpen
+    // Isolate edit-key visibility and status text checks via derivedStateOf so sheet tabs don't recompose on every cell tap
+    val sheetsShowEditKeys by remember(bridge) {
+        derivedStateOf {
+            bridge.isInlineEditing ||
+                bridge.isFormulaBarFocused ||
+                bridge.isImeOpen ||
+                bridge.formulaText != bridge.currentSheet.cells[bridge.selectedKey].orEmpty() ||
+                bridge.selectedRowRange != null ||
+                bridge.selectedColRange != null ||
+                bridge.selectedCellRange != null ||
+                bridge.selectAll ||
+                bridge.sheetFormatPainterStyle != null ||
+                bridge.isSheetContextMenuOpen
+        }
+    }
+    val liveStatus by remember(bridge) { derivedStateOf { bridge.liveSelectionStatus } }
 
     WsStatusBar(
-        statusText = bridge.liveSelectionStatus,
+        statusText = liveStatus,
         viewMode = bridge.viewMode,
         zoomPercent = bridge.zoomPercent,
         onSetViewMode = bridge.onSetViewMode,
