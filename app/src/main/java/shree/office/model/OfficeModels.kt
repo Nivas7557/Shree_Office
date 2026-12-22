@@ -19,21 +19,21 @@ enum class OfficeFileType(
     DOC(
         displayName = "Document",
         shortBadge = "DOC",
-        nativeExt = "omnidoc",
+        nativeExt = "docx",
         ooxmlExt = "docx",
         ooxmlMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     ),
     SHEET(
         displayName = "Spreadsheet",
         shortBadge = "XL",
-        nativeExt = "omnixl",
+        nativeExt = "xlsx",
         ooxmlExt = "xlsx",
         ooxmlMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     ),
     SLIDE(
         displayName = "Presentation",
         shortBadge = "PPT",
-        nativeExt = "omnippt",
+        nativeExt = "pptx",
         ooxmlExt = "pptx",
         ooxmlMime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
     ),

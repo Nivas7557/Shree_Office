@@ -633,8 +633,9 @@ fun WsWriterStatusBar(
                     fontWeight = FontWeight.Medium,
                     maxLines = 1
                 )
+                val readMinutes = kotlin.math.ceil(wordCount / 200f).toInt().coerceAtLeast(1)
                 Text(
-                    text = "${wordCount}w",
+                    text = "${wordCount}w • ~${readMinutes}m",
                     fontSize = 10.5.sp,
                     color = p.textSecondary,
                     maxLines = 1,
@@ -643,6 +644,7 @@ fun WsWriterStatusBar(
                         .clip(RoundedCornerShape(4.dp))
                         .clickable(onClick = onOpenEditor)
                         .padding(horizontal = 3.dp, vertical = 2.dp)
+                        .testTag("writer_status_word_read_time")
                 )
             }
 

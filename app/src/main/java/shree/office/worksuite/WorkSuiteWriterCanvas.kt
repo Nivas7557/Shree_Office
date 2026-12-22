@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,11 +28,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FormatPaint
 import androidx.compose.material.icons.outlined.InsertPageBreak
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +51,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -144,6 +149,62 @@ fun DocsEditorScreen(
         ) {
             if (!isBottomDocked) {
                 ribbonChrome()
+            }
+
+            // Dismissible Format Painter Active banner above document canvas
+            AnimatedVisibility(
+                visible = uiState.hasFormatPainter,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut() + slideOutVertically { -it / 2 }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(p.writerBlue.copy(alpha = 0.14f))
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .testTag("writer_format_painter_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FormatPaint,
+                            contentDescription = null,
+                            tint = p.writerBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Format Painter active • Tap any paragraph to paste style",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.writerBlue,
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(p.writerBlue.copy(alpha = 0.18f))
+                            .border(0.6.dp, p.writerBlue.copy(alpha = 0.5f), CircleShape)
+                            .clickable { uiState.onClipboard("FORMAT_PAINTER") }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("writer_format_painter_cancel_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.writerBlue
+                        )
+                    }
+                }
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {

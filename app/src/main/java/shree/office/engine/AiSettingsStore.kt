@@ -138,18 +138,49 @@ data class LocalModelSpec(
     val capabilityNotes: List<String> = emptyList()
 )
 
+enum class AiExecutionMode(val label: String, val badge: String, val hint: String) {
+    OFFLINE_FIRST(
+        "Offline Only",
+        "Priority • 100% Private",
+        "Runs 100% on-device using local weights & zero-RAM engine. Maximum privacy, zero internet needed."
+    ),
+    HYBRID_AUTO(
+        "Smart Hybrid",
+        "Auto Balanced",
+        "Instant local engine for basic tasks; seamlessly routes complex queries to cloud AI when online."
+    ),
+    CLOUD_FIRST(
+        "Cloud First",
+        "Max Intelligence",
+        "Prioritizes cloud AI for deep reasoning & Telugu language; falls back to offline when disconnected."
+    )
+}
+
+enum class AiBackend(val label: String, val hint: String) {
+    AUTO("Auto", "Automatically picks fastest available backend"),
+    CPU_NEON("CPU NEON", "ARM SIMD threads — most compatible"),
+    GPU_VULKAN("GPU Vulkan", "Uses mobile GPU shaders when supported"),
+    NPU_NNAPI("NPU NNAPI", "Delegates to Android Neural Networks API")
+}
+
 data class AiConfig(
+    val executionMode: AiExecutionMode = AiExecutionMode.OFFLINE_FIRST,
     val activeTier: AiTier = AiTier.ZERO_RAM,
     val preset: CustomApiPreset = CustomApiPreset.GEMINI,
     val apiBaseUrl: String = CustomApiPreset.GEMINI.baseUrl,
     val apiKey: String = "",
     val modelId: String = CustomApiPreset.GEMINI.defaultModel,
     val responseStyle: AiResponseStyle = AiResponseStyle.BALANCED,
-    val preciseFormulaMode: Boolean = true
+    val preciseFormulaMode: Boolean = true,
+    val executionBackend: AiBackend = AiBackend.AUTO,
+    val cpuThreads: Int = 4,
+    val contextWindow: Int = 1024,
+    val autoUnloadIdle: Boolean = true
 )
 
 object AiSettingsStore {
     private const val PREFS = "shree_ai_settings_v1"
+    private const val K_EXEC_MODE = "ai_execution_mode"
     private const val K_TIER = "active_tier"
     private const val K_PRESET = "api_preset"
     private const val K_URL = "api_base_url"
@@ -157,6 +188,10 @@ object AiSettingsStore {
     private const val K_MODEL = "api_model"
     private const val K_STYLE = "response_style"
     private const val K_PRECISE_FORMULA = "precise_formula_mode"
+    private const val K_BACKEND = "ai_execution_backend"
+    private const val K_THREADS = "ai_cpu_threads"
+    private const val K_CTX_LEN = "ai_context_window"
+    private const val K_AUTO_UNLOAD = "ai_auto_unload_idle"
 
     val LOCAL_MODELS = listOf(
         LocalModelSpec(
@@ -217,29 +252,43 @@ object AiSettingsStore {
         )
     )
 
-    // Loads persisted AI tier, BYOK API, and precision/style preferences
+    // Loads persisted AI execution mode, tier, BYOK API, and precision/style preferences
     fun load(context: Context): AiConfig {
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val execMode = runCatching { AiExecutionMode.valueOf(sp.getString(K_EXEC_MODE, AiExecutionMode.OFFLINE_FIRST.name) ?: AiExecutionMode.OFFLINE_FIRST.name) }
+            .getOrDefault(AiExecutionMode.OFFLINE_FIRST)
         val tier = runCatching { AiTier.valueOf(sp.getString(K_TIER, AiTier.ZERO_RAM.name) ?: AiTier.ZERO_RAM.name) }
             .getOrDefault(AiTier.ZERO_RAM)
         val preset = runCatching { CustomApiPreset.valueOf(sp.getString(K_PRESET, CustomApiPreset.GEMINI.name) ?: CustomApiPreset.GEMINI.name) }
             .getOrDefault(CustomApiPreset.GEMINI)
         val style = runCatching { AiResponseStyle.valueOf(sp.getString(K_STYLE, AiResponseStyle.BALANCED.name) ?: AiResponseStyle.BALANCED.name) }
             .getOrDefault(AiResponseStyle.BALANCED)
+        val backend = runCatching { AiBackend.valueOf(sp.getString(K_BACKEND, AiBackend.AUTO.name) ?: AiBackend.AUTO.name) }
+            .getOrDefault(AiBackend.AUTO)
+        val maxCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val defaultThreads = (maxCores / 2).coerceIn(1, 4)
+        val threads = sp.getInt(K_THREADS, defaultThreads).coerceIn(1, maxCores)
+        val ctxLen = sp.getInt(K_CTX_LEN, 1024).let { if (it in listOf(512, 1024, 2048)) it else 1024 }
         return AiConfig(
+            executionMode = execMode,
             activeTier = tier,
             preset = preset,
             apiBaseUrl = sp.getString(K_URL, preset.baseUrl).orEmpty().ifBlank { preset.baseUrl },
             apiKey = sp.getString(K_KEY, "").orEmpty(),
             modelId = sp.getString(K_MODEL, preset.defaultModel).orEmpty().ifBlank { preset.defaultModel },
             responseStyle = style,
-            preciseFormulaMode = sp.getBoolean(K_PRECISE_FORMULA, true)
+            preciseFormulaMode = sp.getBoolean(K_PRECISE_FORMULA, true),
+            executionBackend = backend,
+            cpuThreads = threads,
+            contextWindow = ctxLen,
+            autoUnloadIdle = sp.getBoolean(K_AUTO_UNLOAD, true)
         )
     }
 
-    // Persists active AI tier, private API, and precision/style configuration
+    // Persists active AI execution mode, tier, private API, and precision/style configuration
     fun save(context: Context, config: AiConfig) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(K_EXEC_MODE, config.executionMode.name)
             .putString(K_TIER, config.activeTier.name)
             .putString(K_PRESET, config.preset.name)
             .putString(K_URL, config.apiBaseUrl.trim())
@@ -247,6 +296,10 @@ object AiSettingsStore {
             .putString(K_MODEL, config.modelId.trim())
             .putString(K_STYLE, config.responseStyle.name)
             .putBoolean(K_PRECISE_FORMULA, config.preciseFormulaMode)
+            .putString(K_BACKEND, config.executionBackend.name)
+            .putInt(K_THREADS, config.cpuThreads)
+            .putInt(K_CTX_LEN, config.contextWindow)
+            .putBoolean(K_AUTO_UNLOAD, config.autoUnloadIdle)
             .apply()
     }
 

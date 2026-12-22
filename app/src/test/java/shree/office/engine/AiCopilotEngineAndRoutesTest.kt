@@ -261,4 +261,44 @@ class AiCopilotEngineAndRoutesTest {
         assertTrue(OoxmlImportFidelity.isDecorativeTextureText(textureSample))
         assertTrue(!OoxmlImportFidelity.isDecorativeTextureText("This is a clean paragraph about quarterly performance."))
     }
+
+    @Test
+    fun hybridRoutingEnforcesOfflineFirstAndComplexityHeuristic() {
+        val offlineCfg = AiConfig(
+            executionMode = AiExecutionMode.OFFLINE_FIRST,
+            activeTier = AiTier.CUSTOM_API,
+            preset = CustomApiPreset.GEMINI,
+            apiKey = "test-key"
+        )
+        val hybridCfg = offlineCfg.copy(executionMode = AiExecutionMode.HYBRID_AUTO)
+        val hybridNoKey = hybridCfg.copy(apiKey = "")
+        val cloudCfg = offlineCfg.copy(executionMode = AiExecutionMode.CLOUD_FIRST)
+
+        // Default config prioritizes offline mode and AUTO backend
+        val defaults = AiConfig()
+        assertEquals(AiExecutionMode.OFFLINE_FIRST, defaults.executionMode)
+        assertEquals(AiBackend.AUTO, defaults.executionBackend)
+        assertTrue(defaults.autoUnloadIdle)
+
+        // OFFLINE_FIRST never routes to cloud regardless of connectivity or API key
+        assertTrue(!AiCopilotEngine.shouldRouteToCloud(offlineCfg, "Summarize this executive report", isConnected = true))
+        assertTrue(!AiCopilotEngine.shouldRouteToCloud(offlineCfg, "add 3 rows", isConnected = true))
+
+        // HYBRID_AUTO routes simple ops locally and complex/Telugu/nested formula queries to cloud
+        assertTrue(!AiCopilotEngine.isComplexPrompt("add 3 rows"))
+        assertTrue(!AiCopilotEngine.isComplexPrompt("total Amount"))
+        assertTrue(!AiCopilotEngine.isComplexPrompt("autofit"))
+        assertTrue(AiCopilotEngine.isComplexPrompt("Summarize this quarterly report"))
+        assertTrue(AiCopilotEngine.isComplexPrompt("Write SUMIFS with VLOOKUP formula"))
+        assertTrue(AiCopilotEngine.isComplexPrompt("ఈ షీట్ లోని డేటాను విశ్లేషించు"))
+
+        assertTrue(!AiCopilotEngine.shouldRouteToCloud(hybridCfg, "add 3 rows", isConnected = true))
+        assertTrue(AiCopilotEngine.shouldRouteToCloud(hybridCfg, "Summarize this quarterly report", isConnected = true))
+        assertTrue(!AiCopilotEngine.shouldRouteToCloud(hybridCfg, "Summarize this quarterly report", isConnected = false))
+        assertTrue(!AiCopilotEngine.shouldRouteToCloud(hybridNoKey, "Summarize this quarterly report", isConnected = true))
+
+        // CLOUD_FIRST uses cloud when online & configured, falls back offline when disconnected
+        assertTrue(AiCopilotEngine.shouldRouteToCloud(cloudCfg, "add 3 rows", isConnected = true))
+        assertTrue(!AiCopilotEngine.shouldRouteToCloud(cloudCfg, "add 3 rows", isConnected = false))
+    }
 }

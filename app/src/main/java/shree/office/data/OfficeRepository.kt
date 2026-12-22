@@ -43,9 +43,9 @@ class OfficeRepository(private val context: Context) {
         }
 
         val guidesFolder = File(workspaceRoot, "Guides").apply { mkdirs() }
-        saveDoc(File(workspaceRoot, "Project Proposal & Docs Guide.omnidoc"), OfficeTemplates.createDoc("doc_proposal_guide"))
-        saveSheet(File(workspaceRoot, "Sheets Startup & Budget Guide.omnixl"), OfficeTemplates.createSheet("xl_startup_guide"))
-        saveSlideDeck(File(guidesFolder, "Slides Startup & Pitch Guide.omnippt"), OfficeTemplates.createSlideDeck("ppt_startup_guide"))
+        saveDoc(File(workspaceRoot, "Project Proposal & Docs Guide.docx"), OfficeTemplates.createDoc("doc_proposal_guide"))
+        saveSheet(File(workspaceRoot, "Sheets Startup & Budget Guide.xlsx"), OfficeTemplates.createSheet("xl_startup_guide"))
+        saveSlideDeck(File(guidesFolder, "Slides Startup & Pitch Guide.pptx"), OfficeTemplates.createSlideDeck("ppt_startup_guide"))
         createStarterGuidePdf(File(guidesFolder, "Shree Office Startup Guide.pdf"))
         prefs.edit().putBoolean("seeded_v2", true).putBoolean("seeded_v3", true).apply()
     }
@@ -528,11 +528,22 @@ class OfficeRepository(private val context: Context) {
     }
 
     fun saveSheet(file: File, workbook: SheetWorkbook) {
-        file.writeText(json.encodeToString(workbook))
+        if (file.extension.equals("xlsx", ignoreCase = true)) {
+            OoxmlEngine.exportXlsx(workbook, file)
+        } else {
+            file.writeText(json.encodeToString(workbook))
+        }
     }
 
     fun loadSheet(file: File): SheetWorkbook {
         if (!file.exists()) return SheetWorkbook()
+        if (file.extension.equals("xlsx", ignoreCase = true)) {
+            return try {
+                file.inputStream().use { OoxmlEngine.importXlsx(it) }
+            } catch (_: Exception) {
+                SheetWorkbook()
+            }
+        }
         return try {
             json.decodeFromString<SheetWorkbook>(file.readText())
         } catch (_: Exception) {
@@ -541,7 +552,11 @@ class OfficeRepository(private val context: Context) {
     }
 
     fun saveSlideDeck(file: File, deck: SlideDeck) {
-        file.writeText(json.encodeToString(deck))
+        if (file.extension.equals("pptx", ignoreCase = true)) {
+            OoxmlEngine.exportPptx(deck, file)
+        } else {
+            file.writeText(json.encodeToString(deck))
+        }
     }
 
     fun loadSlideDeck(file: File): SlideDeck {

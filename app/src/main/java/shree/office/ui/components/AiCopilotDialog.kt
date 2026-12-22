@@ -952,6 +952,77 @@ fun AiEngineInteractivePanel(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Primary Execution Mode selector: Offline Only (Priority) vs Smart Hybrid vs Cloud First
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .crystalSurface(shape = RoundedCornerShape(16.dp), accentTint = OfficeTokens.DocBlue)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("AI Execution Strategy", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
+                    Text(config.executionMode.hint, fontSize = 10.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    text = config.executionMode.badge,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OfficeTokens.DocBlue,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(OfficeTokens.DocBlue.copy(alpha = 0.12f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AiExecutionMode.entries.forEach { mode ->
+                    val isSelected = config.executionMode == mode
+                    val modeColor = when (mode) {
+                        AiExecutionMode.OFFLINE_FIRST -> OfficeTokens.SheetGreen
+                        AiExecutionMode.HYBRID_AUTO -> OfficeTokens.DocBlue
+                        AiExecutionMode.CLOUD_FIRST -> OfficeTokens.SlideOrange
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSelected) modeColor.copy(alpha = 0.16f) else colors.surfaceContainerHighest.copy(alpha = 0.35f))
+                            .border(
+                                width = if (isSelected) 1.2.dp else 0.5.dp,
+                                color = if (isSelected) modeColor else colors.outlineVariant.copy(alpha = 0.4f),
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable { persist(config.copy(executionMode = mode)) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = mode.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) modeColor else colors.onSurface,
+                                maxLines = 1
+                            )
+                            if (mode == AiExecutionMode.OFFLINE_FIRST) {
+                                Text("★ 1st Priority", fontSize = 8.5.sp, color = OfficeTokens.SheetGreen, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Precision & Response Style configuration (applies across Zero-RAM, Local & Private API)
         Column(
             modifier = Modifier
@@ -1490,6 +1561,12 @@ fun AiEngineInteractivePanel(
                 }
             }
         }
+
+        // Dedicated Offline AI Runtime, Live RAM/CPU Monitor, and Cache/Model Storage Manager
+        AiOfflineSettingsPanel(
+            config = config,
+            onConfigChange = { persist(it) }
+        )
     }
 }
 

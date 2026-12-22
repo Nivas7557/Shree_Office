@@ -1,6 +1,8 @@
 package shree.office.engine
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -124,6 +126,51 @@ object AiCopilotEngine {
         }
     }
 
+    // Checks live network availability using ConnectivityManager (requires ACCESS_NETWORK_STATE)
+    fun isNetworkConnected(context: Context): Boolean = runCatching {
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return@runCatching false
+        val active = cm.activeNetwork ?: return@runCatching false
+        val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
+
+    // Returns true if user has either a local Ollama endpoint or a non-blank API key saved
+    fun hasConfiguredRemote(cfg: AiConfig): Boolean =
+        cfg.preset == CustomApiPreset.OLLAMA || cfg.apiKey.isNotBlank()
+
+    // Lightweight heuristic classifying quick local commands vs deep reasoning/language queries
+    fun isComplexPrompt(prompt: String): Boolean {
+        val q = prompt.trim().lowercase(Locale.US)
+        if (q.isEmpty()) return false
+        // Complex indicators: Telugu script, deep analysis, drafting, translation, or advanced formulas
+        val hasTeluguScript = prompt.any { it in '\u0C00'..'\u0C7F' }
+        val complexKeywords = listOf(
+            "analyze", "analyse", "summarize", "summary", "translate", "rewrite", "rephrase",
+            "proposal", "report", "executive", "explain", "compare", "insights", "audit",
+            "trend", "forecast", "recommendation", "strategy", "email", "letter", "draft",
+            "vlookup", "xlookup", "hlookup", "sumifs", "countifs", "averageifs",
+            "index", "match", "lambda", "nested", "multi-condition", "regex", "script"
+        )
+        if (hasTeluguScript || complexKeywords.any { q.contains(it) }) return true
+        // Simple structural/basic formula ops stay instant and local
+        val simpleKeywords = listOf(
+            "add row", "insert row", "delete row", "remove row",
+            "add col", "insert col", "delete col", "remove col",
+            "autofit", "sort ", "filter", "clear format", "bold", "italic",
+            "page break", "sum ", "total ", "average ", "avg ", "count ", "min ", "max "
+        )
+        if (simpleKeywords.any { q.contains(it) } && q.length <= 72) return false
+        return q.length > 90
+    }
+
+    // Pure routing decision helper used across Excel, Word, and Slides copilots
+    fun shouldRouteToCloud(cfg: AiConfig, prompt: String, isConnected: Boolean): Boolean = when (cfg.executionMode) {
+        AiExecutionMode.OFFLINE_FIRST -> false
+        AiExecutionMode.HYBRID_AUTO -> isConnected && hasConfiguredRemote(cfg) && isComplexPrompt(prompt)
+        AiExecutionMode.CLOUD_FIRST -> isConnected && hasConfiguredRemote(cfg)
+    }
+
     private fun resolveOfflineTierMeta(context: Context, cfg: AiConfig): Pair<String, String?> {
         if (cfg.activeTier in setOf(
                 AiTier.LOCAL_TINY_NLP,
@@ -134,13 +181,27 @@ object AiCopilotEngine {
         ) {
             val spec = AiSettingsStore.LOCAL_MODELS.firstOrNull { it.tier == cfg.activeTier }
             if (spec != null && AiSettingsStore.isModelDownloaded(context, spec)) {
-                return "Zero-RAM Rule Engine (${spec.displayName} Profile)" to null
+                LocalModelRuntimeBridge.markUsed(spec.displayName)
+                val runtimeTag = if (LocalModelRuntimeBridge.isNativeRuntimeAvailable()) "Native C++" else "Semantic Profile"
+                return "⚡ Local (Offline) • ${spec.displayName} ($runtimeTag)" to null
             }
             val name = spec?.displayName ?: cfg.activeTier.label
-            return "${AiTier.ZERO_RAM.label} (Offline Fallback)" to
+            return "⚡ Local (Offline) • ${AiTier.ZERO_RAM.label}" to
                 "$name isn't downloaded yet — running built-in Zero-RAM AI instead."
         }
-        return AiTier.ZERO_RAM.label to null
+        if (cfg.autoUnloadIdle) {
+            LocalModelRuntimeBridge.unloadIfIdle()
+        }
+        return "⚡ Local (Offline) • ${AiTier.ZERO_RAM.label}" to null
+    }
+
+    private fun buildCloudFallbackNotice(cfg: AiConfig, isConnected: Boolean): String? = when {
+        cfg.executionMode == AiExecutionMode.OFFLINE_FIRST -> null
+        !isConnected && hasConfiguredRemote(cfg) ->
+            "Device is offline — running local AI instantly."
+        !hasConfiguredRemote(cfg) && (cfg.executionMode == AiExecutionMode.CLOUD_FIRST || cfg.activeTier == AiTier.CUSTOM_API) ->
+            "No API key saved for ${cfg.preset.displayName}. Tap Engine to configure cloud AI (using offline AI for now)."
+        else -> null
     }
 
     // Main entry point for Excel Copilot queries
@@ -152,41 +213,40 @@ object AiCopilotEngine {
         activeRange: String
     ): AiReply {
         val cfg = AiSettingsStore.load(context)
+        val isConnected = if (cfg.executionMode == AiExecutionMode.OFFLINE_FIRST) false else isNetworkConnected(context)
         var fallbackNotice: String? = null
         var fallbackTierLabel: String? = null
 
-        if (cfg.activeTier == AiTier.CUSTOM_API) {
-            if (cfg.apiKey.isBlank() && cfg.preset != CustomApiPreset.OLLAMA) {
-                fallbackNotice = "No API key saved for ${cfg.preset.displayName}. Tap Engine to add your key (using offline AI for now)."
-                fallbackTierLabel = "${AiTier.ZERO_RAM.label} (Offline Fallback)"
-            } else {
-                val schema = inspectSheetSchema(sheet, evaluated)
-                val colsSummary = schema.columns.take(8).joinToString(", ") {
-                    "${it.colLetter} (${it.header}${if (it.numericValues.isNotEmpty()) ", numeric" else ""})"
-                }
-                val sysPrompt = "You are Shree Office Sheets Copilot. Return one crisp working spreadsheet formula starting with '=' if appropriate, followed by a brief explanation. ${styleInstruction(cfg, isSheets = true)} Sheet: ${sheet.name}, Selected: $activeRange, Rows: 1..${schema.lastRowOneBased}, Columns: $colsSummary."
-                val remote = callOpenAiCompatibleApi(cfg, sysPrompt, prompt, temperature = resolveTemperature(cfg, isSheets = true))
-                if (remote.isSuccess) {
-                    val replyText = remote.getOrThrow()
-                    val extractedFormula = Regex("""(=[A-Za-z][A-Za-z0-9_.]*\([^\n`]*\))""").find(replyText)?.groupValues?.get(1)
-                    return AiReply(
-                        text = replyText,
-                        suggestedFormula = extractedFormula,
-                        sourceTierLabel = "${cfg.preset.displayName} • ${cfg.modelId}"
-                    )
-                } else {
-                    val reason = remote.exceptionOrNull()?.message ?: "Connection failed"
-                    fallbackNotice = "Cloud API failed ($reason). Showing offline AI result."
-                    fallbackTierLabel = "${AiTier.ZERO_RAM.label} (Offline Fallback)"
-                }
+        if (shouldRouteToCloud(cfg, prompt, isConnected)) {
+            val schema = inspectSheetSchema(sheet, evaluated)
+            val colsSummary = schema.columns.take(8).joinToString(", ") {
+                "${it.colLetter} (${it.header}${if (it.numericValues.isNotEmpty()) ", numeric" else ""})"
             }
+            val sysPrompt = "You are Shree Office Sheets Copilot. Return one crisp working spreadsheet formula starting with '=' if appropriate, followed by a brief explanation. ${styleInstruction(cfg, isSheets = true)} Sheet: ${sheet.name}, Selected: $activeRange, Rows: 1..${schema.lastRowOneBased}, Columns: $colsSummary."
+            val remote = callOpenAiCompatibleApi(cfg, sysPrompt, prompt, temperature = resolveTemperature(cfg, isSheets = true))
+            if (remote.isSuccess) {
+                val replyText = remote.getOrThrow()
+                val extractedFormula = Regex("""(=[A-Za-z][A-Za-z0-9_.]*\([^\n`]*\))""").find(replyText)?.groupValues?.get(1)
+                return AiReply(
+                    text = replyText,
+                    suggestedFormula = extractedFormula,
+                    sourceTierLabel = "✨ Cloud (${cfg.preset.displayName} • ${cfg.modelId})"
+                )
+            } else {
+                val reason = remote.exceptionOrNull()?.message ?: "Connection failed"
+                fallbackNotice = "Cloud API failed ($reason). Showing offline AI result."
+                fallbackTierLabel = "⚡ Local (Offline Fallback)"
+            }
+        } else {
+            fallbackNotice = buildCloudFallbackNotice(cfg, isConnected)
         }
 
         val local = generateZeroRamExcelReply(prompt, sheet, evaluated, activeRange)
         val (resolvedLabel, modelNotice) = if (fallbackTierLabel != null) {
             fallbackTierLabel to fallbackNotice
         } else {
-            resolveOfflineTierMeta(context, cfg)
+            val meta = resolveOfflineTierMeta(context, cfg)
+            meta.first to (fallbackNotice ?: meta.second)
         }
         return local.copy(sourceTierLabel = resolvedLabel, errorNotice = modelNotice)
     }
@@ -198,35 +258,34 @@ object AiCopilotEngine {
         documentText: String
     ): AiReply {
         val cfg = AiSettingsStore.load(context)
+        val isConnected = if (cfg.executionMode == AiExecutionMode.OFFLINE_FIRST) false else isNetworkConnected(context)
         var fallbackNotice: String? = null
         var fallbackTierLabel: String? = null
 
-        if (cfg.activeTier == AiTier.CUSTOM_API) {
-            if (cfg.apiKey.isBlank() && cfg.preset != CustomApiPreset.OLLAMA) {
-                fallbackNotice = "No API key saved for ${cfg.preset.displayName}. Tap Engine to add your key (using offline AI for now)."
-                fallbackTierLabel = "${AiTier.ZERO_RAM.label} (Offline Fallback)"
+        if (shouldRouteToCloud(cfg, prompt, isConnected)) {
+            val sysPrompt = "You are Shree Office Writer Copilot. Respond cleanly with ready-to-insert document text matching the user's language (English, Telugu, or Tanglish). ${styleInstruction(cfg)}"
+            val fullPrompt = if (documentText.isBlank()) prompt else "$prompt\n\nDocument:\n${documentText.take(6500)}"
+            val remote = callOpenAiCompatibleApi(cfg, sysPrompt, fullPrompt, temperature = resolveTemperature(cfg))
+            if (remote.isSuccess) {
+                return AiReply(
+                    text = remote.getOrThrow(),
+                    sourceTierLabel = "✨ Cloud (${cfg.preset.displayName} • ${cfg.modelId})"
+                )
             } else {
-                val sysPrompt = "You are Shree Office Writer Copilot. Respond cleanly with ready-to-insert document text matching the user's language (English, Telugu, or Tanglish). ${styleInstruction(cfg)}"
-                val fullPrompt = if (documentText.isBlank()) prompt else "$prompt\n\nDocument:\n${documentText.take(6500)}"
-                val remote = callOpenAiCompatibleApi(cfg, sysPrompt, fullPrompt, temperature = resolveTemperature(cfg))
-                if (remote.isSuccess) {
-                    return AiReply(
-                        text = remote.getOrThrow(),
-                        sourceTierLabel = "${cfg.preset.displayName} • ${cfg.modelId}"
-                    )
-                } else {
-                    val reason = remote.exceptionOrNull()?.message ?: "Connection failed"
-                    fallbackNotice = "Cloud API failed ($reason). Showing offline AI result."
-                    fallbackTierLabel = "${AiTier.ZERO_RAM.label} (Offline Fallback)"
-                }
+                val reason = remote.exceptionOrNull()?.message ?: "Connection failed"
+                fallbackNotice = "Cloud API failed ($reason). Showing offline AI result."
+                fallbackTierLabel = "⚡ Local (Offline Fallback)"
             }
+        } else {
+            fallbackNotice = buildCloudFallbackNotice(cfg, isConnected)
         }
 
         val local = generateZeroRamDocsReply(prompt, documentText)
         val (resolvedLabel, modelNotice) = if (fallbackTierLabel != null) {
             fallbackTierLabel to fallbackNotice
         } else {
-            resolveOfflineTierMeta(context, cfg)
+            val meta = resolveOfflineTierMeta(context, cfg)
+            meta.first to (fallbackNotice ?: meta.second)
         }
         return local.copy(sourceTierLabel = resolvedLabel, errorNotice = modelNotice)
     }
@@ -239,50 +298,49 @@ object AiCopilotEngine {
         activeSlideIndex: Int
     ): AiReply {
         val cfg = AiSettingsStore.load(context)
+        val isConnected = if (cfg.executionMode == AiExecutionMode.OFFLINE_FIRST) false else isNetworkConnected(context)
         val safeIdx = activeSlideIndex.coerceIn(0, (deck.slides.size - 1).coerceAtLeast(0))
         val activeSlide = deck.slides.getOrElse(safeIdx) { SlidePage() }
         val slideText = activeSlide.elements.mapNotNull { it.text.trim().takeIf { t -> t.isNotEmpty() } }.joinToString("\n")
         var fallbackNotice: String? = null
         var fallbackTierLabel: String? = null
 
-        if (cfg.activeTier == AiTier.CUSTOM_API) {
-            if (cfg.apiKey.isBlank() && cfg.preset != CustomApiPreset.OLLAMA) {
-                fallbackNotice = "No API key saved for ${cfg.preset.displayName}. Tap Engine to add your key (using offline AI for now)."
-                fallbackTierLabel = "${AiTier.ZERO_RAM.label} (Offline Fallback)"
+        if (shouldRouteToCloud(cfg, prompt, isConnected)) {
+            val deckOutline = deck.slides.mapIndexed { idx, s ->
+                val heading = s.elements.firstOrNull { it.text.isNotBlank() }?.text?.lines()?.firstOrNull()?.take(60) ?: "Untitled Slide"
+                "Slide ${idx + 1}: $heading"
+            }.joinToString("\n")
+            val sysPrompt = "You are Shree Office Slides Copilot. Keep responses presentation-ready (max 5 bullets per slide, under 12 words per bullet). If asked to create a slide, format line 1 as 'Title: <title>' followed by bullet points starting with '• '. ${styleInstruction(cfg)}"
+            val fullPrompt = "Request: $prompt\n\nActive Slide (${safeIdx + 1}/${deck.slides.size}):\n$slideText\n\nSpeaker Notes:\n${activeSlide.speakerNotes}\n\nDeck Outline:\n$deckOutline"
+            val remote = callOpenAiCompatibleApi(cfg, sysPrompt, fullPrompt, temperature = resolveTemperature(cfg))
+            if (remote.isSuccess) {
+                val replyText = remote.getOrThrow()
+                val q = prompt.lowercase(Locale.US)
+                val parsedSlide = if (anyKeyword(q, "new slide", "create slide", "add slide", "make slide", "slide on", "slide about")) {
+                    buildSlideFromReply(replyText, deck.themeId)
+                } else null
+                val parsedNotes = if (anyKeyword(q, "speaker note", "notes", "talking point", "script")) replyText else null
+                return AiReply(
+                    text = replyText,
+                    sourceTierLabel = "✨ Cloud (${cfg.preset.displayName} • ${cfg.modelId})",
+                    suggestedSlide = parsedSlide,
+                    suggestedNotes = parsedNotes
+                )
             } else {
-                val deckOutline = deck.slides.mapIndexed { idx, s ->
-                    val heading = s.elements.firstOrNull { it.text.isNotBlank() }?.text?.lines()?.firstOrNull()?.take(60) ?: "Untitled Slide"
-                    "Slide ${idx + 1}: $heading"
-                }.joinToString("\n")
-                val sysPrompt = "You are Shree Office Slides Copilot. Keep responses presentation-ready (max 5 bullets per slide, under 12 words per bullet). If asked to create a slide, format line 1 as 'Title: <title>' followed by bullet points starting with '• '. ${styleInstruction(cfg)}"
-                val fullPrompt = "Request: $prompt\n\nActive Slide (${safeIdx + 1}/${deck.slides.size}):\n$slideText\n\nSpeaker Notes:\n${activeSlide.speakerNotes}\n\nDeck Outline:\n$deckOutline"
-                val remote = callOpenAiCompatibleApi(cfg, sysPrompt, fullPrompt, temperature = resolveTemperature(cfg))
-                if (remote.isSuccess) {
-                    val replyText = remote.getOrThrow()
-                    val q = prompt.lowercase(Locale.US)
-                    val parsedSlide = if (anyKeyword(q, "new slide", "create slide", "add slide", "make slide", "slide on", "slide about")) {
-                        buildSlideFromReply(replyText, deck.themeId)
-                    } else null
-                    val parsedNotes = if (anyKeyword(q, "speaker note", "notes", "talking point", "script")) replyText else null
-                    return AiReply(
-                        text = replyText,
-                        sourceTierLabel = "${cfg.preset.displayName} • ${cfg.modelId}",
-                        suggestedSlide = parsedSlide,
-                        suggestedNotes = parsedNotes
-                    )
-                } else {
-                    val reason = remote.exceptionOrNull()?.message ?: "Connection failed"
-                    fallbackNotice = "Cloud API failed ($reason). Showing offline AI result."
-                    fallbackTierLabel = "${AiTier.ZERO_RAM.label} (Offline Fallback)"
-                }
+                val reason = remote.exceptionOrNull()?.message ?: "Connection failed"
+                fallbackNotice = "Cloud API failed ($reason). Showing offline AI result."
+                fallbackTierLabel = "⚡ Local (Offline Fallback)"
             }
+        } else {
+            fallbackNotice = buildCloudFallbackNotice(cfg, isConnected)
         }
 
         val local = generateZeroRamSlidesReply(prompt, deck, safeIdx)
         val (resolvedLabel, modelNotice) = if (fallbackTierLabel != null) {
             fallbackTierLabel to fallbackNotice
         } else {
-            resolveOfflineTierMeta(context, cfg)
+            val meta = resolveOfflineTierMeta(context, cfg)
+            meta.first to (fallbackNotice ?: meta.second)
         }
         return local.copy(sourceTierLabel = resolvedLabel, errorNotice = modelNotice)
     }

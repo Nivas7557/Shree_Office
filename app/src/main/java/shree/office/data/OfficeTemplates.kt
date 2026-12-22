@@ -171,9 +171,9 @@ object OfficeTemplates {
                     type = DocBlockType.TABLE,
                     tableRows = listOf(
                         listOf("Suite", "Native / Import", "Export Options"),
-                        listOf("Writer (Docs)", ".omnidoc, .docx, .txt", "DOCX, Crisp Multi-Page PDF"),
-                        listOf("Sheets (Excel)", ".omnixl, .xlsx, .csv", "XLSX, CSV, Scaled PDF"),
-                        listOf("Slides (PPT)", ".omnippt, .pptx", "PPTX, Widescreen PDF"),
+                        listOf("Writer (Docs)", ".docx, .doc, .txt", "DOCX, Crisp Multi-Page PDF"),
+                        listOf("Sheets (Excel)", ".xlsx, .csv, .tsv", "XLSX, CSV, Scaled PDF"),
+                        listOf("Slides (PPT)", ".pptx, .ppt", "PPTX, Widescreen PDF"),
                         listOf("PDF Reader", ".pdf", "Page Zoom, Share & Print")
                     )
                 ),

@@ -147,6 +147,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import shree.office.engine.FormulaCatalog
 import shree.office.engine.PrintEngine
 import shree.office.model.SheetCell
 import shree.office.model.Worksheet
@@ -274,6 +275,92 @@ fun WsFormulaBar(
                         tint = if (showQuickKeys) p.sheetsGreen else p.textSecondary,
                         modifier = Modifier.size(14.dp)
                     )
+                }
+            }
+        }
+
+        // Live formula auto-complete suggestions & active function syntax hint
+        val autoComplete = remember(formulaText) {
+            if (formulaText.trimStart().startsWith("=")) FormulaCatalog.suggestFunctions(formulaText) else null
+        }
+        val activeHint = remember(formulaText) {
+            if (formulaText.trimStart().startsWith("=")) FormulaCatalog.activeFunctionHint(formulaText) else null
+        }
+
+        AnimatedVisibility(visible = activeHint != null) {
+            activeHint?.let { info ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(p.sheetsGreen.copy(alpha = 0.08f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .testTag("ws_formula_syntax_hint"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = info.syntax,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = p.sheetsGreen,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = info.description,
+                        fontSize = 10.5.sp,
+                        color = p.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = autoComplete != null && autoComplete.suggestions.isNotEmpty()) {
+            autoComplete?.let { result ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 8.dp, end = 8.dp, bottom = 5.dp)
+                        .testTag("ws_formula_autocomplete_strip"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    result.suggestions.forEach { fn ->
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(p.sheetsPillBg)
+                                .border(0.7.dp, p.sheetsGreen.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                .clickable {
+                                    val before = formulaText.substring(0, result.tokenStart)
+                                    val after = formulaText.substring(result.tokenEnd)
+                                    val inserted = "$before${fn.name}(" + after.removePrefix("(")
+                                    onFormulaChange(inserted)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .testTag("ws_formula_suggest_${fn.name}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = fn.name,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.sheetsGreen,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = fn.category,
+                                fontSize = 9.5.sp,
+                                color = p.textMuted,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
