@@ -2,6 +2,7 @@ package shree.office.engine
 
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -98,6 +99,21 @@ object FirebaseGeminiChatService {
         userMessage: String,
         onDelta: (String) -> Unit
     ): Result<Pair<String, String>> {
+        val firebaseReady = try {
+            FirebaseApp.getInstance()
+            true
+        } catch (_: IllegalStateException) {
+            false
+        }
+        if (!firebaseReady) {
+            return Result.failure(
+                IllegalStateException(
+                    "Built-in Gemini Cloud is not configured in this build (google-services.json missing). " +
+                        "Switch to Offline/Local or Private API in AI Settings."
+                )
+            )
+        }
+
         val primary by lazy {
             createModel("gemini-4-hydrogen", ThinkingLevel.LOW, systemInstruction)
         }

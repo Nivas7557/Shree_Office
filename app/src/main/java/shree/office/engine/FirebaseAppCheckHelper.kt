@@ -20,8 +20,14 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 // Must be called from MainActivity.onCreate() with launch intent BEFORE setContent, ViewModels, or Firebase calls.
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
+        val firebaseApp = if (FirebaseApp.getApps(context).isEmpty()) {
             FirebaseApp.initializeApp(context)
+        } else {
+            FirebaseApp.getInstance()
+        }
+        if (firebaseApp == null) {
+            Log.w(TAG, "FirebaseApp is not configured (google-services.json missing); skipping App Check setup.")
+            return
         }
 
         if (BuildConfig.DEBUG) {

@@ -4,7 +4,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
-    id("com.google.gms.google-services")
+}
+
+val hasRootGoogleServices = file("google-services.json").exists()
+val hasDebugGoogleServices = file("src/debug/google-services.json").exists() || file("src/Debug/google-services.json").exists()
+val hasReleaseGoogleServices = file("src/release/google-services.json").exists() || file("src/Release/google-services.json").exists()
+val hasGoogleServicesConfig = hasRootGoogleServices || (hasDebugGoogleServices && hasReleaseGoogleServices)
+
+if (hasGoogleServicesConfig) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.warn(
+        "Shree Office: google-services.json not found; skipping com.google.gms.google-services plugin. " +
+            "Built-in Gemini Cloud will be disabled in this build (Offline/Local & Private API remain active)."
+    )
 }
 
 android {
