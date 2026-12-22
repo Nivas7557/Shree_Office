@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.FormatShapes
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.InsertPageBreak
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material.icons.outlined.Margin
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -50,7 +51,6 @@ import androidx.compose.material.icons.outlined.StayCurrentLandscape
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.WrapText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -353,7 +353,7 @@ internal fun WsSheetsCellContextMenu(
             WsContextIconOnlyBtn(Icons.Outlined.Edit, "Edit Cell", p.sheetsGreen) { onStartInlineEdit(row, col); onDismiss() }
             WsContextIconOnlyBtn(Icons.Outlined.FormatBold, "Bold", if (style?.bold == true) p.sheetsGreen else p.textPrimary, active = style?.bold == true) { onCellAction("BOLD", row, col) }
             WsContextIconOnlyBtn(Icons.Outlined.FormatItalic, "Italic", if (style?.italic == true) p.sheetsGreen else p.textPrimary, active = style?.italic == true) { onCellAction("ITALIC", row, col) }
-            WsContextIconOnlyBtn(Icons.Outlined.WrapText, "Wrap Text", if (style?.wrapText == true) p.sheetsGreen else p.textPrimary, active = style?.wrapText == true) { onCellAction("WRAP", row, col) }
+            WsContextIconOnlyBtn(Icons.AutoMirrored.Outlined.WrapText, "Wrap Text", if (style?.wrapText == true) p.sheetsGreen else p.textPrimary, active = style?.wrapText == true) { onCellAction("WRAP", row, col) }
             WsContextIconOnlyBtn(
                 Icons.Outlined.FormatColorFill,
                 "Fill Color",

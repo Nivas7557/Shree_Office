@@ -10,6 +10,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,7 +31,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -37,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,9 +51,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.input.pointer.pointerInput
 import shree.office.model.OpenTab
 import shree.office.ui.components.gpu120HzScrollLayer
 import shree.office.ui.components.renderNodeScrollLayer
@@ -58,34 +61,35 @@ import shree.office.ui.theme.crystalBackground
 import shree.office.ui.theme.crystalSurface
 import java.io.File
 
-// Zero-dependency native Android PDF Viewer powered by PdfRenderer with responsive %-based scaling,
-// smooth lazy page rendering, night-mode reading invert, zoom presets, Share, and Save Copy.
+// Reusable PDF viewing canvas with responsive scaling, lazy page rendering, night-mode invert,
+// smooth pinch-to-zoom, double-tap reset, and dedicated 1-tap "Reset 100%" action.
 @Composable
-fun PdfViewerScreen(
-    tab: OpenTab,
-    onGoHome: () -> Unit,
-    onSharePdf: () -> Unit,
-    onSavePdfCopy: () -> Unit,
-    onPrintClick: (() -> Unit)? = null
+fun PdfViewerArea(
+    file: File,
+    title: String,
+    modifier: Modifier = Modifier,
+    onNightInvertToggle: (() -> Unit)? = null,
+    onPrintClick: (() -> Unit)? = null,
+    onSavePdfCopy: (() -> Unit)? = null,
+    onSharePdf: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
     val density = LocalDensity.current
 
     var zoomPercent by remember { mutableIntStateOf(100) }
+    var livePinchScale by remember { mutableFloatStateOf(1f) }
     var invertForNight by remember { mutableStateOf(false) }
     var pageCount by remember { mutableIntStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var rendererHolder by remember { mutableStateOf<PdfSession?>(null) }
     val listState = rememberLazyListState()
 
-    val bitmapCache = remember(tab.fileEntry.path) {
-        object : LruCache<String, Bitmap>(16) {}
+    val bitmapCache = remember(file.absolutePath) {
+        object : LruCache<String, Bitmap>(24) {}
     }
 
-    // Open and safely dispose native PdfRenderer + ParcelFileDescriptor without racing background IO renders
-    DisposableEffect(tab.fileEntry.path) {
-        val file = File(tab.fileEntry.path)
+    DisposableEffect(file.absolutePath) {
         var session: PdfSession? = null
         var openedFd: ParcelFileDescriptor? = null
         try {
@@ -128,7 +132,6 @@ fun PdfViewerScreen(
         derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceIn(1, pageCount.coerceAtLeast(1)) }
     }
 
-    // Soft night-reading inversion matrix so white PDF pages stay gentle on the eyes in dark mode
     val invertFilter = remember(invertForNight) {
         if (!invertForNight) null
         else ColorFilter.colorMatrix(
@@ -144,7 +147,7 @@ fun PdfViewerScreen(
     }
 
     BoxWithConstraints(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .crystalBackground()
     ) {
@@ -153,65 +156,6 @@ fun PdfViewerScreen(
         val viewportWidthPx = with(density) { contentWidthDp.toPx() }.toInt().coerceAtLeast(360)
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Crystal Top Header Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = hPad, vertical = 8.dp)
-                    .crystalSurface(shape = RoundedCornerShape(18.dp), elevated = true)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onGoHome, modifier = Modifier.testTag("pdf_back_home_btn")) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to Home",
-                        tint = colors.onSurface
-                    )
-                }
-                Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                    Text(
-                        text = tab.fileEntry.title,
-                        color = colors.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (pageCount > 0) "PDF • Page $currentPageIndex of $pageCount • $zoomPercent%"
-                        else "PDF Viewer",
-                        color = OfficeTokens.DangerRed,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
-                IconButton(
-                    onClick = { invertForNight = !invertForNight },
-                    modifier = Modifier.testTag("pdf_night_invert_btn")
-                ) {
-                    Icon(
-                        if (invertForNight) Icons.Default.LightMode else Icons.Default.Contrast,
-                        contentDescription = "Toggle night reading mode",
-                        tint = if (invertForNight) colors.primary else colors.onSurface
-                    )
-                }
-                if (onPrintClick != null) {
-                    IconButton(onClick = onPrintClick, modifier = Modifier.testTag("pdf_print_btn")) {
-                        Icon(Icons.Default.Print, contentDescription = "Print PDF", tint = colors.onSurface)
-                    }
-                }
-                IconButton(onClick = onSavePdfCopy, modifier = Modifier.testTag("pdf_save_copy_btn")) {
-                    Icon(Icons.Default.Download, contentDescription = "Save PDF copy", tint = colors.onSurface)
-                }
-                IconButton(onClick = onSharePdf, modifier = Modifier.testTag("pdf_share_btn")) {
-                    Icon(Icons.Default.Share, contentDescription = "Share PDF", tint = OfficeTokens.DangerRed)
-                }
-            }
-
-            // Main PDF Body
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -250,26 +194,31 @@ fun PdfViewerScreen(
                                     fontSize = 13.sp,
                                     color = colors.onSurfaceVariant
                                 )
-                                Button(onClick = onGoHome) {
-                                    Text("Back to Home")
-                                }
                             }
                         }
                     }
+
                     activeSession != null && pageCount > 0 -> {
                         val hScroll = rememberScrollState()
                         val pageWidthDp = contentWidthDp * (zoomPercent / 100f)
                         val containerWidthDp = pageWidthDp + hPad * 2
-                        val targetPageWidthPx = ((viewportWidthPx * (zoomPercent / 100f)).toInt()).coerceIn(480, 2200)
-                        var livePinchScale by remember { mutableFloatStateOf(1f) }
+                        val targetPageWidthPx = ((viewportWidthPx * (zoomPercent / 100f)).toInt()).coerceIn(480, 2400)
 
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(zoomPercent) {
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onDoubleTap = {
+                                            livePinchScale = 1f
+                                            zoomPercent = 100
+                                        }
+                                    )
+                                }
+                                .pointerInput(Unit) {
                                     detectTransformGestures { _, _, zoom, _ ->
                                         if (zoom != 1f) {
-                                            livePinchScale = (livePinchScale * zoom).coerceIn(0.65f, 2.2f)
+                                            livePinchScale = (livePinchScale * zoom).coerceIn(0.6f, 3.0f)
                                         }
                                     }
                                 }
@@ -290,7 +239,7 @@ fun PdfViewerScreen(
                                     start = hPad,
                                     end = hPad,
                                     top = 6.dp,
-                                    bottom = 96.dp
+                                    bottom = 90.dp
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
@@ -309,6 +258,7 @@ fun PdfViewerScreen(
                             }
                         }
                     }
+
                     else -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = colors.primary)
@@ -317,13 +267,13 @@ fun PdfViewerScreen(
                 }
             }
 
-            // Floating Crystal Bottom Control Dock (Zoom Presets + Page Counter Pill)
+            // Floating Bottom Control Dock: Page counter, Night-reading toggle, Zoom presets & 1-tap "Reset 100%"
             if (pageCount > 0 && errorMessage == null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = hPad, vertical = 10.dp)
+                        .padding(horizontal = hPad, vertical = 8.dp)
                         .crystalSurface(shape = CircleShape, elevated = true)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -346,23 +296,63 @@ fun PdfViewerScreen(
                             fontWeight = FontWeight.Bold,
                             color = colors.onSurface
                         )
+                        IconButton(
+                            onClick = {
+                                invertForNight = !invertForNight
+                                onNightInvertToggle?.invoke()
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                if (invertForNight) Icons.Default.LightMode else Icons.Default.Contrast,
+                                contentDescription = "Night reading mode",
+                                tint = if (invertForNight) colors.primary else colors.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        listOf(100, 125, 150, 200).forEach { pct ->
-                            val selected = zoomPercent == pct
+                        // Dedicated Reset 100% action chip
+                        val isNonDefaultZoom = zoomPercent != 100 || livePinchScale != 1f
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .background(if (isNonDefaultZoom) OfficeTokens.DangerRed.copy(alpha = 0.16f) else Color.Transparent)
+                                .border(
+                                    width = if (isNonDefaultZoom) 1.dp else 0.5.dp,
+                                    color = if (isNonDefaultZoom) OfficeTokens.DangerRed else crystal.hairlineBorder,
+                                    shape = CircleShape
+                                )
+                                .clickable {
+                                    zoomPercent = 100
+                                    livePinchScale = 1f
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .testTag("pdf_reset_100_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "100% Reset",
+                                fontSize = 11.sp,
+                                fontWeight = if (isNonDefaultZoom) FontWeight.ExtraBold else FontWeight.Medium,
+                                color = if (isNonDefaultZoom) OfficeTokens.DangerRed else colors.onSurfaceVariant
+                            )
+                        }
+
+                        listOf(125, 150, 200).forEach { pct ->
+                            val selected = zoomPercent == pct && livePinchScale == 1f
                             Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
                                     .background(if (selected) colors.primary.copy(alpha = 0.22f) else Color.Transparent)
-                                    .border(
-                                        width = if (selected) 1.dp else 0.dp,
-                                        color = if (selected) colors.primary else Color.Transparent,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { zoomPercent = pct }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .clickable {
+                                        zoomPercent = pct
+                                        livePinchScale = 1f
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
                                     .testTag("pdf_zoom_$pct"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -376,6 +366,186 @@ fun PdfViewerScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// Standalone full-screen PDF Viewer (with top app bar)
+@Composable
+fun PdfViewerScreen(
+    tab: OpenTab,
+    onGoHome: () -> Unit,
+    onSharePdf: () -> Unit,
+    onSavePdfCopy: () -> Unit,
+    onPrintClick: (() -> Unit)? = null
+) {
+    val colors = MaterialTheme.colorScheme
+    val hPad = 12.dp
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .crystalBackground()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = hPad, vertical = 8.dp)
+                .crystalSurface(shape = RoundedCornerShape(18.dp), elevated = true)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onGoHome, modifier = Modifier.testTag("pdf_back_home_btn")) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back to Home",
+                    tint = colors.onSurface
+                )
+            }
+            Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                Text(
+                    text = tab.fileEntry.title,
+                    color = colors.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "PDF Viewer • Pinch Zoom & Double-Tap Reset",
+                    color = OfficeTokens.DangerRed,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+            if (onPrintClick != null) {
+                IconButton(onClick = onPrintClick, modifier = Modifier.testTag("pdf_print_btn")) {
+                    Icon(Icons.Default.Print, contentDescription = "Print PDF", tint = colors.onSurface)
+                }
+            }
+            IconButton(onClick = onSavePdfCopy, modifier = Modifier.testTag("pdf_save_copy_btn")) {
+                Icon(Icons.Default.Download, contentDescription = "Save PDF copy", tint = colors.onSurface)
+            }
+            IconButton(onClick = onSharePdf, modifier = Modifier.testTag("pdf_share_btn")) {
+                Icon(Icons.Default.Share, contentDescription = "Share PDF", tint = OfficeTokens.DangerRed)
+            }
+        }
+
+        PdfViewerArea(
+            file = File(tab.fileEntry.path),
+            title = tab.fileEntry.title,
+            modifier = Modifier.weight(1f),
+            onPrintClick = onPrintClick,
+            onSavePdfCopy = onSavePdfCopy,
+            onSharePdf = onSharePdf
+        )
+    }
+}
+
+// Pure view-only PDF Preview Modal Dialog with close 'X' button — does NOT add or save to workspace tabs
+@Composable
+fun PdfQuickPreviewDialog(
+    file: File,
+    title: String,
+    onDismiss: () -> Unit,
+    onPrint: (() -> Unit)? = null
+) {
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.65f))
+                .padding(horizontal = 12.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.94f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .crystalSurface(shape = RoundedCornerShape(24.dp), elevated = true)
+                    .border(0.65.dp, crystal.hairlineBorder, RoundedCornerShape(24.dp))
+            ) {
+                // Header with title, "PREVIEW ONLY" badge and prominent 'X' button
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(OfficeTokens.DangerRed.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.PictureAsPdf,
+                            contentDescription = null,
+                            tint = OfficeTokens.DangerRed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "PREVIEW ONLY • No Workspace Tabs Added",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp,
+                            color = OfficeTokens.DangerRed
+                        )
+                    }
+
+                    if (onPrint != null) {
+                        IconButton(onClick = onPrint, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Default.Print, contentDescription = "Print", tint = colors.onSurface)
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(colors.surfaceVariant.copy(alpha = 0.5f))
+                            .testTag("pdf_preview_close_btn")
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Close PDF Preview",
+                            tint = colors.onSurface
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder)
+
+                PdfViewerArea(
+                    file = file,
+                    title = title,
+                    modifier = Modifier.weight(1f),
+                    onPrintClick = onPrint
+                )
             }
         }
     }

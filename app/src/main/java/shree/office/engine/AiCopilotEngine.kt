@@ -1204,14 +1204,22 @@ object AiCopilotEngine {
         try {
             val rawEndpoint = config.apiBaseUrl.trim().ifBlank { config.preset.baseUrl }
             val modelId = config.modelId.trim().ifBlank { config.preset.defaultModel }
-            val isNativeGemini = rawEndpoint.contains(":generateContent", ignoreCase = true) ||
-                (rawEndpoint.contains("generativelanguage.googleapis.com", ignoreCase = true) &&
-                    !rawEndpoint.contains("/openai", ignoreCase = true))
+            val isGeminiHost = rawEndpoint.contains("generativelanguage.googleapis.com", ignoreCase = true)
+            val isOpenAiPath = rawEndpoint.contains("/openai", ignoreCase = true) || rawEndpoint.contains("/chat/completions", ignoreCase = true)
+            val isNativeGemini = rawEndpoint.contains(":generateContent", ignoreCase = true) || (isGeminiHost && !isOpenAiPath)
 
-            val resolvedEndpoint = if (isNativeGemini && !rawEndpoint.contains(":generateContent", ignoreCase = true)) {
-                val base = rawEndpoint.trimEnd('/')
-                if (base.contains("/models/")) "$base:generateContent"
-                else "$base/models/$modelId:generateContent"
+            val resolvedEndpoint = if (isNativeGemini) {
+                if (rawEndpoint.contains(":generateContent", ignoreCase = true)) {
+                    rawEndpoint
+                } else {
+                    var base = rawEndpoint.trimEnd('/')
+                    if (!base.contains("/v1beta") && !base.contains("/v1")) {
+                        base = "$base/v1beta"
+                    }
+                    if (base.contains("/models/")) "$base:generateContent"
+                    else if (base.endsWith("/models")) "$base/$modelId:generateContent"
+                    else "$base/models/$modelId:generateContent"
+                }
             } else {
                 rawEndpoint
             }
@@ -1222,12 +1230,16 @@ object AiCopilotEngine {
                 connectTimeout = 15_000
                 readTimeout = 35_000
                 doOutput = true
-                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 if (config.apiKey.isNotBlank()) {
+                    val key = config.apiKey.trim()
                     if (isNativeGemini) {
-                        setRequestProperty("x-goog-api-key", config.apiKey.trim())
+                        setRequestProperty("x-goog-api-key", key)
                     } else {
-                        setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
+                        setRequestProperty("Authorization", "Bearer $key")
+                        if (isGeminiHost) {
+                            setRequestProperty("x-goog-api-key", key)
+                        }
                     }
                 }
             }

@@ -121,6 +121,7 @@ fun WsBackstageView(
             "ppt_review" to "Quarterly Review",
             "ppt_product" to "Release Overview"
         )
+        WsSuiteApp.PDF -> emptyList()
     }
 
     val suiteRecentDocs = remember(recentDocs, suite) {

@@ -119,6 +119,7 @@ import shree.office.ui.components.SheetAiCopilotDialog
 import shree.office.ui.components.SlidesAiCopilotDialog
 import shree.office.ui.components.WsAiFloatingFab
 import shree.office.ui.components.twoFingerPinchZoom
+import shree.office.ui.screens.PdfViewerArea
 import shree.office.ui.theme.LocalCrystalTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -175,6 +176,7 @@ fun WorkSuiteEditorHost(
     val activeSuite = when (activeTab.type) {
         OfficeFileType.DOC -> WsSuiteApp.WRITER
         OfficeFileType.SLIDE -> WsSuiteApp.SLIDES
+        OfficeFileType.PDF -> WsSuiteApp.PDF
         else -> WsSuiteApp.SHEETS
     }
 
@@ -445,6 +447,7 @@ fun WorkSuiteEditorHost(
                     onUpdateSlides(slideDeck.withUpdatedWsSlides(slideItems.toList(), activeSlideIndex).withUpdatedWsInkStrokes(slideStrokes.toList()))
                     toast("Image added to slide")
                 }
+                WsSuiteApp.PDF -> { /* Read-only PDF mode */ }
             }
         }
     }
@@ -696,6 +699,9 @@ fun WorkSuiteEditorHost(
             WsSuiteApp.SLIDES -> {
                 "Format: ${activeTab.type.displayName}\nSlides: ${slideItems.size} • Ratio: 16:9 Widescreen\nSize: $kbSize • Open Tabs: ${openTabs.size}"
             }
+            WsSuiteApp.PDF -> {
+                "Format: PDF Document\nPages: Rendered Vector\nSize: $kbSize • Open Tabs: ${openTabs.size}"
+            }
         }
     }
 
@@ -705,6 +711,7 @@ fun WorkSuiteEditorHost(
             WsSuiteApp.WRITER -> "Paper: ${docModel.pageSetup.paperSize} (${if (docModel.pageSetup.isLandscape) "Landscape" else "Portrait"})\nMargins: ${docModel.pageSetup.margin.label} • Columns: ${docModel.pageSetup.columnCount}"
             WsSuiteApp.SHEETS -> "Paper: ${pageSetup.paperSize} (${pageSetup.orientation})\nMargins: ${pageSetup.marginPreset} • Gridlines: ${if (currentSheet.showGridlines) "Shown" else "Hidden"}"
             WsSuiteApp.SLIDES -> "Output: 16:9 Landscape Slide Deck\nTotal Slides: ${slideItems.size} • Fit to Page Enabled"
+            WsSuiteApp.PDF -> "Output: Standard PDF Document\nScale: 100% Vector Fit • High Definition Rendering"
         }
     }
 
@@ -1120,6 +1127,7 @@ fun WorkSuiteEditorHost(
                             WsSuiteApp.SHEETS -> { commentTargetKey = selectedKey; showCommentDialog = true }
                             WsSuiteApp.WRITER -> { writerDialog = "ADD_COMMENT" }
                             WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
+                            WsSuiteApp.PDF -> { /* Comments not applicable in PDF view */ }
                         }
                     },
                     onToggleDark = onToggleDark,
@@ -1131,6 +1139,7 @@ fun WorkSuiteEditorHost(
                             WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
                             WsSuiteApp.WRITER -> { writerDialog = "FIND" }
                             WsSuiteApp.SLIDES -> showSlideSearchDialog = true
+                            WsSuiteApp.PDF -> { /* In-page viewer */ }
                         }
                     }
                 )
@@ -1146,6 +1155,7 @@ fun WorkSuiteEditorHost(
                     val slotSuite = when (slotTab.type) {
                         OfficeFileType.DOC -> WsSuiteApp.WRITER
                         OfficeFileType.SLIDE -> WsSuiteApp.SLIDES
+                        OfficeFileType.PDF -> WsSuiteApp.PDF
                         else -> WsSuiteApp.SHEETS
                     }
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -2537,6 +2547,22 @@ fun WorkSuiteEditorHost(
 
                             WsSuiteApp.WRITER -> DocsEditorScreen(uiState = docsUiState)
 
+                            WsSuiteApp.PDF -> {
+                                val pdfFile = remember(slotTab.fileEntry.path) { java.io.File(slotTab.fileEntry.path) }
+                                PdfViewerArea(
+                                    file = pdfFile,
+                                    title = slotTab.fileEntry.title,
+                                    modifier = Modifier.fillMaxSize(),
+                                    onPrintClick = { showPrintPreview = true },
+                                    onSavePdfCopy = {
+                                        toast("PDF file ready: ${slotTab.fileEntry.title}")
+                                    },
+                                    onSharePdf = {
+                                        onShareFile()
+                                    }
+                                )
+                            }
+
                             WsSuiteApp.SLIDES -> {
                                 val slidesRibbonContent: @Composable () -> Unit = {
                                     WsSlidesRibbon(
@@ -2821,6 +2847,7 @@ fun WorkSuiteEditorHost(
                                 WsSuiteApp.WRITER -> OfficeFileType.DOC
                                 WsSuiteApp.SLIDES -> OfficeFileType.SLIDE
                                 WsSuiteApp.SHEETS -> OfficeFileType.SHEET
+                                WsSuiteApp.PDF -> OfficeFileType.PDF
                             }
                             onCreateFromTemplate(type, tplId)
                         },
@@ -3490,6 +3517,20 @@ fun WorkSuiteEditorHost(
                         onOpenSettings = { showAiEngineModal = true },
                         onDismiss = { showAiCopilot = false },
                         chatMessages = slidesChatMessages
+                    )
+                }
+
+                WsSuiteApp.PDF -> {
+                    DocsAiCopilotDialog(
+                        documentText = "Document Title: ${activeTab.fileEntry.title}\nFormat: PDF",
+                        onInsertText = { toast("PDF is view-only") },
+                        onReplaceBlock = { toast("PDF is view-only") },
+                        onGenerateSlidesDeck = { /* no-op */ },
+                        onExecuteDocAction = { /* no-op */ },
+                        onOpenSettings = { showAiEngineModal = true },
+                        onMinimize = { showAiCopilot = false },
+                        onDismiss = { showAiCopilot = false },
+                        chatMessages = docsChatMessages
                     )
                 }
             }

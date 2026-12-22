@@ -243,8 +243,8 @@ fun ToolsScreen(
                 tabStateHolder.SaveableStateProvider(currentTab.name) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 12.dp, bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        contentPadding = PaddingValues(top = 10.dp, bottom = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         when (currentTab) {
                             SettingsHubTab.SETTINGS -> {
@@ -315,30 +315,25 @@ fun ToolsScreen(
                                             .padding(horizontal = hPad),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            InspectorSectionHeader(
-                                                eyebrow = "WORKSPACE RIBBON • ${state.ribbonDockPosition.label.uppercase()}",
-                                                trailing = null
-                                            )
-                                            if (onOpenRibbonSettings != null) {
-                                                Text(
-                                                    text = "Customize (${state.ribbonDockPosition.label}) →",
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = colors.primary,
-                                                    modifier = Modifier
-                                                        .minimumInteractiveComponentSize()
-                                                        .clip(CircleShape)
-                                                        .clickable(onClick = onOpenRibbonSettings)
-                                                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                                                        .testTag("settings_ribbon_customize_pill")
-                                                )
-                                            }
-                                        }
+                                        InspectorSectionHeader(
+                                            eyebrow = "WORKSPACE RIBBON • ${state.ribbonDockPosition.label.uppercase()}",
+                                            action = if (onOpenRibbonSettings != null) {
+                                                {
+                                                    Text(
+                                                        text = "Customize (${state.ribbonDockPosition.label}) →",
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = colors.primary,
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .clip(CircleShape)
+                                                            .clickable(onClick = onOpenRibbonSettings)
+                                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                            .testTag("settings_ribbon_customize_pill")
+                                                    )
+                                                }
+                                            } else null
+                                        )
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -970,11 +965,13 @@ private fun HairlineSectionRule(hPad: Dp) {
 @Composable
 private fun InspectorSectionHeader(
     eyebrow: String,
-    trailing: String?
+    trailing: String? = null,
+    modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -985,7 +982,9 @@ private fun InspectorSectionHeader(
             letterSpacing = 0.9.sp,
             color = colors.onSurfaceVariant
         )
-        if (!trailing.isNullOrBlank()) {
+        if (action != null) {
+            action()
+        } else if (!trailing.isNullOrBlank()) {
             Text(
                 text = trailing,
                 fontSize = 10.5.sp,

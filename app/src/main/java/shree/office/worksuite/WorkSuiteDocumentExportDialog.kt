@@ -22,13 +22,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Notes
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.SaveAs
@@ -117,7 +117,7 @@ enum class WsDocExportFormat(
         DOCX -> Icons.Outlined.Description
         HTML -> Icons.Outlined.Language
         MD -> Icons.Outlined.Code
-        TXT -> Icons.Outlined.Notes
+        TXT -> Icons.AutoMirrored.Outlined.Notes
     }
 }
 

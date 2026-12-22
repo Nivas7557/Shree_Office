@@ -37,6 +37,7 @@ fun WsSuiteBadgeIcon(suite: WsSuiteApp, size: Dp = 18.dp) {
         WsSuiteApp.WRITER -> Color(0xFF2563EB)
         WsSuiteApp.SLIDES -> Color(0xFFD24726)
         WsSuiteApp.SHEETS -> Color(0xFF107C41)
+        WsSuiteApp.PDF -> Color(0xFFDC2626)
     }
     Canvas(modifier = Modifier.size(size)) {
         drawRoundRect(
@@ -83,6 +84,21 @@ fun WsSuiteBadgeIcon(suite: WsSuiteApp, size: Dp = 18.dp) {
                 drawLine(Color.White, Offset(left + gw * 0.42f, top), Offset(left + gw * 0.42f, top + gh), stroke * 0.8f)
                 drawLine(Color.White, Offset(left, top + gh * 0.36f), Offset(left + gw, top + gh * 0.36f), stroke * 0.8f)
                 drawLine(Color.White, Offset(left, top + gh * 0.68f), Offset(left + gw, top + gh * 0.68f), stroke * 0.8f)
+            }
+            WsSuiteApp.PDF -> {
+                val left = w * 0.25f
+                val top = h * 0.22f
+                val pw = w * 0.50f
+                val ph = h * 0.56f
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(left, top),
+                    size = Size(pw, ph),
+                    cornerRadius = CornerRadius(w * 0.05f, w * 0.05f),
+                    style = Stroke(width = stroke * 0.9f)
+                )
+                drawLine(Color.White, Offset(left + pw * 0.25f, top + ph * 0.35f), Offset(left + pw * 0.75f, top + ph * 0.35f), stroke * 0.8f)
+                drawLine(Color.White, Offset(left + pw * 0.25f, top + ph * 0.65f), Offset(left + pw * 0.65f, top + ph * 0.65f), stroke * 0.8f)
             }
         }
     }
@@ -304,6 +320,7 @@ fun WsTemplateThumbnail(
         WsSuiteApp.SHEETS -> Color(0xFF107C41)
         WsSuiteApp.WRITER -> Color(0xFF2563EB)
         WsSuiteApp.SLIDES -> Color(0xFFD24726)
+        WsSuiteApp.PDF -> Color(0xFFDC2626)
     }
     val canvasBg = when {
         templateId == "ppt_strategy_deck" -> Color(0xFF0B1324)
@@ -489,6 +506,9 @@ fun WsTemplateThumbnail(
                         }
                     }
                 }
+            }
+            WsSuiteApp.PDF -> {
+                Box(Modifier.fillMaxSize().border(0.6.dp, Color(0xFFE5E7EB)))
             }
         }
     }

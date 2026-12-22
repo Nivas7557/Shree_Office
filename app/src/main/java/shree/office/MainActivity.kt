@@ -94,7 +94,7 @@ import shree.office.ui.components.RibbonSettingsModal
 import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.components.springPressScale
 import shree.office.ui.screens.HomeScreen
-import shree.office.ui.screens.PdfViewerScreen
+import shree.office.ui.screens.PdfQuickPreviewDialog
 import shree.office.ui.screens.ToolsScreen
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
@@ -140,6 +140,7 @@ class MainActivity : ComponentActivity() {
             var showLocalShareDialog by remember { mutableStateOf(false) }
             var showRibbonSettings by remember { mutableStateOf(false) }
             var pendingPdfEntry by remember { mutableStateOf<FileEntry?>(null) }
+            var previewPdfEntry by remember { mutableStateOf<FileEntry?>(null) }
             var pendingDocExport by remember { mutableStateOf<PendingDocExport?>(null) }
 
             val importLauncher = rememberLauncherForActivityResult(
@@ -506,7 +507,10 @@ class MainActivity : ComponentActivity() {
                                     onSavePdfToDevice = { entry ->
                                         pendingPdfEntry = entry
                                         savePdfLauncher.launch("${entry.title}.pdf")
-                                    }
+                                    },
+                                    onCloseOpenTab = { vm.closeTab(it) },
+                                    onCloseAllTabs = { vm.closeAllTabs() },
+                                    onPreviewPdf = { previewPdfEntry = it }
                                 )
                             }
 
@@ -548,76 +552,54 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 val tab = state.activeTab
                                 if (tab != null) {
-                                    if (tab.type == OfficeFileType.PDF) {
-                                        PdfViewerScreen(
-                                            tab = tab,
-                                            onGoHome = { vm.showDashboard() },
-                                            onSharePdf = { vm.exportFileEntryToPdf(tab.fileEntry) },
-                                            onSavePdfCopy = {
-                                                pendingPdfEntry = tab.fileEntry
-                                                // Use title without extension so .pdf is not appended twice
-                                                savePdfLauncher.launch("${tab.fileEntry.title}.pdf")
-                                            },
-                                            // Wire native system print dialog for active PDF document
-                                            onPrintClick = {
-                                                shree.office.engine.PrintEngine.printWithSystemManager(
-                                                    context = context,
-                                                    jobName = tab.fileEntry.title,
-                                                    pdfFile = java.io.File(tab.fileEntry.path),
-                                                    settings = shree.office.model.PrintSettings()
-                                                )
-                                            }
-                                        )
-                                    } else {
-                                        WorkSuiteEditorHost(
-                                            openTabs = state.openTabs,
-                                            activeTab = tab,
-                                            recentFiles = state.recentFiles,
-                                            autoSave = state.autoSaveEnabled,
-                                            isDark = state.isDarkTheme,
-                                            excelRibbonConfig = state.excelRibbonConfig,
-                                            wordRibbonConfig = state.wordRibbonConfig,
-                                            ribbonDockPosition = state.ribbonDockPosition,
-                                            onToggleRibbonDock = { vm.toggleRibbonDockPosition() },
-                                            onHomeClick = { vm.showDashboard() },
-                                            onSelectTab = { vm.selectTab(it) },
-                                            onOpenFileEntry = { vm.openFileEntry(it) },
-                                            onCloseTab = { vm.closeTab(it) },
-                                            onCreateNew = { quickCreateAndOpen(it) },
-                                            onCreateFromTemplate = { type, tplId ->
-                                                vm.createAndOpenFile("", type, tplId, inCurrentFolder = false)
-                                            },
-                                            onImportFile = { importLauncher.launch(arrayOf("*/*")) },
-                                            onRenameActiveDoc = { newTitle -> vm.renameActiveTab(newTitle) },
-                                            onToggleAutoSave = { vm.toggleAutoSave() },
-                                            onToggleDark = { vm.toggleDarkTheme() },
-                                            onUndo = { vm.undoActiveTab() },
-                                            onRedo = { vm.redoActiveTab() },
-                                            onSaveNow = { vm.saveActiveTab() },
-                                            onShare = { vm.exportFileEntryToPdf(tab.fileEntry) },
-                                            onShareFile = { vm.shareFileEntryOriginal(tab.fileEntry) },
-                                            onSavePdf = {
-                                                pendingPdfEntry = tab.fileEntry
-                                                savePdfLauncher.launch("${tab.fileEntry.title}.pdf")
-                                            },
-                                            onExportDocFormat = { fmt, incHf, incCmt ->
-                                                vm.exportActiveTab(fmt, incHf, incCmt)
-                                            },
-                                            onSaveDocFormat = { fmt, mime, ext, incHf, incCmt ->
-                                                pendingDocExport = PendingDocExport(
-                                                    entry = tab.fileEntry,
-                                                    format = fmt,
-                                                    includeHeaderFooter = incHf,
-                                                    includeComments = incCmt
-                                                )
-                                                saveDocFormatLauncher.launch("${tab.fileEntry.title}.$ext" to mime)
-                                            },
-                                            onUpdateWorkbook = { wb -> vm.updateActiveSheet { wb } },
-                                            onUpdateDoc = { doc -> vm.updateActiveDoc { doc } },
-                                            onUpdateSlides = { deck -> vm.updateActiveSlides { deck } },
-                                            onCreateSlidesDeck = { title, deck -> vm.createAndOpenSlideDeck(title, deck) }
-                                        )
-                                    }
+                                    WorkSuiteEditorHost(
+                                        openTabs = state.openTabs,
+                                        activeTab = tab,
+                                        recentFiles = state.recentFiles,
+                                        autoSave = state.autoSaveEnabled,
+                                        isDark = state.isDarkTheme,
+                                        excelRibbonConfig = state.excelRibbonConfig,
+                                        wordRibbonConfig = state.wordRibbonConfig,
+                                        ribbonDockPosition = state.ribbonDockPosition,
+                                        onToggleRibbonDock = { vm.toggleRibbonDockPosition() },
+                                        onHomeClick = { vm.showDashboard() },
+                                        onSelectTab = { vm.selectTab(it) },
+                                        onOpenFileEntry = { vm.openFileEntry(it) },
+                                        onCloseTab = { vm.closeTab(it) },
+                                        onCreateNew = { quickCreateAndOpen(it) },
+                                        onCreateFromTemplate = { type, tplId ->
+                                            vm.createAndOpenFile("", type, tplId, inCurrentFolder = false)
+                                        },
+                                        onImportFile = { importLauncher.launch(arrayOf("*/*")) },
+                                        onRenameActiveDoc = { newTitle -> vm.renameActiveTab(newTitle) },
+                                        onToggleAutoSave = { vm.toggleAutoSave() },
+                                        onToggleDark = { vm.toggleDarkTheme() },
+                                        onUndo = { vm.undoActiveTab() },
+                                        onRedo = { vm.redoActiveTab() },
+                                        onSaveNow = { vm.saveActiveTab() },
+                                        onShare = { vm.exportFileEntryToPdf(tab.fileEntry) },
+                                        onShareFile = { vm.shareFileEntryOriginal(tab.fileEntry) },
+                                        onSavePdf = {
+                                            pendingPdfEntry = tab.fileEntry
+                                            savePdfLauncher.launch("${tab.fileEntry.title}.pdf")
+                                        },
+                                        onExportDocFormat = { fmt, incHf, incCmt ->
+                                            vm.exportActiveTab(fmt, incHf, incCmt)
+                                        },
+                                        onSaveDocFormat = { fmt, mime, ext, incHf, incCmt ->
+                                            pendingDocExport = PendingDocExport(
+                                                entry = tab.fileEntry,
+                                                format = fmt,
+                                                includeHeaderFooter = incHf,
+                                                includeComments = incCmt
+                                            )
+                                            saveDocFormatLauncher.launch("${tab.fileEntry.title}.$ext" to mime)
+                                        },
+                                        onUpdateWorkbook = { wb -> vm.updateActiveSheet { wb } },
+                                        onUpdateDoc = { doc -> vm.updateActiveDoc { doc } },
+                                        onUpdateSlides = { deck -> vm.updateActiveSlides { deck } },
+                                        onCreateSlidesDeck = { title, deck -> vm.createAndOpenSlideDeck(title, deck) }
+                                    )
                                 }
                             }
                         }
@@ -666,6 +648,22 @@ class MainActivity : ComponentActivity() {
                             ribbonDockPosition = state.ribbonDockPosition,
                             onSetRibbonDockPosition = { vm.setRibbonDockPosition(it) },
                             onDismiss = { showRibbonSettings = false }
+                        )
+                    }
+
+                    previewPdfEntry?.let { entry ->
+                        PdfQuickPreviewDialog(
+                            file = java.io.File(entry.path),
+                            title = entry.title,
+                            onDismiss = { previewPdfEntry = null },
+                            onPrint = {
+                                shree.office.engine.PrintEngine.printWithSystemManager(
+                                    context = context,
+                                    jobName = entry.title,
+                                    pdfFile = java.io.File(entry.path),
+                                    settings = shree.office.model.PrintSettings()
+                                )
+                            }
                         )
                     }
                 }

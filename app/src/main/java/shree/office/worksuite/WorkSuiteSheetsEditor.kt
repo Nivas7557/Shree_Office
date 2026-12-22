@@ -1426,10 +1426,10 @@ fun WsSheetsGrid(
                                     val isRowBottomEdge = effectiveRowRange != null && r == effectiveRowRange.last
                                     val isColLeftEdge = effectiveColRange != null && c == effectiveColRange.first
                                     val isColRightEdge = effectiveColRange != null && c == effectiveColRange.last
-                                    val isRangeTopEdge = inCellRectRange && normCellRange != null && r == normCellRange.startRow
-                                    val isRangeBottomEdge = inCellRectRange && normCellRange != null && r == normCellRange.endRow
-                                    val isRangeLeftEdge = inCellRectRange && normCellRange != null && c == normCellRange.startCol
-                                    val isRangeRightEdge = inCellRectRange && normCellRange != null && c == normCellRange.endCol
+                                    val isRangeTopEdge = inCellRectRange && r == normCellRange?.startRow
+                                    val isRangeBottomEdge = inCellRectRange && r == normCellRange?.endRow
+                                    val isRangeLeftEdge = inCellRectRange && c == normCellRange?.startCol
+                                    val isRangeRightEdge = inCellRectRange && c == normCellRange?.endCol
 
                                     val dottedStroke = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f) }
                                     val guidelineColor = p.sheetsGreen

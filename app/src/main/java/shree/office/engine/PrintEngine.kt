@@ -676,11 +676,12 @@ object PrintEngine {
                                 val left = colLefts[ci]
                                 var cellW = finalColWidths[ci]
                                 var cellH = rh
-                                if (isMergeOrigin && merge != null) {
-                                    cellW = (merge.startCol until (merge.startCol + merge.colSpan))
+                                if (isMergeOrigin) {
+                                    val m = merge!!
+                                    cellW = (m.startCol until (m.startCol + m.colSpan))
                                         .mapNotNull { mc -> colIdxMap[mc]?.let { finalColWidths[it] } }
                                         .sum().coerceAtLeast(cellW)
-                                    cellH = (merge.startRow until (merge.startRow + merge.rowSpan))
+                                    cellH = (m.startRow until (m.startRow + m.rowSpan))
                                         .mapNotNull { mr -> rowIdxMap[mr]?.let { rowHeights[it] } }
                                         .sum().coerceAtLeast(cellH)
                                 }

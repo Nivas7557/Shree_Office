@@ -106,7 +106,7 @@ enum class CustomApiPreset(
 ) {
     GEMINI(
         "Gemini Cloud AI",
-        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "https://generativelanguage.googleapis.com/v1beta",
         "gemini-2.5-flash",
         "Paste your Gemini API key below to enable cloud AI."
     ),

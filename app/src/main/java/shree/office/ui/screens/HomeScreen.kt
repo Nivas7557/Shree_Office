@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -102,7 +103,10 @@ fun HomeScreen(
     onCreateFolder: (String) -> Unit,
     onMoveFile: (FileEntry, String) -> Unit,
     onExportPdfShare: (FileEntry) -> Unit,
-    onSavePdfToDevice: (FileEntry) -> Unit
+    onSavePdfToDevice: (FileEntry) -> Unit,
+    onCloseOpenTab: ((String) -> Unit)? = null,
+    onCloseAllTabs: (() -> Unit)? = null,
+    onPreviewPdf: ((FileEntry) -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
@@ -347,6 +351,7 @@ fun HomeScreen(
                                         onDuplicate = { onDuplicateFile(entry) },
                                         onExportPdfShare = { onExportPdfShare(entry) },
                                         onSavePdfToDevice = { onSavePdfToDevice(entry) },
+                                        onPreviewPdf = { onPreviewPdf?.invoke(entry) },
                                         onDelete = { onDeleteFile(entry) }
                                     )
                                 }
@@ -632,128 +637,178 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (crystal.isDark) 0.44f else 0.20f))
+                    .background(Color.Black.copy(alpha = if (crystal.isDark) 0.50f else 0.25f))
                     .clickable { showOpenTabsOverlay = false },
-                contentAlignment = Alignment.BottomStart
+                contentAlignment = Alignment.BottomCenter
             ) {
-                // Ordered bottom-to-top so the most active/recent minimized tab sits closest to the thumb
-                val orderedTabs = remember(state.openTabs, state.activeTabId) {
-                    val active = state.openTabs.filter { it.tabId == state.activeTabId }
-                    val others = state.openTabs.filter { it.tabId != state.activeTabId }
-                    (others + active)
-                }
-                Column(
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = crystal.popoverBg,
+                    border = androidx.compose.foundation.BorderStroke(0.75.dp, crystal.hairlineBorder),
+                    shadowElevation = 18.dp,
                     modifier = Modifier
-                        .animateEnterExit(
-                            enter = slideInVertically(animationSpec = MotionTokens.RibbonSlideSpring) { it / 2 } + fadeIn(animationSpec = MotionTokens.RibbonFadeSpring),
-                            exit = slideOutVertically(animationSpec = tween(135)) { it / 2 } + fadeOut(animationSpec = tween(105))
-                        )
-                        .gpuAcceleratedLayer()
-                        .padding(start = hPad, end = hPad, bottom = 66.dp)
-                        .widthIn(min = 240.dp, max = 330.dp)
-                        .clickable(enabled = false) {},
-                    verticalArrangement = Arrangement.spacedBy((-6).dp),
-                    horizontalAlignment = Alignment.Start
+                        .fillMaxWidth(0.92f)
+                        .widthIn(max = 440.dp)
+                        .padding(bottom = 76.dp)
+                        .clickable(enabled = false) {}
                 ) {
-                    Row(
-                        modifier = Modifier.padding(start = 6.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "OPEN TABS (${state.openTabs.size}/${state.maxOpenTabs})",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.9.sp,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Resume active",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.primary,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(crystal.popoverBg)
-                                .clickable {
-                                    showOpenTabsOverlay = false
-                                    onResumeActiveTab()
-                                }
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                    orderedTabs.forEachIndexed { idx, tab ->
-                        val accent = suiteAccentColor(tab.type)
-                        val isActive = tab.tabId == state.activeTabId
-                        // Subtle cascading left-to-right offset creating an overlapping bottom-to-top stack
-                        val stackIndent = ((orderedTabs.lastIndex - idx).coerceAtMost(4) * 5).dp
+                        // Header with Title, Clear All, and Dismiss 'X'
                         Row(
-                            modifier = Modifier
-                                .padding(start = stackIndent)
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .crystalSurface(
-                                    shape = RoundedCornerShape(15.dp),
-                                    elevated = true,
-                                    accentTint = if (isActive) accent else null
-                                )
-                                .border(
-                                    width = if (isActive) 1.1.dp else 0.55.dp,
-                                    color = if (isActive) accent.copy(alpha = 0.7f) else crystal.hairlineBorder,
-                                    shape = RoundedCornerShape(15.dp)
-                                )
-                                .clickable {
-                                    showOpenTabsOverlay = false
-                                    onSelectOpenTab(tab.tabId)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .testTag("home_stack_tab_${idx}"),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(accent.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    suiteIcon(tab.type),
-                                    contentDescription = null,
-                                    tint = accent,
-                                    modifier = Modifier.size(16.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.primary.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Layers,
+                                        contentDescription = null,
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "OPEN TABS (${state.openTabs.size}/${state.maxOpenTabs})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp,
+                                    color = colors.onSurface
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tab.fileEntry.title,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = colors.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = buildString {
-                                        append(tab.type.shortBadge)
-                                        if (tab.isSleeping) append(" • Sleeping")
-                                        else if (isActive) append(" • Active")
-                                        else append(" • Minimized")
-                                    },
-                                    fontSize = 10.sp,
-                                    color = if (tab.isSleeping) OfficeTokens.FolderAmber else colors.onSurfaceVariant
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (onCloseAllTabs != null && state.openTabs.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = {
+                                            showOpenTabsOverlay = false
+                                            onCloseAllTabs()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            "Clear All",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = OfficeTokens.DangerRed
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { showOpenTabsOverlay = false },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Close overlay",
+                                        tint = colors.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
-                            if (tab.isSleeping) {
-                                Icon(
-                                    Icons.Default.Bedtime,
-                                    contentDescription = "Sleeping",
-                                    tint = OfficeTokens.FolderAmber,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            } else if (isActive) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
+                        }
+
+                        HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder.copy(alpha = 0.5f))
+
+                        // Clean, non-overlapping list of open tabs with individual 'X' close buttons
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 280.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(state.openTabs, key = { it.tabId }) { tab ->
+                                val accent = suiteAccentColor(tab.type)
+                                val isActive = tab.tabId == state.activeTabId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .crystalSurface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            elevated = isActive,
+                                            accentTint = if (isActive) accent else null
+                                        )
+                                        .border(
+                                            width = if (isActive) 1.2.dp else 0.55.dp,
+                                            color = if (isActive) accent else crystal.hairlineBorder,
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            showOpenTabsOverlay = false
+                                            onSelectOpenTab(tab.tabId)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(accent.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            suiteIcon(tab.type),
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = tab.fileEntry.title,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                                            color = colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                append(tab.type.shortBadge)
+                                                if (tab.isSleeping) append(" • Sleeping")
+                                                else if (isActive) append(" • Active")
+                                                else append(" • Minimized")
+                                            },
+                                            fontSize = 10.5.sp,
+                                            color = if (tab.isSleeping) OfficeTokens.FolderAmber else colors.onSurfaceVariant
+                                        )
+                                    }
+                                    // Dedicated 'X' button to close this tab
+                                    IconButton(
+                                        onClick = {
+                                            onCloseOpenTab?.invoke(tab.tabId)
+                                            if (state.openTabs.size <= 1) {
+                                                showOpenTabsOverlay = false
+                                            }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Close ${tab.fileEntry.title}",
+                                            tint = colors.onSurfaceVariant.copy(alpha = 0.75f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -799,6 +854,7 @@ fun OfficeFileRowCard(
     onMove: (() -> Unit)? = null,
     onExportPdfShare: (() -> Unit)? = null,
     onSavePdfToDevice: (() -> Unit)? = null,
+    onPreviewPdf: (() -> Unit)? = null,
     onDelete: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -892,11 +948,31 @@ fun OfficeFileRowCard(
                 )
             }
         }
+        if (!entry.isFolder && entry.type == OfficeFileType.PDF && onPreviewPdf != null) {
+            IconButton(
+                onClick = onPreviewPdf,
+                modifier = Modifier.testTag("file_quick_preview_${entry.title}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Visibility,
+                    contentDescription = "Quick Preview ${entry.title}",
+                    tint = OfficeTokens.DangerRed.copy(alpha = 0.88f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
         Box {
             IconButton(onClick = { menuOpen = true }) {
                 Icon(Icons.Default.MoreVert, contentDescription = "File options for ${entry.title}", tint = colors.onSurfaceVariant)
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                if (!entry.isFolder && entry.type == OfficeFileType.PDF && onPreviewPdf != null) {
+                    DropdownMenuItem(
+                        text = { Text("Quick Preview (Popup)", fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = { Icon(Icons.Default.Visibility, contentDescription = null, tint = OfficeTokens.DangerRed) },
+                        onClick = { menuOpen = false; onPreviewPdf() }
+                    )
+                }
                 if (!entry.isFolder && onSavePdfToDevice != null) {
                     DropdownMenuItem(
                         text = { Text("Save as PDF (.pdf)", fontWeight = FontWeight.SemiBold) },
@@ -1001,7 +1077,7 @@ fun OfficeFileRowCard(
                 ) {
                     QuickGlancePill(
                         label = "Open",
-                        icon = Icons.Default.OpenInNew,
+                        icon = Icons.AutoMirrored.Filled.OpenInNew,
                         accent = accent,
                         modifier = Modifier.weight(1f),
                         onClick = { quickGlanceOpen = false; onOpen() }
@@ -1015,7 +1091,15 @@ fun OfficeFileRowCard(
                             onClick = { quickGlanceOpen = false; onTogglePin() }
                         )
                     }
-                    if (!entry.isFolder && entry.type != OfficeFileType.PDF && onExportPdfShare != null) {
+                    if (!entry.isFolder && entry.type == OfficeFileType.PDF && onPreviewPdf != null) {
+                        QuickGlancePill(
+                            label = "Preview",
+                            icon = Icons.Default.Visibility,
+                            accent = OfficeTokens.DangerRed,
+                            modifier = Modifier.weight(1f),
+                            onClick = { quickGlanceOpen = false; onPreviewPdf() }
+                        )
+                    } else if (!entry.isFolder && entry.type != OfficeFileType.PDF && onExportPdfShare != null) {
                         QuickGlancePill(
                             label = "PDF",
                             icon = Icons.Default.PictureAsPdf,
