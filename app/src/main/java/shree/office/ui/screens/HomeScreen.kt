@@ -115,7 +115,11 @@ fun HomeScreen(
     onRemoveFromRecents: (FileEntry) -> Unit = {},
     onClearAllRecents: (Boolean) -> Unit = {},
     onRestoreAllRecents: () -> Unit = {},
-    onSetMaxRecentFiles: (Int) -> Unit = {}
+    onSetMaxRecentFiles: (Int) -> Unit = {},
+    onAddMountedTreeUri: (String) -> Unit = {},
+    onRemoveMountedTreeUri: (String) -> Unit = {},
+    onRefreshStorage: () -> Unit = {},
+    onOpenExternalUri: (android.net.Uri) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
@@ -254,7 +258,11 @@ fun HomeScreen(
                         onExportPdfShare = onExportPdfShare,
                         onSavePdfToDevice = onSavePdfToDevice,
                         onPreviewPdf = onPreviewPdf,
-                        onDelete = onDeleteFile
+                        onDelete = onDeleteFile,
+                        onAddMountedTreeUri = onAddMountedTreeUri,
+                        onRemoveMountedTreeUri = onRemoveMountedTreeUri,
+                        onRefreshStorage = onRefreshStorage,
+                        onOpenExternalUri = onOpenExternalUri
                     )
                 } else {
                     val dotColor = crystal.hairlineBorder.copy(alpha = if (crystal.isDark) 0.55f else 0.75f)

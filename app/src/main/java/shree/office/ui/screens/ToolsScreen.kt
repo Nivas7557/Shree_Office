@@ -1638,7 +1638,7 @@ private fun ToolsExcelGesturesSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Double-Tap Window (300–1000ms)", fontSize = 11.sp, color = colors.onSurfaceVariant)
+                Text("Double-Tap Window (100–1000ms)", fontSize = 11.sp, color = colors.onSurfaceVariant)
                 Text(
                     text = "${doubleTapWindowMs}ms",
                     fontSize = 12.sp,
@@ -1648,13 +1648,13 @@ private fun ToolsExcelGesturesSection(
                 )
             }
             Slider(
-                value = doubleTapWindowMs.toFloat(),
+                value = doubleTapWindowMs.coerceIn(100, 1000).toFloat(),
                 onValueChange = { raw ->
-                    val snapped = ((raw / 25f).roundToInt() * 25).coerceIn(300, 1000)
+                    val snapped = ((raw / 25f).roundToInt() * 25).coerceIn(100, 1000)
                     onChangeDoubleTapMs(snapped)
                 },
-                valueRange = 300f..1000f,
-                steps = 27,
+                valueRange = 100f..1000f,
+                steps = 35,
                 colors = SliderDefaults.colors(
                     thumbColor = OfficeTokens.SheetGreen,
                     activeTrackColor = OfficeTokens.SheetGreen,
@@ -1885,6 +1885,45 @@ private fun ToolsBottomPanelsSection(
                 }
             }
         }
+
+        // Dedicated persistent Icon Size control (independent of bar height)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Bottom Bar Icon Size (75–145%)", fontSize = 11.sp, color = colors.onSurfaceVariant)
+            Text(
+                text = "${config.iconScalePct.coerceIn(75, 145)}%",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = JetBrainsMonoFamily,
+                color = colors.primary
+            )
+        }
+        Slider(
+            value = config.iconScalePct.coerceIn(75, 145).toFloat(),
+            onValueChange = { raw ->
+                val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(75, 145)
+                onUpdateConfig { it.copy(iconScalePct = snapped) }
+            },
+            valueRange = 75f..145f,
+            steps = 13,
+            colors = SliderDefaults.colors(
+                thumbColor = colors.primary,
+                activeTrackColor = colors.primary,
+                inactiveTrackColor = crystal.hairlineBorder
+            ),
+            modifier = Modifier.fillMaxWidth().testTag("settings_bottom_icon_size_slider")
+        )
+
+        OpenToggleRow(
+            title = "Short Text Labels",
+            subtitle = "Show compact labels below/beside bar icons (Save, Undo, Grid, KB)",
+            checked = config.showBottomBarLabels,
+            testTag = "settings_bottom_bar_labels_switch",
+            onToggle = { onUpdateConfig { it.copy(showBottomBarLabels = !it.showBottomBarLabels) } }
+        )
 
         // Core always-on summary (non-removable essential controls)
         Row(

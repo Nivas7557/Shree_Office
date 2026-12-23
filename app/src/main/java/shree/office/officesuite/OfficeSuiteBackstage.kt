@@ -85,6 +85,8 @@ fun WsBackstageView(
     onPickTemplate: (suite: WsSuiteApp, templateId: String) -> Unit,
     onSaveNow: () -> Unit,
     onRenameSaveAs: (String) -> Unit,
+    onOpenSaveAsFolderPicker: (() -> Unit)? = null,
+    currentFolderLabel: String = "App Workspace",
     onOpenPrintPreview: () -> Unit,
     onShareOriginal: () -> Unit,
     onExportPdf: () -> Unit,
@@ -458,6 +460,11 @@ fun WsBackstageView(
                                     label = { Text("Document Name") },
                                     modifier = Modifier.fillMaxWidth().testTag("backstage_save_as_input")
                                 )
+                                Text(
+                                    text = "Current folder: $currentFolderLabel",
+                                    fontSize = 11.5.sp,
+                                    color = p.textSecondary
+                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -476,7 +483,15 @@ fun WsBackstageView(
                                     ) {
                                         Text("Save Now", color = Color.White, fontWeight = FontWeight.SemiBold)
                                     }
-                                    if (onSavePdfCopy != null) {
+                                    if (onOpenSaveAsFolderPicker != null) {
+                                        OutlinedButton(
+                                            onClick = { onOpenSaveAsFolderPicker() },
+                                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                                                .testTag("backstage_save_as_folder_btn")
+                                        ) {
+                                            Text("Choose Folder…")
+                                        }
+                                    } else if (onSavePdfCopy != null) {
                                         OutlinedButton(
                                             onClick = {
                                                 onBack()
@@ -486,6 +501,17 @@ fun WsBackstageView(
                                         ) {
                                             Text("Save PDF")
                                         }
+                                    }
+                                }
+                                if (onOpenSaveAsFolderPicker != null && onSavePdfCopy != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            onBack()
+                                            onSavePdfCopy()
+                                        },
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Text("Export Copy as PDF")
                                     }
                                 }
                             }

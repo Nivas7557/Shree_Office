@@ -1005,15 +1005,18 @@ fun WsWriterStatusBar(
     val p = LocalWsPalette.current
     val barScale = shree.office.ui.components.LocalBottomBarSizePreset.current.scale
     val panelConfig = shree.office.ui.components.LocalBottomPanelConfig.current
+    val iconScale = panelConfig.effectiveIconScale(barScale)
+    val showLabels = panelConfig.showBottomBarLabels
     val normalizedZoom = if (zoomPercent <= 0) 100 else zoomPercent
     val isOutOfResetRange = normalizedZoom != 100
+    val barHeight = (if (showLabels) 36f else 28f) * barScale
 
     HorizontalDivider(thickness = 0.5.dp, color = p.divider)
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .background(p.statusBarBg)
-            .height((28f * barScale).dp)
+            .height(barHeight.dp)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1029,7 +1032,7 @@ fun WsWriterStatusBar(
             ) {
                 Text(
                     text = "Pg $currentPage/$totalPages",
-                    fontSize = 10.5.sp,
+                    fontSize = (10f * barScale.coerceIn(0.88f, 1.18f)).sp,
                     color = p.textSecondary,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1
@@ -1037,7 +1040,7 @@ fun WsWriterStatusBar(
                 val readMinutes = kotlin.math.ceil(wordCount / 200f).toInt().coerceAtLeast(1)
                 Text(
                     text = "${wordCount}w • ~${readMinutes}m",
-                    fontSize = 10.5.sp,
+                    fontSize = (10f * barScale.coerceIn(0.88f, 1.18f)).sp,
                     color = p.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1079,51 +1082,48 @@ fun WsWriterStatusBar(
 
             // Right section: Read / Print / Page Break views + Zoom control (optional per Settings)
             if (panelConfig.showStatusViewModes || panelConfig.showStatusZoomBadge) {
+                val statusIconDp = (13.5f * iconScale).coerceIn(12f, 22f).dp
                 Row(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (panelConfig.showStatusViewModes) {
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(26.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (viewMode == WsWriterViewMode.READ_MODE) p.activeTabBg else Color.Transparent)
-                                .clickable { onSetViewMode(WsWriterViewMode.READ_MODE) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.MenuBook, "Read Mode", tint = if (viewMode == WsWriterViewMode.READ_MODE) p.themeAccent else p.textMuted, modifier = Modifier.size(14.dp))
-                        }
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(26.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (viewMode == WsWriterViewMode.PRINT_LAYOUT) p.activeTabBg else Color.Transparent)
-                                .clickable { onSetViewMode(WsWriterViewMode.PRINT_LAYOUT) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Outlined.Description, "Print Layout", tint = if (viewMode == WsWriterViewMode.PRINT_LAYOUT) p.themeAccent else p.textMuted, modifier = Modifier.size(14.dp))
-                        }
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(26.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (viewMode == WsWriterViewMode.PAGE_BREAK) p.activeTabBg else Color.Transparent)
-                                .clickable { onSetViewMode(WsWriterViewMode.PAGE_BREAK) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Outlined.InsertPageBreak, "Page Break View", tint = if (viewMode == WsWriterViewMode.PAGE_BREAK) p.themeAccent else p.textMuted, modifier = Modifier.size(14.dp))
+                        val modes = listOf(
+                            Triple(WsWriterViewMode.READ_MODE, Icons.AutoMirrored.Outlined.MenuBook, "Read"),
+                            Triple(WsWriterViewMode.PRINT_LAYOUT, Icons.Outlined.Description, "Print"),
+                            Triple(WsWriterViewMode.PAGE_BREAK, Icons.Outlined.InsertPageBreak, "Break")
+                        )
+                        modes.forEach { (mode, icon, label) ->
+                            val active = viewMode == mode
+                            Column(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (active) p.activeTabBg else Color.Transparent)
+                                    .clickable { onSetViewMode(mode) }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(icon, label, tint = if (active) p.themeAccent else p.textMuted, modifier = Modifier.size(statusIconDp))
+                                if (showLabels) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 7.2.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (active) p.themeAccent else p.textMuted,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                     if (panelConfig.showStatusZoomBadge) {
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = "$normalizedZoom%",
-                            fontSize = 10.sp,
+                            fontSize = (10f * barScale.coerceIn(0.88f, 1.18f)).sp,
                             color = if (isOutOfResetRange) p.themeAccent else p.textSecondary,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,

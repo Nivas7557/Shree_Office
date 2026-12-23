@@ -173,7 +173,10 @@ fun OfficeSuiteEditorHost(
     onUpdateDoc: (DocDocument) -> Unit,
     onUpdateDocWithCoalesce: ((DocDocument, String?) -> Unit)? = null,
     onUpdateSlides: (SlideDeck) -> Unit,
-    onCreateSlidesDeck: (String, SlideDeck) -> Unit = { _, _ -> }
+    onCreateSlidesDeck: (String, SlideDeck) -> Unit = { _, _ -> },
+    allFolders: List<String> = listOf(""),
+    onSaveAsToFolder: ((newTitle: String, targetFolder: String) -> Unit)? = null,
+    onCreateFolderIn: (parentFolder: String, folderName: String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -822,6 +825,8 @@ fun OfficeSuiteEditorHost(
                             onSaveNow()
                             toast("Saved as $newTitle")
                         },
+                        onOpenSaveAsFolderPicker = { showSaveAsDialog = true },
+                        currentFolderLabel = activeTab.fileEntry.relativeFolder.ifBlank { "App Workspace" },
                         onOpenPrintPreview = { showPrintPreview = true },
                         onShareOriginal = onShareFile,
                         onExportPdf = onShare,
@@ -1121,14 +1126,27 @@ fun OfficeSuiteEditorHost(
             }
         }
         if (showSaveAsDialog) {
-            WsSingleTextDialog("Save As / Rename Document", "Document title", activeTab.fileEntry.title, { showSaveAsDialog = false }) { newTitle ->
-                if (newTitle.isNotBlank()) {
-                    onRenameActiveDoc(newTitle)
-                    onSaveNow()
+            val initFolder = activeTab.fileEntry.relativeFolder
+                .takeUnless { it.equals("My Files", ignoreCase = true) }
+                .orEmpty()
+            WsSaveAsFolderPickerDialog(
+                initialTitle = activeTab.fileEntry.title,
+                initialFolder = initFolder,
+                allFolders = allFolders,
+                onDismiss = { showSaveAsDialog = false },
+                onCreateFolder = onCreateFolderIn,
+                onConfirm = { newTitle, targetFolder ->
+                    if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell()
+                    if (onSaveAsToFolder != null) {
+                        onSaveAsToFolder(newTitle, targetFolder)
+                    } else {
+                        onRenameActiveDoc(newTitle)
+                        onSaveNow()
+                    }
                     showBackstage = false
-                    toast("Saved as $newTitle")
+                    toast("Saved to ${targetFolder.ifEmpty { "App Workspace" }}/$newTitle")
                 }
-            }
+            )
         }
         if (showWatermarkDialog) {
             WsWriterWatermarkDialog(writerBridge.doc.pageSetup.watermarkText, { showWatermarkDialog = false }) { wm ->

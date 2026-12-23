@@ -210,11 +210,8 @@ class MainActivity : ComponentActivity() {
                 vm.createAndOpenFile("", type, tpl, inCurrentFolder = inFolder)
             }
 
-            BackHandler(
-                enabled = createRollupOpen ||
-                    (!state.isViewingEditor && state.selectedHomeTab == HomeNavTab.HOME && state.homeSubView == HomeSubView.FILES && state.currentFolder.isNotEmpty())
-            ) {
-                if (createRollupOpen) createRollupOpen = false else vm.navigateUpFolder()
+            BackHandler(enabled = createRollupOpen) {
+                createRollupOpen = false
             }
 
             // Edge-to-edge handles light/dark system bar icon contrast natively across API 26-34
@@ -406,7 +403,11 @@ class MainActivity : ComponentActivity() {
                                     onRemoveFromRecents = { vm.removeFromRecents(it) },
                                     onClearAllRecents = { deleteFromStorage -> vm.clearAllRecents(deleteFromStorage) },
                                     onRestoreAllRecents = { vm.restoreAllRecents() },
-                                    onSetMaxRecentFiles = { vm.setMaxRecentFiles(it) }
+                                    onSetMaxRecentFiles = { vm.setMaxRecentFiles(it) },
+                                    onAddMountedTreeUri = { vm.addMountedTreeUri(it) },
+                                    onRemoveMountedTreeUri = { vm.removeMountedTreeUri(it) },
+                                    onRefreshStorage = { vm.refreshFiles() },
+                                    onOpenExternalUri = { uri -> vm.importExternalFile(uri) }
                                 )
                             }
 
@@ -517,7 +518,14 @@ class MainActivity : ComponentActivity() {
                                         onUpdateDoc = { doc -> vm.updateActiveDoc { doc } },
                                         onUpdateDocWithCoalesce = { doc, coalesceKey -> vm.updateActiveDoc(coalesceKey = coalesceKey) { doc } },
                                         onUpdateSlides = { deck -> vm.updateActiveSlides { deck } },
-                                        onCreateSlidesDeck = { title, deck -> vm.createAndOpenSlideDeck(title, deck) }
+                                        onCreateSlidesDeck = { title, deck -> vm.createAndOpenSlideDeck(title, deck) },
+                                        allFolders = state.allFolders,
+                                        onSaveAsToFolder = { newTitle, targetFolder ->
+                                            vm.saveAsActiveTabToFolder(newTitle, targetFolder)
+                                        },
+                                        onCreateFolderIn = { parent, name ->
+                                            vm.createFolderIn(parent, name)
+                                        }
                                     )
                                 }
                             }

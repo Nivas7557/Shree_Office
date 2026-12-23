@@ -1422,6 +1422,11 @@ data class WsBottomPanelConfig(
     val showQatSearch: Boolean = true,
     val showStatusAltKey: Boolean = true,
     val showStatusViewModes: Boolean = true,
-    val showStatusZoomBadge: Boolean = true
-)
+    val showStatusZoomBadge: Boolean = true,
+    val iconScalePct: Int = 100,
+    val showBottomBarLabels: Boolean = true
+) {
+    fun effectiveIconScale(barScale: Float): Float =
+        (barScale * (iconScalePct.coerceIn(75, 145) / 100f)).coerceIn(0.75f, 1.55f)
+}
 

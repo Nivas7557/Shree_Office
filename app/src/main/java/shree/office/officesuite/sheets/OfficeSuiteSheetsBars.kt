@@ -375,6 +375,8 @@ fun WsSheetTabStrip(
 ) {
     val p = LocalWsPalette.current
     val barScale = LocalBottomBarSizePreset.current.scale
+    val panelConfig = LocalBottomPanelConfig.current
+    val iconScale = panelConfig.effectiveIconScale(barScale)
     var showSheetList by remember { mutableStateOf(false) }
     var tabContextIdx by remember { mutableStateOf<Int?>(null) }
 
@@ -394,7 +396,7 @@ fun WsSheetTabStrip(
                 tint = p.textMuted,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .size(18.dp)
+                    .size((18f * iconScale).coerceIn(14f, 25f).dp)
                     .clickable { showSheetList = true }
                     .padding(end = 2.dp)
             )
@@ -411,7 +413,7 @@ fun WsSheetTabStrip(
             tint = p.textMuted,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
-                .size(17.dp)
+                .size((17f * iconScale).coerceIn(14f, 24f).dp)
                 .clickable { if (activeIndex > 0) onSelectSheet(activeIndex - 1) }
         )
         Icon(
@@ -420,7 +422,7 @@ fun WsSheetTabStrip(
             tint = p.textMuted,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
-                .size(17.dp)
+                .size((17f * iconScale).coerceIn(14f, 24f).dp)
                 .clickable { if (activeIndex < sheets.lastIndex) onSelectSheet(activeIndex + 1) }
         )
         Spacer(Modifier.width(4.dp))
@@ -566,6 +568,9 @@ fun WsStatusBar(
     val p = LocalWsPalette.current
     val barScale = LocalBottomBarSizePreset.current.scale
     val panelConfig = LocalBottomPanelConfig.current
+    val iconScale = panelConfig.effectiveIconScale(barScale)
+    val showLabels = panelConfig.showBottomBarLabels
+    val statusIconDp = (14f * iconScale).coerceIn(12f, 22f).dp
     val isOutOfResetRange = zoomPercent != 100
     val accent = p.themeAccent
 
@@ -576,9 +581,9 @@ fun WsStatusBar(
             .background(p.chromeBrush)
             .height(
                 when {
-                    showImeActions -> (38f * barScale).dp
-                    showEditKeys || showKeyboardToggle -> (35f * barScale).dp
-                    else -> (27f * barScale).dp
+                    showImeActions -> ((if (showLabels) 46f else 38f) * barScale).dp
+                    showEditKeys || showKeyboardToggle -> ((if (showLabels) 44f else 35f) * barScale).dp
+                    else -> ((if (showLabels) 36f else 27f) * barScale).dp
                 }
             )
             .then(
@@ -596,7 +601,7 @@ fun WsStatusBar(
         val availWidth = maxWidth
         val compactImeLayout = (showImeActions || showEditKeys) && availWidth < 430.dp
         val ultraCompact = (showImeActions || showEditKeys) && availWidth < 360.dp
-        val iconBtnSize = if (ultraCompact) 24.dp else 26.dp
+        val iconBtnSize = ((if (ultraCompact) 24f else 27f) * iconScale.coerceIn(0.88f, 1.28f)).dp
         val keyPadH = if (ultraCompact) 4.5.dp else if (compactImeLayout) 5.5.dp else 7.dp
         val keyGap = if (ultraCompact) 2.5.dp else 3.dp
         val showZoomReadout = !compactImeLayout || !showEditKeys
@@ -737,7 +742,7 @@ fun WsStatusBar(
                                     imageVector = Icons.AutoMirrored.Filled.Undo,
                                     contentDescription = "Undo",
                                     tint = if (canUndo) p.textPrimary else p.iconMuted.copy(alpha = 0.4f),
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(statusIconDp)
                                 )
                             }
                             Box(
@@ -755,7 +760,7 @@ fun WsStatusBar(
                                     imageVector = Icons.AutoMirrored.Filled.Redo,
                                     contentDescription = "Redo",
                                     tint = if (canRedo) p.textPrimary else p.iconMuted.copy(alpha = 0.4f),
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(statusIconDp)
                                 )
                             }
                             Box(
@@ -773,7 +778,7 @@ fun WsStatusBar(
                                     imageVector = Icons.Outlined.Search,
                                     contentDescription = "Search",
                                     tint = p.textPrimary,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(statusIconDp)
                                 )
                             }
                         }
@@ -838,15 +843,15 @@ fun WsStatusBar(
                     )
                     val glowAccent = crystal.accent
                     val glowSecondary = crystal.glowStops.lastOrNull() ?: glowAccent
-                    val kbW = if (ultraCompact) 42.dp else 48.dp
-                    val kbH = if (ultraCompact) 28.dp else 32.dp
+                    val kbW = ((if (ultraCompact) 42f else 48f) * iconScale.coerceIn(0.88f, 1.24f)).dp
+                    val kbH = ((if (showLabels) 34f else if (ultraCompact) 28f else 32f) * barScale.coerceIn(0.86f, 1.22f)).dp
                     val kbShape = RoundedCornerShape(9.dp)
                     val glowAlpha = if (isKeyboardOpen) 0.30f else 0.16f + 0.14f * kbPulse
                     val borderAlpha = if (isKeyboardOpen) 0.92f else 0.55f + 0.38f * kbPulse
-                    Box(
+                    Column(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .width(kbW)
+                            .widthIn(min = kbW)
                             .height(kbH)
                             .shadow(
                                 elevation = if (isKeyboardOpen) 8.dp else (4f + 4.5f * kbPulse).dp,
@@ -869,43 +874,57 @@ fun WsStatusBar(
                                 shape = kbShape
                             )
                             .clickable(onClick = onToggleKeyboard)
+                            .padding(horizontal = 4.dp)
                             .testTag("status_keyboard_toggle_btn"),
-                        contentAlignment = Alignment.Center
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = if (isKeyboardOpen) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard,
                             contentDescription = if (isKeyboardOpen) "Hide keyboard" else "Open cell keyboard",
                             tint = if (p.isDark) Color.White else glowAccent,
-                            modifier = Modifier.size(23.dp)
+                            modifier = Modifier.size((21f * iconScale).coerceIn(17f, 28f).dp)
                         )
+                        if (showLabels) {
+                            Text(
+                                text = if (isKeyboardOpen) "Hide" else "KB",
+                                fontSize = 6.8.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (p.isDark) Color.White else glowAccent,
+                                maxLines = 1
+                            )
+                        }
                     }
                     Spacer(Modifier.width(5.dp))
                 }
                 if (panelConfig.showStatusViewModes && slidesViewMode != null && onSetSlidesViewMode != null) {
                     if (showBothViewIcons) {
                         listOf(
-                            Triple(WsSlidesViewMode.NORMAL, Icons.Outlined.Slideshow, "Normal Slide"),
-                            Triple(WsSlidesViewMode.PAGE_BREAK, Icons.Outlined.InsertPageBreak, "Page Break View")
-                        ).forEach { (mode, icon, desc) ->
+                            Triple(WsSlidesViewMode.NORMAL, Icons.Outlined.Slideshow, "Slide"),
+                            Triple(WsSlidesViewMode.PAGE_BREAK, Icons.Outlined.InsertPageBreak, "Page")
+                        ).forEach { (mode, icon, label) ->
                             val active = slidesViewMode == mode
-                            Box(
+                            Column(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .size(24.dp)
                                     .clip(RoundedCornerShape(5.dp))
                                     .background(if (active) p.activeTabBg else Color.Transparent)
-                                    .clickable { onSetSlidesViewMode(mode) },
-                                contentAlignment = Alignment.Center
+                                    .clickable { onSetSlidesViewMode(mode) }
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
                             ) {
-                                Icon(icon, contentDescription = desc, tint = if (active) accent else p.textMuted, modifier = Modifier.size(13.5.dp))
+                                Icon(icon, contentDescription = label, tint = if (active) accent else p.textMuted, modifier = Modifier.size(statusIconDp))
+                                if (showLabels) {
+                                    Text(label, fontSize = 6.8.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, color = if (active) accent else p.textMuted, maxLines = 1)
+                                }
                             }
                         }
                     } else {
                         val isBreak = slidesViewMode == WsSlidesViewMode.PAGE_BREAK
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(iconBtnSize)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (isBreak) p.activeTabBg else p.inputBg)
                                 .border(0.6.dp, if (isBreak) accent.copy(alpha = 0.5f) else p.inputBorder, RoundedCornerShape(6.dp))
@@ -914,42 +933,50 @@ fun WsStatusBar(
                                         if (isBreak) WsSlidesViewMode.NORMAL else WsSlidesViewMode.PAGE_BREAK
                                     )
                                 }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                                 .testTag("status_view_mode_toggle"),
-                            contentAlignment = Alignment.Center
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
                             Icon(
                                 imageVector = if (isBreak) Icons.Outlined.InsertPageBreak else Icons.Outlined.Slideshow,
                                 contentDescription = "Switch slide view mode",
                                 tint = accent,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(statusIconDp)
                             )
+                            if (showLabels) {
+                                Text(if (isBreak) "Page" else "Slide", fontSize = 6.8.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+                            }
                         }
                     }
                 } else if (panelConfig.showStatusViewModes) {
                     if (showBothViewIcons) {
                         listOf(
-                            Triple(WsSheetViewMode.NORMAL, Icons.Outlined.GridOn, "Normal View"),
-                            Triple(WsSheetViewMode.PAGE_BREAK, Icons.Outlined.InsertPageBreak, "Page Break View")
-                        ).forEach { (mode, icon, desc) ->
+                            Triple(WsSheetViewMode.NORMAL, Icons.Outlined.GridOn, "Grid"),
+                            Triple(WsSheetViewMode.PAGE_BREAK, Icons.Outlined.InsertPageBreak, "Page")
+                        ).forEach { (mode, icon, label) ->
                             val active = viewMode == mode
-                            Box(
+                            Column(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .size(24.dp)
                                     .clip(RoundedCornerShape(5.dp))
                                     .background(if (active) p.activeTabBg else Color.Transparent)
-                                    .clickable { onSetViewMode(mode) },
-                                contentAlignment = Alignment.Center
+                                    .clickable { onSetViewMode(mode) }
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
                             ) {
-                                Icon(icon, contentDescription = desc, tint = if (active) accent else p.textMuted, modifier = Modifier.size(13.5.dp))
+                                Icon(icon, contentDescription = label, tint = if (active) accent else p.textMuted, modifier = Modifier.size(statusIconDp))
+                                if (showLabels) {
+                                    Text(label, fontSize = 6.8.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, color = if (active) accent else p.textMuted, maxLines = 1)
+                                }
                             }
                         }
                     } else {
                         val isBreak = viewMode == WsSheetViewMode.PAGE_BREAK
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(iconBtnSize)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (isBreak) p.activeTabBg else p.inputBg)
                                 .border(0.6.dp, if (isBreak) accent.copy(alpha = 0.5f) else p.inputBorder, RoundedCornerShape(6.dp))
@@ -958,15 +985,20 @@ fun WsStatusBar(
                                         if (isBreak) WsSheetViewMode.NORMAL else WsSheetViewMode.PAGE_BREAK
                                     )
                                 }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                                 .testTag("status_view_mode_toggle"),
-                            contentAlignment = Alignment.Center
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
                             Icon(
                                 imageVector = if (isBreak) Icons.Outlined.InsertPageBreak else Icons.Outlined.GridOn,
                                 contentDescription = "Switch sheet view mode",
                                 tint = accent,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(statusIconDp)
                             )
+                            if (showLabels) {
+                                Text(if (isBreak) "Page" else "Grid", fontSize = 6.8.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+                            }
                         }
                     }
                 }

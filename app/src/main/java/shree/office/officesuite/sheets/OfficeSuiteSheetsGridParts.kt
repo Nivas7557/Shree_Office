@@ -1319,7 +1319,7 @@ private fun WsSheetsGridCellItem(
                                 val now = SystemClock.uptimeMillis()
                                 val sameCell = tapTracker.lastCellKey == key && tapTracker.lastUptimeMs > 0L
                                 val elapsed = if (sameCell) now - tapTracker.lastUptimeMs else Long.MAX_VALUE
-                                val doubleWindow = latestDoubleWindowMs.coerceIn(300, 1000).toLong()
+                                val doubleWindow = latestDoubleWindowMs.coerceIn(100, 1000).toLong()
                                 val delayedStart = if (latestDoubleTap) doubleWindow + 1L else 0L
                                 val delayedEnd = maxOf(latestDelayedTapMs.toLong(), delayedStart)
                                 val isDoubleTap = latestDoubleTap && sameCell && elapsed in 0L..doubleWindow

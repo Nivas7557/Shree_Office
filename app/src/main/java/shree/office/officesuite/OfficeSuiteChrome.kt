@@ -85,6 +85,10 @@ fun WsOpenTabsBar(
 ) {
     val p = LocalWsPalette.current
     val barScale = LocalBottomBarSizePreset.current.scale
+    val panelConfig = LocalBottomPanelConfig.current
+    val iconScale = panelConfig.effectiveIconScale(barScale)
+    val showLabels = panelConfig.showBottomBarLabels
+    val rowHeight = (if (showLabels) 46f else 40f) * barScale
     var showNewMenu by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().background(p.chromeBrush)) {
@@ -93,15 +97,15 @@ fun WsOpenTabsBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .height((40f * barScale).dp)
+                .height(rowHeight.dp)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Home button -> returns smoothly to Shree Office HomeScreen
-            Box(
+            Column(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .size((32f * barScale.coerceAtMost(1.22f)).dp)
+                    .widthIn(min = (34f * barScale.coerceAtMost(1.28f)).dp)
                     .springPressScale(pressedScale = 0.90f)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(
@@ -109,15 +113,26 @@ fun WsOpenTabsBar(
                         indication = null,
                         onClick = onHomeClick
                     )
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("ws_home_btn"),
-                contentAlignment = Alignment.Center
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Home,
                     contentDescription = "Home",
                     tint = p.iconTint,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size((18f * iconScale).coerceIn(14f, 26f).dp)
                 )
+                if (showLabels) {
+                    Text(
+                        text = "Home",
+                        fontSize = (7.8f * barScale.coerceIn(0.88f, 1.15f)).sp,
+                        fontWeight = FontWeight.Medium,
+                        color = p.textSecondary,
+                        maxLines = 1
+                    )
+                }
             }
         Spacer(Modifier.width(6.dp))
 
@@ -189,10 +204,10 @@ fun WsOpenTabsBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    WsSuiteBadgeIcon(suite = suite, size = 15.dp)
+                    WsSuiteBadgeIcon(suite = suite, size = (14.5f * iconScale).coerceIn(12f, 22f).dp)
                     Text(
                         text = tab.fileEntry.title,
-                        fontSize = 12.sp,
+                        fontSize = (11.5f * barScale.coerceIn(0.88f, 1.18f)).sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         color = activeInk,
                         maxLines = 1,
@@ -209,7 +224,7 @@ fun WsOpenTabsBar(
                     }
                     Box(
                         modifier = Modifier
-                            .size(20.dp)
+                            .size((20f * iconScale.coerceAtMost(1.25f)).dp)
                             .springPressScale(pressedScale = 0.85f)
                             .clip(CircleShape)
                             .clickable(
@@ -223,7 +238,7 @@ fun WsOpenTabsBar(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = "Close ${tab.fileEntry.title}",
                             tint = p.textMuted,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size((13f * iconScale).coerceIn(11f, 19f).dp)
                         )
                     }
                 }
@@ -235,10 +250,10 @@ fun WsOpenTabsBar(
 
         // Quick `+` New Document Tab button
         Box {
-            Box(
+            Column(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .size((30f * barScale.coerceAtMost(1.22f)).dp)
+                    .widthIn(min = (32f * barScale.coerceAtMost(1.28f)).dp)
                     .springPressScale(pressedScale = 0.90f)
                     .clip(RoundedCornerShape(9.dp))
                     .background(p.ribbonBg.copy(alpha = if (p.isGlossy) 0.50f else 0.7f))
@@ -247,10 +262,21 @@ fun WsOpenTabsBar(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { showNewMenu = true }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("ws_new_tab_btn"),
-                contentAlignment = Alignment.Center
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                Icon(Icons.Outlined.Add, contentDescription = "New tab", tint = p.iconTint, modifier = Modifier.size(17.dp))
+                Icon(Icons.Outlined.Add, contentDescription = "New tab", tint = p.iconTint, modifier = Modifier.size((16.5f * iconScale).coerceIn(13f, 24f).dp))
+                if (showLabels) {
+                    Text(
+                        text = "New",
+                        fontSize = (7.8f * barScale.coerceIn(0.88f, 1.15f)).sp,
+                        fontWeight = FontWeight.Medium,
+                        color = p.textSecondary,
+                        maxLines = 1
+                    )
+                }
             }
             DropdownMenu(
                 expanded = showNewMenu,
@@ -288,6 +314,9 @@ fun WsQuickAccessBar(
     val p = LocalWsPalette.current
     val barScale = LocalBottomBarSizePreset.current.scale
     val panelConfig = LocalBottomPanelConfig.current
+    val iconScale = panelConfig.effectiveIconScale(barScale)
+    val showLabels = panelConfig.showBottomBarLabels
+    val qatHeight = (if (showLabels) 42f else 33f) * barScale
     var showShareMenu by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().background(p.chromeBrush)) {
@@ -295,18 +324,20 @@ fun WsQuickAccessBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height((33f * barScale).dp)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .height(qatHeight.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             if (panelConfig.showQatAutoSave) {
                 Text(
-                    text = "AutoSave",
-                    fontSize = 11.5.sp,
+                    text = "Auto",
+                    fontSize = (10.5f * barScale.coerceIn(0.88f, 1.15f)).sp,
                     color = p.textSecondary,
-                    fontWeight = FontWeight.Normal
+                    fontWeight = FontWeight.Medium
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -327,20 +358,23 @@ fun WsQuickAccessBar(
                             .background(if (autoSave) Color.White else p.textMuted)
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
             }
             if (panelConfig.showQatUndoRedo) {
-                WsQatIconBtn(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo)
-                WsQatIconBtn(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo)
+                WsQatIconBtn(Icons.AutoMirrored.Filled.Undo, "Undo", iconScale = iconScale, showLabel = showLabels, shortLabel = "Undo", enabled = canUndo, onClick = onUndo)
+                WsQatIconBtn(Icons.AutoMirrored.Filled.Redo, "Redo", iconScale = iconScale, showLabel = showLabels, shortLabel = "Redo", enabled = canRedo, onClick = onRedo)
             }
             if (panelConfig.showQatSave) {
-                WsQatIconBtn(Icons.Outlined.Save, "Save", onClick = onSave)
+                WsQatIconBtn(Icons.Outlined.Save, "Save", iconScale = iconScale, showLabel = showLabels, shortLabel = "Save", onClick = onSave)
             }
             if (panelConfig.showQatShare) {
                 Box {
                     WsQatIconBtn(
                         icon = Icons.Outlined.IosShare,
                         desc = "Share & Export",
+                        iconScale = iconScale,
+                        showLabel = showLabels,
+                        shortLabel = "Share",
                         onClick = { showShareMenu = true },
                         testTag = "ws_qat_share_btn"
                     )
@@ -376,24 +410,23 @@ fun WsQuickAccessBar(
                 }
             }
             if (panelConfig.showQatPrint) {
-                WsQatIconBtn(Icons.Outlined.Print, "Print", onClick = onPrint)
+                WsQatIconBtn(Icons.Outlined.Print, "Print", iconScale = iconScale, showLabel = showLabels, shortLabel = "Print", onClick = onPrint)
             }
             if (panelConfig.showQatComments) {
-                WsQatIconBtn(Icons.Outlined.ChatBubbleOutline, "Comments", onClick = onComments)
+                WsQatIconBtn(Icons.Outlined.ChatBubbleOutline, "Comments", iconScale = iconScale, showLabel = showLabels, shortLabel = "Notes", onClick = onComments)
             }
-
-            Spacer(Modifier.weight(1f))
-
             if (panelConfig.showQatThemeToggle) {
                 WsQatIconBtn(
                     icon = if (isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                     desc = "Toggle Theme",
+                    iconScale = iconScale,
+                    showLabel = showLabels,
+                    shortLabel = if (isDark) "Light" else "Dark",
                     onClick = onToggleDark
                 )
-                Spacer(Modifier.width(4.dp))
             }
             if (panelConfig.showQatSearch) {
-                WsQatIconBtn(Icons.Outlined.Search, "Search commands", onClick = onSearch)
+                WsQatIconBtn(Icons.Outlined.Search, "Search commands", iconScale = iconScale, showLabel = showLabels, shortLabel = "Find", onClick = onSearch)
             }
         }
     }
@@ -403,26 +436,40 @@ fun WsQuickAccessBar(
 private fun WsQatIconBtn(
     icon: ImageVector,
     desc: String,
+    iconScale: Float = 1f,
+    showLabel: Boolean = false,
+    shortLabel: String = "",
     enabled: Boolean = true,
     testTag: String? = null,
     onClick: () -> Unit
 ) {
     val p = LocalWsPalette.current
-    Box(
+    Column(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(28.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .widthIn(min = (30f * iconScale.coerceIn(0.85f, 1.3f)).dp)
+            .clip(RoundedCornerShape(7.dp))
             .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
-        contentAlignment = Alignment.Center
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = desc,
             tint = if (enabled) p.iconTint else p.iconMuted.copy(alpha = 0.45f),
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size((16f * iconScale).coerceIn(13f, 24f).dp)
         )
+        if (showLabel && shortLabel.isNotEmpty()) {
+            Text(
+                text = shortLabel,
+                fontSize = 7.4.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (enabled) p.textSecondary else p.textMuted.copy(alpha = 0.45f),
+                maxLines = 1
+            )
+        }
     }
 }
 

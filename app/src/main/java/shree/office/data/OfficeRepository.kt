@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.os.Environment
 import android.os.Looper
+import android.os.StatFs
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -230,9 +232,9 @@ class OfficeRepository(private val context: Context) {
         prefs.edit().putBoolean("excel_double_tap_edit", enabled).apply()
     }
 
-    fun getExcelDoubleTapWindowMs(): Int = prefs.getInt("excel_double_tap_window_ms", 500).coerceIn(300, 1000)
+    fun getExcelDoubleTapWindowMs(): Int = prefs.getInt("excel_double_tap_window_ms", 500).coerceIn(100, 1000)
     fun setExcelDoubleTapWindowMs(ms: Int) {
-        prefs.edit().putInt("excel_double_tap_window_ms", ms.coerceIn(300, 1000)).apply()
+        prefs.edit().putInt("excel_double_tap_window_ms", ms.coerceIn(100, 1000)).apply()
     }
 
     fun getExcelDelayedTapMs(): Int = prefs.getInt("excel_delayed_tap_ms", 2000).coerceIn(500, 5000)
@@ -273,6 +275,34 @@ class OfficeRepository(private val context: Context) {
     fun setBottomPanelConfig(config: WsBottomPanelConfig) {
         prefs.edit().putString("bottom_panel_config_json", json.encodeToString(config)).apply()
     }
+
+    // Persists user-granted SAF system/SD folder tree URIs for direct File Manager browsing
+    fun getMountedTreeUris(): List<String> {
+        val raw = prefs.getString("mounted_tree_uris_json", null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun addMountedTreeUri(uriString: String) {
+        val current = getMountedTreeUris().toMutableList()
+        if (uriString.isNotBlank() && uriString !in current) {
+            current.add(uriString)
+            prefs.edit().putString("mounted_tree_uris_json", json.encodeToString(current)).apply()
+        }
+    }
+
+    fun removeMountedTreeUri(uriString: String) {
+        val next = getMountedTreeUris().filterNot { it == uriString }
+        prefs.edit().putString("mounted_tree_uris_json", json.encodeToString(next)).apply()
+    }
+
+    // Reads real device internal storage capacity via StatFs (safe fallback if unavailable)
+    fun getDeviceStorageStats(): DeviceStorageStats = runCatching {
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val total = stat.totalBytes
+        val free = stat.availableBytes
+        val used = (total - free).coerceAtLeast(0L)
+        DeviceStorageStats(totalBytes = total, usedBytes = used, freeBytes = free)
+    }.getOrDefault(DeviceStorageStats(totalBytes = 0L, usedBytes = 0L, freeBytes = 0L))
 
     // Persists independent Word & Excel Ribbon modes (Essential / Pro / Custom) and Custom Pro tool IDs
     fun getWordRibbonConfig(): SuiteRibbonConfig = loadRibbonConfig(
@@ -683,6 +713,32 @@ class OfficeRepository(private val context: Context) {
             updatePinnedPathsOnMoveOrRename(src, dst)
         }
         return moved
+    }
+
+    // Moves a file into targetRelativeFolder with auto-unique suffixing (used by Save As folder sync)
+    fun moveFileUnique(path: String, targetRelativeFolder: String): FileEntry? {
+        val src = File(path)
+        if (!src.exists() || src.isDirectory || !isInsideWorkspace(src)) return null
+        val targetDir = resolveFolder(targetRelativeFolder)
+        val srcCanonical = src.canonicalFile
+        val sameDir = src.parentFile?.canonicalFile == targetDir.canonicalFile
+        if (sameDir) return toFileEntry(srcCanonical, targetRelativeFolder)
+        val baseName = src.nameWithoutExtension
+        val ext = src.extension
+        var dst = File(targetDir, src.name)
+        var idx = 2
+        while (dst.exists()) {
+            val candidateName = if (ext.isNotEmpty()) "$baseName ($idx).$ext" else "$baseName ($idx)"
+            dst = File(targetDir, candidateName)
+            idx++
+        }
+        if (!isInsideWorkspace(dst)) return null
+        val moved = src.renameTo(dst)
+        if (moved) {
+            updatePinnedPathsOnMoveOrRename(src, dst)
+            return toFileEntry(dst, targetRelativeFolder)
+        }
+        return null
     }
 
     // Deletes a file or recursively deletes a folder inside workspaceRoot (never deletes workspaceRoot itself)
@@ -1309,3 +1365,10 @@ class OfficeRepository(private val context: Context) {
         isPinned = file.absolutePath in getPinnedPaths()
     )
 }
+
+// Snapshot of device internal storage usage for the File Manager capacity gauge
+data class DeviceStorageStats(
+    val totalBytes: Long = 0L,
+    val usedBytes: Long = 0L,
+    val freeBytes: Long = 0L
+)

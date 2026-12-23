@@ -101,6 +101,8 @@ data class OfficeUiState(
     val currentFolder: String = "",
     val folderEntries: List<FileEntry> = emptyList(),
     val allFolders: List<String> = listOf(""),
+    val mountedTreeUris: List<String> = emptyList(),
+    val deviceStorageStats: shree.office.data.DeviceStorageStats = shree.office.data.DeviceStorageStats(),
     val searchQuery: String = "",
     val searchUseRegex: Boolean = false,
     val searchMatchCase: Boolean = false,
@@ -254,6 +256,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val entries = repository.listFolderContents(folder)
         val folders = repository.listAllFolders()
         val breakdown = repository.computeStorageBreakdown(allFiles)
+        val mountedTrees = repository.getMountedTreeUris()
+        val deviceStats = repository.getDeviceStorageStats()
         _uiState.update {
             it.copy(
                 recentFiles = visibleRecents,
@@ -261,7 +265,9 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 maxRecentFiles = maxRecents,
                 folderEntries = entries,
                 allFolders = folders,
-                storageBreakdown = breakdown
+                storageBreakdown = breakdown,
+                mountedTreeUris = mountedTrees,
+                deviceStorageStats = deviceStats
             )
         }
     }
@@ -645,9 +651,9 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Sets double-tap recognition timeout window (300..1000ms) and ensures delayed-tap starts at or after it
+    // Sets double-tap recognition timeout window (100..1000ms) and ensures delayed-tap starts at or after it
     fun setExcelDoubleTapWindowMs(ms: Int) {
-        val safe = ms.coerceIn(300, 1000)
+        val safe = ms.coerceIn(100, 1000)
         repository.setExcelDoubleTapWindowMs(safe)
         _uiState.update { st ->
             val safeDelayed = if (st.excelDoubleTapToEditEnabled && st.excelDelayedTapMs < safe) {
@@ -889,11 +895,28 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     // Creates a new subfolder in the active File Manager directory
     fun createFolder(name: String) {
+        createFolderIn(_uiState.value.currentFolder, name)
+    }
+
+    // Creates a new subfolder inside an explicit parent folder (used by Save As folder picker too)
+    fun createFolderIn(parentFolder: String, name: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val ok = repository.createFolder(_uiState.value.currentFolder, name)
+            val ok = repository.createFolder(parentFolder, name)
             refreshFilesSync()
             _uiState.update { it.copy(statusBanner = if (ok) "Folder created" else "Folder already exists") }
         }
+    }
+
+    // Persists a newly granted SAF system/SD folder tree URI for browsing inside File Manager
+    fun addMountedTreeUri(uriString: String) {
+        repository.addMountedTreeUri(uriString)
+        _uiState.update { it.copy(mountedTreeUris = repository.getMountedTreeUris(), statusBanner = "System folder added") }
+    }
+
+    // Removes a mounted SAF system folder shortcut from File Manager
+    fun removeMountedTreeUri(uriString: String) {
+        repository.removeMountedTreeUri(uriString)
+        _uiState.update { it.copy(mountedTreeUris = repository.getMountedTreeUris(), statusBanner = "Removed folder shortcut") }
     }
 
     // Creates a new Word, Excel, or PowerPoint file and opens it immediately as an active window
@@ -1618,6 +1641,41 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         renameEntry(tab.fileEntry, resolvedTitle)
+    }
+
+    // Saves, renames, and moves the active document into a chosen File Manager folder atomically
+    fun saveAsActiveTabToFolder(newTitle: String, targetFolder: String) {
+        val snap = _uiState.value
+        val tab = snap.activeTab ?: return
+        val resolvedTitle = newTitle.trim().ifBlank { tab.fileEntry.title }
+        val cleanFolder = targetFolder.trim('/')
+        viewModelScope.launch(Dispatchers.IO) {
+            // 1. Flush current in-memory content to disk first
+            persistTabSync(tab)
+            // 2. Rename if title changed
+            val oldPath = tab.fileEntry.path
+            val renamedEntry = if (!resolvedTitle.equals(tab.fileEntry.title, ignoreCase = false)) {
+                repository.renameEntryUnique(oldPath, resolvedTitle)
+            } else null
+            val currentPath = renamedEntry?.path ?: oldPath
+            // 3. Move to target folder (auto-creates target folder if needed)
+            val movedEntry = repository.moveFileUnique(currentPath, cleanFolder)
+            val finalEntry = movedEntry ?: renamedEntry ?: tab.fileEntry
+            // 4. Sync active tab, File Manager folder, and Recents immediately
+            _uiState.update { st ->
+                val updatedTabs = st.openTabs.map { t ->
+                    if (t.tabId == tab.tabId) {
+                        t.copy(fileEntry = finalEntry, isDirty = false)
+                    } else t
+                }
+                st.copy(
+                    openTabs = updatedTabs,
+                    currentFolder = cleanFolder,
+                    statusBanner = "Saved to ${cleanFolder.ifEmpty { "App Workspace" }}/${finalEntry.title}"
+                )
+            }
+            refreshFilesSync()
+        }
     }
 
     // ========================================================================
