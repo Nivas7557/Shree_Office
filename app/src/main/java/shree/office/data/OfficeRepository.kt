@@ -203,6 +203,21 @@ class OfficeRepository(private val context: Context) {
         prefs.edit().putBoolean("tap_again_context_menu", enabled).apply()
     }
 
+    fun getExcelDoubleTapToEditEnabled(): Boolean = prefs.getBoolean("excel_double_tap_edit", true)
+    fun setExcelDoubleTapToEditEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("excel_double_tap_edit", enabled).apply()
+    }
+
+    fun getExcelDoubleTapWindowMs(): Int = prefs.getInt("excel_double_tap_window_ms", 480).coerceIn(250, 800)
+    fun setExcelDoubleTapWindowMs(ms: Int) {
+        prefs.edit().putInt("excel_double_tap_window_ms", ms.coerceIn(250, 800)).apply()
+    }
+
+    fun getExcelDelayedTapMs(): Int = prefs.getInt("excel_delayed_tap_ms", 420).coerceIn(0, 900)
+    fun setExcelDelayedTapMs(ms: Int) {
+        prefs.edit().putInt("excel_delayed_tap_ms", ms.coerceIn(0, 900)).apply()
+    }
+
     // Persists overlay/popup background transparency (10%..90%) and high-contrast overlay text visuals
     fun getOverlayTransparencyPct(): Int = prefs.getInt("overlay_transparency_pct", 22).coerceIn(10, 90)
     fun setOverlayTransparencyPct(pct: Int) {

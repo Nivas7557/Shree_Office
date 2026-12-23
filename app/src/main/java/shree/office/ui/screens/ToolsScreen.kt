@@ -106,6 +106,9 @@ fun ToolsScreen(
     onSetOverlayTransparencyPct: (Int) -> Unit = {},
     onSetHighContrastOverlayText: (Boolean) -> Unit = {},
     onSetTapAgainContext: (Boolean) -> Unit = {},
+    onSetExcelDoubleTapEdit: (Boolean) -> Unit = {},
+    onSetExcelDoubleTapWindowMs: (Int) -> Unit = {},
+    onSetExcelDelayedTapMs: (Int) -> Unit = {},
     onSetShowAiFloatingBubble: (Boolean) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -596,14 +599,112 @@ fun ToolsScreen(
                                             testTag = "settings_ai_bubble_switch",
                                             onToggle = { onSetShowAiFloatingBubble(!state.showAiFloatingBubble) }
                                         )
+                                    }
+                                }
+
+                                item(key = "div_excel_interaction") { HairlineSectionRule(hPad) }
+
+                                // 5) Dedicated Excel / Sheets Cell Gesture Controls (Double-Tap & Delayed-Tap)
+                                item(key = "settings_excel_interaction") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = hPad)
+                                    ) {
+                                        InspectorSectionHeader("EXCEL / SHEETS INTERACTION", null)
+                                        Spacer(Modifier.height(4.dp))
+                                        OpenToggleRow(
+                                            title = "Double-Tap to Edit Cells",
+                                            subtitle = if (state.excelDoubleTapToEditEnabled) {
+                                                "Double-tap any cell within ${state.excelDoubleTapWindowMs}ms to start inline editing"
+                                            } else {
+                                                "Disabled • Use Formula Bar or Long-Press -> Edit"
+                                            },
+                                            checked = state.excelDoubleTapToEditEnabled,
+                                            testTag = "settings_excel_double_tap_switch",
+                                            onToggle = { onSetExcelDoubleTapEdit(!state.excelDoubleTapToEditEnabled) }
+                                        )
+                                        if (state.excelDoubleTapToEditEnabled) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(bottom = 8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Speed",
+                                                    fontSize = 11.sp,
+                                                    color = colors.onSurfaceVariant
+                                                )
+                                                listOf(320 to "Fast", 480 to "Normal", 680 to "Relaxed").forEach { (ms, label) ->
+                                                    val sel = kotlin.math.abs(state.excelDoubleTapWindowMs - ms) <= 60
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (sel) colors.primary else colors.onSurfaceVariant,
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .clip(CircleShape)
+                                                            .background(if (sel) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
+                                                            .border(0.6.dp, if (sel) colors.primary else crystal.hairlineBorder, CircleShape)
+                                                            .clickable { onSetExcelDoubleTapWindowMs(ms) }
+                                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                            .testTag("settings_excel_double_tap_ms_$ms")
+                                                    )
+                                                }
+                                            }
+                                        }
                                         HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder.copy(alpha = 0.6f))
                                         OpenToggleRow(
-                                            title = "Tap-Again Quick Menu",
-                                            subtitle = "Re-tap active cell or header for quick actions",
+                                            title = "Delayed Tap Quick Menu",
+                                            subtitle = if (state.tapAgainContextMenuEnabled) {
+                                                "Re-tapping an active cell opens quick actions (${state.excelDelayedTapMs}ms delay)"
+                                            } else {
+                                                "Disabled • Use Long-Press for cell quick actions"
+                                            },
                                             checked = state.tapAgainContextMenuEnabled,
                                             testTag = "settings_tap_again_ctx_switch",
                                             onToggle = { onSetTapAgainContext(!state.tapAgainContextMenuEnabled) }
                                         )
+                                        if (state.tapAgainContextMenuEnabled) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(bottom = 8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Delay",
+                                                    fontSize = 11.sp,
+                                                    color = colors.onSurfaceVariant
+                                                )
+                                                val delayChoices = if (state.excelDoubleTapToEditEnabled) {
+                                                    listOf(320 to "320ms", 420 to "420ms", 650 to "650ms")
+                                                } else {
+                                                    listOf(0 to "Instant", 320 to "320ms", 500 to "500ms")
+                                                }
+                                                delayChoices.forEach { (ms, label) ->
+                                                    val sel = kotlin.math.abs(state.excelDelayedTapMs - ms) <= 60
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (sel) colors.primary else colors.onSurfaceVariant,
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .clip(CircleShape)
+                                                            .background(if (sel) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
+                                                            .border(0.6.dp, if (sel) colors.primary else crystal.hairlineBorder, CircleShape)
+                                                            .clickable { onSetExcelDelayedTapMs(ms) }
+                                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                            .testTag("settings_excel_delayed_tap_ms_$ms")
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

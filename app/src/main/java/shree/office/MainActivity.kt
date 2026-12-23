@@ -86,6 +86,9 @@ import shree.office.ui.components.LocalHighContrastOverlayText
 import shree.office.ui.components.LocalOverlayTransparencyPct
 import shree.office.ui.components.LocalShareDialog
 import shree.office.ui.components.LocalSpringMotionEnabled
+import shree.office.ui.components.LocalExcelDelayedTapMs
+import shree.office.ui.components.LocalExcelDoubleTapEnabled
+import shree.office.ui.components.LocalExcelDoubleTapWindowMs
 import shree.office.ui.components.LocalTapAgainContextEnabled
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.PdfExportStatusOverlay
@@ -227,7 +230,10 @@ class MainActivity : ComponentActivity() {
                 LocalGlassPopupsEnabled provides state.glassPopupsEnabled,
                 LocalOverlayTransparencyPct provides state.overlayTransparencyPct,
                 LocalHighContrastOverlayText provides state.highContrastOverlayText,
-                LocalTapAgainContextEnabled provides state.tapAgainContextMenuEnabled
+                LocalTapAgainContextEnabled provides state.tapAgainContextMenuEnabled,
+                LocalExcelDoubleTapEnabled provides state.excelDoubleTapToEditEnabled,
+                LocalExcelDoubleTapWindowMs provides state.excelDoubleTapWindowMs,
+                LocalExcelDelayedTapMs provides state.excelDelayedTapMs
             ) {
                 ShreeOfficeTheme(
                     darkTheme = state.isDarkTheme,
@@ -408,6 +414,9 @@ class MainActivity : ComponentActivity() {
                                     onSetOverlayTransparencyPct = { vm.setOverlayTransparencyPct(it) },
                                     onSetHighContrastOverlayText = { vm.setHighContrastOverlayText(it) },
                                     onSetTapAgainContext = { vm.setTapAgainContextMenuEnabled(it) },
+                                    onSetExcelDoubleTapEdit = { vm.setExcelDoubleTapToEditEnabled(it) },
+                                    onSetExcelDoubleTapWindowMs = { vm.setExcelDoubleTapWindowMs(it) },
+                                    onSetExcelDelayedTapMs = { vm.setExcelDelayedTapMs(it) },
                                     onSetShowAiFloatingBubble = { vm.setShowAiFloatingBubble(it) }
                                 )
                             }

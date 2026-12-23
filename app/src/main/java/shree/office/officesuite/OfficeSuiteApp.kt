@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -831,7 +832,7 @@ fun OfficeSuiteEditorHost(
                 }
             }
 
-            // Compact translucent left-side Open Tabs overlay drawer
+            // Compact bottom-up left-side Open Tabs overlay drawer
             AnimatedVisibility(
                 visible = showOpenTabsDrawer,
                 enter = fadeIn(tween(180, easing = MotionTokens.FluidDecelEasing)),
@@ -840,7 +841,7 @@ fun OfficeSuiteEditorHost(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.36f))
+                        .background(Color.Black.copy(alpha = 0.48f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -851,15 +852,19 @@ fun OfficeSuiteEditorHost(
 
             AnimatedVisibility(
                 visible = showOpenTabsDrawer,
-                enter = slideInHorizontally(
-                    initialOffsetX = { -it },
-                    animationSpec = MotionTokens.ScreenSlideSpring
-                ) + fadeIn(tween(165, easing = MotionTokens.FluidDecelEasing)),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { -it },
-                    animationSpec = tween(175, easing = MotionTokens.FluidExitEasing)
-                ) + fadeOut(tween(135, easing = MotionTokens.FluidExitEasing)),
-                modifier = Modifier.align(Alignment.CenterStart).gpuAcceleratedLayer()
+                enter = slideInVertically(
+                    initialOffsetY = { it / 2 },
+                    animationSpec = MotionTokens.RibbonSlideSpring
+                ) + fadeIn(tween(170, easing = MotionTokens.FluidDecelEasing)),
+                exit = slideOutVertically(
+                    targetOffsetY = { it / 2 },
+                    animationSpec = tween(155, easing = MotionTokens.FluidExitEasing)
+                ) + fadeOut(tween(125, easing = MotionTokens.FluidExitEasing)),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 10.dp, bottom = 10.dp)
+                    .gpuAcceleratedLayer()
             ) {
                 WsOpenTabsOverlayDrawer(
                     openTabs = openTabs,

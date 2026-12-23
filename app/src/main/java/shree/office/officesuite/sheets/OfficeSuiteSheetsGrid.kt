@@ -168,11 +168,15 @@ import shree.office.engine.SheetPageBreakPlan
 import shree.office.model.SheetCell
 import shree.office.model.Worksheet
 import shree.office.ui.components.CrystalFloatingPopup
+import shree.office.ui.components.LocalExcelDelayedTapMs
+import shree.office.ui.components.LocalExcelDoubleTapEnabled
+import shree.office.ui.components.LocalExcelDoubleTapWindowMs
 import shree.office.ui.components.LocalGlassPopupsEnabled
 import shree.office.ui.components.LocalTapAgainContextEnabled
 import shree.office.ui.components.renderNodeScrollLayer
 import shree.office.ui.components.springPressScale
 import shree.office.ui.theme.LocalCrystalTheme
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -262,6 +266,9 @@ fun WsSheetsGrid(
     val p = LocalWsPalette.current
     val density = LocalDensity.current
     val tapAgainEnabled = LocalTapAgainContextEnabled.current
+    val doubleTapEnabled = LocalExcelDoubleTapEnabled.current
+    val doubleTapWindowMs = LocalExcelDoubleTapWindowMs.current
+    val delayedTapMs = LocalExcelDelayedTapMs.current
     val effectiveRowRange = selectedRowRange ?: selectedFullRow?.let { it..it }
     val effectiveColRange = selectedColRange ?: selectedFullCol?.let { it..it }
     val normCellRange = remember(selectedCellRange) { selectedCellRange?.normalized()?.takeUnless { it.isSingleCell } }
@@ -319,9 +326,6 @@ fun WsSheetsGrid(
     var showQuickPageLayoutMenu by remember { mutableStateOf(false) }
     var activeResizingCol by remember { mutableStateOf<Pair<Int, Float>?>(null) }
     var activeResizingRow by remember { mutableStateOf<Pair<Int, Float>?>(null) }
-    // Track last tapped cell/timestamp so single-taps fire at 0ms while double-taps trigger inline edit
-    var lastTapCellKey by remember { mutableStateOf<String?>(null) }
-    var lastTapUptimeMs by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(escDismissSignal) {
         if (escDismissSignal > 0) {
@@ -857,18 +861,60 @@ fun WsSheetsGrid(
                     }
                 }
 
-                // Scrollable Grid Rows windowed to active viewport height so offscreen rows stay uncomposed
-                BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                // Scrollable Grid Rows windowed to active viewport height with simultaneous 2D pan gesture
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .wsSheet2DPanGesture(
+                            enabled = activeDrawTool == WsDrawTool.SELECT,
+                            hScroll = hScroll,
+                            vScroll = vScroll
+                        )
+                ) {
                     val viewportHeightDp = maxHeight.value
                     val viewportWidthDp = (maxWidth.value - rowHeaderWidthDp.value).coerceAtLeast(100f)
 
+                    // Smoothly scroll the actively edited cell into view when IME opens/resizes viewport and prevent spurious "Off-screen" flashes
+                    var isSettlingImeViewport by remember { mutableStateOf(false) }
+                    LaunchedEffect(isInlineEditing, isFormulaBarFocused) {
+                        if (isInlineEditing || isFormulaBarFocused) {
+                            isSettlingImeViewport = true
+                            delay(520L)
+                            isSettlingImeViewport = false
+                        } else {
+                            isSettlingImeViewport = false
+                        }
+                    }
+                    LaunchedEffect(isInlineEditing, isFormulaBarFocused, viewportHeightDp, viewportWidthDp, selectedRow, selectedCol) {
+                        if ((isInlineEditing || isFormulaBarFocused) && isSettlingImeViewport) {
+                            val visIdx = visibleRowIndexMap[selectedRow] ?: 0
+                            val cellTop = rowTopOffsetsDp.getOrElse(visIdx) { 0f }
+                            val cellBot = rowTopOffsetsDp.getOrElse(visIdx + 1) { cellTop + defaultRowH }
+                            val cellLeft = colLeftOffsetsDp.getOrElse(selectedCol) { 0f }
+                            val cellRight = colLeftOffsetsDp.getOrElse(selectedCol + 1) { cellLeft + defaultColW }
+                            val scrollTopDp = with(density) { vScroll.value.toDp().value }
+                            val scrollBotDp = scrollTopDp + viewportHeightDp
+                            val scrollLeftDp = with(density) { hScroll.value.toDp().value }
+                            val scrollRightDp = scrollLeftDp + viewportWidthDp
+                            if (cellBot > scrollBotDp - 8f || cellTop < scrollTopDp + 4f) {
+                                val targetYDp = (cellTop - viewportHeightDp * 0.42f).coerceAtLeast(0f)
+                                vScroll.animateScrollTo(with(density) { targetYDp.dp.roundToPx() })
+                            }
+                            if (cellRight > scrollRightDp - 8f || cellLeft < scrollLeftDp + 4f) {
+                                val targetXDp = (cellLeft - viewportWidthDp * 0.25f).coerceAtLeast(0f)
+                                hScroll.animateScrollTo(with(density) { targetXDp.dp.roundToPx() })
+                            }
+                        }
+                    }
+
                     // Report whether the actively edited cell is scrolled outside the visible viewport
                     val isSelectedOffscreen by remember(
-                        selectedRow, selectedCol, isInlineEditing, isFormulaBarFocused,
+                        selectedRow, selectedCol, isInlineEditing, isFormulaBarFocused, isSettlingImeViewport,
                         colLeftOffsetsDp, rowTopOffsetsDp, visibleRowIndexMap, viewportHeightDp, viewportWidthDp
                     ) {
                         derivedStateOf {
-                            if (!isInlineEditing && !isFormulaBarFocused) false
+                            if ((!isInlineEditing && !isFormulaBarFocused) || isSettlingImeViewport) false
                             else {
                                 val scrollTopDp = with(density) { vScroll.value.toDp().value }
                                 val scrollBotDp = scrollTopDp + viewportHeightDp
@@ -899,6 +945,7 @@ fun WsSheetsGrid(
                         }
                     }
 
+                    // Quantized 8-row chunk windowing with 14-row overscan eliminates vertical recomposition & jitter
                     val visWindow by remember(visibleRows, rowTopOffsetsDp, viewportHeightDp, sheet.merged) {
                         derivedStateOf {
                             if (visibleRows.isEmpty()) 0..-1
@@ -913,8 +960,10 @@ fun WsSheetsGrid(
                                 while (endIdx < visibleRows.lastIndex && rowTopOffsetsDp[endIdx] < scrollBotDp) {
                                     endIdx++
                                 }
-                                var s = (startIdx - 6).coerceAtLeast(0)
-                                val e = (endIdx + 6).coerceAtMost(visibleRows.lastIndex)
+                                val rawS = (startIdx - 14).coerceAtLeast(0)
+                                var s = (rawS / 8) * 8
+                                val rawE = (endIdx + 14).coerceAtMost(visibleRows.lastIndex)
+                                val e = ((rawE / 8) * 8 + 7).coerceAtMost(visibleRows.lastIndex)
                                 // Keep origin row in window when a vertical merge spans across the top window boundary
                                 if (sheet.merged.isNotEmpty() && s > 0) {
                                     val firstRow = visibleRows[s]
@@ -940,7 +989,7 @@ fun WsSheetsGrid(
                         else (rowTopOffsetsDp[rowTopOffsetsDp.lastIndex] - rowTopOffsetsDp[visWindow.last + 1]).coerceAtLeast(0f).dp
                     }
 
-                    Row(modifier = Modifier.fillMaxSize().renderNodeScrollLayer().verticalScroll(vScroll)) {
+                    Row(modifier = Modifier.fillMaxSize().renderNodeScrollLayer().verticalScroll(vScroll, enabled = false)) {
                         if (sheet.showHeadings) {
                             WsSheetsRowHeadersColumn(
                                 sheet = sheet,
@@ -1015,6 +1064,9 @@ fun WsSheetsGrid(
                             minAll = minAll,
                             top3Cutoff = top3Cutoff,
                             tapAgainEnabled = tapAgainEnabled,
+                            doubleTapEnabled = doubleTapEnabled,
+                            doubleTapWindowMs = doubleTapWindowMs,
+                            delayedTapMs = delayedTapMs,
                             inlineFocus = inlineFocus,
                             activeResizingCol = activeResizingCol,
                             activeResizingRow = activeResizingRow,

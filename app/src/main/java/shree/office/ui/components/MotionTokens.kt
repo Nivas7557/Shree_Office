@@ -43,6 +43,9 @@ import androidx.compose.ui.unit.IntSize
 val LocalSpringMotionEnabled = compositionLocalOf { true }
 val LocalGlassPopupsEnabled = compositionLocalOf { true }
 val LocalTapAgainContextEnabled = compositionLocalOf { true }
+val LocalExcelDoubleTapEnabled = compositionLocalOf { true }
+val LocalExcelDoubleTapWindowMs = compositionLocalOf { 480 }
+val LocalExcelDelayedTapMs = compositionLocalOf { 420 }
 val LocalOverlayTransparencyPct = compositionLocalOf { 22 }
 val LocalHighContrastOverlayText = compositionLocalOf { true }
 

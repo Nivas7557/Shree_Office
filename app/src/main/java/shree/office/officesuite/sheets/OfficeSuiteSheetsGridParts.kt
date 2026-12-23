@@ -1,6 +1,9 @@
 package shree.office.officesuite
 
 import android.os.SystemClock
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
@@ -8,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -47,12 +52,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,8 +87,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.composed
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -99,10 +110,117 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import shree.office.engine.SheetPageBreakPlan
 import shree.office.ui.components.CrystalFloatingPopup
 import shree.office.ui.components.renderNodeScrollLayer
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+
+// Stable mutable tap-state holder so recording tap timestamps never recomposes grid cells
+@Stable
+internal class WsGridTapTracker {
+    var lastCellKey: String? = null
+    var lastUptimeMs: Long = 0L
+    var delayedMenuJob: Job? = null
+}
+
+// Smooth simultaneous X+Y 2D grid panning & momentum fling without single-axis scroll locking
+internal fun Modifier.wsSheet2DPanGesture(
+    enabled: Boolean,
+    hScroll: ScrollState,
+    vScroll: ScrollState
+): Modifier = composed {
+    if (!enabled) return@composed this
+    val panScope = rememberCoroutineScope()
+    val latestH by rememberUpdatedState(hScroll)
+    val latestV by rememberUpdatedState(vScroll)
+    var activeFlingJob by remember { mutableStateOf<Job?>(null) }
+
+    this.pointerInput(Unit) {
+        val touchSlop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            activeFlingJob?.cancel()
+            activeFlingJob = null
+            val velocityTracker = VelocityTracker()
+            velocityTracker.addPosition(down.uptimeMillis, down.position)
+            var pastSlop = false
+            var totalDx = 0f
+            var totalDy = 0f
+
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                if (event.changes.count { it.pressed } > 1) {
+                    // Multi-touch gesture (two-finger pinch zoom): release pan cleanly
+                    break
+                }
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    if (pastSlop) {
+                        val vel = velocityTracker.calculateVelocity()
+                        val vx = vel.x
+                        val vy = vel.y
+                        if (abs(vx) > 65f || abs(vy) > 65f) {
+                            activeFlingJob = panScope.launch {
+                                val decaySpec = exponentialDecay<Float>(frictionMultiplier = 1.45f)
+                                val hJob = if (abs(vx) > 65f) launch {
+                                    var prev = 0f
+                                    AnimationState(initialValue = 0f, initialVelocity = -vx)
+                                        .animateDecay(decaySpec) {
+                                            val step = value - prev
+                                            prev = value
+                                            val consumed = latestH.dispatchRawDelta(step)
+                                            if (abs(step) > 0.5f && abs(consumed) < 0.05f) cancelAnimation()
+                                        }
+                                } else null
+                                val vJob = if (abs(vy) > 65f) launch {
+                                    var prev = 0f
+                                    AnimationState(initialValue = 0f, initialVelocity = -vy)
+                                        .animateDecay(decaySpec) {
+                                            val step = value - prev
+                                            prev = value
+                                            val consumed = latestV.dispatchRawDelta(step)
+                                            if (abs(step) > 0.5f && abs(consumed) < 0.05f) cancelAnimation()
+                                        }
+                                } else null
+                                hJob?.join()
+                                vJob?.join()
+                            }
+                        }
+                    }
+                    break
+                }
+                // Yield immediately if a child drag handle (resize grip, range corner, page break handle) consumed the pointer
+                if (change.isConsumed) {
+                    break
+                }
+                val delta = change.position - change.previousPosition
+                if (!pastSlop) {
+                    totalDx += delta.x
+                    totalDy += delta.y
+                    val dist = hypot(totalDx, totalDy)
+                    if (dist > touchSlop) {
+                        pastSlop = true
+                        change.consume()
+                        val excess = ((dist - touchSlop) / dist).coerceIn(0f, 1f)
+                        latestH.dispatchRawDelta(-totalDx * excess)
+                        latestV.dispatchRawDelta(-totalDy * excess)
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                    }
+                } else {
+                    change.consume()
+                    if (delta.x != 0f) latestH.dispatchRawDelta(-delta.x)
+                    if (delta.y != 0f) latestV.dispatchRawDelta(-delta.y)
+                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                }
+            }
+        }
+    }
+}
 
 // Extracted from WsSheetsGrid to keep each composable's DEX method compact and prevent ART VerifyError register spills.
 @OptIn(ExperimentalFoundationApi::class)
@@ -145,40 +263,42 @@ internal fun WsSheetsRowHeadersColumn(
 
     Box {
         Column(modifier = Modifier.width(rowHeaderWidthDp)) {
-            if (topSpacerDp > 0.dp) Spacer(Modifier.height(topSpacerDp))
+            if (topSpacerDp > 0.dp) key("hdr_top_spacer") { Spacer(Modifier.height(topSpacerDp)) }
             windowRows.forEach { r ->
-                WsSheetsRowHeaderCell(
-                    r = r,
-                    sheet = sheet,
-                    pageSetup = pageSetup,
-                    breakPlan = breakPlan,
-                    visibleRows = visibleRows,
-                    visibleRowIndexMap = visibleRowIndexMap,
-                    rowTopOffsetsDp = rowTopOffsetsDp,
-                    numRows = numRows,
-                    defaultRowH = defaultRowH,
-                    rowHeaderWidthDp = rowHeaderWidthDp,
-                    scale = scale,
-                    viewMode = viewMode,
-                    selectedRow = selectedRow,
-                    effectiveRowRange = effectiveRowRange,
-                    normCellRange = normCellRange,
-                    selectAll = selectAll,
-                    tapAgainEnabled = tapAgainEnabled,
-                    isContextOpen = contextRow == r,
-                    onSetContextRow = onSetContextRow,
-                    hasClipboard = hasClipboard,
-                    lastInsertRowCount = lastInsertRowCount,
-                    onSelectRow = onSelectRow,
-                    onRowAction = onRowAction,
-                    onInsertRowsCount = onInsertRowsCount,
-                    onSetRowHeight = onSetRowHeight,
-                    onUpdatePageBreak = onUpdatePageBreak,
-                    onClearSelection = onClearSelection,
-                    onSetActiveResizingRow = onSetActiveResizingRow
-                )
+                key(r) {
+                    WsSheetsRowHeaderCell(
+                        r = r,
+                        sheet = sheet,
+                        pageSetup = pageSetup,
+                        breakPlan = breakPlan,
+                        visibleRows = visibleRows,
+                        visibleRowIndexMap = visibleRowIndexMap,
+                        rowTopOffsetsDp = rowTopOffsetsDp,
+                        numRows = numRows,
+                        defaultRowH = defaultRowH,
+                        rowHeaderWidthDp = rowHeaderWidthDp,
+                        scale = scale,
+                        viewMode = viewMode,
+                        selectedRow = selectedRow,
+                        effectiveRowRange = effectiveRowRange,
+                        normCellRange = normCellRange,
+                        selectAll = selectAll,
+                        tapAgainEnabled = tapAgainEnabled,
+                        isContextOpen = contextRow == r,
+                        onSetContextRow = onSetContextRow,
+                        hasClipboard = hasClipboard,
+                        lastInsertRowCount = lastInsertRowCount,
+                        onSelectRow = onSelectRow,
+                        onRowAction = onRowAction,
+                        onInsertRowsCount = onInsertRowsCount,
+                        onSetRowHeight = onSetRowHeight,
+                        onUpdatePageBreak = onUpdatePageBreak,
+                        onClearSelection = onClearSelection,
+                        onSetActiveResizingRow = onSetActiveResizingRow
+                    )
+                }
             }
-            if (bottomSpacerDp > 0.dp) Spacer(Modifier.height(bottomSpacerDp))
+            if (bottomSpacerDp > 0.dp) key("hdr_bot_spacer") { Spacer(Modifier.height(bottomSpacerDp)) }
         }
 
         // Stable multi-row range drag handle overlaid on row header column so dragging never unmounts mid-gesture
@@ -558,6 +678,9 @@ internal fun WsSheetsCellsViewport(
     minAll: Double,
     top3Cutoff: Double,
     tapAgainEnabled: Boolean,
+    doubleTapEnabled: Boolean,
+    doubleTapWindowMs: Int,
+    delayedTapMs: Int,
     inlineFocus: FocusRequester,
     activeResizingCol: Pair<Int, Float>?,
     activeResizingRow: Pair<Int, Float>?,
@@ -601,102 +724,87 @@ internal fun WsSheetsCellsViewport(
 ) {
     val p = LocalWsPalette.current
     val dottedStroke = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f) }
-    var lastTapCellKey by remember { mutableStateOf<String?>(null) }
-    var lastTapUptimeMs by remember { mutableLongStateOf(0L) }
+    val tapTracker = remember { WsGridTapTracker() }
+    val tapScope = rememberCoroutineScope()
 
-    Box(modifier = Modifier.renderNodeScrollLayer().horizontalScroll(hScroll)) {
+    LaunchedEffect(isInlineEditing, contextCell) {
+        if (isInlineEditing || contextCell != null) {
+            tapTracker.delayedMenuJob?.cancel()
+            tapTracker.delayedMenuJob = null
+        }
+    }
+
+    Box(modifier = Modifier.renderNodeScrollLayer().horizontalScroll(hScroll, enabled = false)) {
         Column {
-            if (topSpacerDp > 0.dp) Spacer(Modifier.height(topSpacerDp))
+            if (topSpacerDp > 0.dp) key("cells_top_spacer") { Spacer(Modifier.height(topSpacerDp)) }
             windowRows.forEach { r ->
-                val rowH = ((sheet.rowHeightsDp[r] ?: defaultRowH) * scale).dp
-                Row {
-                    for (c in 0 until numCols) {
-                        val merge = mergedAt[(r.toLong() shl 20) or (c.toLong() and 0xFFFFFL)]
-                        if (merge != null && !merge.isOrigin(r, c)) {
-                            if (r > merge.startRow && c == merge.startCol) {
-                                var skipWVal = 0f
-                                for (mc in merge.startCol..merge.endCol.coerceAtMost(numCols - 1)) {
-                                    skipWVal += (sheet.colWidthsDp[mc] ?: defaultColW) * scale
-                                }
-                                val originStyle = sheet.styles[wsCellKey(merge.startRow, merge.startCol)]
-                                Spacer(
-                                    Modifier
-                                        .width(skipWVal.dp)
-                                        .height(rowH)
-                                        .background(originStyle?.fillColor ?: p.gridBg)
-                                )
-                            }
-                            continue
-                        }
-                        val spanCols = if (merge != null) merge.endCol - merge.startCol + 1 else 1
-                        var colWVal = 0f
-                        for (mc in c until (c + spanCols).coerceAtMost(numCols)) {
-                            colWVal += (sheet.colWidthsDp[mc] ?: defaultColW) * scale
-                        }
-                        WsSheetsGridCellItem(
-                            r = r,
-                            c = c,
-                            colW = colWVal.dp,
-                            rowH = rowH,
-                            sheet = sheet,
-                            evaluatedValues = evaluatedValues,
-                            breakPlan = breakPlan,
-                            liveFormulaRefs = liveFormulaRefs,
-                            viewMode = viewMode,
-                            activeDrawTool = activeDrawTool,
-                            selectedRow = selectedRow,
-                            selectedCol = selectedCol,
-                            effectiveRowRange = effectiveRowRange,
-                            effectiveColRange = effectiveColRange,
-                            normCellRange = normCellRange,
-                            selectAll = selectAll,
-                            precedents = precedents,
-                            dependents = dependents,
-                            liveFormulaText = liveFormulaText,
-                            isInlineEditing = isInlineEditing,
-                            isFormulaBarFocused = isFormulaBarFocused,
-                            formulaCursorPos = formulaCursorPos,
-                            showFormulas = showFormulas,
-                            scale = scale,
-                            maxAll = maxAll,
-                            minAll = minAll,
-                            top3Cutoff = top3Cutoff,
-                            dottedStroke = dottedStroke,
-                            tapAgainEnabled = tapAgainEnabled,
-                            inlineFocus = inlineFocus,
-                            lastTapCellKey = lastTapCellKey,
-                            lastTapUptimeMs = lastTapUptimeMs,
-                            onRecordTap = { k, ts -> lastTapCellKey = k; lastTapUptimeMs = ts },
-                            isContextOpen = contextCell == (r to c),
-                            onSetContextCell = onSetContextCell,
-                            isValidationOpen = openValidationKey == wsCellKey(r, c),
-                            onSetOpenValidationKey = onSetOpenValidationKey,
-                            onSetOpenFilterCol = onSetOpenFilterCol,
-                            lastInsertRowCount = lastInsertRowCount,
-                            onSelectCell = onSelectCell,
-                            onStartInlineEdit = onStartInlineEdit,
-                            onInlineTextChange = onInlineTextChange,
-                            onFormulaCursorPosChange = onFormulaCursorPosChange,
-                            onCommitInlineEdit = onCommitInlineEdit,
-                            onInsertFormulaCellRef = onInsertFormulaCellRef,
-                            onSetCellValueDirect = onSetCellValueDirect,
-                            onCellAction = onCellAction,
-                            onRowAction = onRowAction,
-                            onColAction = onColAction,
-                            onSetCellFillColor = onSetCellFillColor,
-                            onSetCellTextColor = onSetCellTextColor,
-                            onInsertRowsCount = onInsertRowsCount,
-                            onInsertColsCount = onInsertColsCount,
-                            onOpenFormatCells = onOpenFormatCells,
-                            onOpenHyperlink = onOpenHyperlink,
-                            onOpenLink = onOpenLink,
-                            onEscKey = onEscKey,
-                            onTabKey = onTabKey
-                        )
-                    }
+                key(r) {
+                    WsSheetsGridRow(
+                        r = r,
+                        sheet = sheet,
+                        evaluatedValues = evaluatedValues,
+                        breakPlan = breakPlan,
+                        mergedAt = mergedAt,
+                        liveFormulaRefs = liveFormulaRefs,
+                        numCols = numCols,
+                        defaultColW = defaultColW,
+                        defaultRowH = defaultRowH,
+                        scale = scale,
+                        viewMode = viewMode,
+                        activeDrawTool = activeDrawTool,
+                        selectedRow = selectedRow,
+                        selectedCol = selectedCol,
+                        effectiveRowRange = effectiveRowRange,
+                        effectiveColRange = effectiveColRange,
+                        normCellRange = normCellRange,
+                        selectAll = selectAll,
+                        precedents = precedents,
+                        dependents = dependents,
+                        liveFormulaText = liveFormulaText,
+                        isInlineEditing = isInlineEditing,
+                        isFormulaBarFocused = isFormulaBarFocused,
+                        formulaCursorPos = formulaCursorPos,
+                        showFormulas = showFormulas,
+                        maxAll = maxAll,
+                        minAll = minAll,
+                        top3Cutoff = top3Cutoff,
+                        dottedStroke = dottedStroke,
+                        tapAgainEnabled = tapAgainEnabled,
+                        doubleTapEnabled = doubleTapEnabled,
+                        doubleTapWindowMs = doubleTapWindowMs,
+                        delayedTapMs = delayedTapMs,
+                        inlineFocus = inlineFocus,
+                        tapTracker = tapTracker,
+                        tapScope = tapScope,
+                        contextCell = contextCell,
+                        onSetContextCell = onSetContextCell,
+                        openValidationKey = openValidationKey,
+                        onSetOpenValidationKey = onSetOpenValidationKey,
+                        onSetOpenFilterCol = onSetOpenFilterCol,
+                        lastInsertRowCount = lastInsertRowCount,
+                        onSelectCell = onSelectCell,
+                        onStartInlineEdit = onStartInlineEdit,
+                        onInlineTextChange = onInlineTextChange,
+                        onFormulaCursorPosChange = onFormulaCursorPosChange,
+                        onCommitInlineEdit = onCommitInlineEdit,
+                        onInsertFormulaCellRef = onInsertFormulaCellRef,
+                        onSetCellValueDirect = onSetCellValueDirect,
+                        onCellAction = onCellAction,
+                        onRowAction = onRowAction,
+                        onColAction = onColAction,
+                        onSetCellFillColor = onSetCellFillColor,
+                        onSetCellTextColor = onSetCellTextColor,
+                        onInsertRowsCount = onInsertRowsCount,
+                        onInsertColsCount = onInsertColsCount,
+                        onOpenFormatCells = onOpenFormatCells,
+                        onOpenHyperlink = onOpenHyperlink,
+                        onOpenLink = onOpenLink,
+                        onEscKey = onEscKey,
+                        onTabKey = onTabKey
+                    )
                 }
             }
-            if (bottomSpacerDp > 0.dp) Spacer(Modifier.height(bottomSpacerDp))
+            if (bottomSpacerDp > 0.dp) key("cells_bot_spacer") { Spacer(Modifier.height(bottomSpacerDp)) }
         }
 
         WsSheetsCellRangeOverlay(
@@ -809,6 +917,163 @@ internal fun WsSheetsCellsViewport(
     }
 }
 
+// Extracted per-row composable so Compose keys and skips rows cleanly during 2D scrolling
+@Composable
+private fun WsSheetsGridRow(
+    r: Int,
+    sheet: WsSheetData,
+    evaluatedValues: Map<String, String>,
+    breakPlan: SheetPageBreakPlan,
+    mergedAt: Map<Long, WsMergedRegion>,
+    liveFormulaRefs: List<FormulaRefHighlight>,
+    numCols: Int,
+    defaultColW: Float,
+    defaultRowH: Float,
+    scale: Float,
+    viewMode: WsSheetViewMode,
+    activeDrawTool: WsDrawTool,
+    selectedRow: Int,
+    selectedCol: Int,
+    effectiveRowRange: IntRange?,
+    effectiveColRange: IntRange?,
+    normCellRange: WsCellRange?,
+    selectAll: Boolean,
+    precedents: Set<String>,
+    dependents: Set<String>,
+    liveFormulaText: String,
+    isInlineEditing: Boolean,
+    isFormulaBarFocused: Boolean,
+    formulaCursorPos: Int,
+    showFormulas: Boolean,
+    maxAll: Double,
+    minAll: Double,
+    top3Cutoff: Double,
+    dottedStroke: PathEffect,
+    tapAgainEnabled: Boolean,
+    doubleTapEnabled: Boolean,
+    doubleTapWindowMs: Int,
+    delayedTapMs: Int,
+    inlineFocus: FocusRequester,
+    tapTracker: WsGridTapTracker,
+    tapScope: kotlinx.coroutines.CoroutineScope,
+    contextCell: Pair<Int, Int>?,
+    onSetContextCell: (Pair<Int, Int>?) -> Unit,
+    openValidationKey: String?,
+    onSetOpenValidationKey: (String?) -> Unit,
+    onSetOpenFilterCol: (Int?) -> Unit,
+    lastInsertRowCount: Int,
+    onSelectCell: (Int, Int) -> Unit,
+    onStartInlineEdit: (Int, Int) -> Unit,
+    onInlineTextChange: (String) -> Unit,
+    onFormulaCursorPosChange: ((Int) -> Unit)?,
+    onCommitInlineEdit: () -> Unit,
+    onInsertFormulaCellRef: ((String) -> Unit)?,
+    onSetCellValueDirect: (Int, Int, String) -> Unit,
+    onCellAction: (String, Int, Int) -> Unit,
+    onRowAction: (String, Int) -> Unit,
+    onColAction: (String, Int) -> Unit,
+    onSetCellFillColor: ((Int, Int, Color?) -> Unit)?,
+    onSetCellTextColor: ((Int, Int, Color?) -> Unit)?,
+    onInsertRowsCount: ((Int, Int) -> Unit)?,
+    onInsertColsCount: ((Int, Int) -> Unit)?,
+    onOpenFormatCells: ((Int, Int) -> Unit)?,
+    onOpenHyperlink: ((Int, Int) -> Unit)?,
+    onOpenLink: (String) -> Unit,
+    onEscKey: (() -> Unit)?,
+    onTabKey: (() -> Unit)?
+) {
+    val p = LocalWsPalette.current
+    val rowH = ((sheet.rowHeightsDp[r] ?: defaultRowH) * scale).dp
+    Row {
+        for (c in 0 until numCols) {
+            val merge = mergedAt[(r.toLong() shl 20) or (c.toLong() and 0xFFFFFL)]
+            if (merge != null && !merge.isOrigin(r, c)) {
+                if (r > merge.startRow && c == merge.startCol) {
+                    var skipWVal = 0f
+                    for (mc in merge.startCol..merge.endCol.coerceAtMost(numCols - 1)) {
+                        skipWVal += (sheet.colWidthsDp[mc] ?: defaultColW) * scale
+                    }
+                    val originStyle = sheet.styles[wsCellKey(merge.startRow, merge.startCol)]
+                    Spacer(
+                        Modifier
+                            .width(skipWVal.dp)
+                            .height(rowH)
+                            .background(originStyle?.fillColor ?: p.gridBg)
+                    )
+                }
+                continue
+            }
+            val spanCols = if (merge != null) merge.endCol - merge.startCol + 1 else 1
+            var colWVal = 0f
+            for (mc in c until (c + spanCols).coerceAtMost(numCols)) {
+                colWVal += (sheet.colWidthsDp[mc] ?: defaultColW) * scale
+            }
+            WsSheetsGridCellItem(
+                r = r,
+                c = c,
+                colW = colWVal.dp,
+                rowH = rowH,
+                sheet = sheet,
+                evaluatedValues = evaluatedValues,
+                breakPlan = breakPlan,
+                liveFormulaRefs = liveFormulaRefs,
+                viewMode = viewMode,
+                activeDrawTool = activeDrawTool,
+                selectedRow = selectedRow,
+                selectedCol = selectedCol,
+                effectiveRowRange = effectiveRowRange,
+                effectiveColRange = effectiveColRange,
+                normCellRange = normCellRange,
+                selectAll = selectAll,
+                precedents = precedents,
+                dependents = dependents,
+                liveFormulaText = liveFormulaText,
+                isInlineEditing = isInlineEditing,
+                isFormulaBarFocused = isFormulaBarFocused,
+                formulaCursorPos = formulaCursorPos,
+                showFormulas = showFormulas,
+                scale = scale,
+                maxAll = maxAll,
+                minAll = minAll,
+                top3Cutoff = top3Cutoff,
+                dottedStroke = dottedStroke,
+                tapAgainEnabled = tapAgainEnabled,
+                doubleTapEnabled = doubleTapEnabled,
+                doubleTapWindowMs = doubleTapWindowMs,
+                delayedTapMs = delayedTapMs,
+                inlineFocus = inlineFocus,
+                tapTracker = tapTracker,
+                tapScope = tapScope,
+                isContextOpen = contextCell == (r to c),
+                onSetContextCell = onSetContextCell,
+                isValidationOpen = openValidationKey == wsCellKey(r, c),
+                onSetOpenValidationKey = onSetOpenValidationKey,
+                onSetOpenFilterCol = onSetOpenFilterCol,
+                lastInsertRowCount = lastInsertRowCount,
+                onSelectCell = onSelectCell,
+                onStartInlineEdit = onStartInlineEdit,
+                onInlineTextChange = onInlineTextChange,
+                onFormulaCursorPosChange = onFormulaCursorPosChange,
+                onCommitInlineEdit = onCommitInlineEdit,
+                onInsertFormulaCellRef = onInsertFormulaCellRef,
+                onSetCellValueDirect = onSetCellValueDirect,
+                onCellAction = onCellAction,
+                onRowAction = onRowAction,
+                onColAction = onColAction,
+                onSetCellFillColor = onSetCellFillColor,
+                onSetCellTextColor = onSetCellTextColor,
+                onInsertRowsCount = onInsertRowsCount,
+                onInsertColsCount = onInsertColsCount,
+                onOpenFormatCells = onOpenFormatCells,
+                onOpenHyperlink = onOpenHyperlink,
+                onOpenLink = onOpenLink,
+                onEscKey = onEscKey,
+                onTabKey = onTabKey
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WsSheetsGridCellItem(
@@ -841,10 +1106,12 @@ private fun WsSheetsGridCellItem(
     top3Cutoff: Double,
     dottedStroke: PathEffect,
     tapAgainEnabled: Boolean,
+    doubleTapEnabled: Boolean,
+    doubleTapWindowMs: Int,
+    delayedTapMs: Int,
     inlineFocus: FocusRequester,
-    lastTapCellKey: String?,
-    lastTapUptimeMs: Long,
-    onRecordTap: (String?, Long) -> Unit,
+    tapTracker: WsGridTapTracker,
+    tapScope: kotlinx.coroutines.CoroutineScope,
     isContextOpen: Boolean,
     onSetContextCell: (Pair<Int, Int>?) -> Unit,
     isValidationOpen: Boolean,
@@ -1015,33 +1282,72 @@ private fun WsSheetsGridCellItem(
                             indication = null,
                             onClick = {
                                 val now = SystemClock.uptimeMillis()
-                                val isDoubleTap = lastTapCellKey == key && (now - lastTapUptimeMs) in 1L..420L
-                                onRecordTap(key, now)
-                                // In formula reference mode, tapping another cell inserts its ref without closing keyboard or committing
+                                val isDoubleTap = doubleTapEnabled &&
+                                    tapTracker.lastCellKey == key &&
+                                    (now - tapTracker.lastUptimeMs) in 1L..doubleTapWindowMs.toLong()
                                 val canInsertRef = onInsertFormulaCellRef != null &&
                                     !isSelected &&
                                     isInFormulaRefMode(liveFormulaText, isInlineEditing || isFormulaBarFocused, formulaCursorPos)
-                                if (canInsertRef) {
-                                    onInsertFormulaCellRef(key)
-                                    if (isInlineEditing) {
-                                        try { inlineFocus.requestFocus() } catch (_: Exception) {}
+                                when {
+                                    canInsertRef -> {
+                                        tapTracker.delayedMenuJob?.cancel()
+                                        tapTracker.lastCellKey = null
+                                        onInsertFormulaCellRef?.invoke(key)
+                                        if (isInlineEditing) {
+                                            runCatching { inlineFocus.requestFocus() }
+                                        }
                                     }
-                                } else if (isCheckbox) {
-                                    val next = if (raw.equals("TRUE", true)) "FALSE" else "TRUE"
-                                    onSetCellValueDirect(r, c, next)
-                                } else if (isDoubleTap && !sheet.isProtected) {
-                                    onRecordTap(null, now)
-                                    onSetContextCell(null)
-                                    onStartInlineEdit(r, c)
-                                } else if (validation?.type == "LIST" && isSelected && !sheet.isProtected) {
-                                    onSetOpenValidationKey(key)
-                                } else if (tapAgainEnabled && isSelected && !isInlineEditing && effectiveRowRange == null && effectiveColRange == null && !selectAll) {
-                                    onSetContextCell(r to c)
-                                } else {
-                                    onSelectCell(r, c)
+                                    isCheckbox -> {
+                                        tapTracker.delayedMenuJob?.cancel()
+                                        tapTracker.lastCellKey = null
+                                        val next = if (raw.equals("TRUE", true)) "FALSE" else "TRUE"
+                                        onSetCellValueDirect(r, c, next)
+                                    }
+                                    isDoubleTap && !sheet.isProtected -> {
+                                        tapTracker.delayedMenuJob?.cancel()
+                                        tapTracker.delayedMenuJob = null
+                                        tapTracker.lastCellKey = null
+                                        tapTracker.lastUptimeMs = 0L
+                                        onSetContextCell(null)
+                                        onStartInlineEdit(r, c)
+                                    }
+                                    isSelected && validation?.type == "LIST" && !sheet.isProtected -> {
+                                        tapTracker.delayedMenuJob?.cancel()
+                                        onSetOpenValidationKey(key)
+                                    }
+                                    tapAgainEnabled && isSelected && !isInlineEditing && effectiveRowRange == null && effectiveColRange == null && !selectAll -> {
+                                        // Delay quick menu slightly when Double-Tap Edit is enabled so a 2nd tap cleanly enters edit mode
+                                        tapTracker.delayedMenuJob?.cancel()
+                                        tapTracker.lastCellKey = key
+                                        tapTracker.lastUptimeMs = now
+                                        val effectiveDelay = if (doubleTapEnabled) {
+                                            maxOf(delayedTapMs, doubleTapWindowMs + 30).toLong()
+                                        } else {
+                                            delayedTapMs.toLong()
+                                        }
+                                        if (effectiveDelay <= 0L) {
+                                            onSetContextCell(r to c)
+                                        } else {
+                                            tapTracker.delayedMenuJob = tapScope.launch {
+                                                delay(effectiveDelay)
+                                                onSetContextCell(r to c)
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        tapTracker.delayedMenuJob?.cancel()
+                                        tapTracker.lastCellKey = key
+                                        tapTracker.lastUptimeMs = now
+                                        onSelectCell(r, c)
+                                    }
                                 }
                             },
-                            onLongClick = { onSelectCell(r, c); onSetContextCell(r to c) }
+                            onLongClick = {
+                                tapTracker.delayedMenuJob?.cancel()
+                                tapTracker.lastCellKey = null
+                                onSelectCell(r, c)
+                                onSetContextCell(r to c)
+                            }
                         )
                     } else Modifier
                 )

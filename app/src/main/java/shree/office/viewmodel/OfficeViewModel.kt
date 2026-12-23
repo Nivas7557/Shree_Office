@@ -77,6 +77,9 @@ data class OfficeUiState(
     val overlayTransparencyPct: Int = 22,
     val highContrastOverlayText: Boolean = true,
     val tapAgainContextMenuEnabled: Boolean = true,
+    val excelDoubleTapToEditEnabled: Boolean = true,
+    val excelDoubleTapWindowMs: Int = 480,
+    val excelDelayedTapMs: Int = 420,
     val selectedHomeTab: HomeNavTab = HomeNavTab.HOME,
     val homeSubView: HomeSubView = HomeSubView.RECENT,
     val isViewingEditor: Boolean = false,
@@ -165,6 +168,9 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val savedTransparencyPct = repository.getOverlayTransparencyPct()
         val savedHighContrastText = repository.getHighContrastOverlayText()
         val savedTapAgainCtx = repository.getTapAgainContextMenuEnabled()
+        val savedDoubleTapEdit = repository.getExcelDoubleTapToEditEnabled()
+        val savedDoubleTapWindow = repository.getExcelDoubleTapWindowMs()
+        val savedDelayedTapMs = repository.getExcelDelayedTapMs()
         val savedShowAiBubble = repository.getShowAiFloatingBubble()
         _uiState.update {
             it.copy(
@@ -187,7 +193,10 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 glassPopupsEnabled = savedGlassPopups,
                 overlayTransparencyPct = savedTransparencyPct,
                 highContrastOverlayText = savedHighContrastText,
-                tapAgainContextMenuEnabled = savedTapAgainCtx
+                tapAgainContextMenuEnabled = savedTapAgainCtx,
+                excelDoubleTapToEditEnabled = savedDoubleTapEdit,
+                excelDoubleTapWindowMs = savedDoubleTapWindow,
+                excelDelayedTapMs = savedDelayedTapMs
             )
         }
 
@@ -539,6 +548,26 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     fun setTapAgainContextMenuEnabled(enabled: Boolean) {
         repository.setTapAgainContextMenuEnabled(enabled)
         _uiState.update { it.copy(tapAgainContextMenuEnabled = enabled) }
+    }
+
+    // Toggles double-tap to start inline cell editing in Excel/Sheets
+    fun setExcelDoubleTapToEditEnabled(enabled: Boolean) {
+        repository.setExcelDoubleTapToEditEnabled(enabled)
+        _uiState.update { it.copy(excelDoubleTapToEditEnabled = enabled) }
+    }
+
+    // Sets double-tap recognition timeout window (ms) in Excel/Sheets
+    fun setExcelDoubleTapWindowMs(ms: Int) {
+        val safe = ms.coerceIn(250, 800)
+        repository.setExcelDoubleTapWindowMs(safe)
+        _uiState.update { it.copy(excelDoubleTapWindowMs = safe) }
+    }
+
+    // Sets delayed-tap pause (ms) before opening the tap-again quick menu in Excel/Sheets
+    fun setExcelDelayedTapMs(ms: Int) {
+        val safe = ms.coerceIn(0, 900)
+        repository.setExcelDelayedTapMs(safe)
+        _uiState.update { it.copy(excelDelayedTapMs = safe) }
     }
 
     // Switches the active bottom Home navigation tab (Home or Tools) and returns to the Home shell
