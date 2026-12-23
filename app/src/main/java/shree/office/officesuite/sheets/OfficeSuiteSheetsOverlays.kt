@@ -84,6 +84,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -979,6 +980,9 @@ internal fun WsSheetsCellContextMenu(
 @Composable
 internal fun WsSheetsCellRangeOverlay(
     normCellRange: WsCellRange?,
+    effectiveRowRange: IntRange?,
+    effectiveColRange: IntRange?,
+    selectAll: Boolean,
     selectedRow: Int,
     selectedCol: Int,
     numCols: Int,
@@ -995,6 +999,52 @@ internal fun WsSheetsCellRangeOverlay(
 ) {
     val p = LocalWsPalette.current
     val density = LocalDensity.current
+    val headerBorderColor = if (p.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+    val brightRangeColor = lerp(p.sheetsGreen, Color.White, if (p.isDark) 0.24f else 0.16f)
+
+    // Bright crisp all-round border + glossy airflow sheen for Row, Column, or Select-All ranges
+    if (colLeftOffsetsDp.size > 1 && rowTopOffsetsDp.size > 1 && visibleRows.isNotEmpty() && numCols > 0) {
+        if (selectAll) {
+            Box(
+                modifier = Modifier
+                    .offset(x = colLeftOffsetsDp.first().dp, y = rowTopOffsetsDp.first().dp)
+                    .width((colLeftOffsetsDp.last() - colLeftOffsetsDp.first()).coerceAtLeast(16f).dp)
+                    .height((rowTopOffsetsDp.last() - rowTopOffsetsDp.first()).coerceAtLeast(12f).dp)
+                    .background(headerBorderColor.copy(alpha = 0.03f))
+                    .border(2.2.dp, headerBorderColor)
+            )
+        } else if (effectiveRowRange != null) {
+            val visStart = (visibleRowIndexMap[effectiveRowRange.first] ?: 0).coerceIn(0, visibleRows.lastIndex)
+            val visEnd = (visibleRowIndexMap[effectiveRowRange.last] ?: visStart).coerceIn(visStart, visibleRows.lastIndex)
+            val topDp = rowTopOffsetsDp[visStart].dp
+            val botDp = rowTopOffsetsDp[(visEnd + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
+            val leftDp = colLeftOffsetsDp.first().dp
+            val rightDp = colLeftOffsetsDp.last().dp
+            Box(
+                modifier = Modifier
+                    .offset(x = leftDp, y = topDp)
+                    .width((rightDp - leftDp).coerceAtLeast(16.dp))
+                    .height((botDp - topDp).coerceAtLeast(12.dp))
+                    .background(headerBorderColor.copy(alpha = 0.035f))
+                    .border(2.2.dp, headerBorderColor)
+            )
+        } else if (effectiveColRange != null) {
+            val cStart = effectiveColRange.first.coerceIn(0, numCols - 1)
+            val cEnd = effectiveColRange.last.coerceIn(cStart, numCols - 1)
+            val leftDp = colLeftOffsetsDp[cStart].dp
+            val rightDp = colLeftOffsetsDp[(cEnd + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)].dp
+            val topDp = rowTopOffsetsDp.first().dp
+            val botDp = rowTopOffsetsDp.last().dp
+            Box(
+                modifier = Modifier
+                    .offset(x = leftDp, y = topDp)
+                    .width((rightDp - leftDp).coerceAtLeast(16.dp))
+                    .height((botDp - topDp).coerceAtLeast(12.dp))
+                    .background(headerBorderColor.copy(alpha = 0.035f))
+                    .border(2.2.dp, headerBorderColor)
+            )
+        }
+    }
 
     // Dedicated Rectangular Multi-Cell Selection Overlay & Draggable (⊕) Range Corner Handle
     if (!isInlineEditing && !hasHeaderRangeSelection &&
@@ -1020,7 +1070,8 @@ internal fun WsSheetsCellRangeOverlay(
                         .offset(x = selLeftDp, y = selTopDp)
                         .width((selRightDp - selLeftDp).coerceAtLeast(16.dp))
                         .height((selBotDp - selTopDp).coerceAtLeast(12.dp))
-                        .border(2.dp, p.sheetsGreen)
+                        .background(brightRangeColor.copy(alpha = 0.04f))
+                        .border(2.2.dp, brightRangeColor)
                 )
             }
 
@@ -1889,13 +1940,23 @@ internal fun WsHeaderRangeEdgeHandlesOverlay(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(28.dp)
-                        .height(8.dp)
-                        .shadow(3.dp, CircleShape)
+                        .width(36.dp)
+                        .height(13.dp)
+                        .shadow(4.dp, CircleShape)
                         .clip(CircleShape)
                         .background(Color.White)
-                        .border(2.dp, blueHandle, CircleShape)
-                )
+                        .border(1.8.dp, blueHandle, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.width(14.dp).height(10.dp)) {
+                        val cx = size.width / 2f
+                        drawLine(blueHandle, Offset(cx, 1.5f), Offset(cx, size.height - 1.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                        drawLine(blueHandle, Offset(cx - 2.6f, 3.8f), Offset(cx, 1.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                        drawLine(blueHandle, Offset(cx + 2.6f, 3.8f), Offset(cx, 1.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                        drawLine(blueHandle, Offset(cx - 2.6f, size.height - 3.8f), Offset(cx, size.height - 1.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                        drawLine(blueHandle, Offset(cx + 2.6f, size.height - 3.8f), Offset(cx, size.height - 1.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                    }
+                }
             }
         }
     }
@@ -1950,13 +2011,23 @@ internal fun WsHeaderRangeEdgeHandlesOverlay(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(8.dp)
-                        .height(28.dp)
-                        .shadow(3.dp, CircleShape)
+                        .width(13.dp)
+                        .height(36.dp)
+                        .shadow(4.dp, CircleShape)
                         .clip(CircleShape)
                         .background(Color.White)
-                        .border(2.dp, blueHandle, CircleShape)
-                )
+                        .border(1.8.dp, blueHandle, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.width(10.dp).height(14.dp)) {
+                        val cy = size.height / 2f
+                        drawLine(blueHandle, Offset(1.5f, cy), Offset(size.width - 1.5f, cy), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                        drawLine(blueHandle, Offset(3.8f, cy - 2.6f), Offset(1.5f, cy), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                        drawLine(blueHandle, Offset(3.8f, cy + 2.6f), Offset(1.5f, cy), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                        drawLine(blueHandle, Offset(size.width - 3.8f, cy - 2.6f), Offset(size.width - 1.5f, cy), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                        drawLine(blueHandle, Offset(size.width - 3.8f, cy + 2.6f), Offset(size.width - 1.5f, cy), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                    }
+                }
             }
         }
     }

@@ -2,6 +2,11 @@ package shree.office.officesuite
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -115,6 +120,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -775,13 +781,49 @@ fun WsStatusBar(
                 horizontalArrangement = Arrangement.End
             ) {
                 if (showKeyboardToggle && onToggleKeyboard != null) {
+                    val crystal = LocalCrystalTheme.current
+                    val kbPulseTransition = rememberInfiniteTransition(label = "ws_kb_glow")
+                    val kbPulse by kbPulseTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1350),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "ws_kb_glow_alpha"
+                    )
+                    val glowAccent = crystal.accent
+                    val glowSecondary = crystal.glowStops.lastOrNull() ?: glowAccent
+                    val kbW = if (ultraCompact) 32.dp else 36.dp
+                    val kbH = if (ultraCompact) 26.dp else 28.dp
+                    val kbShape = RoundedCornerShape(8.dp)
+                    val glowAlpha = if (isKeyboardOpen) 0.28f else 0.14f + 0.12f * kbPulse
+                    val borderAlpha = if (isKeyboardOpen) 0.90f else 0.50f + 0.38f * kbPulse
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(iconBtnSize)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isKeyboardOpen) accent.copy(alpha = 0.14f) else p.inputBg)
-                            .border(0.6.dp, if (isKeyboardOpen) accent.copy(alpha = 0.5f) else p.inputBorder, RoundedCornerShape(6.dp))
+                            .width(kbW)
+                            .height(kbH)
+                            .shadow(
+                                elevation = if (isKeyboardOpen) 7.dp else (3f + 4f * kbPulse).dp,
+                                shape = kbShape,
+                                ambientColor = glowAccent,
+                                spotColor = glowAccent
+                            )
+                            .clip(kbShape)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        glowAccent.copy(alpha = glowAlpha),
+                                        glowSecondary.copy(alpha = glowAlpha * 0.85f)
+                                    )
+                                )
+                            )
+                            .border(
+                                width = 1.2.dp,
+                                color = glowAccent.copy(alpha = borderAlpha),
+                                shape = kbShape
+                            )
                             .clickable(onClick = onToggleKeyboard)
                             .testTag("status_keyboard_toggle_btn"),
                         contentAlignment = Alignment.Center
@@ -789,11 +831,11 @@ fun WsStatusBar(
                         Icon(
                             imageVector = if (isKeyboardOpen) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard,
                             contentDescription = if (isKeyboardOpen) "Hide keyboard" else "Open cell keyboard",
-                            tint = if (isKeyboardOpen) accent else p.textPrimary,
-                            modifier = Modifier.size(14.dp)
+                            tint = if (p.isDark) Color.White else glowAccent,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(5.dp))
                 }
                 if (slidesViewMode != null && onSetSlidesViewMode != null) {
                     if (showBothViewIcons) {

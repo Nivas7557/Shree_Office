@@ -102,6 +102,7 @@ import shree.office.ui.screens.ToolsScreen
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
 import shree.office.ui.theme.ShreeOfficeTheme
+import shree.office.ui.theme.SrinivasSignatureWatermark
 import shree.office.ui.theme.crystalBackground
 import shree.office.ui.theme.glossyPill
 import shree.office.ui.theme.parseThemeHexColorOrNull
@@ -333,6 +334,9 @@ class MainActivity : ComponentActivity() {
 
                 // Full-bleed edge-to-edge host: bottom dock floats above content via GPU AnimatedVisibility so opening/closing Editor never triggers a 70dp layout jump
                 Box(modifier = Modifier.fillMaxSize().crystalBackground()) {
+                    if (showHomeChrome) {
+                        SrinivasSignatureWatermark()
+                    }
                     fun routeIndex(dest: androidx.navigation.NavDestination?): Int = when {
                         dest?.hasRoute<AppRoute.Tools>() == true -> 1
                         else -> 0

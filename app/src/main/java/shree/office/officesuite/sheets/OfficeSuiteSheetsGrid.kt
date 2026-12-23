@@ -176,6 +176,7 @@ import shree.office.ui.components.LocalTapAgainContextEnabled
 import shree.office.ui.components.renderNodeScrollLayer
 import shree.office.ui.components.springPressScale
 import shree.office.ui.theme.LocalCrystalTheme
+import shree.office.ui.theme.SrinivasSignatureWatermark
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -661,14 +662,14 @@ fun WsSheetsGrid(
                                                     .fillMaxSize()
                                                     .background(
                                                         when {
-                                                            isFullBlueCol -> blueColTint.copy(alpha = if (p.isDark) 0.16f else 0.11f)
+                                                            isFullBlueCol -> blueColTint.copy(alpha = if (p.isDark) 0.085f else 0.06f)
                                                             isSelectedCol -> p.gridHeaderSelectedBg
                                                             else -> p.gridHeaderBg
                                                         }
                                                     )
                                                     .border(
-                                                        width = if (isFullBlueCol) 0.85.dp else 0.5.dp,
-                                                        color = if (isFullBlueCol) blueColTint.copy(alpha = 0.72f) else p.gridLine
+                                                        width = if (isFullBlueCol) 1.15.dp else 0.5.dp,
+                                                        color = if (isFullBlueCol) blueColTint.copy(alpha = 0.88f) else p.gridLine
                                                     )
                                                     .then(
                                                         if (isColGrouped && !sheet.colGroupCollapsed) {
@@ -781,13 +782,28 @@ fun WsSheetsGrid(
                                                         .testTag("ws_col_resize_arrows_$c"),
                                                     contentAlignment = Alignment.CenterEnd
                                                 ) {
+                                                    val colArrowTint = if (isFullBlueCol) blueColTint else p.sheetsGreen
                                                     Box(
                                                         modifier = Modifier
-                                                            .width(2.5.dp)
-                                                            .height(16.dp)
+                                                            .width(10.dp)
+                                                            .height(24.dp)
+                                                            .shadow(1.5.dp, CircleShape)
                                                             .clip(CircleShape)
-                                                            .background(if (isFullBlueCol) blueColTint else p.sheetsGreen)
-                                                    )
+                                                            .background(Color.White)
+                                                            .border(1.1.dp, colArrowTint, CircleShape),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Canvas(modifier = Modifier.width(8.dp).height(12.dp)) {
+                                                            val cy = size.height / 2f
+                                                            drawLine(colArrowTint, Offset(1.2f, cy), Offset(size.width - 1.2f, cy), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                                                            // Left arrow head
+                                                            drawLine(colArrowTint, Offset(3.3f, cy - 2.4f), Offset(1.2f, cy), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                                                            drawLine(colArrowTint, Offset(3.3f, cy + 2.4f), Offset(1.2f, cy), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                                                            // Right arrow head
+                                                            drawLine(colArrowTint, Offset(size.width - 3.3f, cy - 2.4f), Offset(size.width - 1.2f, cy), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                                                            drawLine(colArrowTint, Offset(size.width - 3.3f, cy + 2.4f), Offset(size.width - 1.2f, cy), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                                                        }
+                                                    }
                                                 }
                                             }
                                             // Draggable blue vertical page break grip in Page Break Preview with live offset preview & exact snap
@@ -1137,6 +1153,12 @@ fun WsSheetsGrid(
                             onTabKey = onTabKey
                         )
                     }
+
+                    // Ultra-subtle theme-gradient signature watermark across worksheet paper (zero input blocking)
+                    SrinivasSignatureWatermark(
+                        alpha = 0.042f,
+                        modifier = Modifier.zIndex(1.5f)
+                    )
 
                     // Centered viewport-edge capsule handles for active multi-row / multi-column ranges
                     if (effectiveRowRange != null || effectiveColRange != null) {

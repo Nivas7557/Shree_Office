@@ -1,7 +1,13 @@
 package shree.office.ui.theme
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -12,17 +18,24 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -559,6 +572,46 @@ fun Modifier.crystalBackground(): Modifier = composed {
                 drawCircle(brush = bottomBrush, radius = bottomRadius, center = bottomCenter)
             }
         }
+}
+
+// Soft non-interactive calligraphy "Srinivas" signature watermark tinted dynamically with the active theme gradient
+@Composable
+fun SrinivasSignatureWatermark(
+    modifier: Modifier = Modifier,
+    alpha: Float? = null
+) {
+    val crystal = LocalCrystalTheme.current
+    val effectiveAlpha = alpha ?: if (crystal.isDark) 0.10f else 0.085f
+    val gradientStops = remember(crystal.glowStops, crystal.accent, crystal.isDark) {
+        val raw = if (crystal.glowStops.size >= 2) crystal.glowStops else listOf(crystal.accent, lerp(crystal.accent, Color.White, 0.28f))
+        if (crystal.isDark) raw.map { lerp(it, Color.White, 0.22f) }
+        else raw.map { lerp(it, Color.Black, 0.06f) }
+    }
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.srinivas_signature_logo),
+            contentDescription = null,
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier
+                .fillMaxWidth(0.76f)
+                .widthIn(max = 380.dp)
+                .padding(horizontal = 16.dp)
+                .graphicsLayer(
+                    alpha = effectiveAlpha,
+                    compositingStrategy = CompositingStrategy.Offscreen
+                )
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.linearGradient(colors = gradientStops),
+                        blendMode = BlendMode.SrcIn
+                    )
+                }
+        )
+    }
 }
 
 // Clean single-border polymorphic surface (NO double inner+outer outlines!)

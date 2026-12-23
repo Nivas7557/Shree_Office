@@ -379,14 +379,14 @@ private fun WsSheetsRowHeaderCell(
                     .fillMaxSize()
                     .background(
                         when {
-                            isFullBlueRow -> blueTint.copy(alpha = if (p.isDark) 0.16f else 0.11f)
+                            isFullBlueRow -> blueTint.copy(alpha = if (p.isDark) 0.085f else 0.06f)
                             isSelectedRow -> p.gridHeaderSelectedBg
                             else -> p.gridHeaderBg
                         }
                     )
                     .border(
-                        width = if (isFullBlueRow) 0.85.dp else 0.5.dp,
-                        color = if (isFullBlueRow) blueTint.copy(alpha = 0.72f) else p.gridLine
+                        width = if (isFullBlueRow) 1.15.dp else 0.5.dp,
+                        color = if (isFullBlueRow) blueTint.copy(alpha = 0.88f) else p.gridLine
                     )
                     .then(
                         if (isGrouped && !sheet.groupCollapsed) {
@@ -500,13 +500,28 @@ private fun WsSheetsRowHeaderCell(
                         .testTag("ws_row_resize_arrows_$r"),
                     contentAlignment = Alignment.BottomCenter
                 ) {
+                    val arrowTint = if (isFullBlueRow) blueTint else p.sheetsGreen
                     Box(
                         modifier = Modifier
-                            .width(18.dp)
-                            .height(2.5.dp)
+                            .width(26.dp)
+                            .height(10.dp)
+                            .shadow(1.5.dp, CircleShape)
                             .clip(CircleShape)
-                            .background(if (isFullBlueRow) blueTint else p.sheetsGreen)
-                    )
+                            .background(Color.White)
+                            .border(1.1.dp, arrowTint, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.width(12.dp).height(8.dp)) {
+                            val cx = size.width / 2f
+                            drawLine(arrowTint, Offset(cx, 1.2f), Offset(cx, size.height - 1.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                            // Top arrow head
+                            drawLine(arrowTint, Offset(cx - 2.4f, 3.3f), Offset(cx, 1.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                            drawLine(arrowTint, Offset(cx + 2.4f, 3.3f), Offset(cx, 1.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                            // Bottom arrow head
+                            drawLine(arrowTint, Offset(cx - 2.4f, size.height - 3.3f), Offset(cx, size.height - 1.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                            drawLine(arrowTint, Offset(cx + 2.4f, size.height - 3.3f), Offset(cx, size.height - 1.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                        }
+                    }
                 }
             }
 
@@ -769,6 +784,9 @@ internal fun WsSheetsCellsViewport(
 
         WsSheetsCellRangeOverlay(
             normCellRange = normCellRange,
+            effectiveRowRange = effectiveRowRange,
+            effectiveColRange = effectiveColRange,
+            selectAll = selectAll,
             selectedRow = selectedRow,
             selectedCol = selectedCol,
             numCols = numCols,
@@ -1208,15 +1226,7 @@ private fun WsSheetsGridCellItem(
         else -> Modifier
     }
 
-    val isRowTopEdge = effectiveRowRange != null && r == effectiveRowRange.first
-    val isRowBottomEdge = effectiveRowRange != null && r == effectiveRowRange.last
-    val isColLeftEdge = effectiveColRange != null && c == effectiveColRange.first
-    val isColRightEdge = effectiveColRange != null && c == effectiveColRange.last
-    val isRangeTopEdge = inCellRectRange && r == normCellRange?.startRow
-    val isRangeBottomEdge = inCellRectRange && r == normCellRange?.endRow
-    val isRangeLeftEdge = inCellRectRange && c == normCellRange?.startCol
-    val isRangeRightEdge = inCellRectRange && c == normCellRange?.endCol
-    val guidelineColor = p.sheetsGreen
+    val hasCustomCellFill = style?.fillColor != null || condBg != null
 
     Box(contentAlignment = Alignment.BottomStart) {
         Box(
@@ -1225,8 +1235,8 @@ private fun WsSheetsGridCellItem(
                 .height(rowH)
                 .background(cellBg)
                 .then(
-                    if (inHighlightRange && !isSelected) Modifier.drawBehind {
-                        drawRect(p.selectionTint.copy(alpha = 0.22f))
+                    if (inHighlightRange && !isSelected && hasCustomCellFill) Modifier.drawBehind {
+                        drawRect(p.selectionTint)
                     } else Modifier
                 )
                 .then(
@@ -1235,24 +1245,6 @@ private fun WsSheetsGridCellItem(
                     } else Modifier
                 )
                 .then(borderMod)
-                .then(
-                    if (isRowTopEdge || isRowBottomEdge || isColLeftEdge || isColRightEdge ||
-                        isRangeTopEdge || isRangeBottomEdge || isRangeLeftEdge || isRangeRightEdge
-                    ) Modifier.drawBehind {
-                        if (isRowTopEdge || isRangeTopEdge) {
-                            drawLine(guidelineColor, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 2.2f, pathEffect = dottedStroke)
-                        }
-                        if (isRowBottomEdge || isRangeBottomEdge) {
-                            drawLine(guidelineColor, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2.2f, pathEffect = dottedStroke)
-                        }
-                        if (isColLeftEdge || isRangeLeftEdge) {
-                            drawLine(guidelineColor, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 2.2f, pathEffect = dottedStroke)
-                        }
-                        if (isColRightEdge || isRangeRightEdge) {
-                            drawLine(guidelineColor, Offset(size.width - 1f, 0f), Offset(size.width - 1f, size.height), strokeWidth = 2.2f, pathEffect = dottedStroke)
-                        }
-                    } else Modifier
-                )
                 .then(
                     if (activeDrawTool == WsDrawTool.SELECT) {
                         val latestIsSelected by rememberUpdatedState(isSelected)

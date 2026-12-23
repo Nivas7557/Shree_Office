@@ -139,6 +139,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import kotlinx.coroutines.delay
 import shree.office.model.OpenTab
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.LocalGlassPopupsEnabled
@@ -151,6 +157,7 @@ import shree.office.ui.components.springPressScale
 import shree.office.ui.theme.JetBrainsMonoFamily
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
+import shree.office.ui.theme.SrinivasSignatureWatermark
 import shree.office.ui.theme.crystalBackground
 import shree.office.ui.theme.crystalSurface
 import java.io.File
@@ -228,7 +235,9 @@ fun PdfViewerArea(
     var searchMatches by remember { mutableStateOf<List<PdfSearchHit>>(emptyList()) }
     var activeMatchIndex by remember { mutableIntStateOf(0) }
     var isSearching by remember { mutableStateOf(false) }
-    var extractedPageTexts by remember(file.absolutePath) { mutableStateOf<List<String>>(emptyList()) }
+    var extractedPageDocs by remember(file.absolutePath) { mutableStateOf<List<PdfExtractedPage>>(emptyList()) }
+    var isChromeVisible by remember { mutableStateOf(true) }
+    val searchFocusRequester = remember { FocusRequester() }
 
     var pageCount by remember { mutableIntStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -416,7 +425,12 @@ fun PdfViewerArea(
         label = "pdf_double_tap_zoom"
     )
     val animatedBottomPadding by animateDpAsState(
-        targetValue = if (showThumbnails && pageCount > 1) 196.dp else 96.dp,
+        targetValue = when {
+            isSearchOpen -> 164.dp
+            showThumbnails && pageCount > 1 -> 196.dp
+            isChromeVisible -> 96.dp
+            else -> 28.dp
+        },
         animationSpec = spring(dampingRatio = 0.92f, stiffness = 400f),
         label = "pdf_bottom_pad"
     )
@@ -435,39 +449,54 @@ fun PdfViewerArea(
     LaunchedEffect(file.absolutePath, pageCount) {
         if (pageCount > 0) {
             withContext(Dispatchers.IO) {
-                extractedPageTexts = PdfTextSearchEngine.extractPageTexts(file, pageCount)
+                extractedPageDocs = PdfTextSearchEngine.extractPages(file, pageCount)
             }
         }
     }
 
-    LaunchedEffect(searchQuery, extractedPageTexts) {
+    // Auto-hide bottom ribbon when scrolling down; bring back when reaching top or scrolling up
+    var lastScrollItem by remember { mutableIntStateOf(0) }
+    var lastScrollOffset by remember { mutableIntStateOf(0) }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            Triple(listState.isScrollInProgress, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        }.collect { (inProgress, idx, off) ->
+            val scrollingDown = idx > lastScrollItem || (idx == lastScrollItem && off > lastScrollOffset + 16)
+            val scrollingUp = idx < lastScrollItem || (idx == lastScrollItem && off < lastScrollOffset - 16)
+            when {
+                idx == 0 && off < 28 -> isChromeVisible = true
+                inProgress && scrollingDown && !isSearchOpen && !showActionsMenu && !showThumbnails -> isChromeVisible = false
+                scrollingUp -> isChromeVisible = true
+            }
+            lastScrollItem = idx
+            lastScrollOffset = off
+        }
+    }
+
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen) {
+            isChromeVisible = true
+            delay(80L)
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(searchQuery, extractedPageDocs) {
         val q = searchQuery.trim()
-        if (q.isBlank() || extractedPageTexts.isEmpty()) {
+        if (q.isBlank()) {
             searchMatches = emptyList()
             activeMatchIndex = 0
             isSearching = false
             return@LaunchedEffect
         }
         isSearching = true
-        kotlinx.coroutines.delay(200)
+        delay(120)
         val hits = withContext(Dispatchers.IO) {
-            val qLower = q.lowercase()
-            val list = mutableListOf<PdfSearchHit>()
-            extractedPageTexts.forEachIndexed { pageIdx, txt ->
-                if (txt.contains(qLower, ignoreCase = true)) {
-                    val idx = txt.indexOf(qLower, ignoreCase = true)
-                    val s = (idx - 15).coerceAtLeast(0)
-                    val e = (idx + qLower.length + 20).coerceAtMost(txt.length)
-                    list.add(PdfSearchHit(pageIndex = pageIdx, snippet = txt.substring(s, e)))
-                }
-            }
-            if (list.isEmpty() && q.all { it.isDigit() }) {
-                val p = q.toIntOrNull()
-                if (p != null && p in 1..pageCount) {
-                    list.add(PdfSearchHit(pageIndex = p - 1, snippet = "Page $p"))
-                }
-            }
-            list
+            PdfTextSearchEngine.search(
+                query = q,
+                pages = extractedPageDocs,
+                pageCount = pageCount
+            )
         }
         searchMatches = hits
         activeMatchIndex = 0
@@ -482,6 +511,7 @@ fun PdfViewerArea(
             .fillMaxSize()
             .crystalBackground()
     ) {
+        SrinivasSignatureWatermark(alpha = if (crystal.isDark) 0.10f else 0.085f)
         val hPad = (maxWidth * 0.03f).coerceIn(10.dp, 24.dp)
         val contentWidthDp = (maxWidth - hPad * 2).coerceAtLeast(240.dp)
         val viewportWidthPx = with(density) { contentWidthDp.toPx() }.toInt().coerceAtLeast(360)
@@ -556,6 +586,13 @@ fun PdfViewerArea(
                         .fillMaxSize()
                         .pointerInput(Unit) {
                             detectTapGestures(
+                                onTap = {
+                                    if (showActionsMenu) {
+                                        showActionsMenu = false
+                                    } else {
+                                        isChromeVisible = !isChromeVisible
+                                    }
+                                },
                                 onDoubleTap = {
                                     if (zoomPercent != 100 || abs(livePinchScale - 1f) > 0.03f) {
                                         resetZoom()
@@ -584,6 +621,7 @@ fun PdfViewerArea(
                         .horizontalScroll(hScroll, enabled = isZoomed),
                     contentAlignment = Alignment.TopCenter
                 ) {
+                    val activeHit = searchMatches.getOrNull(activeMatchIndex)
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -604,137 +642,26 @@ fun PdfViewerArea(
                     ) {
                         items(count = pageCount, key = { it }) { pageIndex ->
                             val matchOnPage = searchMatches.filter { it.pageIndex == pageIndex }
-                            Box(contentAlignment = Alignment.TopCenter) {
-                                PdfPageCard(
-                                    session = activeSession,
-                                    pageIndex = pageIndex,
-                                    totalPages = pageCount,
-                                    targetWidthPx = targetPageWidthPx,
-                                    rotationDegrees = rotationDegrees,
-                                    cache = bitmapCache,
-                                    colorFilter = activeColorFilter,
-                                    paperBg = paperBg,
-                                    pageWidthDp = pageWidthDp,
-                                    isDark = crystal.isDark,
-                                    knownMetrics = pageMetricsMap[pageIndex] ?: pageMetricsMap[0],
-                                    onMetricsMeasured = { m ->
-                                        if (pageMetricsMap[pageIndex] == null) {
-                                            pageMetricsMap[pageIndex] = m
-                                        }
+                            PdfPageCard(
+                                session = activeSession,
+                                pageIndex = pageIndex,
+                                totalPages = pageCount,
+                                targetWidthPx = targetPageWidthPx,
+                                rotationDegrees = rotationDegrees,
+                                cache = bitmapCache,
+                                colorFilter = activeColorFilter,
+                                paperBg = paperBg,
+                                pageWidthDp = pageWidthDp,
+                                isDark = crystal.isDark,
+                                knownMetrics = pageMetricsMap[pageIndex] ?: pageMetricsMap[0],
+                                pageHits = matchOnPage,
+                                activeHit = activeHit,
+                                onMetricsMeasured = { m ->
+                                    if (pageMetricsMap[pageIndex] == null) {
+                                        pageMetricsMap[pageIndex] = m
                                     }
-                                )
-                                if (matchOnPage.isNotEmpty()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = themedGlassBg,
-                                        border = BorderStroke(1.dp, crystal.accent.copy(alpha = 0.8f)),
-                                        shadowElevation = 6.dp,
-                                        modifier = Modifier.padding(top = 8.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
-                                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(Icons.Default.Search, contentDescription = null, tint = crystal.accent, modifier = Modifier.size(13.dp))
-                                            Text(
-                                                text = "${matchOnPage.size} match(es)",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = crystal.accent
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Floating Frosted Crystal Document Search Bar
-                AnimatedVisibility(
-                    visible = isSearchOpen,
-                    enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
-                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp, start = 12.dp, end = 12.dp).zIndex(25f)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = themedGlassBg,
-                        shadowElevation = 14.dp,
-                        border = BorderStroke(1.dp, themedBorder),
-                        modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.Search, contentDescription = "Search", tint = crystal.accent, modifier = Modifier.size(20.dp))
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                singleLine = true,
-                                textStyle = TextStyle(fontSize = 14.sp, color = colors.onSurface, fontWeight = FontWeight.Medium),
-                                cursorBrush = SolidColor(crystal.accent),
-                                modifier = Modifier.weight(1f),
-                                decorationBox = { innerTextField ->
-                                    if (searchQuery.isEmpty()) {
-                                        Text("Find in document…", fontSize = 14.sp, color = colors.onSurfaceVariant.copy(alpha = 0.7f))
-                                    }
-                                    innerTextField()
                                 }
                             )
-                            if (searchQuery.isNotEmpty()) {
-                                if (isSearching) {
-                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp), color = crystal.accent)
-                                } else if (searchMatches.isNotEmpty()) {
-                                    Text(
-                                        text = "${activeMatchIndex + 1}/${searchMatches.size}",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = crystal.accent
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            if (searchMatches.isNotEmpty()) {
-                                                activeMatchIndex = if (activeMatchIndex > 0) activeMatchIndex - 1 else searchMatches.size - 1
-                                                jumpToPage(searchMatches[activeMatchIndex].pageIndex + 1)
-                                            }
-                                        },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous match", tint = colors.onSurface)
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (searchMatches.isNotEmpty()) {
-                                                activeMatchIndex = (activeMatchIndex + 1) % searchMatches.size
-                                                jumpToPage(searchMatches[activeMatchIndex].pageIndex + 1)
-                                            }
-                                        },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next match", tint = colors.onSurface)
-                                    }
-                                } else {
-                                    Text("0 matches", fontSize = 11.5.sp, color = colors.onSurfaceVariant)
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    isSearchOpen = false
-                                    searchQuery = ""
-                                    searchMatches = emptyList()
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Close search", tint = colors.onSurfaceVariant)
-                            }
                         }
                     }
                 }
@@ -757,324 +684,449 @@ fun PdfViewerArea(
                     )
                 }
 
-                // Compact bottom thumb-zone stack: optional thumbnail strip + roll-up menu + sleek floating pill dock
-                Column(
+                // Unified Thumb-Zone Bottom Dock (auto-hides on scroll down, reveals on tap / scroll up / top):
+                // houses optional search bar, thumbnail strip, roll-up actions menu, and single cohesive bottom pill ribbon
+                AnimatedVisibility(
+                    visible = isChromeVisible || isSearchOpen || showActionsMenu || showThumbnails,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(tween(190)),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(tween(150)),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .imePadding()
+                        .zIndex(20f)
                 ) {
-                    // Collapsible compact page thumbnail strip hovering directly above the capsule
-                    AnimatedVisibility(
-                        visible = showThumbnails && pageCount > 1 && !showActionsMenu,
-                        enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 460f)) + fadeIn(),
-                        exit = shrinkVertically(tween(150)) + fadeOut()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = themedGlassBg,
-                            shadowElevation = 12.dp,
-                            border = BorderStroke(0.85.dp, themedBorder),
-                            modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
+                        // Collapsible compact page thumbnail strip hovering directly above the capsule
+                        AnimatedVisibility(
+                            visible = showThumbnails && pageCount > 1 && !showActionsMenu,
+                            enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 460f)) + fadeIn(),
+                            exit = shrinkVertically(tween(150)) + fadeOut()
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = themedGlassBg,
+                                shadowElevation = 12.dp,
+                                border = BorderStroke(0.85.dp, themedBorder),
+                                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
                             ) {
-                                LazyRow(
-                                    state = thumbListState,
-                                    modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    items(count = pageCount, key = { "thumb_$it" }) { idx ->
-                                        PdfThumbnailTile(
-                                            session = activeSession,
-                                            pageIndex = idx,
-                                            selected = (idx + 1) == currentPageIndex,
-                                            cache = thumbCache,
-                                            colorFilter = activeColorFilter,
-                                            paperBg = paperBg,
-                                            onClick = { jumpToPage(idx + 1) }
+                                    LazyRow(
+                                        state = thumbListState,
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        items(count = pageCount, key = { "thumb_$it" }) { idx ->
+                                            PdfThumbnailTile(
+                                                session = activeSession,
+                                                pageIndex = idx,
+                                                selected = (idx + 1) == currentPageIndex,
+                                                cache = thumbCache,
+                                                colorFilter = activeColorFilter,
+                                                paperBg = paperBg,
+                                                onClick = { jumpToPage(idx + 1) }
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { showThumbnails = false },
+                                        modifier = Modifier.padding(end = 2.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Hide thumbnails",
+                                            tint = colors.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
-                                IconButton(
-                                    onClick = { showThumbnails = false },
-                                    modifier = Modifier.padding(end = 2.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = "Hide thumbnails",
-                                        tint = colors.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
                             }
                         }
-                    }
 
-                    // Clean Material 3 floating roll-up actions menu (basics only: Jump/Find, Print, Share, Save Copy, Rotate, Pages, Info)
-                    AnimatedVisibility(
-                        visible = showActionsMenu,
-                        enter = MotionTokens.rollupEnter(pivotY = 1f, pivotX = 0.72f),
-                        exit = MotionTokens.rollupExit(pivotY = 1f, pivotX = 0.72f)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = themedGlassBg,
-                            shadowElevation = 18.dp,
-                            border = BorderStroke(0.9.dp, themedBorder),
-                            modifier = Modifier
-                                .fillMaxWidth(0.76f)
-                                .widthIn(min = 220.dp, max = 290.dp)
+                        // Clean Material 3 floating roll-up actions menu for secondary tools
+                        AnimatedVisibility(
+                            visible = showActionsMenu,
+                            enter = MotionTokens.rollupEnter(pivotY = 1f, pivotX = 0.85f),
+                            exit = MotionTokens.rollupExit(pivotY = 1f, pivotX = 0.85f)
                         ) {
-                            Column(
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = themedGlassBg,
+                                shadowElevation = 18.dp,
+                                border = BorderStroke(0.9.dp, themedBorder),
                                 modifier = Modifier
-                                    .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
-                                    .padding(vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    .fillMaxWidth(0.76f)
+                                    .widthIn(min = 220.dp, max = 290.dp)
                             ) {
-                                PdfMenuRow(
-                                    icon = Icons.Default.Search,
-                                    label = "Find in Document",
-                                    tint = colors.onSurface,
-                                    tag = "pdf_menu_search_btn"
+                                Column(
+                                    modifier = Modifier
+                                        .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                                        .padding(vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    showActionsMenu = false
-                                    isSearchOpen = true
-                                }
-                                PdfMenuRow(
-                                    icon = Icons.AutoMirrored.Filled.MenuBook,
-                                    label = "Go to Page",
-                                    tint = colors.onSurface,
-                                    tag = "pdf_menu_jump_btn"
-                                ) {
-                                    showActionsMenu = false
-                                    showJumpDialog = true
-                                }
-                                if (pageCount > 1) {
                                     PdfMenuRow(
-                                        icon = Icons.Default.ViewCarousel,
-                                        label = if (showThumbnails) "Hide Pages" else "Pages",
-                                        tint = if (showThumbnails) OfficeTokens.DangerRed else colors.onSurface,
-                                        tag = "pdf_menu_pages_btn"
+                                        icon = Icons.AutoMirrored.Filled.MenuBook,
+                                        label = "Go to Page",
+                                        tint = colors.onSurface,
+                                        tag = "pdf_menu_jump_btn"
                                     ) {
                                         showActionsMenu = false
-                                        showThumbnails = !showThumbnails
+                                        showJumpDialog = true
                                     }
-                                }
-                                PdfMenuRow(
-                                    icon = Icons.AutoMirrored.Filled.RotateRight,
-                                    label = if (rotationDegrees == 0) "Rotate 90°" else "Rotate ($rotationDegrees°)",
-                                    tint = if (rotationDegrees != 0) colors.primary else colors.onSurface,
-                                    tag = "pdf_menu_rotate_btn"
-                                ) {
-                                    rotationDegrees = (rotationDegrees + 90) % 360
-                                }
-                                if (onPrintClick != null || onSharePdf != null || onSavePdfCopy != null) {
+                                    if (pageCount > 1) {
+                                        PdfMenuRow(
+                                            icon = Icons.Default.ViewCarousel,
+                                            label = if (showThumbnails) "Hide Pages" else "Pages",
+                                            tint = if (showThumbnails) OfficeTokens.DangerRed else colors.onSurface,
+                                            tag = "pdf_menu_pages_btn"
+                                        ) {
+                                            showActionsMenu = false
+                                            showThumbnails = !showThumbnails
+                                        }
+                                    }
+                                    if (onPrintClick != null || onSharePdf != null || onSavePdfCopy != null) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                                            thickness = 0.55.dp,
+                                            color = crystal.hairlineBorder
+                                        )
+                                    }
+                                    if (onPrintClick != null) {
+                                        PdfMenuRow(
+                                            icon = Icons.Default.Print,
+                                            label = "Print",
+                                            tint = colors.onSurface,
+                                            tag = "pdf_menu_print_btn"
+                                        ) {
+                                            showActionsMenu = false
+                                            onPrintClick()
+                                        }
+                                    }
+                                    if (onSharePdf != null) {
+                                        PdfMenuRow(
+                                            icon = Icons.Default.Share,
+                                            label = "Share PDF",
+                                            tint = OfficeTokens.DangerRed,
+                                            tag = "pdf_menu_share_btn"
+                                        ) {
+                                            showActionsMenu = false
+                                            onSharePdf()
+                                        }
+                                    }
+                                    if (onSavePdfCopy != null) {
+                                        PdfMenuRow(
+                                            icon = Icons.Default.Download,
+                                            label = "Save a Copy",
+                                            tint = colors.onSurface,
+                                            tag = "pdf_menu_save_copy_btn"
+                                        ) {
+                                            showActionsMenu = false
+                                            onSavePdfCopy()
+                                        }
+                                    }
                                     HorizontalDivider(
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                                         thickness = 0.55.dp,
                                         color = crystal.hairlineBorder
                                     )
-                                }
-                                if (onPrintClick != null) {
                                     PdfMenuRow(
-                                        icon = Icons.Default.Print,
-                                        label = "Print",
-                                        tint = colors.onSurface,
-                                        tag = "pdf_menu_print_btn"
+                                        icon = Icons.Default.Info,
+                                        label = "Document Info",
+                                        tint = colors.onSurfaceVariant,
+                                        tag = "pdf_menu_info_btn"
                                     ) {
                                         showActionsMenu = false
-                                        onPrintClick()
+                                        showInfoDialog = true
                                     }
-                                }
-                                if (onSharePdf != null) {
-                                    PdfMenuRow(
-                                        icon = Icons.Default.Share,
-                                        label = "Share PDF",
-                                        tint = OfficeTokens.DangerRed,
-                                        tag = "pdf_menu_share_btn"
-                                    ) {
-                                        showActionsMenu = false
-                                        onSharePdf()
-                                    }
-                                }
-                                if (onSavePdfCopy != null) {
-                                    PdfMenuRow(
-                                        icon = Icons.Default.Download,
-                                        label = "Save a Copy",
-                                        tint = colors.onSurface,
-                                        tag = "pdf_menu_save_copy_btn"
-                                    ) {
-                                        showActionsMenu = false
-                                        onSavePdfCopy()
-                                    }
-                                }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                                    thickness = 0.55.dp,
-                                    color = crystal.hairlineBorder
-                                )
-                                PdfMenuRow(
-                                    icon = Icons.Default.Info,
-                                    label = "Document Info",
-                                    tint = colors.onSurfaceVariant,
-                                    tag = "pdf_menu_info_btn"
-                                ) {
-                                    showActionsMenu = false
-                                    showInfoDialog = true
                                 }
                             }
                         }
-                    }
 
-                    // Ultra-compact floating bottom thumb-zone capsule
-                    Surface(
-                        shape = CircleShape,
-                        color = themedGlassBg,
-                        shadowElevation = if (crystal.isDark) 14.dp else 10.dp,
-                        border = BorderStroke(0.85.dp, themedBorder)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        // Thumb-Zone Live Search Bar directly above the bottom capsule
+                        AnimatedVisibility(
+                            visible = isSearchOpen,
+                            enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = 460f)) + fadeIn(tween(150)),
+                            exit = shrinkVertically(tween(140)) + fadeOut(tween(110))
                         ) {
-                            // Interactive PDF badge + Page Counter pill (tap to jump)
-                            Row(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .springPressScale(pressedScale = 0.94f)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        showActionsMenu = false
-                                        if (pageCount > 1) showJumpDialog = true
-                                        else showInfoDialog = true
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                                    .testTag("pdf_page_counter_btn"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(OfficeTokens.DangerRed.copy(alpha = if (crystal.isDark) 0.22f else 0.14f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Default.PictureAsPdf,
-                                        contentDescription = "PDF",
-                                        tint = OfficeTokens.DangerRed,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "$currentPageIndex / $pageCount",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = JetBrainsMonoFamily,
-                                    color = colors.onSurface
-                                )
-                            }
-
-                            // Conditional 100% Reset pill — smoothly expands capsule ONLY when zoomed away from 100%
-                            AnimatedVisibility(
-                                visible = isZoomed,
-                                enter = expandHorizontally(
-                                    animationSpec = MotionTokens.DockSizeSpring,
-                                    expandFrom = Alignment.CenterHorizontally
-                                ) + fadeIn(tween(180, easing = MotionTokens.FluidDecelEasing)) + scaleIn(
-                                    animationSpec = MotionTokens.FloatingPillSpring,
-                                    initialScale = 0.88f
-                                ),
-                                exit = shrinkHorizontally(
-                                    animationSpec = tween(150, easing = MotionTokens.FluidExitEasing),
-                                    shrinkTowards = Alignment.CenterHorizontally
-                                ) + fadeOut(tween(110, easing = MotionTokens.FluidExitEasing)) + scaleOut(
-                                    animationSpec = tween(140, easing = MotionTokens.FluidExitEasing),
-                                    targetScale = 0.88f
-                                )
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = themedGlassBg,
+                                shadowElevation = 14.dp,
+                                border = BorderStroke(1.dp, themedBorder),
+                                modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp)
                             ) {
                                 Row(
                                     modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .springPressScale(pressedScale = 0.92f)
-                                        .clip(CircleShape)
-                                        .background(OfficeTokens.DangerRed.copy(alpha = if (crystal.isDark) 0.20f else 0.12f))
-                                        .clickable { resetZoom() }
-                                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                                        .testTag("pdf_reset_100_btn"),
+                                        .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        Icons.Default.Refresh,
-                                        contentDescription = "Reset zoom to 100%",
-                                        tint = OfficeTokens.DangerRed,
-                                        modifier = Modifier.size(14.dp)
+                                        Icons.Default.Search,
+                                        contentDescription = "Search",
+                                        tint = crystal.accent,
+                                        modifier = Modifier.size(19.dp)
                                     )
-                                    Text(
-                                        text = "100%",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        color = OfficeTokens.DangerRed
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        singleLine = true,
+                                        textStyle = TextStyle(fontSize = 14.sp, color = colors.onSurface, fontWeight = FontWeight.Medium),
+                                        cursorBrush = SolidColor(crystal.accent),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .focusRequester(searchFocusRequester)
+                                            .testTag("pdf_search_input"),
+                                        decorationBox = { innerTextField ->
+                                            if (searchQuery.isEmpty()) {
+                                                Text(
+                                                    "Find in document…",
+                                                    fontSize = 13.5.sp,
+                                                    color = colors.onSurfaceVariant.copy(alpha = 0.72f)
+                                                )
+                                            }
+                                            innerTextField()
+                                        }
                                     )
+                                    if (searchQuery.isNotEmpty()) {
+                                        if (isSearching) {
+                                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp), color = crystal.accent)
+                                        } else if (searchMatches.isNotEmpty()) {
+                                            Text(
+                                                text = "${activeMatchIndex + 1}/${searchMatches.size}",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                color = crystal.accent
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    if (searchMatches.isNotEmpty()) {
+                                                        activeMatchIndex = if (activeMatchIndex > 0) activeMatchIndex - 1 else searchMatches.size - 1
+                                                        jumpToPage(searchMatches[activeMatchIndex].pageIndex + 1)
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("pdf_search_prev_btn")
+                                            ) {
+                                                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous match", tint = colors.onSurface)
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    if (searchMatches.isNotEmpty()) {
+                                                        activeMatchIndex = (activeMatchIndex + 1) % searchMatches.size
+                                                        jumpToPage(searchMatches[activeMatchIndex].pageIndex + 1)
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("pdf_search_next_btn")
+                                            ) {
+                                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next match", tint = colors.onSurface)
+                                            }
+                                        } else {
+                                            Text("0/0", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant)
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            isSearchOpen = false
+                                            searchQuery = ""
+                                            searchMatches = emptyList()
+                                        },
+                                        modifier = Modifier.testTag("pdf_search_close_btn")
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Close search", tint = colors.onSurfaceVariant)
+                                    }
                                 }
                             }
+                        }
 
-                            // Reading mode cycle icon (Crisp / Warm / Night)
-                            val modeTint by animateColorAsState(
-                                targetValue = when (readMode) {
-                                    PdfReadMode.SEPIA -> Color(0xFFD97706)
-                                    PdfReadMode.NIGHT -> colors.primary
-                                    PdfReadMode.CRISP -> colors.onSurfaceVariant
-                                },
-                                animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                                label = "pdf_mode_tint"
-                            )
-                            IconButton(
-                                onClick = {
-                                    val prev = readMode
-                                    val next = PdfReadMode.entries[(prev.ordinal + 1) % PdfReadMode.entries.size]
-                                    readMode = next
-                                    if (next == PdfReadMode.NIGHT || prev == PdfReadMode.NIGHT) {
-                                        onNightInvertToggle?.invoke()
+                        // Single Cohesive Bottom Thumb-Zone Pill Ribbon (Search, Page Jump, conditional 100%, Mode, Rotate, Overflow)
+                        Surface(
+                            shape = CircleShape,
+                            color = themedGlassBg,
+                            shadowElevation = if (crystal.isDark) 14.dp else 10.dp,
+                            border = BorderStroke(0.85.dp, themedBorder)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                // Thumb-zone Live Search toggle
+                                IconButton(
+                                    onClick = {
+                                        showActionsMenu = false
+                                        isSearchOpen = !isSearchOpen
+                                        if (!isSearchOpen) {
+                                            searchQuery = ""
+                                            searchMatches = emptyList()
+                                        }
+                                    },
+                                    modifier = Modifier.springPressScale().testTag("pdf_search_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Search document",
+                                        tint = if (isSearchOpen) crystal.accent else colors.onSurface,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+
+                                // Interactive PDF badge + Page Counter pill (tap to jump)
+                                Row(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .springPressScale(pressedScale = 0.94f)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            showActionsMenu = false
+                                            if (pageCount > 1) showJumpDialog = true
+                                            else showInfoDialog = true
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                        .testTag("pdf_page_counter_btn"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(19.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(OfficeTokens.DangerRed.copy(alpha = if (crystal.isDark) 0.22f else 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.PictureAsPdf,
+                                            contentDescription = "PDF",
+                                            tint = OfficeTokens.DangerRed,
+                                            modifier = Modifier.size(12.dp)
+                                        )
                                     }
-                                },
-                                modifier = Modifier.springPressScale().testTag("pdf_read_mode_btn")
-                            ) {
-                                Icon(
-                                    imageVector = readMode.icon,
-                                    contentDescription = "Reading mode: ${readMode.label}",
-                                    tint = modeTint,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
+                                    Text(
+                                        text = "$currentPageIndex / $pageCount",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        color = colors.onSurface
+                                    )
+                                }
 
-                            // Compact overflow menu button (`⋮`) for Find, Print, Share, Save Copy, Rotate, Pages, Info
-                            IconButton(
-                                onClick = { showActionsMenu = !showActionsMenu },
-                                modifier = Modifier.springPressScale().testTag("pdf_actions_menu_btn")
-                            ) {
-                                Icon(
-                                    imageVector = if (showActionsMenu) Icons.Default.Close else Icons.Default.MoreVert,
-                                    contentDescription = if (showActionsMenu) "Close menu" else "PDF options",
-                                    tint = if (showActionsMenu) OfficeTokens.DangerRed else colors.onSurface,
-                                    modifier = Modifier.size(20.dp)
+                                // Conditional 100% Reset pill — smoothly expands capsule ONLY when zoomed away from 100%
+                                AnimatedVisibility(
+                                    visible = isZoomed,
+                                    enter = expandHorizontally(
+                                        animationSpec = MotionTokens.DockSizeSpring,
+                                        expandFrom = Alignment.CenterHorizontally
+                                    ) + fadeIn(tween(180, easing = MotionTokens.FluidDecelEasing)) + scaleIn(
+                                        animationSpec = MotionTokens.FloatingPillSpring,
+                                        initialScale = 0.88f
+                                    ),
+                                    exit = shrinkHorizontally(
+                                        animationSpec = tween(150, easing = MotionTokens.FluidExitEasing),
+                                        shrinkTowards = Alignment.CenterHorizontally
+                                    ) + fadeOut(tween(110, easing = MotionTokens.FluidExitEasing)) + scaleOut(
+                                        animationSpec = tween(140, easing = MotionTokens.FluidExitEasing),
+                                        targetScale = 0.88f
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .springPressScale(pressedScale = 0.92f)
+                                            .clip(CircleShape)
+                                            .background(OfficeTokens.DangerRed.copy(alpha = if (crystal.isDark) 0.20f else 0.12f))
+                                            .clickable { resetZoom() }
+                                            .padding(horizontal = 9.dp, vertical = 7.dp)
+                                            .testTag("pdf_reset_100_btn"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Refresh,
+                                            contentDescription = "Reset zoom to 100%",
+                                            tint = OfficeTokens.DangerRed,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "100%",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            color = OfficeTokens.DangerRed
+                                        )
+                                    }
+                                }
+
+                                // Reading mode cycle icon (Crisp / Warm / Night)
+                                val modeTint by animateColorAsState(
+                                    targetValue = when (readMode) {
+                                        PdfReadMode.SEPIA -> Color(0xFFD97706)
+                                        PdfReadMode.NIGHT -> colors.primary
+                                        PdfReadMode.CRISP -> colors.onSurfaceVariant
+                                    },
+                                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                                    label = "pdf_mode_tint"
                                 )
+                                IconButton(
+                                    onClick = {
+                                        val prev = readMode
+                                        val next = PdfReadMode.entries[(prev.ordinal + 1) % PdfReadMode.entries.size]
+                                        readMode = next
+                                        if (next == PdfReadMode.NIGHT || prev == PdfReadMode.NIGHT) {
+                                            onNightInvertToggle?.invoke()
+                                        }
+                                    },
+                                    modifier = Modifier.springPressScale().testTag("pdf_read_mode_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = readMode.icon,
+                                        contentDescription = "Reading mode: ${readMode.label}",
+                                        tint = modeTint,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+
+                                // Quick Rotate 90° toggle inline
+                                IconButton(
+                                    onClick = { rotationDegrees = (rotationDegrees + 90) % 360 },
+                                    modifier = Modifier.springPressScale().testTag("pdf_rotate_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.RotateRight,
+                                        contentDescription = "Rotate 90°",
+                                        tint = if (rotationDegrees != 0) crystal.accent else colors.onSurfaceVariant,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+
+                                // Compact overflow menu button (`⋮`) for Pages, Print, Share, Save Copy, Info
+                                IconButton(
+                                    onClick = { showActionsMenu = !showActionsMenu },
+                                    modifier = Modifier.springPressScale().testTag("pdf_actions_menu_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showActionsMenu) Icons.Default.Close else Icons.Default.MoreVert,
+                                        contentDescription = if (showActionsMenu) "Close menu" else "PDF options",
+                                        tint = if (showActionsMenu) OfficeTokens.DangerRed else colors.onSurface,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1618,6 +1670,8 @@ private fun PdfPageCard(
     pageWidthDp: Dp,
     isDark: Boolean,
     knownMetrics: PdfPageMetrics?,
+    pageHits: List<PdfSearchHit>,
+    activeHit: PdfSearchHit?,
     onMetricsMeasured: (PdfPageMetrics) -> Unit
 ) {
     val cacheKey = "${pageIndex}_$targetWidthPx"
@@ -1691,15 +1745,43 @@ private fun PdfPageCard(
         ) {
             val bmp = bitmap
             if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "PDF Page ${pageIndex + 1}",
-                    contentScale = ContentScale.FillWidth,
-                    colorFilter = colorFilter,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { alpha = bitmapAlpha }
-                )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "PDF Page ${pageIndex + 1}",
+                        contentScale = ContentScale.FillWidth,
+                        colorFilter = colorFilter,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = bitmapAlpha }
+                    )
+                    if (pageHits.isNotEmpty()) {
+                        BoxWithConstraints(modifier = Modifier.matchParentSize()) {
+                            val pageW = maxWidth
+                            val pageH = maxHeight
+                            pageHits.forEach { hit ->
+                                val isActive = activeHit != null && activeHit == hit
+                                val hlColor = if (isActive) crystal.accent else Color(0xFFFACC15)
+                                Box(
+                                    modifier = Modifier
+                                        .offset(
+                                            x = pageW * hit.normX.coerceIn(0.01f, 0.92f),
+                                            y = pageH * hit.normY.coerceIn(0.01f, 0.94f)
+                                        )
+                                        .width((pageW * hit.normW).coerceIn(22.dp, pageW * 0.94f))
+                                        .height((pageH * hit.normH).coerceIn(13.dp, pageH * 0.12f))
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(hlColor.copy(alpha = if (isActive) 0.36f else 0.30f))
+                                        .border(
+                                            width = if (isActive) 1.8.dp else 1.dp,
+                                            color = hlColor.copy(alpha = if (isActive) 0.95f else 0.72f),
+                                            shape = RoundedCornerShape(4.dp)
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
             } else {
                 Box(
                     modifier = Modifier
@@ -1726,87 +1808,394 @@ private fun PdfPageCard(
     }
 }
 
+internal data class PdfTextSpan(
+    val text: String,
+    val normX: Float,
+    val normY: Float,
+    val normW: Float,
+    val normH: Float
+)
+
+internal data class PdfExtractedPage(
+    val pageIndex: Int,
+    val spans: List<PdfTextSpan>,
+    val fullText: String
+)
+
 internal data class PdfSearchHit(
     val pageIndex: Int,
-    val snippet: String
+    val snippet: String,
+    val normX: Float = 0.08f,
+    val normY: Float = 0.14f,
+    val normW: Float = 0.44f,
+    val normH: Float = 0.035f
 )
 
 internal object PdfTextSearchEngine {
-    fun extractPageTexts(file: java.io.File, maxPages: Int): List<String> {
-        val results = mutableListOf<String>()
-        try {
-            if (!file.exists()) return emptyList()
+    private data class MediaBox(val left: Float, val bottom: Float, val width: Float, val height: Float)
+    private data class PdfObj(val id: Int, val body: String, val streamBytes: ByteArray?, val isFlate: Boolean)
+
+    fun extractPages(file: File, maxPages: Int): List<PdfExtractedPage> {
+        val count = maxPages.coerceAtLeast(1)
+        if (!file.exists()) return (0 until count).map { PdfExtractedPage(it, emptyList(), "") }
+        return try {
             val bytes = file.readBytes()
-            var searchPos = 0
-            val extracted = mutableListOf<String>()
-            while (searchPos < bytes.size - 10 && extracted.size < maxPages * 3) {
-                val sIdx = findBytes(bytes, "stream".toByteArray(), searchPos)
-                if (sIdx == -1) break
-                val eIdx = findBytes(bytes, "endstream".toByteArray(), sIdx + 6)
-                if (eIdx == -1) break
-                val headStart = (sIdx - 120).coerceAtLeast(0)
-                val headStr = String(bytes, headStart, sIdx - headStart, Charsets.ISO_8859_1)
-                val isFlate = headStr.contains("/FlateDecode")
-                var cStart = sIdx + 6
+            val rawAscii = String(bytes, Charsets.ISO_8859_1)
+            val objs = parsePdfObjects(bytes, rawAscii)
+            val pageRefsOrder = collectOrderedPageIds(objs)
+            val pageObjs: List<PdfObj> = if (pageRefsOrder.isNotEmpty()) {
+                pageRefsOrder.mapNotNull { objs[it] }
+            } else {
+                objs.values.filter {
+                    it.body.contains(Regex("""/Type\s*/Page\b""")) && !it.body.contains(Regex("""/Type\s*/Pages\b"""))
+                }
+            }
+
+            if (pageObjs.isNotEmpty()) {
+                (0 until count).map { idx ->
+                    val pageObj = pageObjs.getOrNull(idx)
+                    if (pageObj == null) {
+                        PdfExtractedPage(idx, emptyList(), "")
+                    } else {
+                        val mb = parseMediaBox(pageObj.body)
+                        val contentIds = parseContentRefs(pageObj.body)
+                        val spans = mutableListOf<PdfTextSpan>()
+                        contentIds.forEach { cid ->
+                            val cObj = objs[cid]
+                            if (cObj?.streamBytes != null) {
+                                val decoded = decodeStream(cObj.streamBytes, cObj.isFlate)
+                                spans += extractPositionedSpans(decoded, mb)
+                            }
+                        }
+                        if (spans.isEmpty() && pageObj.streamBytes != null) {
+                            spans += extractPositionedSpans(decodeStream(pageObj.streamBytes, pageObj.isFlate), mb)
+                        }
+                        PdfExtractedPage(idx, spans, spans.joinToString(" ") { it.text })
+                    }
+                }
+            } else {
+                val streamPages = objs.values.filter { it.streamBytes != null }.mapNotNull { obj ->
+                    val decoded = decodeStream(obj.streamBytes!!, obj.isFlate)
+                    val spans = extractPositionedSpans(decoded, MediaBox(0f, 0f, 612f, 792f))
+                    if (spans.isEmpty()) null else spans
+                }
+                (0 until count).map { idx ->
+                    val spans = streamPages.getOrNull(idx).orEmpty()
+                    PdfExtractedPage(idx, spans, spans.joinToString(" ") { it.text })
+                }
+            }
+        } catch (_: Exception) {
+            (0 until count).map { PdfExtractedPage(it, emptyList(), "") }
+        }
+    }
+
+    fun search(query: String, pages: List<PdfExtractedPage>, pageCount: Int): List<PdfSearchHit> {
+        val q = query.trim()
+        if (q.isBlank()) return emptyList()
+        val hits = mutableListOf<PdfSearchHit>()
+        pages.forEach { page ->
+            if (page.spans.isEmpty()) return@forEach
+            val matchedInSpans = mutableListOf<PdfSearchHit>()
+            page.spans.forEach { span ->
+                var from = 0
+                while (from < span.text.length) {
+                    val idx = span.text.indexOf(q, startIndex = from, ignoreCase = true)
+                    if (idx < 0) break
+                    val fracStart = idx.toFloat() / span.text.length.coerceAtLeast(1).toFloat()
+                    val fracLen = (q.length.toFloat() / span.text.length.coerceAtLeast(1).toFloat()).coerceIn(0.08f, 1f)
+                    val hitX = (span.normX + span.normW * fracStart).coerceIn(0.02f, 0.90f)
+                    val hitW = (span.normW * fracLen).coerceIn(0.07f, 0.94f - hitX)
+                    val s = (idx - 12).coerceAtLeast(0)
+                    val e = (idx + q.length + 18).coerceAtMost(span.text.length)
+                    matchedInSpans += PdfSearchHit(
+                        pageIndex = page.pageIndex,
+                        snippet = span.text.substring(s, e),
+                        normX = hitX,
+                        normY = span.normY,
+                        normW = hitW,
+                        normH = span.normH
+                    )
+                    from = idx + q.length.coerceAtLeast(1)
+                }
+            }
+            if (matchedInSpans.isNotEmpty()) {
+                hits += matchedInSpans
+            } else {
+                // Fallback match across joined fullText (when phrase spans two adjacent Tj calls)
+                var from = 0
+                while (from < page.fullText.length) {
+                    val idx = page.fullText.indexOf(q, startIndex = from, ignoreCase = true)
+                    if (idx < 0) break
+                    val ratio = idx.toFloat() / page.fullText.length.coerceAtLeast(1).toFloat()
+                    val s = (idx - 12).coerceAtLeast(0)
+                    val e = (idx + q.length + 18).coerceAtMost(page.fullText.length)
+                    hits += PdfSearchHit(
+                        pageIndex = page.pageIndex,
+                        snippet = page.fullText.substring(s, e),
+                        normX = 0.08f,
+                        normY = (0.08f + ratio * 0.80f).coerceIn(0.06f, 0.90f),
+                        normW = 0.42f,
+                        normH = 0.032f
+                    )
+                    from = idx + q.length.coerceAtLeast(1)
+                }
+            }
+        }
+        if (hits.isEmpty() && q.all { it.isDigit() }) {
+            val p = q.toIntOrNull()
+            if (p != null && p in 1..pageCount) {
+                hits += PdfSearchHit(
+                    pageIndex = p - 1,
+                    snippet = "Page $p",
+                    normX = 0.04f,
+                    normY = 0.04f,
+                    normW = 0.92f,
+                    normH = 0.05f
+                )
+            }
+        }
+        return hits
+    }
+
+    private fun parsePdfObjects(bytes: ByteArray, ascii: String): Map<Int, PdfObj> {
+        val map = LinkedHashMap<Int, PdfObj>()
+        val objRegex = Regex("""(\d+)\s+\d+\s+obj\b""")
+        val matches = objRegex.findAll(ascii).toList()
+        matches.forEachIndexed { idx, m ->
+            val id = m.groupValues[1].toIntOrNull() ?: return@forEachIndexed
+            val start = m.range.last + 1
+            val nextStart = if (idx + 1 < matches.size) matches[idx + 1].range.first else ascii.length
+            val endObjIdx = ascii.indexOf("endobj", startIndex = start).let { if (it in start..nextStart) it else nextStart }
+            val body = ascii.substring(start, endObjIdx)
+            val streamTagIdx = body.indexOf("stream")
+            val endStreamIdx = if (streamTagIdx >= 0) body.indexOf("endstream", startIndex = streamTagIdx + 6) else -1
+            var streamSlice: ByteArray? = null
+            val isFlate = if (streamTagIdx >= 0) body.substring(0, streamTagIdx).contains("/FlateDecode") else false
+            if (streamTagIdx >= 0 && endStreamIdx > streamTagIdx) {
+                var cStart = start + streamTagIdx + 6
                 if (cStart < bytes.size && bytes[cStart] == '\r'.code.toByte()) cStart++
                 if (cStart < bytes.size && bytes[cStart] == '\n'.code.toByte()) cStart++
-                val len = eIdx - cStart
-                if (len > 0 && cStart + len <= bytes.size) {
-                    val rawStr = if (isFlate) {
-                        try {
-                            val inf = java.util.zip.Inflater()
-                            inf.setInput(bytes, cStart, len)
-                            val buf = ByteArray(4096)
-                            val out = java.io.ByteArrayOutputStream()
-                            while (!inf.finished()) {
-                                val c = inf.inflate(buf)
-                                if (c == 0 && inf.needsInput()) break
-                                out.write(buf, 0, c)
-                            }
-                            inf.end()
-                            String(out.toByteArray(), Charsets.UTF_8)
-                        } catch (_: Exception) {
-                            String(bytes, cStart, len, Charsets.ISO_8859_1)
-                        }
-                    } else {
-                        String(bytes, cStart, len, Charsets.ISO_8859_1)
-                    }
-                    val pageTxt = extractStringsFromPdf(rawStr)
-                    if (pageTxt.isNotBlank()) extracted.add(pageTxt)
+                var cEnd = start + endStreamIdx
+                if (cEnd > cStart && bytes[cEnd - 1] == '\n'.code.toByte()) cEnd--
+                if (cEnd > cStart && bytes[cEnd - 1] == '\r'.code.toByte()) cEnd--
+                if (cEnd > cStart && cEnd <= bytes.size) {
+                    streamSlice = bytes.copyOfRange(cStart, cEnd)
                 }
-                searchPos = eIdx + 9
             }
-            val count = maxPages.coerceAtLeast(1)
-            for (i in 0 until count) {
-                results.add(if (extracted.isNotEmpty()) extracted[i % extracted.size] else "")
-            }
-        } catch (_: Exception) {}
-        while (results.size < maxPages) results.add("")
-        return results
-    }
-
-    private fun findBytes(src: ByteArray, tgt: ByteArray, start: Int): Int {
-        if (tgt.isEmpty() || start < 0) return -1
-        for (i in start..(src.size - tgt.size)) {
-            var m = true
-            for (j in tgt.indices) {
-                if (src[i + j] != tgt[j]) { m = false; break }
-            }
-            if (m) return i
+            map[id] = PdfObj(id = id, body = body, streamBytes = streamSlice, isFlate = isFlate)
         }
-        return -1
+        return map
     }
 
-    private fun extractStringsFromPdf(content: String): String {
-        val sb = StringBuilder()
-        val tj = Regex("""\((.*?)\)\s*Tj""")
-        tj.findAll(content).forEach { sb.append(it.groupValues[1]).append(" ") }
-        val tjArr = Regex("""\[(.*?)\]\s*TJ""")
-        tjArr.findAll(content).forEach { m ->
-            val inner = m.groupValues[1]
-            Regex("""\((.*?)\)""").findAll(inner).forEach { sb.append(it.groupValues[1]) }
-            sb.append(" ")
+    private fun collectOrderedPageIds(objs: Map<Int, PdfObj>): List<Int> {
+        val rootPages = objs.values.firstOrNull {
+            it.body.contains(Regex("""/Type\s*/Pages\b""")) && it.body.contains("/Kids")
+        } ?: return emptyList()
+        val out = mutableListOf<Int>()
+        val visited = HashSet<Int>()
+        fun walk(objId: Int) {
+            if (!visited.add(objId)) return
+            val obj = objs[objId] ?: return
+            if (obj.body.contains(Regex("""/Type\s*/Pages\b"""))) {
+                val kidsMatch = Regex("""/Kids\s*\[(.*?)]""", RegexOption.DOT_MATCHES_ALL).find(obj.body)
+                if (kidsMatch != null) {
+                    Regex("""(\d+)\s+\d+\s+R""").findAll(kidsMatch.groupValues[1]).forEach { km ->
+                        km.groupValues[1].toIntOrNull()?.let { walk(it) }
+                    }
+                }
+            } else {
+                out.add(objId)
+            }
+        }
+        walk(rootPages.id)
+        return out
+    }
+
+    private fun parseMediaBox(body: String): MediaBox {
+        val m = Regex("""/MediaBox\s*\[\s*([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s*]""").find(body)
+        return if (m != null) {
+            val x0 = m.groupValues[1].toFloatOrNull() ?: 0f
+            val y0 = m.groupValues[2].toFloatOrNull() ?: 0f
+            val x1 = m.groupValues[3].toFloatOrNull() ?: 612f
+            val y1 = m.groupValues[4].toFloatOrNull() ?: 792f
+            MediaBox(x0, y0, (x1 - x0).coerceAtLeast(100f), (y1 - y0).coerceAtLeast(100f))
+        } else {
+            MediaBox(0f, 0f, 612f, 792f)
+        }
+    }
+
+    private fun parseContentRefs(body: String): List<Int> {
+        val arrMatch = Regex("""/Contents\s*\[(.*?)]""", RegexOption.DOT_MATCHES_ALL).find(body)
+        if (arrMatch != null) {
+            return Regex("""(\d+)\s+\d+\s+R""").findAll(arrMatch.groupValues[1]).mapNotNull { it.groupValues[1].toIntOrNull() }.toList()
+        }
+        val singleMatch = Regex("""/Contents\s+(\d+)\s+\d+\s+R""").find(body)
+        return listOfNotNull(singleMatch?.groupValues?.get(1)?.toIntOrNull())
+    }
+
+    private fun decodeStream(data: ByteArray, isFlate: Boolean): String {
+        if (!isFlate) return String(data, Charsets.ISO_8859_1)
+        fun tryInflate(nowrap: Boolean): String? = try {
+            val inf = java.util.zip.Inflater(nowrap)
+            inf.setInput(data)
+            val buf = ByteArray(4096)
+            val out = java.io.ByteArrayOutputStream()
+            var guard = 0
+            while (!inf.finished() && guard < 256) {
+                val c = inf.inflate(buf)
+                if (c == 0) {
+                    if (inf.needsInput() || inf.needsDictionary()) break
+                } else {
+                    out.write(buf, 0, c)
+                }
+                guard++
+            }
+            inf.end()
+            val bytesOut = out.toByteArray()
+            if (bytesOut.isEmpty()) null else String(bytesOut, Charsets.ISO_8859_1)
+        } catch (_: Exception) {
+            null
+        }
+        return tryInflate(nowrap = false) ?: tryInflate(nowrap = true) ?: String(data, Charsets.ISO_8859_1)
+    }
+
+    private fun extractPositionedSpans(content: String, mb: MediaBox): List<PdfTextSpan> {
+        val spans = mutableListOf<PdfTextSpan>()
+        val opRegex = Regex(
+            """([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+Tm""" +
+                """|([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+T[dD]""" +
+                """|/[^\s]+\s+([-+]?\d*\.?\d+)\s+Tf""" +
+                """|\bT\*|\bBT\b""" +
+                """|\(((?:\\.|[^\\)])*)\)\s*Tj""" +
+                """|\[((?:\\.|[^\]])*?)\]\s*TJ""" +
+                """|<([0-9A-Fa-f]+)>\s*Tj"""
+        )
+
+        var tx = 72f
+        var ty = mb.height - 72f
+        var lineOriginX = 72f
+        var fontSize = 12f
+        var leading = 14f
+
+        opRegex.findAll(content).forEach { m ->
+            val whole = m.value
+            when {
+                whole == "BT" -> {
+                    tx = 72f
+                    ty = mb.height - 72f
+                    lineOriginX = 72f
+                }
+                whole == "T*" -> {
+                    ty -= leading
+                    tx = lineOriginX
+                }
+                m.groupValues[1].isNotEmpty() -> {
+                    tx = m.groupValues[5].toFloatOrNull() ?: tx
+                    ty = m.groupValues[6].toFloatOrNull() ?: ty
+                    lineOriginX = tx
+                }
+                m.groupValues[7].isNotEmpty() -> {
+                    val dx = m.groupValues[7].toFloatOrNull() ?: 0f
+                    val dy = m.groupValues[8].toFloatOrNull() ?: 0f
+                    if (whole.endsWith("TD") && dy != 0f) leading = kotlin.math.abs(dy)
+                    tx += dx
+                    ty += dy
+                    lineOriginX = tx
+                }
+                m.groupValues[9].isNotEmpty() -> {
+                    fontSize = (m.groupValues[9].toFloatOrNull() ?: 12f).coerceIn(5f, 72f)
+                    if (leading <= 0f) leading = fontSize * 1.25f
+                }
+                m.groupValues[10].isNotEmpty() -> {
+                    val txt = unescapePdfLiteral(m.groupValues[10]).trim()
+                    if (txt.isNotEmpty()) {
+                        val approxW = ((txt.length * fontSize * 0.52f) / mb.width).coerceIn(0.05f, 0.90f)
+                        val nx = ((tx - mb.left) / mb.width).coerceIn(0.02f, 0.94f)
+                        val ny = (1f - ((ty - mb.bottom) / mb.height) - (fontSize / mb.height)).coerceIn(0.02f, 0.95f)
+                        val nh = ((fontSize * 1.35f) / mb.height).coerceIn(0.022f, 0.09f)
+                        spans += PdfTextSpan(txt, nx, ny, approxW, nh)
+                        tx += txt.length * fontSize * 0.50f
+                    }
+                }
+                m.groupValues[11].isNotEmpty() -> {
+                    val inner = m.groupValues[11]
+                    val sb = StringBuilder()
+                    Regex("""\(((?:\\.|[^\\)])*)\)""").findAll(inner).forEach { pm ->
+                        sb.append(unescapePdfLiteral(pm.groupValues[1]))
+                    }
+                    Regex("""<([0-9A-Fa-f]+)>""").findAll(inner).forEach { hm ->
+                        sb.append(decodePdfHex(hm.groupValues[1]))
+                    }
+                    val txt = sb.toString().trim()
+                    if (txt.isNotEmpty()) {
+                        val approxW = ((txt.length * fontSize * 0.52f) / mb.width).coerceIn(0.05f, 0.90f)
+                        val nx = ((tx - mb.left) / mb.width).coerceIn(0.02f, 0.94f)
+                        val ny = (1f - ((ty - mb.bottom) / mb.height) - (fontSize / mb.height)).coerceIn(0.02f, 0.95f)
+                        val nh = ((fontSize * 1.35f) / mb.height).coerceIn(0.022f, 0.09f)
+                        spans += PdfTextSpan(txt, nx, ny, approxW, nh)
+                        tx += txt.length * fontSize * 0.50f
+                    }
+                }
+                m.groupValues[12].isNotEmpty() -> {
+                    val txt = decodePdfHex(m.groupValues[12]).trim()
+                    if (txt.isNotEmpty()) {
+                        val approxW = ((txt.length * fontSize * 0.52f) / mb.width).coerceIn(0.05f, 0.90f)
+                        val nx = ((tx - mb.left) / mb.width).coerceIn(0.02f, 0.94f)
+                        val ny = (1f - ((ty - mb.bottom) / mb.height) - (fontSize / mb.height)).coerceIn(0.02f, 0.95f)
+                        val nh = ((fontSize * 1.35f) / mb.height).coerceIn(0.022f, 0.09f)
+                        spans += PdfTextSpan(txt, nx, ny, approxW, nh)
+                        tx += txt.length * fontSize * 0.50f
+                    }
+                }
+            }
+        }
+        return spans
+    }
+
+    private fun unescapePdfLiteral(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (ch == '\\' && i + 1 < raw.length) {
+                val next = raw[i + 1]
+                when (next) {
+                    'n' -> { sb.append(' '); i += 2 }
+                    'r' -> { sb.append(' '); i += 2 }
+                    't' -> { sb.append(' '); i += 2 }
+                    '(', ')', '\\' -> { sb.append(next); i += 2 }
+                    in '0'..'7' -> {
+                        var oct = 0
+                        var k = 0
+                        while (k < 3 && i + 1 + k < raw.length && raw[i + 1 + k] in '0'..'7') {
+                            oct = oct * 8 + (raw[i + 1 + k] - '0')
+                            k++
+                        }
+                        if (oct in 32..126) sb.append(oct.toChar()) else sb.append(' ')
+                        i += 1 + k
+                    }
+                    else -> { sb.append(next); i += 2 }
+                }
+            } else {
+                sb.append(ch)
+                i++
+            }
         }
         return sb.toString()
+    }
+
+    private fun decodePdfHex(hex: String): String {
+        val clean = hex.filter { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
+        if (clean.length < 2) return ""
+        val bytes = ByteArray(clean.length / 2)
+        for (i in bytes.indices) {
+            bytes[i] = clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+        val str = if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        } else {
+            String(bytes, Charsets.ISO_8859_1)
+        }
+        return str.filter { it.code in 32..126 || it.code >= 160 }
     }
 }
