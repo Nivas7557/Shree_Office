@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import shree.office.data.OfficeRepository
 import shree.office.model.*
+import shree.office.officesuite.WsBottomBarSizePreset
+import shree.office.officesuite.WsBottomPanelConfig
 import shree.office.ui.theme.AppThemeMode
 import shree.office.ui.theme.AppThemePalette
 import shree.office.ui.theme.CustomDiyTheme
@@ -84,6 +86,8 @@ data class OfficeUiState(
     val excelDoubleTapWindowMs: Int = 500,
     val excelDelayedTapMs: Int = 2000,
     val selectionTintOpacityPct: Int = 7,
+    val bottomBarSizePreset: WsBottomBarSizePreset = WsBottomBarSizePreset.NORMAL,
+    val bottomPanelConfig: WsBottomPanelConfig = WsBottomPanelConfig(),
     val maxRecentFiles: Int = 25,
     val hiddenRecentsCount: Int = 0,
     val storageBreakdown: StorageBreakdown = StorageBreakdown(),
@@ -188,6 +192,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             if (savedDoubleTapEdit && d < savedDoubleTapWindow) savedDoubleTapWindow.coerceIn(500, 5000) else d
         }
         val savedSelectionTintPct = repository.getSelectionTintOpacityPct()
+        val savedBottomBarSize = repository.getBottomBarSizePreset()
+        val savedBottomPanelCfg = repository.getBottomPanelConfig()
         val savedMaxRecents = repository.getMaxRecentFiles()
         val savedShowAiBubble = repository.getShowAiFloatingBubble()
         _uiState.update {
@@ -218,6 +224,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 excelDoubleTapWindowMs = savedDoubleTapWindow,
                 excelDelayedTapMs = savedDelayedTapMs,
                 selectionTintOpacityPct = savedSelectionTintPct,
+                bottomBarSizePreset = savedBottomBarSize,
+                bottomPanelConfig = savedBottomPanelCfg,
                 maxRecentFiles = savedMaxRecents
             )
         }
@@ -664,6 +672,19 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val clamped = pct.coerceIn(1, 30)
         repository.setSelectionTintOpacityPct(clamped)
         _uiState.update { it.copy(selectionTintOpacityPct = clamped) }
+    }
+
+    // Sets bottom panel height preset (Tiny .. Larger) across editor chrome bars
+    fun setBottomBarSizePreset(preset: WsBottomBarSizePreset) {
+        repository.setBottomBarSizePreset(preset)
+        _uiState.update { it.copy(bottomBarSizePreset = preset) }
+    }
+
+    // Updates optional bottom panel button visibility while core tabs/Esc/Tab/Keyboard stay always enabled
+    fun updateBottomPanelConfig(transform: (WsBottomPanelConfig) -> WsBottomPanelConfig) {
+        val next = transform(_uiState.value.bottomPanelConfig)
+        repository.setBottomPanelConfig(next)
+        _uiState.update { it.copy(bottomPanelConfig = next) }
     }
 
     // Removes a file from the Home Recents feed without deleting the underlying document from disk

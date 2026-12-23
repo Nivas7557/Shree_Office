@@ -374,7 +374,7 @@ private fun WsSheetsRowHeaderCell(
 
     Box(
         contentAlignment = Alignment.CenterEnd,
-        modifier = Modifier.zIndex(if (showRowResizeGrip || isRowBreakEdge || showCollapseBadge || showExpandBadge) 3f else 0f)
+        modifier = Modifier.zIndex(if (showRowResizeGrip || isRowBreakEdge || showCollapseBadge || showExpandBadge) 6f else 0f)
     ) {
         Box(modifier = Modifier.width(rowHeaderWidthDp).height(rowH)) {
             Box(
@@ -395,7 +395,7 @@ private fun WsSheetsRowHeaderCell(
                         if (isGrouped && !sheet.groupCollapsed) {
                             Modifier.drawBehind {
                                 val lineX = 2.5.dp.toPx()
-                                val lineColor = p.sheetsGreen
+                                val lineColor = p.themeAccent
                                 val stroke = 1.8.dp.toPx()
                                 drawLine(lineColor, Offset(lineX, 0f), Offset(lineX, size.height), strokeWidth = stroke)
                                 if (r == minGroupedRow) {
@@ -432,7 +432,7 @@ private fun WsSheetsRowHeaderCell(
                     fontWeight = if (isSelectedRow) FontWeight.SemiBold else FontWeight.Normal,
                     color = when {
                         isFullBlueRow -> if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
-                        isSelectedRow -> p.sheetsGreen
+                        isSelectedRow -> p.themeAccent
                         else -> p.gridTextSecondary
                     },
                     modifier = Modifier.padding(start = if (showCollapseBadge || showExpandBadge) 10.dp else 0.dp)
@@ -453,22 +453,22 @@ private fun WsSheetsRowHeaderCell(
                         modifier = Modifier
                             .size(13.dp)
                             .clip(RoundedCornerShape(3.dp))
-                            .background(if (showExpandBadge) p.sheetsGreen else p.surfaceBg)
-                            .border(0.9.dp, p.sheetsGreen, RoundedCornerShape(3.dp)),
+                            .background(if (showExpandBadge) p.themeAccent else p.surfaceBg)
+                            .border(0.9.dp, p.themeAccent, RoundedCornerShape(3.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (showExpandBadge) "+" else "−",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = if (showExpandBadge) Color.White else p.sheetsGreen,
+                            color = if (showExpandBadge) Color.White else p.themeAccent,
                             lineHeight = 10.sp
                         )
                     }
                 }
             }
 
-            // Sleek hairline row resize grip pinned to bottom border edge (generous drag/double-tap hitbox, never covers row number)
+            // Vertical double-rail <=> row resize arrow straddling the bottom border seam without covering the row number
             if (showRowResizeGrip && !isRowBreakEdge && onSetRowHeight != null) {
                 var resizeStartH by remember(r) { mutableFloatStateOf(rawRowH) }
                 var resizeAccumPx by remember(r) { mutableFloatStateOf(0f) }
@@ -476,7 +476,8 @@ private fun WsSheetsRowHeaderCell(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(14.dp)
+                        .height(20.dp)
+                        .graphicsLayer { translationY = 10.dp.toPx() }
                         .combinedClickable(
                             onClick = {},
                             onDoubleClick = { onRowAction("AUTOFIT_ROW", r) }
@@ -501,27 +502,34 @@ private fun WsSheetsRowHeaderCell(
                             )
                         }
                         .testTag("ws_row_resize_arrows_$r"),
-                    contentAlignment = Alignment.BottomCenter
+                    contentAlignment = Alignment.Center
                 ) {
-                    val arrowTint = if (isFullBlueRow) blueTint else p.sheetsGreen
-                    val rowHalo = if (p.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.92f)
-                    Canvas(modifier = Modifier.width(12.dp).height(12.dp)) {
+                    val arrowTint = if (isFullBlueRow) blueTint else p.themeAccent
+                    val rowHalo = if (p.isDark) Color.Black.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.94f)
+                    Canvas(modifier = Modifier.width(14.dp).height(15.dp)) {
                         val cx = size.width / 2f
-                        val y0 = 1.2f
-                        val y1 = size.height - 1.2f
-                        val head = 3.2f
-                        // Contrasting halo for crisp visibility without oval pill clutter
-                        drawLine(rowHalo, Offset(cx, y0), Offset(cx, y1), strokeWidth = 3.6f, cap = StrokeCap.Round)
-                        drawLine(rowHalo, Offset(cx - head, y0 + head), Offset(cx, y0), strokeWidth = 3.6f, cap = StrokeCap.Round)
-                        drawLine(rowHalo, Offset(cx + head, y0 + head), Offset(cx, y0), strokeWidth = 3.6f, cap = StrokeCap.Round)
-                        drawLine(rowHalo, Offset(cx - head, y1 - head), Offset(cx, y1), strokeWidth = 3.6f, cap = StrokeCap.Round)
-                        drawLine(rowHalo, Offset(cx + head, y1 - head), Offset(cx, y1), strokeWidth = 3.6f, cap = StrokeCap.Round)
-                        // Pure directional double arrow
-                        drawLine(arrowTint, Offset(cx, y0), Offset(cx, y1), strokeWidth = 1.85f, cap = StrokeCap.Round)
-                        drawLine(arrowTint, Offset(cx - head, y0 + head), Offset(cx, y0), strokeWidth = 1.85f, cap = StrokeCap.Round)
-                        drawLine(arrowTint, Offset(cx + head, y0 + head), Offset(cx, y0), strokeWidth = 1.85f, cap = StrokeCap.Round)
-                        drawLine(arrowTint, Offset(cx - head, y1 - head), Offset(cx, y1), strokeWidth = 1.85f, cap = StrokeCap.Round)
-                        drawLine(arrowTint, Offset(cx + head, y1 - head), Offset(cx, y1), strokeWidth = 1.85f, cap = StrokeCap.Round)
+                        val cy = size.height / 2f
+                        val y0 = 1.4f
+                        val y1 = size.height - 1.4f
+                        val headX = 3.6f
+                        val headY = 3.5f
+                        val rail = 1.7f
+                        // Contrasting halo
+                        drawLine(rowHalo, Offset(cx - rail, y0 + 2.2f), Offset(cx - rail, y1 - 2.2f), strokeWidth = 3.2f, cap = StrokeCap.Round)
+                        drawLine(rowHalo, Offset(cx + rail, y0 + 2.2f), Offset(cx + rail, y1 - 2.2f), strokeWidth = 3.2f, cap = StrokeCap.Round)
+                        drawLine(rowHalo, Offset(cx - 4.4f, cy), Offset(cx + 4.4f, cy), strokeWidth = 3.0f, cap = StrokeCap.Round)
+                        drawLine(rowHalo, Offset(cx - headX, y0 + headY), Offset(cx, y0), strokeWidth = 3.4f, cap = StrokeCap.Round)
+                        drawLine(rowHalo, Offset(cx + headX, y0 + headY), Offset(cx, y0), strokeWidth = 3.4f, cap = StrokeCap.Round)
+                        drawLine(rowHalo, Offset(cx - headX, y1 - headY), Offset(cx, y1), strokeWidth = 3.4f, cap = StrokeCap.Round)
+                        drawLine(rowHalo, Offset(cx + headX, y1 - headY), Offset(cx, y1), strokeWidth = 3.4f, cap = StrokeCap.Round)
+                        // Vertical double-rail <=> resize glyph with horizontal seam divider
+                        drawLine(arrowTint, Offset(cx - rail, y0 + 2.2f), Offset(cx - rail, y1 - 2.2f), strokeWidth = 1.45f, cap = StrokeCap.Round)
+                        drawLine(arrowTint, Offset(cx + rail, y0 + 2.2f), Offset(cx + rail, y1 - 2.2f), strokeWidth = 1.45f, cap = StrokeCap.Round)
+                        drawLine(arrowTint, Offset(cx - 4.2f, cy), Offset(cx + 4.2f, cy), strokeWidth = 1.35f, cap = StrokeCap.Round)
+                        drawLine(arrowTint, Offset(cx - headX, y0 + headY), Offset(cx, y0), strokeWidth = 1.75f, cap = StrokeCap.Round)
+                        drawLine(arrowTint, Offset(cx + headX, y0 + headY), Offset(cx, y0), strokeWidth = 1.75f, cap = StrokeCap.Round)
+                        drawLine(arrowTint, Offset(cx - headX, y1 - headY), Offset(cx, y1), strokeWidth = 1.75f, cap = StrokeCap.Round)
+                        drawLine(arrowTint, Offset(cx + headX, y1 - headY), Offset(cx, y1), strokeWidth = 1.75f, cap = StrokeCap.Round)
                     }
                 }
             }
@@ -645,6 +653,11 @@ internal fun WsSheetsCellsViewport(
     isInlineEditing: Boolean,
     isFormulaBarFocused: Boolean,
     formulaCursorPos: Int,
+    editingTargetRow: Int = selectedRow,
+    editingTargetCol: Int = selectedCol,
+    isEditingOnOriginSheet: Boolean = true,
+    originSheetName: String = sheet.name,
+    onInterceptSoftChange: ((oldText: String, newText: String, newCursor: Int) -> Pair<String, Int>?)? = null,
     showFormulas: Boolean,
     maxAll: Double,
     minAll: Double,
@@ -738,6 +751,11 @@ internal fun WsSheetsCellsViewport(
                         isInlineEditing = isInlineEditing,
                         isFormulaBarFocused = isFormulaBarFocused,
                         formulaCursorPos = formulaCursorPos,
+                        editingTargetRow = editingTargetRow,
+                        editingTargetCol = editingTargetCol,
+                        isEditingOnOriginSheet = isEditingOnOriginSheet,
+                        originSheetName = originSheetName,
+                        onInterceptSoftChange = onInterceptSoftChange,
                         showFormulas = showFormulas,
                         maxAll = maxAll,
                         minAll = minAll,
@@ -841,10 +859,13 @@ internal fun WsSheetsCellsViewport(
             }
         )
 
-        // Unified Google Sheets-style dashed colored borders + draggable corner handle for live formula references
-        if (liveFormulaRefs.isNotEmpty() && (isInlineEditing || isFormulaBarFocused)) {
+        // Unified Google Sheets-style dashed colored borders filtered to the currently visible sheet
+        val visibleFormulaRefs = remember(liveFormulaRefs, sheet.name, originSheetName) {
+            liveFormulaRefs.filter { matchesFormulaRefSheet(it.sheetName, sheet.name, originSheetName) }
+        }
+        if (visibleFormulaRefs.isNotEmpty() && (isInlineEditing || isFormulaBarFocused)) {
             WsFormulaRefRangeOverlay(
-                refs = liveFormulaRefs,
+                refs = visibleFormulaRefs,
                 formulaText = liveFormulaText,
                 formulaCursorPos = formulaCursorPos,
                 numCols = numCols,
@@ -925,6 +946,11 @@ private fun WsSheetsGridRow(
     isInlineEditing: Boolean,
     isFormulaBarFocused: Boolean,
     formulaCursorPos: Int,
+    editingTargetRow: Int,
+    editingTargetCol: Int,
+    isEditingOnOriginSheet: Boolean,
+    originSheetName: String,
+    onInterceptSoftChange: ((oldText: String, newText: String, newCursor: Int) -> Pair<String, Int>?)?,
     showFormulas: Boolean,
     maxAll: Double,
     minAll: Double,
@@ -1021,6 +1047,11 @@ private fun WsSheetsGridRow(
                 isInlineEditing = isInlineEditing,
                 isFormulaBarFocused = isFormulaBarFocused,
                 formulaCursorPos = formulaCursorPos,
+                editingTargetRow = editingTargetRow,
+                editingTargetCol = editingTargetCol,
+                isEditingOnOriginSheet = isEditingOnOriginSheet,
+                originSheetName = originSheetName,
+                onInterceptSoftChange = onInterceptSoftChange,
                 showFormulas = showFormulas,
                 scale = scale,
                 maxAll = maxAll,
@@ -1092,6 +1123,11 @@ private fun WsSheetsGridCellItem(
     isInlineEditing: Boolean,
     isFormulaBarFocused: Boolean,
     formulaCursorPos: Int,
+    editingTargetRow: Int,
+    editingTargetCol: Int,
+    isEditingOnOriginSheet: Boolean,
+    originSheetName: String,
+    onInterceptSoftChange: ((oldText: String, newText: String, newCursor: Int) -> Pair<String, Int>?)?,
     showFormulas: Boolean,
     scale: Float,
     maxAll: Double,
@@ -1153,10 +1189,12 @@ private fun WsSheetsGridCellItem(
     val validation = sheet.validations[key]
     val keyboard = LocalSoftwareKeyboardController.current
 
-    val effectiveRaw = if (isSelected) liveFormulaText else raw
-    val evalVal = evaluatedValues[key]
-    val display = remember(effectiveRaw, style, showFormulas, sheet.cells, isSelected, evalVal, sheet.namedRanges) {
-        if (isSelected && !effectiveRaw.startsWith("=")) effectiveRaw
+    val isEditingAny = isInlineEditing || isFormulaBarFocused
+    val isEditingThisCell = isEditingAny && isEditingOnOriginSheet && r == editingTargetRow && c == editingTargetCol
+    val effectiveRaw = if (isEditingThisCell) liveFormulaText else raw
+    val evalVal = if (isEditingThisCell) null else evaluatedValues[key]
+    val display = remember(effectiveRaw, style, showFormulas, sheet.cells, isEditingThisCell, evalVal, sheet.namedRanges) {
+        if (isEditingThisCell) effectiveRaw
         else wsFormatDisplayValue(effectiveRaw, style, showFormulas, sheet.cells, evalVal, sheet.namedRanges)
     }
 
@@ -1209,9 +1247,12 @@ private fun WsSheetsGridCellItem(
         else -> Alignment.CenterStart
     }
 
-    val matchingFormulaRef = liveFormulaRefs.firstOrNull { it.range.contains(r, c) }
+    val matchingFormulaRef = liveFormulaRefs.firstOrNull {
+        matchesFormulaRefSheet(it.sheetName, sheet.name, originSheetName) && it.range.contains(r, c)
+    }
     val borderMod = when {
-        isSelected -> Modifier.border(2.dp, p.sheetsGreen)
+        isSelected && isEditingOnOriginSheet -> Modifier.border(2.dp, p.themeAccent)
+        isSelected -> Modifier.border(1.5.dp, p.themeAccent.copy(alpha = 0.55f))
         // Unified dashed border is drawn by WsFormulaRefRangeOverlay; keep only subtle cell fill tint here
         matchingFormulaRef != null -> Modifier
             .background(matchingFormulaRef.color.copy(alpha = 0.08f))
@@ -1249,6 +1290,7 @@ private fun WsSheetsGridCellItem(
                 .then(
                     if (activeDrawTool == WsDrawTool.SELECT) {
                         val latestIsSelected by rememberUpdatedState(isSelected)
+                        val latestIsEditingTarget by rememberUpdatedState(isEditingOnOriginSheet && r == editingTargetRow && c == editingTargetCol)
                         val latestIsInlineEditing by rememberUpdatedState(isInlineEditing)
                         val latestEffRowRange by rememberUpdatedState(effectiveRowRange)
                         val latestEffColRange by rememberUpdatedState(effectiveColRange)
@@ -1291,7 +1333,7 @@ private fun WsSheetsGridCellItem(
                                     elapsed in delayedStart..delayedEnd
                                 val insertRefFn = latestOnInsertRef
                                 val canInsertRef = insertRefFn != null &&
-                                    !latestIsSelected &&
+                                    !latestIsEditingTarget &&
                                     isInFormulaRefMode(
                                         latestFormulaText,
                                         latestIsInlineEditing || latestFormulaFocused,
@@ -1375,9 +1417,11 @@ private fun WsSheetsGridCellItem(
                 hasComment = hasComment,
                 validation = validation,
                 isSelected = isSelected,
+                isEditingThisCell = isEditingThisCell,
                 isInlineEditing = isInlineEditing,
                 liveFormulaText = liveFormulaText,
                 formulaCursorPos = formulaCursorPos,
+                onInterceptSoftChange = onInterceptSoftChange,
                 scale = scale,
                 hAlign = hAlign,
                 inlineFocus = inlineFocus,
@@ -1451,9 +1495,11 @@ private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
     hasComment: Boolean,
     validation: WsDataValidation?,
     isSelected: Boolean,
+    isEditingThisCell: Boolean,
     isInlineEditing: Boolean,
     liveFormulaText: String,
     formulaCursorPos: Int,
+    onInterceptSoftChange: ((oldText: String, newText: String, newCursor: Int) -> Pair<String, Int>?)?,
     scale: Float,
     hAlign: TextAlign,
     inlineFocus: FocusRequester,
@@ -1486,7 +1532,7 @@ private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
                         if (idx == 0) moveTo(0f, y) else lineTo(idx * step, y)
                     }
                 }
-                drawPath(path, color = p.sheetsGreen, style = Stroke(width = 2.5f))
+                drawPath(path, color = p.themeAccent, style = Stroke(width = 2.5f))
             }
         }
         isCheckbox -> {
@@ -1496,8 +1542,8 @@ private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
                     modifier = Modifier
                         .size(13.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(if (checked) p.sheetsGreen else Color.Transparent)
-                        .border(1.2.dp, if (checked) p.sheetsGreen else p.strongDivider, RoundedCornerShape(3.dp)),
+                        .background(if (checked) p.themeAccent else Color.Transparent)
+                        .border(1.2.dp, if (checked) p.themeAccent else p.strongDivider, RoundedCornerShape(3.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (checked) Icon(Icons.Outlined.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
@@ -1505,7 +1551,7 @@ private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
                 Text(if (checked) "TRUE" else "FALSE", fontSize = 9.5.sp, color = p.gridTextSecondary)
             }
         }
-        isSelected && isInlineEditing -> {
+        isEditingThisCell && isInlineEditing -> {
             val inlineKeyboard = LocalSoftwareKeyboardController.current
             val safeInlineCursor = formulaCursorPos.coerceIn(0, liveFormulaText.length)
             var inlineFieldValue by remember {
@@ -1545,12 +1591,26 @@ private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
             BasicTextField(
                 value = inlineFieldValue,
                 onValueChange = { nextTv ->
-                    val changed = nextTv.text != liveFormulaText
-                    inlineFieldValue = nextTv
-                    onFormulaCursorPosChange?.invoke(nextTv.selection.end)
-                    if (changed) onInlineTextChange(nextTv.text)
+                    val intercepted = if (onInterceptSoftChange != null && nextTv.text != inlineFieldValue.text) {
+                        onInterceptSoftChange(inlineFieldValue.text, nextTv.text, nextTv.selection.end)
+                    } else {
+                        nextTv.text to nextTv.selection.end
+                    }
+                    if (intercepted != null) {
+                        val (resolvedText, resolvedCursor) = intercepted
+                        val updatedTv = if (resolvedText == nextTv.text && resolvedCursor == nextTv.selection.end) {
+                            nextTv
+                        } else {
+                            TextFieldValue(resolvedText, TextRange(resolvedCursor.coerceIn(0, resolvedText.length)))
+                        }
+                        val changed = updatedTv.text != liveFormulaText
+                        inlineFieldValue = updatedTv
+                        onFormulaCursorPosChange?.invoke(updatedTv.selection.end)
+                        if (changed) onInlineTextChange(updatedTv.text)
+                    }
                 },
-                singleLine = true,
+                singleLine = false,
+                maxLines = 1,
                 visualTransformation = inlineFormulaTransform,
                 textStyle = TextStyle(
                     fontFamily = wsComposeFontFamily(style?.fontFamily ?: "Calibri"),
@@ -1559,9 +1619,9 @@ private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
                     fontStyle = if (style?.italic == true) FontStyle.Italic else FontStyle.Normal,
                     color = resolvedTextColor
                 ),
-                cursorBrush = SolidColor(p.sheetsGreen),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onCommitInlineEdit() }),
+                cursorBrush = SolidColor(p.themeAccent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                keyboardActions = KeyboardActions.Default,
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(inlineFocus)
@@ -1596,25 +1656,51 @@ private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
                 if (style?.strikethrough == true) add(TextDecoration.LineThrough)
             }
             val rotDeg = style?.textRotationDeg ?: 0f
-            Text(
-                text = display,
-                fontFamily = wsComposeFontFamily(style?.fontFamily ?: "Calibri"),
-                fontSize = ((style?.fontSize ?: 11) * scale * 0.96f).sp,
-                fontWeight = if (style?.bold == true) FontWeight.Bold else FontWeight.Normal,
-                fontStyle = if (style?.italic == true) FontStyle.Italic else FontStyle.Normal,
-                textDecoration = if (decorations.isEmpty()) TextDecoration.None else TextDecoration.combine(decorations),
-                color = when {
-                    !linkUrl.isNullOrBlank() -> Color(0xFF2563EB)
-                    display.startsWith("#") -> Color(0xFFDC2626)
-                    else -> resolvedTextColor
-                },
-                textAlign = hAlign,
-                maxLines = if (style?.wrapText == true) 3 else 1,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier
-                    .then(if (sheet.hasFilter && r == sheet.filterHeaderRow) Modifier.padding(end = 15.dp) else Modifier)
-                    .then(if (rotDeg != 0f) Modifier.rotate(rotDeg) else Modifier)
-            )
+            val annotatedDisplay = remember(display, isEditingThisCell, resolvedTextColor) {
+                if (isEditingThisCell && display.trimStart().startsWith("=")) {
+                    val hls = extractFormulaRefHighlights(display)
+                    buildColoredFormulaAnnotatedString(display, hls, resolvedTextColor)
+                } else {
+                    null
+                }
+            }
+            val resolvedColor = when {
+                !linkUrl.isNullOrBlank() -> Color(0xFF2563EB)
+                !isEditingThisCell && display.startsWith("#") -> Color(0xFFDC2626)
+                else -> resolvedTextColor
+            }
+            val textMod = Modifier
+                .then(if (sheet.hasFilter && r == sheet.filterHeaderRow) Modifier.padding(end = 15.dp) else Modifier)
+                .then(if (rotDeg != 0f) Modifier.rotate(rotDeg) else Modifier)
+            if (annotatedDisplay != null) {
+                Text(
+                    text = annotatedDisplay,
+                    fontFamily = wsComposeFontFamily(style?.fontFamily ?: "Calibri"),
+                    fontSize = ((style?.fontSize ?: 11) * scale * 0.96f).sp,
+                    fontWeight = if (style?.bold == true) FontWeight.Bold else FontWeight.Normal,
+                    fontStyle = if (style?.italic == true) FontStyle.Italic else FontStyle.Normal,
+                    textDecoration = if (decorations.isEmpty()) TextDecoration.None else TextDecoration.combine(decorations),
+                    color = resolvedColor,
+                    textAlign = hAlign,
+                    maxLines = if (style?.wrapText == true) 3 else 1,
+                    overflow = TextOverflow.Clip,
+                    modifier = textMod
+                )
+            } else {
+                Text(
+                    text = display,
+                    fontFamily = wsComposeFontFamily(style?.fontFamily ?: "Calibri"),
+                    fontSize = ((style?.fontSize ?: 11) * scale * 0.96f).sp,
+                    fontWeight = if (style?.bold == true) FontWeight.Bold else FontWeight.Normal,
+                    fontStyle = if (style?.italic == true) FontStyle.Italic else FontStyle.Normal,
+                    textDecoration = if (decorations.isEmpty()) TextDecoration.None else TextDecoration.combine(decorations),
+                    color = resolvedColor,
+                    textAlign = hAlign,
+                    maxLines = if (style?.wrapText == true) 3 else 1,
+                    overflow = TextOverflow.Clip,
+                    modifier = textMod
+                )
+            }
         }
     }
 
@@ -1638,8 +1724,8 @@ private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
                 .minimumInteractiveComponentSize()
                 .size(18.dp)
                 .clip(RoundedCornerShape(4.dp))
-                .background(if (isColFiltered) p.sheetsGreen else p.surfaceBg.copy(alpha = 0.94f))
-                .border(0.7.dp, if (isColFiltered) p.sheetsGreen else p.strongDivider, RoundedCornerShape(4.dp))
+                .background(if (isColFiltered) p.themeAccent else p.surfaceBg.copy(alpha = 0.94f))
+                .border(0.7.dp, if (isColFiltered) p.themeAccent else p.strongDivider, RoundedCornerShape(4.dp))
                 .clickable { onSetOpenFilterCol(c) },
             contentAlignment = Alignment.Center
         ) {
@@ -1656,7 +1742,7 @@ private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
         Icon(
             Icons.Outlined.KeyboardArrowDown,
             contentDescription = "Pick value",
-            tint = p.sheetsGreen,
+            tint = p.themeAccent,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .size(14.dp)

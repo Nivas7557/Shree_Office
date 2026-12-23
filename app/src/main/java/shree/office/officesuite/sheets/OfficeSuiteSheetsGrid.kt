@@ -259,6 +259,11 @@ fun WsSheetsGrid(
     formulaCursorPos: Int = liveFormulaText.length,
     onFormulaCursorPosChange: ((Int) -> Unit)? = null,
     onInsertFormulaCellRef: ((String) -> Unit)? = null,
+    editingTargetRow: Int = selectedRow,
+    editingTargetCol: Int = selectedCol,
+    isEditingOnOriginSheet: Boolean = true,
+    originSheetName: String = sheet.name,
+    onInterceptSoftChange: ((oldText: String, newText: String, newCursor: Int) -> Pair<String, Int>?)? = null,
     onBatchSetCells: ((Map<String, String>) -> Unit)? = null,
     onOffscreenEditingChanged: ((Boolean) -> Unit)? = null,
     scrollToSelectedSignal: Int = 0,
@@ -508,26 +513,26 @@ fun WsSheetsGrid(
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier
                         .clip(RoundedCornerShape(5.dp))
-                        .background(p.sheetsGreen.copy(alpha = 0.14f))
+                        .background(p.themeAccent.copy(alpha = 0.14f))
                         .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
-                    Icon(Icons.Outlined.Tune, contentDescription = "Page Setup", tint = p.sheetsGreen, modifier = Modifier.size(12.dp))
-                    Text("Setup", fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = p.sheetsGreen)
+                    Icon(Icons.Outlined.Tune, contentDescription = "Page Setup", tint = p.themeAccent, modifier = Modifier.size(12.dp))
+                    Text("Setup", fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = p.themeAccent)
                 }
             }
             if (pageSetup.printTitleRows.isNotBlank() || pageSetup.printTitleCols.isNotBlank()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(p.sheetsGreen.copy(alpha = 0.08f))
+                        .background(p.themeAccent.copy(alpha = 0.08f))
                         .padding(horizontal = 12.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (pageSetup.printTitleRows.isNotBlank()) {
-                        Text("Repeat Rows: ${pageSetup.printTitleRows}", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = p.sheetsGreen)
+                        Text("Repeat Rows: ${pageSetup.printTitleRows}", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = p.themeAccent)
                     }
                     if (pageSetup.printTitleCols.isNotBlank()) {
-                        Text("Repeat Cols: ${pageSetup.printTitleCols}", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = p.sheetsGreen)
+                        Text("Repeat Cols: ${pageSetup.printTitleCols}", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = p.themeAccent)
                     }
                 }
             }
@@ -615,7 +620,7 @@ fun WsSheetsGrid(
                                     lineTo(0f, size.height)
                                     close()
                                 }
-                                drawPath(tri, color = if (selectAll) p.sheetsGreen else p.strongDivider)
+                                drawPath(tri, color = if (selectAll) p.themeAccent else p.strongDivider)
                             }
                         }
 
@@ -656,7 +661,7 @@ fun WsSheetsGrid(
                                     val latestRawColW by rememberUpdatedState(rawColW)
                                     Box(
                                         contentAlignment = Alignment.BottomCenter,
-                                        modifier = Modifier.zIndex(if (showColResizeGrip || isColBreakEdge) 3f else 0f)
+                                        modifier = Modifier.zIndex(if (showColResizeGrip || isColBreakEdge) 6f else 0f)
                                     ) {
                                         Box(modifier = Modifier.width(colW).height(colHeaderHeightDp)) {
                                             Row(
@@ -677,7 +682,7 @@ fun WsSheetsGrid(
                                                         if (isColGrouped && !sheet.colGroupCollapsed) {
                                                             Modifier.drawBehind {
                                                                 val lineY = 2.5.dp.toPx()
-                                                                val lineColor = p.sheetsGreen
+                                                                val lineColor = p.themeAccent
                                                                 val stroke = 1.8.dp.toPx()
                                                                 drawLine(lineColor, Offset(0f, lineY), Offset(size.width, lineY), strokeWidth = stroke)
                                                                 if (c == minVisGroupedCol) {
@@ -716,7 +721,7 @@ fun WsSheetsGrid(
                                                     fontWeight = if (isSelectedCol) FontWeight.SemiBold else FontWeight.Normal,
                                                     color = when {
                                                         isFullBlueCol -> if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
-                                                        isSelectedCol -> p.sheetsGreen
+                                                        isSelectedCol -> p.themeAccent
                                                         else -> p.gridTextSecondary
                                                     }
                                                 )
@@ -735,21 +740,21 @@ fun WsSheetsGrid(
                                                         modifier = Modifier
                                                             .size(13.dp)
                                                             .clip(RoundedCornerShape(3.dp))
-                                                            .background(if (showColExpandBadge) p.sheetsGreen else p.surfaceBg)
-                                                            .border(0.9.dp, p.sheetsGreen, RoundedCornerShape(3.dp)),
+                                                            .background(if (showColExpandBadge) p.themeAccent else p.surfaceBg)
+                                                            .border(0.9.dp, p.themeAccent, RoundedCornerShape(3.dp)),
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         Text(
                                                             text = if (showColExpandBadge) "+" else "−",
                                                             fontSize = 10.sp,
                                                             fontWeight = FontWeight.ExtraBold,
-                                                            color = if (showColExpandBadge) Color.White else p.sheetsGreen,
+                                                            color = if (showColExpandBadge) Color.White else p.themeAccent,
                                                             lineHeight = 10.sp
                                                         )
                                                     }
                                                 }
                                             }
-                                            // Sleek hairline column resize grip pinned to right border edge (generous drag/double-tap hitbox, never covers letter)
+                                            // Double-rail <=> column resize arrow straddling the right border seam without covering the letter
                                             if (showColResizeGrip && !isColBreakEdge && onSetColWidth != null) {
                                                 var resizeStartW by remember(c) { mutableFloatStateOf(rawColW) }
                                                 var resizeAccumPx by remember(c) { mutableFloatStateOf(0f) }
@@ -758,6 +763,7 @@ fun WsSheetsGrid(
                                                         .align(Alignment.CenterEnd)
                                                         .width(24.dp)
                                                         .fillMaxHeight()
+                                                        .graphicsLayer { translationX = 12.dp.toPx() }
                                                         .combinedClickable(
                                                             onClick = {},
                                                             onDoubleClick = { onColAction("AUTOFIT", c) }
@@ -782,27 +788,34 @@ fun WsSheetsGrid(
                                                             )
                                                         }
                                                         .testTag("ws_col_resize_arrows_$c"),
-                                                    contentAlignment = Alignment.CenterEnd
+                                                    contentAlignment = Alignment.Center
                                                 ) {
-                                                    val colArrowTint = if (isFullBlueCol) blueColTint else p.sheetsGreen
-                                                    val colHalo = if (p.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.92f)
-                                                    Canvas(modifier = Modifier.width(12.dp).height(12.dp)) {
+                                                    val colArrowTint = if (isFullBlueCol) blueColTint else p.themeAccent
+                                                    val colHalo = if (p.isDark) Color.Black.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.94f)
+                                                    Canvas(modifier = Modifier.width(15.dp).height(14.dp)) {
                                                         val cy = size.height / 2f
-                                                        val x0 = 1.2f
-                                                        val x1 = size.width - 1.2f
-                                                        val head = 3.2f
-                                                        // Contrasting halo for crisp visibility without oval pill clutter
-                                                        drawLine(colHalo, Offset(x0, cy), Offset(x1, cy), strokeWidth = 3.6f, cap = StrokeCap.Round)
-                                                        drawLine(colHalo, Offset(x0 + head, cy - head), Offset(x0, cy), strokeWidth = 3.6f, cap = StrokeCap.Round)
-                                                        drawLine(colHalo, Offset(x0 + head, cy + head), Offset(x0, cy), strokeWidth = 3.6f, cap = StrokeCap.Round)
-                                                        drawLine(colHalo, Offset(x1 - head, cy - head), Offset(x1, cy), strokeWidth = 3.6f, cap = StrokeCap.Round)
-                                                        drawLine(colHalo, Offset(x1 - head, cy + head), Offset(x1, cy), strokeWidth = 3.6f, cap = StrokeCap.Round)
-                                                        // Pure directional double arrow
-                                                        drawLine(colArrowTint, Offset(x0, cy), Offset(x1, cy), strokeWidth = 1.85f, cap = StrokeCap.Round)
-                                                        drawLine(colArrowTint, Offset(x0 + head, cy - head), Offset(x0, cy), strokeWidth = 1.85f, cap = StrokeCap.Round)
-                                                        drawLine(colArrowTint, Offset(x0 + head, cy + head), Offset(x0, cy), strokeWidth = 1.85f, cap = StrokeCap.Round)
-                                                        drawLine(colArrowTint, Offset(x1 - head, cy - head), Offset(x1, cy), strokeWidth = 1.85f, cap = StrokeCap.Round)
-                                                        drawLine(colArrowTint, Offset(x1 - head, cy + head), Offset(x1, cy), strokeWidth = 1.85f, cap = StrokeCap.Round)
+                                                        val cx = size.width / 2f
+                                                        val x0 = 1.4f
+                                                        val x1 = size.width - 1.4f
+                                                        val headX = 3.5f
+                                                        val headY = 3.6f
+                                                        val rail = 1.7f
+                                                        // Contrasting halo
+                                                        drawLine(colHalo, Offset(x0 + 2.2f, cy - rail), Offset(x1 - 2.2f, cy - rail), strokeWidth = 3.2f, cap = StrokeCap.Round)
+                                                        drawLine(colHalo, Offset(x0 + 2.2f, cy + rail), Offset(x1 - 2.2f, cy + rail), strokeWidth = 3.2f, cap = StrokeCap.Round)
+                                                        drawLine(colHalo, Offset(cx, cy - 4.4f), Offset(cx, cy + 4.4f), strokeWidth = 3.0f, cap = StrokeCap.Round)
+                                                        drawLine(colHalo, Offset(x0 + headX, cy - headY), Offset(x0, cy), strokeWidth = 3.4f, cap = StrokeCap.Round)
+                                                        drawLine(colHalo, Offset(x0 + headX, cy + headY), Offset(x0, cy), strokeWidth = 3.4f, cap = StrokeCap.Round)
+                                                        drawLine(colHalo, Offset(x1 - headX, cy - headY), Offset(x1, cy), strokeWidth = 3.4f, cap = StrokeCap.Round)
+                                                        drawLine(colHalo, Offset(x1 - headX, cy + headY), Offset(x1, cy), strokeWidth = 3.4f, cap = StrokeCap.Round)
+                                                        // Double-rail <=> resize glyph with center seam divider
+                                                        drawLine(colArrowTint, Offset(x0 + 2.2f, cy - rail), Offset(x1 - 2.2f, cy - rail), strokeWidth = 1.45f, cap = StrokeCap.Round)
+                                                        drawLine(colArrowTint, Offset(x0 + 2.2f, cy + rail), Offset(x1 - 2.2f, cy + rail), strokeWidth = 1.45f, cap = StrokeCap.Round)
+                                                        drawLine(colArrowTint, Offset(cx, cy - 4.2f), Offset(cx, cy + 4.2f), strokeWidth = 1.35f, cap = StrokeCap.Round)
+                                                        drawLine(colArrowTint, Offset(x0 + headX, cy - headY), Offset(x0, cy), strokeWidth = 1.75f, cap = StrokeCap.Round)
+                                                        drawLine(colArrowTint, Offset(x0 + headX, cy + headY), Offset(x0, cy), strokeWidth = 1.75f, cap = StrokeCap.Round)
+                                                        drawLine(colArrowTint, Offset(x1 - headX, cy - headY), Offset(x1, cy), strokeWidth = 1.75f, cap = StrokeCap.Round)
+                                                        drawLine(colArrowTint, Offset(x1 - headX, cy + headY), Offset(x1, cy), strokeWidth = 1.75f, cap = StrokeCap.Round)
                                                     }
                                                 }
                                             }
@@ -927,8 +940,8 @@ fun WsSheetsGrid(
                             isSettlingImeViewport = false
                         }
                     }
-                    LaunchedEffect(isInlineEditing, isFormulaBarFocused, viewportHeightDp, viewportWidthDp, selectedRow, selectedCol) {
-                        if ((isInlineEditing || isFormulaBarFocused) && isSettlingImeViewport) {
+                    LaunchedEffect(isInlineEditing, isFormulaBarFocused, viewportHeightDp, viewportWidthDp, selectedRow, selectedCol, isEditingOnOriginSheet) {
+                        if ((isInlineEditing || isFormulaBarFocused) && isEditingOnOriginSheet && isSettlingImeViewport) {
                             val visIdx = visibleRowIndexMap[selectedRow] ?: 0
                             val cellTop = rowTopOffsetsDp.getOrElse(visIdx) { 0f }
                             val cellBot = rowTopOffsetsDp.getOrElse(visIdx + 1) { cellTop + defaultRowH }
@@ -951,21 +964,21 @@ fun WsSheetsGrid(
 
                     // Report whether the actively edited cell is scrolled outside the visible viewport
                     val isSelectedOffscreen by remember(
-                        selectedRow, selectedCol, isInlineEditing, isFormulaBarFocused, isSettlingImeViewport,
-                        colLeftOffsetsDp, rowTopOffsetsDp, visibleRowIndexMap, viewportHeightDp, viewportWidthDp
+                        editingTargetRow, editingTargetCol, isInlineEditing, isFormulaBarFocused, isEditingOnOriginSheet,
+                        isSettlingImeViewport, colLeftOffsetsDp, rowTopOffsetsDp, visibleRowIndexMap, viewportHeightDp, viewportWidthDp
                     ) {
                         derivedStateOf {
-                            if ((!isInlineEditing && !isFormulaBarFocused) || isSettlingImeViewport) false
+                            if ((!isInlineEditing && !isFormulaBarFocused) || !isEditingOnOriginSheet || isSettlingImeViewport) false
                             else {
                                 val scrollTopDp = with(density) { vScroll.value.toDp().value }
                                 val scrollBotDp = scrollTopDp + viewportHeightDp
                                 val scrollLeftDp = with(density) { hScroll.value.toDp().value }
                                 val scrollRightDp = scrollLeftDp + viewportWidthDp
-                                val visIdx = visibleRowIndexMap[selectedRow] ?: 0
+                                val visIdx = visibleRowIndexMap[editingTargetRow] ?: 0
                                 val cellTop = rowTopOffsetsDp.getOrElse(visIdx) { 0f }
                                 val cellBot = rowTopOffsetsDp.getOrElse(visIdx + 1) { cellTop + defaultRowH }
-                                val cellLeft = colLeftOffsetsDp.getOrElse(selectedCol) { 0f }
-                                val cellRight = colLeftOffsetsDp.getOrElse(selectedCol + 1) { cellLeft + defaultColW }
+                                val cellLeft = colLeftOffsetsDp.getOrElse(editingTargetCol) { 0f }
+                                val cellRight = colLeftOffsetsDp.getOrElse(editingTargetCol + 1) { cellLeft + defaultColW }
                                 cellBot < scrollTopDp + 4f || cellTop > scrollBotDp - 4f ||
                                     cellRight < scrollLeftDp + 4f || cellLeft > scrollRightDp - 4f
                             }
@@ -1101,6 +1114,11 @@ fun WsSheetsGrid(
                             isInlineEditing = isInlineEditing,
                             isFormulaBarFocused = isFormulaBarFocused,
                             formulaCursorPos = formulaCursorPos,
+                            editingTargetRow = editingTargetRow,
+                            editingTargetCol = editingTargetCol,
+                            isEditingOnOriginSheet = isEditingOnOriginSheet,
+                            originSheetName = originSheetName,
+                            onInterceptSoftChange = onInterceptSoftChange,
                             showFormulas = showFormulas,
                             maxAll = maxAll,
                             minAll = minAll,

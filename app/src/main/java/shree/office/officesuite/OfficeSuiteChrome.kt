@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
+import shree.office.ui.components.LocalBottomBarSizePreset
+import shree.office.ui.components.LocalBottomPanelConfig
 import shree.office.ui.components.springPressScale
 
 // Row: Home button + Live Opened Document Tabs strip + Quick `+` New Tab menu (thumb-zone bottom dock!)
@@ -82,6 +84,7 @@ fun WsOpenTabsBar(
     onCreateNew: (OfficeFileType) -> Unit
 ) {
     val p = LocalWsPalette.current
+    val barScale = LocalBottomBarSizePreset.current.scale
     var showNewMenu by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().background(p.chromeBrush)) {
@@ -90,14 +93,15 @@ fun WsOpenTabsBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .height(40.dp)
+                .height((40f * barScale).dp)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Home button -> returns smoothly to Shree Office HomeScreen
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .minimumInteractiveComponentSize()
+                    .size((32f * barScale.coerceAtMost(1.22f)).dp)
                     .springPressScale(pressedScale = 0.90f)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(
@@ -168,7 +172,8 @@ fun WsOpenTabsBar(
 
                 Row(
                     modifier = Modifier
-                        .height(32.dp)
+                        .minimumInteractiveComponentSize()
+                        .height((32f * barScale.coerceAtMost(1.25f)).dp)
                         .widthIn(min = 84.dp, max = 172.dp)
                         .springPressScale(pressedScale = 0.95f)
                         .clip(RoundedCornerShape(10.dp))
@@ -232,7 +237,8 @@ fun WsOpenTabsBar(
         Box {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .minimumInteractiveComponentSize()
+                    .size((30f * barScale.coerceAtMost(1.22f)).dp)
                     .springPressScale(pressedScale = 0.90f)
                     .clip(RoundedCornerShape(9.dp))
                     .background(p.ribbonBg.copy(alpha = if (p.isGlossy) 0.50f else 0.7f))
@@ -280,6 +286,8 @@ fun WsQuickAccessBar(
     onSearch: () -> Unit
 ) {
     val p = LocalWsPalette.current
+    val barScale = LocalBottomBarSizePreset.current.scale
+    val panelConfig = LocalBottomPanelConfig.current
     var showShareMenu by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().background(p.chromeBrush)) {
@@ -287,89 +295,106 @@ fun WsQuickAccessBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(33.dp)
+                .height((33f * barScale).dp)
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "AutoSave",
-                fontSize = 11.5.sp,
-                color = p.textSecondary,
-                fontWeight = FontWeight.Normal
-            )
-            Spacer(Modifier.width(6.dp))
-            Box(
-                modifier = Modifier
-                    .width(30.dp)
-                    .height(17.dp)
-                    .clip(CircleShape)
-                    .background(if (autoSave) p.sheetsGreen else p.gridHeaderBg)
-                    .border(0.9.dp, if (autoSave) p.sheetsGreen else p.strongDivider, CircleShape)
-                    .clickable(onClick = onToggleAutoSave)
-                    .padding(2.dp)
-                    .testTag("ws_autosave_toggle"),
-                contentAlignment = if (autoSave) Alignment.CenterEnd else Alignment.CenterStart
-            ) {
+            if (panelConfig.showQatAutoSave) {
+                Text(
+                    text = "AutoSave",
+                    fontSize = 11.5.sp,
+                    color = p.textSecondary,
+                    fontWeight = FontWeight.Normal
+                )
+                Spacer(Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
-                        .size(12.dp)
+                        .minimumInteractiveComponentSize()
+                        .width(30.dp)
+                        .height(17.dp)
                         .clip(CircleShape)
-                        .background(if (autoSave) Color.White else p.textMuted)
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            WsQatIconBtn(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo)
-            WsQatIconBtn(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo)
-            WsQatIconBtn(Icons.Outlined.Save, "Save", onClick = onSave)
-            Box {
-                WsQatIconBtn(
-                    icon = Icons.Outlined.IosShare,
-                    desc = "Share & Export",
-                    onClick = { showShareMenu = true },
-                    testTag = "ws_qat_share_btn"
-                )
-                DropdownMenu(
-                    expanded = showShareMenu,
-                    onDismissRequest = { showShareMenu = false },
-                    containerColor = p.elevatedBg
+                        .background(if (autoSave) p.themeAccent else p.gridHeaderBg)
+                        .border(0.9.dp, if (autoSave) p.themeAccent else p.strongDivider, CircleShape)
+                        .clickable(onClick = onToggleAutoSave)
+                        .padding(2.dp)
+                        .testTag("ws_autosave_toggle"),
+                    contentAlignment = if (autoSave) Alignment.CenterEnd else Alignment.CenterStart
                 ) {
-                    WsMenuItem(
-                        text = "Share Original File",
-                        onClick = { showShareMenu = false; onShareFile() },
-                        leading = { Icon(Icons.Outlined.Description, contentDescription = null, tint = p.themeAccent, modifier = Modifier.size(15.dp)) }
-                    )
-                    WsMenuItem(
-                        text = "Share / Export as PDF",
-                        onClick = { showShareMenu = false; onShare() },
-                        leading = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(15.dp)) }
-                    )
-                    if (onOpenExportOptions != null) {
-                        WsMenuItem(
-                            text = "More Export Formats...",
-                            onClick = { showShareMenu = false; onOpenExportOptions() },
-                            leading = { Icon(Icons.Outlined.IosShare, contentDescription = null, tint = p.sheetsGreen, modifier = Modifier.size(15.dp)) }
-                        )
-                    }
-                    HorizontalDivider(thickness = 0.5.dp, color = p.divider)
-                    WsMenuItem(
-                        text = "Print Preview & Save",
-                        onClick = { showShareMenu = false; onPrint() },
-                        leading = { Icon(Icons.Outlined.Print, contentDescription = null, tint = p.textSecondary, modifier = Modifier.size(15.dp)) }
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(if (autoSave) Color.White else p.textMuted)
                     )
                 }
+                Spacer(Modifier.width(8.dp))
             }
-            WsQatIconBtn(Icons.Outlined.Print, "Print", onClick = onPrint)
-            WsQatIconBtn(Icons.Outlined.ChatBubbleOutline, "Comments", onClick = onComments)
+            if (panelConfig.showQatUndoRedo) {
+                WsQatIconBtn(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo)
+                WsQatIconBtn(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo)
+            }
+            if (panelConfig.showQatSave) {
+                WsQatIconBtn(Icons.Outlined.Save, "Save", onClick = onSave)
+            }
+            if (panelConfig.showQatShare) {
+                Box {
+                    WsQatIconBtn(
+                        icon = Icons.Outlined.IosShare,
+                        desc = "Share & Export",
+                        onClick = { showShareMenu = true },
+                        testTag = "ws_qat_share_btn"
+                    )
+                    DropdownMenu(
+                        expanded = showShareMenu,
+                        onDismissRequest = { showShareMenu = false },
+                        containerColor = p.elevatedBg
+                    ) {
+                        WsMenuItem(
+                            text = "Share Original File",
+                            onClick = { showShareMenu = false; onShareFile() },
+                            leading = { Icon(Icons.Outlined.Description, contentDescription = null, tint = p.themeAccent, modifier = Modifier.size(15.dp)) }
+                        )
+                        WsMenuItem(
+                            text = "Share / Export as PDF",
+                            onClick = { showShareMenu = false; onShare() },
+                            leading = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(15.dp)) }
+                        )
+                        if (onOpenExportOptions != null) {
+                            WsMenuItem(
+                                text = "More Export Formats...",
+                                onClick = { showShareMenu = false; onOpenExportOptions() },
+                                leading = { Icon(Icons.Outlined.IosShare, contentDescription = null, tint = p.themeAccent, modifier = Modifier.size(15.dp)) }
+                            )
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = p.divider)
+                        WsMenuItem(
+                            text = "Print Preview & Save",
+                            onClick = { showShareMenu = false; onPrint() },
+                            leading = { Icon(Icons.Outlined.Print, contentDescription = null, tint = p.textSecondary, modifier = Modifier.size(15.dp)) }
+                        )
+                    }
+                }
+            }
+            if (panelConfig.showQatPrint) {
+                WsQatIconBtn(Icons.Outlined.Print, "Print", onClick = onPrint)
+            }
+            if (panelConfig.showQatComments) {
+                WsQatIconBtn(Icons.Outlined.ChatBubbleOutline, "Comments", onClick = onComments)
+            }
 
             Spacer(Modifier.weight(1f))
 
-            WsQatIconBtn(
-                icon = if (isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                desc = "Toggle Theme",
-                onClick = onToggleDark
-            )
-            Spacer(Modifier.width(4.dp))
-            WsQatIconBtn(Icons.Outlined.Search, "Search commands", onClick = onSearch)
+            if (panelConfig.showQatThemeToggle) {
+                WsQatIconBtn(
+                    icon = if (isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                    desc = "Toggle Theme",
+                    onClick = onToggleDark
+                )
+                Spacer(Modifier.width(4.dp))
+            }
+            if (panelConfig.showQatSearch) {
+                WsQatIconBtn(Icons.Outlined.Search, "Search commands", onClick = onSearch)
+            }
         }
     }
 }
@@ -385,6 +410,7 @@ private fun WsQatIconBtn(
     val p = LocalWsPalette.current
     Box(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .size(28.dp)
             .clip(RoundedCornerShape(6.dp))
             .clickable(enabled = enabled, onClick = onClick)

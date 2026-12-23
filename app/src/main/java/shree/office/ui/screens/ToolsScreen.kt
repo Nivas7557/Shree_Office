@@ -93,6 +93,8 @@ import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
 import shree.office.ui.theme.colorToHex6
 import shree.office.ui.theme.parseThemeHexColorOrNull
+import shree.office.officesuite.WsBottomBarSizePreset
+import shree.office.officesuite.WsBottomPanelConfig
 import shree.office.viewmodel.OfficeUiState
 import shree.office.viewmodel.RibbonLayoutMode
 import java.util.Locale
@@ -134,6 +136,8 @@ fun ToolsScreen(
     onSetExcelDoubleTapWindowMs: (Int) -> Unit = {},
     onSetExcelDelayedTapMs: (Int) -> Unit = {},
     onSetSelectionTintOpacityPct: (Int) -> Unit = {},
+    onSelectBottomBarSizePreset: (WsBottomBarSizePreset) -> Unit = {},
+    onUpdateBottomPanelConfig: ((WsBottomPanelConfig) -> WsBottomPanelConfig) -> Unit = {},
     onSetShowAiFloatingBubble: (Boolean) -> Unit = {},
     onSelectDiyTheme: (String) -> Unit = {},
     onSaveDiyTheme: (CustomDiyTheme) -> Unit = {},
@@ -661,6 +665,19 @@ fun ToolsScreen(
                                         onToggleDelayedTap = { onSetTapAgainContext(!state.tapAgainContextMenuEnabled) },
                                         onChangeDelayedTapMs = onSetExcelDelayedTapMs,
                                         onChangeSelectionTintPct = onSetSelectionTintOpacityPct
+                                    )
+                                }
+
+                                item(key = "div_bottom_panels") { HairlineSectionRule(hPad) }
+
+                                // 5b) Bottom Panels Height & Optional Button Customization (core tabs/Esc/Tab/Keyboard stay always enabled)
+                                item(key = "settings_bottom_panels") {
+                                    ToolsBottomPanelsSection(
+                                        hPad = hPad,
+                                        sizePreset = state.bottomBarSizePreset,
+                                        config = state.bottomPanelConfig,
+                                        onSelectSizePreset = onSelectBottomBarSizePreset,
+                                        onUpdateConfig = onUpdateBottomPanelConfig
                                     )
                                 }
 
@@ -1801,6 +1818,186 @@ private fun ToolsExcelGesturesSection(
                         color = if (active) colors.primary else colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Bottom Panels Height Scale (Tiny..Larger) & Optional Action Customization
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ToolsBottomPanelsSection(
+    hPad: Dp,
+    sizePreset: WsBottomBarSizePreset,
+    config: WsBottomPanelConfig,
+    onSelectSizePreset: (WsBottomBarSizePreset) -> Unit,
+    onUpdateConfig: ((WsBottomPanelConfig) -> WsBottomPanelConfig) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = hPad),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        InspectorSectionHeader(
+            eyebrow = "BOTTOM PANELS & HEIGHT",
+            trailing = "${sizePreset.label} (${(sizePreset.scale * 100).roundToInt()}%)"
+        )
+
+        Text(
+            text = "Scale bottom tabs, quick bar, sheet strip & status keys without blocking canvas",
+            fontSize = 11.sp,
+            color = colors.onSurfaceVariant
+        )
+
+        // Height preset selector: Tiny, Compact, Normal (default thicker), Large, Larger
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            WsBottomBarSizePreset.entries.forEach { preset ->
+                val selected = sizePreset == preset
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(if (selected) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
+                        .border(0.65.dp, if (selected) colors.primary else crystal.hairlineBorder, CircleShape)
+                        .clickable { onSelectSizePreset(preset) }
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .testTag("settings_bottom_size_${preset.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = preset.label,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) colors.primary else colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Core always-on summary (non-removable essential controls)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.primary.copy(alpha = if (crystal.isDark) 0.10f else 0.06f))
+                .border(0.6.dp, colors.primary.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(Icons.Default.Lock, contentDescription = "Core controls always active", tint = colors.primary, modifier = Modifier.size(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Core Always-On Controls",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onSurface
+                )
+                Text(
+                    text = "Home • Open Tabs • + New • Sheet Tabs • Esc • Tab • Keyboard",
+                    fontSize = 10.sp,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2
+                )
+            }
+        }
+
+        // Toggle entire Quick Access row + individual optional QAT / Status bar items
+        OpenToggleRow(
+            title = "Quick Access Toolbar",
+            subtitle = "AutoSave, Undo/Redo, Save, Print, Comments, Search row",
+            checked = config.showQatBar,
+            testTag = "settings_bottom_qat_bar",
+            onToggle = { onUpdateConfig { it.copy(showQatBar = !it.showQatBar) } }
+        )
+
+        if (config.showQatBar) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val qatChips = listOf(
+                    Triple("AutoSave", config.showQatAutoSave) { c: WsBottomPanelConfig -> c.copy(showQatAutoSave = !c.showQatAutoSave) },
+                    Triple("Undo/Redo", config.showQatUndoRedo) { c: WsBottomPanelConfig -> c.copy(showQatUndoRedo = !c.showQatUndoRedo) },
+                    Triple("Save", config.showQatSave) { c: WsBottomPanelConfig -> c.copy(showQatSave = !c.showQatSave) },
+                    Triple("Share", config.showQatShare) { c: WsBottomPanelConfig -> c.copy(showQatShare = !c.showQatShare) },
+                    Triple("Print", config.showQatPrint) { c: WsBottomPanelConfig -> c.copy(showQatPrint = !c.showQatPrint) },
+                    Triple("Notes", config.showQatComments) { c: WsBottomPanelConfig -> c.copy(showQatComments = !c.showQatComments) },
+                    Triple("Theme", config.showQatThemeToggle) { c: WsBottomPanelConfig -> c.copy(showQatThemeToggle = !c.showQatThemeToggle) },
+                    Triple("Find", config.showQatSearch) { c: WsBottomPanelConfig -> c.copy(showQatSearch = !c.showQatSearch) }
+                )
+                qatChips.forEach { (label, active, updater) ->
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(if (active) colors.primary.copy(alpha = 0.15f) else Color.Transparent)
+                            .border(0.65.dp, if (active) colors.primary else crystal.hairlineBorder, CircleShape)
+                            .clickable { onUpdateConfig(updater) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("settings_qat_chip_${label.lowercase().replace("/", "_")}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (active) "✓ $label" else label,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) colors.primary else colors.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder.copy(alpha = 0.6f))
+
+        Text(
+            text = "Status Bar Optional Keys & Indicators",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.onSurface
+        )
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val statusChips = listOf(
+                Triple("Alt KeyTip", config.showStatusAltKey) { c: WsBottomPanelConfig -> c.copy(showStatusAltKey = !c.showStatusAltKey) },
+                Triple("View Modes", config.showStatusViewModes) { c: WsBottomPanelConfig -> c.copy(showStatusViewModes = !c.showStatusViewModes) },
+                Triple("Zoom %", config.showStatusZoomBadge) { c: WsBottomPanelConfig -> c.copy(showStatusZoomBadge = !c.showStatusZoomBadge) }
+            )
+            statusChips.forEach { (label, active, updater) ->
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(if (active) colors.primary.copy(alpha = 0.15f) else Color.Transparent)
+                        .border(0.65.dp, if (active) colors.primary else crystal.hairlineBorder, CircleShape)
+                        .clickable { onUpdateConfig(updater) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .testTag("settings_status_chip_${label.lowercase().replace(" ", "_")}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (active) "✓ $label" else label,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) colors.primary else colors.onSurfaceVariant
                     )
                 }
             }

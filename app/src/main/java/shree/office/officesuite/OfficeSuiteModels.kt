@@ -3,6 +3,7 @@ package shree.office.officesuite
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import kotlinx.serialization.Serializable
 import shree.office.engine.EvalValue
 import shree.office.engine.FormulaDependencyGraph
 import shree.office.engine.FormulaEngine
@@ -1391,3 +1392,36 @@ fun WsSheetData.computeSelectionStatus(
         "Ready"
     }
 }
+
+// Configurable height scale presets for bottom editor bars (Open Tabs, QAT, Sheet Tabs, Status Bar)
+enum class WsBottomBarSizePreset(val label: String, val scale: Float) {
+    TINY("Tiny", 0.84f),
+    COMPACT("Compact", 0.96f),
+    NORMAL("Normal", 1.15f),
+    LARGE("Large", 1.28f),
+    LARGER("Larger", 1.40f);
+
+    companion object {
+        fun fromId(id: String?): WsBottomBarSizePreset =
+            entries.find { it.name.equals(id, ignoreCase = true) } ?: NORMAL
+    }
+}
+
+// User customization toggles for optional bottom-bar buttons (mandatory Home, Open Tabs, Sheet Tabs, Esc, Tab & Keyboard toggle stay always available)
+@Serializable
+@Immutable
+data class WsBottomPanelConfig(
+    val showQatBar: Boolean = true,
+    val showQatAutoSave: Boolean = true,
+    val showQatUndoRedo: Boolean = true,
+    val showQatSave: Boolean = true,
+    val showQatShare: Boolean = true,
+    val showQatPrint: Boolean = true,
+    val showQatComments: Boolean = true,
+    val showQatThemeToggle: Boolean = true,
+    val showQatSearch: Boolean = true,
+    val showStatusAltKey: Boolean = true,
+    val showStatusViewModes: Boolean = true,
+    val showStatusZoomBadge: Boolean = true
+)
+

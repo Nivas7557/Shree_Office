@@ -73,6 +73,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import shree.office.ui.components.LocalBottomPanelConfig
 import shree.office.ui.components.LocalSelectionTintOpacityPct
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
@@ -613,10 +614,11 @@ fun OfficeSuiteEditorHost(
                     sheetsBridge.viewMode != WsSheetViewMode.NORMAL ||
                     sheetsBridge.bottomChromeVisible
 
-                // Hide AutoSave Quick Access bar when keyboard is open (Undo/Redo/Search move next to Esc/Tab/Enter)
-                // and auto-hide smoothly on downward scroll in normal view
+                val bottomPanelConfig = LocalBottomPanelConfig.current
+                // Hide AutoSave Quick Access bar when keyboard is open (Undo/Redo/Search move next to Esc/Tab)
+                // and auto-hide smoothly on downward scroll in normal view or when disabled in Settings
                 AnimatedVisibility(
-                    visible = activeSuite != WsSuiteApp.PDF && !isImeOpen && bottomTabsVisible,
+                    visible = activeSuite != WsSuiteApp.PDF && !isImeOpen && bottomTabsVisible && bottomPanelConfig.showQatBar,
                     enter = expandVertically(tween(190, easing = MotionTokens.FluidDecelEasing)) + fadeIn(tween(160)),
                     exit = shrinkVertically(tween(165, easing = MotionTokens.FluidExitEasing)) + fadeOut(tween(130))
                 ) {

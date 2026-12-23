@@ -208,6 +208,7 @@ fun WsFormulaBar(
     showQuickKeys: Boolean = false,
     onToggleQuickKeys: (() -> Unit)? = null,
     onExpandedChange: ((Boolean) -> Unit)? = null,
+    onInterceptSoftChange: ((oldText: String, newText: String, newCursor: Int) -> Pair<String, Int>?)? = null,
     modifier: Modifier = Modifier
 ) {
     val p = LocalWsPalette.current
@@ -254,15 +255,16 @@ fun WsFormulaBar(
                 .padding(horizontal = 5.dp, vertical = 0.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val isCrossSheetAddr = cellAddress.contains('!')
             Row(
                 modifier = Modifier
-                    .width(56.dp)
+                    .widthIn(min = 56.dp, max = if (isCrossSheetAddr) 104.dp else 72.dp)
                     .height(28.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(if (isOffscreenEditing) Color(0xFF2563EB).copy(alpha = 0.12f) else p.inputBg)
+                    .background(if (isOffscreenEditing || isCrossSheetAddr) p.activeTabBg else p.inputBg)
                     .border(
-                        width = if (isOffscreenEditing) 1.2.dp else 0.8.dp,
-                        color = if (isOffscreenEditing) Color(0xFF2563EB) else p.inputBorder,
+                        width = if (isOffscreenEditing || isCrossSheetAddr) 1.2.dp else 0.8.dp,
+                        color = if (isOffscreenEditing || isCrossSheetAddr) p.themeAccent else p.inputBorder,
                         shape = RoundedCornerShape(6.dp)
                     )
                     .clickable {
@@ -276,9 +278,9 @@ fun WsFormulaBar(
             ) {
                 Text(
                     cellAddress,
-                    fontSize = 11.5.sp,
-                    color = if (isOffscreenEditing) Color(0xFF2563EB) else p.textPrimary,
-                    fontWeight = if (isOffscreenEditing) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = if (isCrossSheetAddr) 10.5.sp else 11.5.sp,
+                    color = if (isOffscreenEditing || isCrossSheetAddr) p.themeAccent else p.textPrimary,
+                    fontWeight = if (isOffscreenEditing || isCrossSheetAddr) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -302,7 +304,7 @@ fun WsFormulaBar(
                     if (isRefModeActive) {
                         Box(
                             Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp))
-                                .background(p.sheetsGreen.copy(alpha = 0.14f))
+                                .background(p.themeAccent.copy(alpha = 0.14f))
                                 .clickable {
                                     val newText = formulaText + ")"
                                     onFormulaChange(newText)
@@ -310,14 +312,14 @@ fun WsFormulaBar(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(")", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
+                            Text(")", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.themeAccent)
                         }
                     }
                     Box(
                         Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCommit),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Check, contentDescription = "Commit", tint = p.sheetsGreen, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Outlined.Check, contentDescription = "Commit", tint = p.themeAccent, modifier = Modifier.size(15.dp))
                     }
                 }
                 Box(
@@ -337,7 +339,7 @@ fun WsFormulaBar(
                     .background(p.inputBg)
                     .border(
                         width = if (isRefModeActive || isExpandedBox) 1.2.dp else 0.8.dp,
-                        color = if (isRefModeActive || isExpandedBox) p.sheetsGreen else p.inputBorder,
+                        color = if (isRefModeActive || isExpandedBox) p.themeAccent else p.inputBorder,
                         shape = RoundedCornerShape(6.dp)
                     )
                     .then(if (isExpandedBox) Modifier.verticalScroll(expandScrollState) else Modifier)
@@ -359,21 +361,34 @@ fun WsFormulaBar(
                 BasicTextField(
                     value = fieldValue,
                     onValueChange = { nextTv ->
-                        val textChanged = nextTv.text != formulaText
-                        fieldValue = nextTv
-                        onCursorPosChange?.invoke(nextTv.selection.end)
-                        if (textChanged) {
-                            onFormulaChange(nextTv.text)
+                        val intercepted = if (onInterceptSoftChange != null && nextTv.text != fieldValue.text) {
+                            onInterceptSoftChange(fieldValue.text, nextTv.text, nextTv.selection.end)
+                        } else {
+                            nextTv.text to nextTv.selection.end
+                        }
+                        if (intercepted != null) {
+                            val (resolvedText, resolvedCursor) = intercepted
+                            val updatedTv = if (resolvedText == nextTv.text && resolvedCursor == nextTv.selection.end) {
+                                nextTv
+                            } else {
+                                TextFieldValue(resolvedText, TextRange(resolvedCursor.coerceIn(0, resolvedText.length)))
+                            }
+                            val textChanged = updatedTv.text != formulaText
+                            fieldValue = updatedTv
+                            onCursorPosChange?.invoke(updatedTv.selection.end)
+                            if (textChanged) {
+                                onFormulaChange(updatedTv.text)
+                            }
                         }
                     },
-                    singleLine = !isExpandedBox,
+                    singleLine = false,
                     maxLines = if (isExpandedBox) Int.MAX_VALUE else 1,
                     onTextLayout = { layout -> visualLineCount = layout.lineCount },
                     visualTransformation = formulaColorTransform,
                     textStyle = TextStyle(fontSize = 12.5.sp, lineHeight = 16.5.sp, color = p.textPrimary),
-                    cursorBrush = SolidColor(p.sheetsGreen),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { onCommit() }),
+                    cursorBrush = SolidColor(p.themeAccent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                    keyboardActions = KeyboardActions.Default,
                     modifier = Modifier
                         .fillMaxWidth()
                         .onFocusChanged {
@@ -414,8 +429,8 @@ fun WsFormulaBar(
                         .minimumInteractiveComponentSize()
                         .size(28.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (showQuickKeys) p.sheetsPillBg else p.inputBg)
-                        .border(0.8.dp, if (showQuickKeys) p.sheetsGreen else p.inputBorder, RoundedCornerShape(6.dp))
+                        .background(if (showQuickKeys) p.activeTabBg else p.inputBg)
+                        .border(0.8.dp, if (showQuickKeys) p.themeAccent else p.inputBorder, RoundedCornerShape(6.dp))
                         .clickable(onClick = onToggleQuickKeys)
                         .testTag("ws_formula_keypad_btn"),
                     contentAlignment = Alignment.Center
@@ -423,7 +438,7 @@ fun WsFormulaBar(
                     Icon(
                         imageVector = Icons.Outlined.Tune,
                         contentDescription = if (showQuickKeys) "Hide formula symbols" else "Show formula symbols",
-                        tint = if (showQuickKeys) p.sheetsGreen else p.textSecondary,
+                        tint = if (showQuickKeys) p.themeAccent else p.textSecondary,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -431,7 +446,7 @@ fun WsFormulaBar(
         }
         HorizontalDivider(
             thickness = if (elevated) 1.dp else 0.75.dp,
-            color = if (elevated) p.sheetsGreen.copy(alpha = 0.55f) else p.divider
+            color = if (elevated) p.themeAccent.copy(alpha = 0.55f) else p.divider
         )
     }
 
@@ -450,7 +465,7 @@ fun WsFormulaBar(
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = { onJumpToCell(addr.trim()); showJumpDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = p.sheetsGreen, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = p.themeAccent, contentColor = Color.White)
                 ) { Text("Go") }
             }
         }

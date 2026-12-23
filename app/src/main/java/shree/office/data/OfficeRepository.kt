@@ -22,6 +22,8 @@ import shree.office.data.cache.ShreeCacheDatabase
 import shree.office.engine.DocxLoadChunk
 import shree.office.engine.OoxmlEngine
 import shree.office.model.*
+import shree.office.officesuite.WsBottomBarSizePreset
+import shree.office.officesuite.WsBottomPanelConfig
 import shree.office.ui.theme.CustomDiyTheme
 import java.io.File
 
@@ -253,6 +255,23 @@ class OfficeRepository(private val context: Context) {
     fun getHighContrastOverlayText(): Boolean = prefs.getBoolean("high_contrast_overlay_text", true)
     fun setHighContrastOverlayText(enabled: Boolean) {
         prefs.edit().putBoolean("high_contrast_overlay_text", enabled).apply()
+    }
+
+    // Persists bottom panel height scale preset and optional button toggles
+    fun getBottomBarSizePreset(): WsBottomBarSizePreset =
+        WsBottomBarSizePreset.fromId(prefs.getString("bottom_bar_size_preset", WsBottomBarSizePreset.NORMAL.name))
+
+    fun setBottomBarSizePreset(preset: WsBottomBarSizePreset) {
+        prefs.edit().putString("bottom_bar_size_preset", preset.name).apply()
+    }
+
+    fun getBottomPanelConfig(): WsBottomPanelConfig {
+        val raw = prefs.getString("bottom_panel_config_json", null) ?: return WsBottomPanelConfig()
+        return runCatching { json.decodeFromString<WsBottomPanelConfig>(raw) }.getOrDefault(WsBottomPanelConfig())
+    }
+
+    fun setBottomPanelConfig(config: WsBottomPanelConfig) {
+        prefs.edit().putString("bottom_panel_config_json", json.encodeToString(config)).apply()
     }
 
     // Persists independent Word & Excel Ribbon modes (Essential / Pro / Custom) and Custom Pro tool IDs

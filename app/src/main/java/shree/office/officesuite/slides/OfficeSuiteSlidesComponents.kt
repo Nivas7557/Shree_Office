@@ -137,14 +137,14 @@ fun WsSlidesRibbon(
     ) {
         when (tab) {
             WsSlidesRibbonTab.HOME -> {
-                WsCollapsibleRibbonGroup("Slides", expansion.isExpanded("SLIDES"), { expansion.toggle("SLIDES") }, Icons.Outlined.Slideshow, p.slidesOrange, true) {
+                WsCollapsibleRibbonGroup("Slides", expansion.isExpanded("SLIDES"), { expansion.toggle("SLIDES") }, Icons.Outlined.Slideshow, p.themeAccent, true) {
                     WsRibbonLargeBtn("New Slide", icon = Icons.Outlined.AddBox, onClick = { onAddSlide(); onCommandExecuted() })
                     WsRibbonLargeBtn("Duplicate", icon = Icons.Outlined.AddBox, onClick = { onDuplicateSlide(); onCommandExecuted() })
                     if (canDeleteSlide) {
                         WsRibbonLargeBtn("Delete", icon = Icons.Outlined.DeleteOutline, onClick = { onDeleteSlide(); onCommandExecuted() })
                     }
                 }
-                WsCollapsibleRibbonGroup("Insert", expansion.isExpanded("INSERT"), { expansion.toggle("INSERT") }, Icons.Outlined.TextFields, p.slidesOrange, false) {
+                WsCollapsibleRibbonGroup("Insert", expansion.isExpanded("INSERT"), { expansion.toggle("INSERT") }, Icons.Outlined.TextFields, p.themeAccent, false) {
                     WsRibbonLargeBtn("Text Box", icon = Icons.Outlined.TextFields, onClick = { onAddTextBox(); onCommandExecuted() })
                     WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = { onPickPicture(); onCommandExecuted() })
                     WsRibbonLargeBtn(
@@ -153,7 +153,7 @@ fun WsSlidesRibbon(
                         menuContent = { d ->
                             WsShapesGridPopover(
                                 shapes = listOf("Badge", "Banner", "Arrow", "Callout"),
-                                accent = p.slidesOrange
+                                accent = p.themeAccent
                             ) { sh ->
                                 onAddShape(sh)
                                 onCommandExecuted()
@@ -164,34 +164,34 @@ fun WsSlidesRibbon(
                 }
             }
             WsSlidesRibbonTab.INSERT -> {
-                WsCollapsibleRibbonGroup("Content", expansion.isExpanded("CONTENT"), { expansion.toggle("CONTENT") }, Icons.Outlined.TableChart, p.slidesOrange, true) {
+                WsCollapsibleRibbonGroup("Content", expansion.isExpanded("CONTENT"), { expansion.toggle("CONTENT") }, Icons.Outlined.TableChart, p.themeAccent, true) {
                     WsRibbonLargeBtn("New Slide", icon = Icons.Outlined.AddBox, onClick = { onAddSlide(); onCommandExecuted() })
                     WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = { onAddTable(); onCommandExecuted() })
                 }
-                WsCollapsibleRibbonGroup("Media", expansion.isExpanded("MEDIA"), { expansion.toggle("MEDIA") }, Icons.Outlined.Image, p.slidesOrange, false) {
+                WsCollapsibleRibbonGroup("Media", expansion.isExpanded("MEDIA"), { expansion.toggle("MEDIA") }, Icons.Outlined.Image, p.themeAccent, false) {
                     WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = { onPickPicture(); onCommandExecuted() })
                     WsRibbonLargeBtn("Text Box", icon = Icons.Outlined.TextFields, onClick = { onAddTextBox(); onCommandExecuted() })
                 }
             }
-            WsSlidesRibbonTab.DRAW -> WsCollapsibleRibbonGroup("Ink Tools", expansion.isExpanded("INK"), { expansion.toggle("INK") }, Icons.Outlined.Palette, p.slidesOrange, false) {
+            WsSlidesRibbonTab.DRAW -> WsCollapsibleRibbonGroup("Ink Tools", expansion.isExpanded("INK"), { expansion.toggle("INK") }, Icons.Outlined.Palette, p.themeAccent, false) {
                 WsRibbonLargeBtn("Select", icon = Icons.Outlined.TextFields, active = drawTool == WsDrawTool.SELECT, onClick = { onSelectDrawTool(WsDrawTool.SELECT); onCommandExecuted() })
                 WsRibbonLargeBtn("Pen Red", customIcon = { WsPenNibIcon(Color(0xFFD24726)) }, active = drawTool == WsDrawTool.PEN_RED, onClick = { onSelectDrawTool(WsDrawTool.PEN_RED); onCommandExecuted() })
                 WsRibbonLargeBtn("Highlighter", customIcon = { WsPenNibIcon(Color(0xFFFACC15), isHighlighter = true) }, active = drawTool == WsDrawTool.HIGHLIGHTER, onClick = { onSelectDrawTool(WsDrawTool.HIGHLIGHTER); onCommandExecuted() })
                 WsRibbonLargeBtn("Eraser", customIcon = { WsEraserIcon() }, active = drawTool == WsDrawTool.ERASER, onClick = { onSelectDrawTool(WsDrawTool.ERASER); onCommandExecuted() })
             }
-            WsSlidesRibbonTab.DESIGN -> WsCollapsibleRibbonGroup("Themes", expansion.isExpanded("THEMES"), { expansion.toggle("THEMES") }, Icons.Outlined.Palette, p.slidesOrange, false) {
+            WsSlidesRibbonTab.DESIGN -> WsCollapsibleRibbonGroup("Themes", expansion.isExpanded("THEMES"), { expansion.toggle("THEMES") }, Icons.Outlined.Palette, p.themeAccent, false) {
                 WsRibbonLargeBtn("Clean\nLight", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFFFFF, 0xFF1F2937, 0xFFD24726); onCommandExecuted() })
                 WsRibbonLargeBtn("Midnight\nDark", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF0F172A, 0xFFF8FAFC, 0xFF38BDF8); onCommandExecuted() })
                 WsRibbonLargeBtn("Royal\nIndigo", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF1E1B4B, 0xFFF8FAFC, 0xFFA78BFA); onCommandExecuted() })
                 WsRibbonLargeBtn("Forest\nGreen", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF064E3B, 0xFFF0FDF4, 0xFF34D399); onCommandExecuted() })
                 WsRibbonLargeBtn("Warm\nSunset", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFF7ED, 0xFF7C2D12, 0xFFEA580C); onCommandExecuted() })
             }
-            WsSlidesRibbonTab.TRANSITIONS -> WsCollapsibleRibbonGroup("Transitions", expansion.isExpanded("EFFECTS"), { expansion.toggle("EFFECTS") }, Icons.Outlined.Slideshow, p.slidesOrange, false) {
+            WsSlidesRibbonTab.TRANSITIONS -> WsCollapsibleRibbonGroup("Transitions", expansion.isExpanded("EFFECTS"), { expansion.toggle("EFFECTS") }, Icons.Outlined.Slideshow, p.themeAccent, false) {
                 WsSlideTransition.entries.forEach { tr ->
                     WsRibbonLargeBtn(tr.label, icon = Icons.Outlined.Slideshow, active = transition == tr, onClick = { onSetTransition(tr); onCommandExecuted() })
                 }
             }
-            WsSlidesRibbonTab.SLIDE_SHOW -> WsCollapsibleRibbonGroup("Play", expansion.isExpanded("PLAY"), { expansion.toggle("PLAY") }, Icons.Outlined.PlayArrow, p.slidesOrange, false) {
+            WsSlidesRibbonTab.SLIDE_SHOW -> WsCollapsibleRibbonGroup("Play", expansion.isExpanded("PLAY"), { expansion.toggle("PLAY") }, Icons.Outlined.PlayArrow, p.themeAccent, false) {
                 WsRibbonLargeBtn("From\nBeginning", icon = Icons.Outlined.PlayArrow, onClick = { onStartSlideshow(); onCommandExecuted() })
             }
             WsSlidesRibbonTab.FILE -> Unit
@@ -458,7 +458,7 @@ fun WsSlidesCanvas(
                             .springPressScale()
                             .clip(RoundedCornerShape(6.dp))
                             .background(bg)
-                            .border(if (idx == activeIndex) 2.dp else 0.8.dp, if (idx == activeIndex) p.slidesOrange else p.strongDivider, RoundedCornerShape(6.dp))
+                            .border(if (idx == activeIndex) 2.dp else 0.8.dp, if (idx == activeIndex) p.themeAccent else p.strongDivider, RoundedCornerShape(6.dp))
                             .combinedClickable(
                                 onClick = { onSelectSlide(idx) },
                                 onLongClick = { if (onMoveSlide != null && slides.size > 1) thumbContextIdx = idx }
@@ -506,11 +506,11 @@ fun WsSlidesCanvas(
                                 "Select",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = p.slidesOrange,
+                                color = p.themeAccent,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
-                                    .background(p.slidesOrange.copy(alpha = 0.14f))
+                                    .background(p.themeAccent.copy(alpha = 0.14f))
                                     .clickable { onSelectSlide(idx); thumbContextIdx = null }
                                     .padding(horizontal = 9.dp, vertical = 4.dp)
                             )

@@ -369,7 +369,7 @@ private fun WsSheetsHomeContent(
                 expanded = expansion.isExpanded("CLIP"),
                 onToggle = { expansion.toggle("CLIP") },
                 icon = Icons.Outlined.ContentPaste,
-                accent = p.sheetsGreen,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 if (on("x_home_paste")) {
@@ -381,7 +381,7 @@ private fun WsSheetsHomeContent(
                         onDismiss = { showPasteMenu = false },
                         onClick = { showPasteMenu = true },
                         menuContent = { dismiss ->
-                            WsPastePopover(accent = p.sheetsGreen) { mode ->
+                            WsPastePopover(accent = p.themeAccent) { mode ->
                                 onPasteMode(mode)
                                 dismiss()
                             }
@@ -414,7 +414,7 @@ private fun WsSheetsHomeContent(
                 expanded = expansion.isExpanded("FONT"),
                 onToggle = { expansion.toggle("FONT") },
                 icon = Icons.Outlined.TextFields,
-                accent = p.sheetsGreen,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -461,7 +461,7 @@ private fun WsSheetsHomeContent(
                             Box {
                                 WsRibbonTinyIconBtn(icon = Icons.Outlined.BorderAll, hasDropdown = true, active = activeStyle.borderMode != WsBorderMode.NONE || activeStyle.borderAll, onClick = { showBorderMenu = true })
                                 DropdownMenu(expanded = showBorderMenu, onDismissRequest = { showBorderMenu = false }, containerColor = p.elevatedBg) {
-                                    WsBorderPopover(currentMode = activeStyle.borderMode, accent = p.sheetsGreen) { mode ->
+                                    WsBorderPopover(currentMode = activeStyle.borderMode, accent = p.themeAccent) { mode ->
                                         onUpdateStyle { copy(borderAll = mode != WsBorderMode.NONE && mode != WsBorderMode.BOTTOM, borderMode = mode) }
                                         showBorderMenu = false
                                     }
@@ -515,7 +515,7 @@ private fun WsSheetsHomeContent(
                 expanded = expansion.isExpanded("ALIGN"),
                 onToggle = { expansion.toggle("ALIGN") },
                 icon = Icons.AutoMirrored.Outlined.FormatAlignLeft,
-                accent = p.sheetsGreen,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -564,7 +564,7 @@ private fun WsSheetsHomeContent(
                             Box {
                                 WsRibbonMiniRowBtn(label = "Merge & Center", icon = Icons.AutoMirrored.Outlined.MergeType, hasDropdown = true, onClick = { showMergeMenu = true })
                                 DropdownMenu(expanded = showMergeMenu, onDismissRequest = { showMergeMenu = false }, containerColor = p.elevatedBg) {
-                                    WsMergePopover(accent = p.sheetsGreen) { act ->
+                                    WsMergePopover(accent = p.themeAccent) { act ->
                                         onMergeAction(act)
                                         showMergeMenu = false
                                     }
@@ -581,7 +581,7 @@ private fun WsSheetsHomeContent(
                 expanded = expansion.isExpanded("NUM"),
                 onToggle = { expansion.toggle("NUM") },
                 icon = Icons.Outlined.Calculate,
-                accent = p.sheetsGreen,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -627,7 +627,7 @@ private fun WsSheetsHomeContent(
                 expanded = expansion.isExpanded("STYLE"),
                 onToggle = { expansion.toggle("STYLE") },
                 icon = Icons.Outlined.Palette,
-                accent = p.sheetsGreen,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 if (on("x_home_cond_fmt")) {
@@ -639,7 +639,7 @@ private fun WsSheetsHomeContent(
                         onDismiss = { showCondMenu = false },
                         onClick = { showCondMenu = true },
                         menuContent = { dismiss ->
-                            WsCondFormatPopover(accent = p.sheetsGreen) { rule ->
+                            WsCondFormatPopover(accent = p.themeAccent) { rule ->
                                 onCondRule(rule)
                                 dismiss()
                             }
@@ -655,7 +655,7 @@ private fun WsSheetsHomeContent(
                         onDismiss = { showTableMenu = false },
                         onClick = { showTableMenu = true },
                         menuContent = { dismiss ->
-                            WsTableStylePopover(accent = p.sheetsGreen) { hBg, hFg, sBg ->
+                            WsTableStylePopover(accent = p.themeAccent) { hBg, hFg, sBg ->
                                 onFormatTable(hBg, hFg, sBg)
                                 dismiss()
                             }
@@ -671,7 +671,7 @@ private fun WsSheetsHomeContent(
                         onDismiss = { showStylesMenu = false },
                         onClick = { showStylesMenu = true },
                         menuContent = { dismiss ->
-                            WsCellStylePopover(accent = p.sheetsGreen) { transform ->
+                            WsCellStylePopover(accent = p.themeAccent) { transform ->
                                 onUpdateStyle(transform)
                                 dismiss()
                             }
@@ -686,7 +686,7 @@ private fun WsSheetsHomeContent(
                 expanded = expansion.isExpanded("CELL"),
                 onToggle = { expansion.toggle("CELL") },
                 icon = Icons.Outlined.GridOn,
-                accent = p.sheetsGreen,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -735,7 +735,7 @@ private fun WsSheetsHomeContent(
                 expanded = expansion.isExpanded("EDIT"),
                 onToggle = { expansion.toggle("EDIT") },
                 icon = Icons.Outlined.AutoFixHigh,
-                accent = p.sheetsGreen,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 if (on("x_home_autosum") || on("x_home_fill") || on("x_home_clear_all")) {
@@ -744,7 +744,7 @@ private fun WsSheetsHomeContent(
                             Box {
                                 WsRibbonMiniRowBtn("AutoSum", leadingText = "Σ", hasDropdown = true, onClick = { showAutoSumMenu = true })
                                 DropdownMenu(expanded = showAutoSumMenu, onDismissRequest = { showAutoSumMenu = false }, containerColor = p.elevatedBg) {
-                                    WsAutoSumPopover(accent = p.sheetsGreen, onPickFn = { fn ->
+                                    WsAutoSumPopover(accent = p.themeAccent, onPickFn = { fn ->
                                         onInsertFunction("AUTO_$fn")
                                         showAutoSumMenu = false
                                     })
@@ -841,11 +841,11 @@ private fun WsSheetsInsertContent(
     sections.forEachIndexed { idx, key ->
         val divAfter = idx < sections.lastIndex
         when (key) {
-            "TBL" -> WsCollapsibleRibbonGroup("Tables", expansion.isExpanded("TBL"), { expansion.toggle("TBL") }, Icons.Outlined.TableChart, p.sheetsGreen, divAfter) {
+            "TBL" -> WsCollapsibleRibbonGroup("Tables", expansion.isExpanded("TBL"), { expansion.toggle("TBL") }, Icons.Outlined.TableChart, p.themeAccent, divAfter) {
                 if (on("x_ins_pivot")) WsRibbonLargeBtn("PivotTable", icon = Icons.Outlined.PivotTableChart, onClick = { onInsertAction("PIVOT") })
                 if (on("x_ins_table")) WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = { onInsertAction("TABLE") })
             }
-            "ILL" -> WsCollapsibleRibbonGroup("Media", expansion.isExpanded("ILL"), { expansion.toggle("ILL") }, Icons.Outlined.Image, p.sheetsGreen, divAfter) {
+            "ILL" -> WsCollapsibleRibbonGroup("Media", expansion.isExpanded("ILL"), { expansion.toggle("ILL") }, Icons.Outlined.Image, p.themeAccent, divAfter) {
                 if (on("x_ins_pictures")) WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = { onInsertAction("PICTURE_PICK") })
                 if (on("x_ins_shapes")) {
                     WsRibbonLargeBtn(
@@ -854,7 +854,7 @@ private fun WsSheetsInsertContent(
                         menuContent = { d ->
                             WsShapesGridPopover(
                                 shapes = listOf("Rectangle", "Rounded Box", "Circle", "Arrow", "Callout"),
-                                accent = p.sheetsGreen
+                                accent = p.themeAccent
                             ) { s -> onInsertAction("SHAPE:$s"); d() }
                         }
                     )
@@ -867,13 +867,13 @@ private fun WsSheetsInsertContent(
                             WsSymbolGridPopover(
                                 title = "Status Icons",
                                 items = listOf("✓" to "Check", "★" to "Star", "⚑" to "Flag", "↗" to "Trend", "⚠" to "Alert", "●" to "Dot", "▲" to "Up", "▼" to "Down"),
-                                accent = p.sheetsGreen
+                                accent = p.themeAccent
                             ) { sym -> onInsertSymbol(sym); d() }
                         }
                     )
                 }
             }
-            "CHT" -> WsCollapsibleRibbonGroup("Charts", expansion.isExpanded("CHT"), { expansion.toggle("CHT") }, Icons.AutoMirrored.Outlined.ShowChart, p.sheetsGreen, divAfter) {
+            "CHT" -> WsCollapsibleRibbonGroup("Charts", expansion.isExpanded("CHT"), { expansion.toggle("CHT") }, Icons.AutoMirrored.Outlined.ShowChart, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn("Column\nChart", icon = Icons.AutoMirrored.Outlined.ShowChart, onClick = { onInsertChart(WsChartType.COLUMN) })
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -892,11 +892,11 @@ private fun WsSheetsInsertContent(
                     }
                 }
             }
-            "SPK" -> WsCollapsibleRibbonGroup("Filters", expansion.isExpanded("SPK"), { expansion.toggle("SPK") }, Icons.Outlined.FilterAlt, p.sheetsGreen, divAfter) {
+            "SPK" -> WsCollapsibleRibbonGroup("Filters", expansion.isExpanded("SPK"), { expansion.toggle("SPK") }, Icons.Outlined.FilterAlt, p.themeAccent, divAfter) {
                 if (on("x_ins_sparkline")) WsRibbonLargeBtn("Sparklines", icon = Icons.AutoMirrored.Outlined.ShowChart, onClick = { onInsertAction("SPARKLINE") })
                 if (on("x_ins_slicer")) WsRibbonLargeBtn("Slicer", icon = Icons.Outlined.FilterAlt, onClick = { onInsertAction("SLICER") })
             }
-            "CTL" -> WsCollapsibleRibbonGroup("Controls", expansion.isExpanded("CTL"), { expansion.toggle("CTL") }, Icons.Outlined.Link, p.sheetsGreen, divAfter) {
+            "CTL" -> WsCollapsibleRibbonGroup("Controls", expansion.isExpanded("CTL"), { expansion.toggle("CTL") }, Icons.Outlined.Link, p.themeAccent, divAfter) {
                 if (on("x_ins_controls")) {
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         WsRibbonMiniRowBtn("Button", icon = Icons.Outlined.AddBox, onClick = { onInsertAction("CTRL_BUTTON") })
@@ -908,7 +908,7 @@ private fun WsSheetsInsertContent(
                 if (on("x_ins_hyperlink")) WsRibbonLargeBtn("Link", icon = Icons.Outlined.Link, onClick = { onInsertAction("LINK") })
                 if (on("x_ins_comment")) WsRibbonLargeBtn("Note", icon = Icons.AutoMirrored.Outlined.Comment, onClick = { onInsertAction("COMMENT") })
             }
-            "TXT" -> WsCollapsibleRibbonGroup("Text", expansion.isExpanded("TXT"), { expansion.toggle("TXT") }, Icons.Outlined.TextFields, p.sheetsGreen, divAfter) {
+            "TXT" -> WsCollapsibleRibbonGroup("Text", expansion.isExpanded("TXT"), { expansion.toggle("TXT") }, Icons.Outlined.TextFields, p.themeAccent, divAfter) {
                 if (on("x_ins_textbox")) WsRibbonLargeBtn("Text\nBox", icon = Icons.Outlined.TextFields, onClick = { onInsertAction("TEXTBOX") })
                 if (on("x_ins_hdr_ftr")) WsRibbonLargeBtn("Header &\nFooter", icon = Icons.Outlined.TableRows, onClick = { onInsertAction("HEADER_FOOTER") })
                 if (on("x_ins_equation")) WsRibbonLargeBtn("Equation", icon = Icons.Outlined.Functions, onClick = { onInsertAction("EQUATION") })
@@ -920,7 +920,7 @@ private fun WsSheetsInsertContent(
                             WsSymbolGridPopover(
                                 title = "Math & Currency Symbols",
                                 items = listOf("₹" to "INR", "€" to "EUR", "£" to "GBP", "±" to "PlusMin", "×" to "Mul", "÷" to "Div", "π" to "Pi", "Ω" to "Ohm", "∑" to "Sum", "√" to "Root", "°" to "Deg", "≈" to "Approx"),
-                                accent = p.sheetsGreen
+                                accent = p.themeAccent
                             ) { sym -> onInsertSymbol(sym); d() }
                         }
                     )
@@ -943,7 +943,7 @@ private fun WsSheetsDrawContent(
     val showConvert = on("x_draw_ink_shape")
 
     if (showPens) {
-        WsCollapsibleRibbonGroup("Drawing", expansion.isExpanded("DRAW"), { expansion.toggle("DRAW") }, Icons.Outlined.Brush, p.sheetsGreen, showConvert) {
+        WsCollapsibleRibbonGroup("Drawing", expansion.isExpanded("DRAW"), { expansion.toggle("DRAW") }, Icons.Outlined.Brush, p.themeAccent, showConvert) {
             WsRibbonLargeBtn("Select\nObjects", icon = Icons.Outlined.NearMe, active = activeTool == WsDrawTool.SELECT, onClick = { onSelectTool(WsDrawTool.SELECT) })
             WsRibbonLargeBtn("Pen\nBlue", customIcon = { WsPenNibIcon(Color(0xFF2563EB)) }, active = activeTool == WsDrawTool.PEN_BLUE, onClick = { onSelectTool(WsDrawTool.PEN_BLUE) })
             WsRibbonLargeBtn("Pen\nBlack", customIcon = { WsPenNibIcon(Color(0xFF1F2937)) }, active = activeTool == WsDrawTool.PEN_BLACK, onClick = { onSelectTool(WsDrawTool.PEN_BLACK) })
@@ -953,7 +953,7 @@ private fun WsSheetsDrawContent(
         }
     }
     if (showConvert) {
-        WsCollapsibleRibbonGroup("Convert", expansion.isExpanded("CONV"), { expansion.toggle("CONV") }, Icons.Outlined.Gesture, p.sheetsGreen, false) {
+        WsCollapsibleRibbonGroup("Convert", expansion.isExpanded("CONV"), { expansion.toggle("CONV") }, Icons.Outlined.Gesture, p.themeAccent, false) {
             WsRibbonLargeBtn("Ink to\nShape", icon = Icons.Outlined.Gesture, active = activeTool == WsDrawTool.INK_TO_SHAPE, onClick = { onSelectTool(WsDrawTool.INK_TO_SHAPE) })
         }
     }
@@ -1017,7 +1017,7 @@ private fun WsColorSwatchGrid(
                     modifier = Modifier
                         .size(16.dp)
                         .background(col, RoundedCornerShape(2.dp))
-                        .border(if (isSel) 1.5.dp else 0.55.dp, if (isSel) p.sheetsGreen else p.strongDivider, RoundedCornerShape(2.dp))
+                        .border(if (isSel) 1.5.dp else 0.55.dp, if (isSel) p.themeAccent else p.strongDivider, RoundedCornerShape(2.dp))
                         .clickable { onPick(col) }
                 )
             }
@@ -1033,7 +1033,7 @@ private fun WsColorSwatchGrid(
                             modifier = Modifier
                                 .size(16.dp, 13.dp)
                                 .background(col, RoundedCornerShape(1.5.dp))
-                                .border(if (isSel) 1.4.dp else 0.35.dp, if (isSel) p.sheetsGreen else p.divider, RoundedCornerShape(1.5.dp))
+                                .border(if (isSel) 1.4.dp else 0.35.dp, if (isSel) p.themeAccent else p.divider, RoundedCornerShape(1.5.dp))
                                 .clickable { onPick(col) }
                         )
                     }
@@ -1049,7 +1049,7 @@ private fun WsColorSwatchGrid(
                     modifier = Modifier
                         .size(16.dp)
                         .background(col, RoundedCornerShape(2.dp))
-                        .border(if (isSel) 1.5.dp else 0.55.dp, if (isSel) p.sheetsGreen else p.strongDivider, RoundedCornerShape(2.dp))
+                        .border(if (isSel) 1.5.dp else 0.55.dp, if (isSel) p.themeAccent else p.strongDivider, RoundedCornerShape(2.dp))
                         .clickable { onPick(col) }
                 )
             }

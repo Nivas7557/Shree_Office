@@ -120,27 +120,52 @@ fun wsPaletteFromCrystal(
     val headerSelectedAlpha = (tintAlpha * 1.15f).coerceIn(0.02f, 0.34f)
 
     if (!glossy) {
-        return if (isDark) DarkWsPalette.copy(
-            themeAccent = accent,
-            chromeBg = lerp(DarkWsPalette.chromeBg, startTint, 0.12f),
-            chromeBrush = Brush.horizontalGradient(
-                listOf(lerp(DarkWsPalette.chromeBg, startTint, 0.12f), lerp(DarkWsPalette.chromeBg, endTint, 0.08f))
-            ),
-            surfaceBg = lerp(DarkWsPalette.surfaceBg, startTint, 0.10f),
-            elevatedBg = lerp(DarkWsPalette.elevatedBg, startTint, 0.12f),
-            glassPopoverBg = crystal.glassPopoverBg,
-            glassRimColor = crystal.glassRimColor,
-            gridHeaderSelectedBg = accent.copy(alpha = headerSelectedAlpha),
-            selectionTint = accent.copy(alpha = tintAlpha),
-            statusBarBg = lerp(DarkWsPalette.statusBarBg, endTint, 0.10f)
-        )
-        else LightWsPalette.copy(
-            themeAccent = accent,
-            glassPopoverBg = crystal.glassPopoverBg,
-            glassRimColor = crystal.glassRimColor,
-            gridHeaderSelectedBg = accent.copy(alpha = headerSelectedAlpha),
-            selectionTint = accent.copy(alpha = tintAlpha)
-        )
+        return if (isDark) {
+            val chromeTop = lerp(DarkWsPalette.chromeBg, startTint, 0.16f)
+            val chromeBot = lerp(DarkWsPalette.chromeBg, endTint, 0.12f)
+            val ribbonTop = lerp(DarkWsPalette.ribbonBg, startTint, 0.14f)
+            val ribbonBot = lerp(DarkWsPalette.ribbonBg, endTint, 0.10f)
+            DarkWsPalette.copy(
+                themeAccent = accent,
+                chromeBg = chromeTop,
+                chromeBrush = Brush.horizontalGradient(listOf(chromeTop, chromeBot)),
+                ribbonBg = ribbonTop,
+                ribbonBrush = Brush.verticalGradient(listOf(ribbonTop, ribbonBot)),
+                ribbonBorder = lerp(DarkWsPalette.ribbonBorder, accent, 0.24f),
+                activeTabBg = accent.copy(alpha = 0.22f),
+                surfaceBg = lerp(DarkWsPalette.surfaceBg, startTint, 0.10f),
+                elevatedBg = lerp(DarkWsPalette.elevatedBg, startTint, 0.14f),
+                glassPopoverBg = crystal.glassPopoverBg,
+                glassRimColor = crystal.glassRimColor,
+                gridHeaderSelectedBg = accent.copy(alpha = headerSelectedAlpha),
+                selectionTint = accent.copy(alpha = tintAlpha),
+                inputBorder = lerp(DarkWsPalette.inputBorder, accent, 0.24f),
+                sheetsPillBg = accent.copy(alpha = 0.22f),
+                statusBarBg = chromeBot
+            )
+        } else {
+            val chromeTop = lerp(LightWsPalette.chromeBg, startTint, 0.10f)
+            val chromeBot = lerp(LightWsPalette.chromeBg, endTint, 0.08f)
+            val ribbonTop = lerp(Color.White, startTint, 0.05f)
+            val ribbonBot = lerp(Color.White, endTint, 0.07f)
+            LightWsPalette.copy(
+                themeAccent = accent,
+                chromeBg = chromeTop,
+                chromeBrush = Brush.horizontalGradient(listOf(chromeTop, chromeBot)),
+                ribbonBg = ribbonTop,
+                ribbonBrush = Brush.verticalGradient(listOf(ribbonTop, ribbonBot)),
+                ribbonBorder = lerp(LightWsPalette.ribbonBorder, accent, 0.22f),
+                activeTabBg = accent.copy(alpha = 0.14f),
+                elevatedBg = lerp(Color.White, startTint, 0.04f),
+                glassPopoverBg = crystal.glassPopoverBg,
+                glassRimColor = crystal.glassRimColor,
+                gridHeaderSelectedBg = accent.copy(alpha = headerSelectedAlpha),
+                selectionTint = accent.copy(alpha = tintAlpha),
+                inputBorder = lerp(LightWsPalette.inputBorder, accent, 0.24f),
+                sheetsPillBg = accent.copy(alpha = 0.13f),
+                statusBarBg = chromeBot
+            )
+        }
     }
 
     return if (isDark) {
@@ -148,7 +173,7 @@ fun wsPaletteFromCrystal(
         val chromeBot = lerp(Color(0xFF0E1420), endTint, 0.22f)
         val ribbonTop = lerp(Color(0xFF1A2233), startTint, 0.22f).copy(alpha = 0.90f)
         val ribbonBot = lerp(Color(0xFF141B29), endTint, 0.16f).copy(alpha = 0.94f)
-        val border = Color.White.copy(alpha = 0.14f)
+        val border = lerp(Color.White.copy(alpha = 0.16f), accent, 0.24f)
         DarkWsPalette.copy(
             isGlossy = true,
             themeAccent = accent,
@@ -172,15 +197,16 @@ fun wsPaletteFromCrystal(
             gridTextSecondary = Color(0xFF475569),
             selectionTint = accent.copy(alpha = tintAlpha),
             inputBg = lerp(Color(0xFF101827), startTint, 0.18f).copy(alpha = 0.88f),
-            inputBorder = Color.White.copy(alpha = 0.16f),
+            inputBorder = lerp(Color.White.copy(alpha = 0.18f), accent, 0.28f),
+            sheetsPillBg = accent.copy(alpha = 0.24f),
             statusBarBg = chromeBot
         )
     } else {
         val chromeTop = lerp(Color(0xFFF1F5F9), startTint, 0.15f)
         val chromeBot = lerp(Color(0xFFEEF2F7), endTint, 0.10f)
         val ribbonTop = Color.White.copy(alpha = 0.90f)
-        val ribbonBot = lerp(Color.White, endTint, 0.05f).copy(alpha = 0.92f)
-        val border = lerp(Color(0xFFCBD5E1), accent, 0.22f).copy(alpha = 0.72f)
+        val ribbonBot = lerp(Color.White, endTint, 0.08f).copy(alpha = 0.92f)
+        val border = lerp(Color(0xFFCBD5E1), accent, 0.24f).copy(alpha = 0.76f)
         LightWsPalette.copy(
             isGlossy = true,
             themeAccent = accent,
@@ -202,7 +228,8 @@ fun wsPaletteFromCrystal(
             gridLine = Color(0xFFE5E7EB),
             selectionTint = accent.copy(alpha = tintAlpha),
             inputBg = Color.White.copy(alpha = 0.92f),
-            inputBorder = lerp(Color(0xFFD1D5DB), accent, 0.22f),
+            inputBorder = lerp(Color(0xFFD1D5DB), accent, 0.26f),
+            sheetsPillBg = accent.copy(alpha = 0.15f),
             statusBarBg = chromeBot
         )
     }

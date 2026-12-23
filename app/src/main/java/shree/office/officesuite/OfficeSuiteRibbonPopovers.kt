@@ -175,7 +175,7 @@ fun WsPastePopover(
                 if (includePlainAndDuplicate) {
                     Text("⧉", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.textPrimary)
                 } else {
-                    Text("fx", fontSize = 12.sp, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic, color = p.sheetsGreen)
+                    Text("fx", fontSize = 12.sp, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic, color = accent)
                 }
             }
             if (!includePlainAndDuplicate) {

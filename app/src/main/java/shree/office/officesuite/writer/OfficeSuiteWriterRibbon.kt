@@ -177,7 +177,7 @@ private fun WsWriterHomeRibbonRow(
                 expanded = expansion.isExpanded("CLIP"),
                 onToggle = { expansion.toggle("CLIP") },
                 icon = Icons.Outlined.ContentPaste,
-                accent = p.writerBlue,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 if (on("w_home_paste")) {
@@ -185,7 +185,7 @@ private fun WsWriterHomeRibbonRow(
                         label = "Paste", customIcon = { WsPasteIcon(size = 24.dp) }, hasDropdown = true,
                         expanded = openMenu == "clip", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("clip") },
                         menuContent = { d ->
-                            WsPastePopover(includePlainAndDuplicate = true, accent = p.writerBlue) { mode ->
+                            WsPastePopover(includePlainAndDuplicate = true, accent = p.themeAccent) { mode ->
                                 when (mode) {
                                     "DUPLICATE" -> uiState.onDuplicateActiveBlock()
                                     "PASTE_PLAIN" -> uiState.onClipboard("PASTE_PLAIN")
@@ -222,7 +222,7 @@ private fun WsWriterHomeRibbonRow(
                 expanded = expansion.isExpanded("FONT"),
                 onToggle = { expansion.toggle("FONT") },
                 icon = Icons.Outlined.TextFields,
-                accent = p.writerBlue,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -304,7 +304,7 @@ private fun WsWriterHomeRibbonRow(
                                         title = "Text Highlight",
                                         swatches = WsWriterHighlightColors.filter { it.hex.isNotEmpty() }.map { it.hex to it.color },
                                         selectedHex = st.highlightColorHex,
-                                        accent = p.writerBlue,
+                                        accent = p.themeAccent,
                                         allowAutoClear = true
                                     ) { hex ->
                                         uiState.onUpdateBlockStyle { copy(highlightColorHex = hex) }
@@ -316,7 +316,7 @@ private fun WsWriterHomeRibbonRow(
                         }
                         if (on("w_home_font_color")) {
                             Box {
-                                val inkBar = hexToColor(st.textColorHex) ?: p.writerBlue
+                                val inkBar = hexToColor(st.textColorHex) ?: p.themeAccent
                                 WsRibbonTinyIconBtn(glyph = "A", glyphBold = true, underlineBarColor = inkBar, hasDropdown = true) { onSetOpenMenu("font_clr") }
                                 DropdownMenu(
                                     expanded = openMenu == "font_clr",
@@ -327,7 +327,7 @@ private fun WsWriterHomeRibbonRow(
                                         title = "Font Ink Color",
                                         swatches = WsWriterInkColors.filter { it.hex.isNotEmpty() }.map { it.hex to it.color },
                                         selectedHex = st.textColorHex,
-                                        accent = p.writerBlue,
+                                        accent = p.themeAccent,
                                         allowAutoClear = true
                                     ) { hex ->
                                         uiState.onUpdateBlockStyle { copy(textColorHex = hex) }
@@ -347,7 +347,7 @@ private fun WsWriterHomeRibbonRow(
                 expanded = expansion.isExpanded("PARA"),
                 onToggle = { expansion.toggle("PARA") },
                 icon = Icons.AutoMirrored.Outlined.FormatAlignLeft,
-                accent = p.writerBlue,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -395,7 +395,7 @@ private fun WsWriterHomeRibbonRow(
                                         hasBorder = st.paragraphBorder,
                                         hasShading = st.paragraphShadingHex.isNotBlank(),
                                         hasPageBorder = uiState.doc.pageSetup.showPageBorder,
-                                        accent = p.writerBlue,
+                                        accent = p.themeAccent,
                                         onSetSpacing = { v -> uiState.onUpdateBlockStyle { copy(lineSpacing = v) }; uiState.onCommandExecuted(); d() },
                                         onAddSpaceAfter = { uiState.onUpdateBlockStyle { copy(spaceAfterDp = (spaceAfterDp + 6).coerceAtMost(36)) }; uiState.onCommandExecuted(); d() },
                                         onRemoveSpaceAfter = { uiState.onUpdateBlockStyle { copy(spaceAfterDp = 0) }; uiState.onCommandExecuted(); d() },
@@ -434,7 +434,7 @@ private fun WsWriterHomeRibbonRow(
                 expanded = expansion.isExpanded("STYLE"),
                 onToggle = { expansion.toggle("STYLE") },
                 icon = Icons.Outlined.Palette,
-                accent = p.writerBlue,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -448,13 +448,13 @@ private fun WsWriterHomeRibbonRow(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(if (sel) p.writerPillBg else p.inputBg)
-                                .border(if (sel) 1.dp else 0.7.dp, if (sel) p.writerBlue else p.divider, RoundedCornerShape(6.dp))
+                                .background(if (sel) p.activeTabBg else p.inputBg)
+                                .border(if (sel) 1.dp else 0.7.dp, if (sel) p.themeAccent else p.divider, RoundedCornerShape(6.dp))
                                 .clickable { uiState.onApplyBlockType(bt) }
                                 .padding(horizontal = 8.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(shortLbl, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) p.writerBlue else p.textPrimary)
+                            Text(shortLbl, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) p.themeAccent else p.textPrimary)
                         }
                     }
                 }
@@ -463,7 +463,7 @@ private fun WsWriterHomeRibbonRow(
                         label = "Styles", icon = Icons.Outlined.TextFields, hasDropdown = true,
                         expanded = openMenu == "styles", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("styles") },
                         menuContent = { d ->
-                            WsWriterStylesGalleryPopover(activeType = activeBlock.type, accent = p.writerBlue) { bt ->
+                            WsWriterStylesGalleryPopover(activeType = activeBlock.type, accent = p.themeAccent) { bt ->
                                 uiState.onApplyBlockType(bt)
                                 uiState.onCommandExecuted()
                                 d()
@@ -479,7 +479,7 @@ private fun WsWriterHomeRibbonRow(
                 expanded = expansion.isExpanded("EDIT"),
                 onToggle = { expansion.toggle("EDIT") },
                 icon = Icons.Outlined.Search,
-                accent = p.writerBlue,
+                accent = p.themeAccent,
                 showDividerAfter = divAfter
             ) {
                 if (on("w_home_find") || on("w_home_replace")) {

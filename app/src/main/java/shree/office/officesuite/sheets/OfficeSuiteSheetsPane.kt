@@ -109,7 +109,7 @@ internal fun WsSheetsWorkspacePane(
                     true
                 }
                 Key.Tab -> {
-                    if (ev.isShiftPressed || bridge.stickyShift) bridge.performShiftTabKey()
+                    if (ev.isShiftPressed) bridge.performShiftTabKey()
                     else bridge.performTabKey()
                     true
                 }
@@ -120,11 +120,6 @@ internal fun WsSheetsWorkspacePane(
                     ev.isAltPressed && !ev.isCtrlPressed && ch != null -> {
                         bridge.executeAltKeyTip(ch)
                     }
-                    bridge.stickyCtrl && ch != null -> {
-                        val ok = bridge.executeCtrlShortcut(ch)
-                        bridge.stickyCtrl = false
-                        ok
-                    }
                     bridge.stickyAlt && ch != null -> {
                         val ok = bridge.executeAltKeyTip(ch)
                         if (!ok) {
@@ -134,10 +129,10 @@ internal fun WsSheetsWorkspacePane(
                         ok
                     }
                     !editingText -> when (ev.key) {
-                        Key.DirectionUp -> { bridge.moveSelectionByArrow(-1, 0, ev.isShiftPressed || bridge.stickyShift); true }
-                        Key.DirectionDown -> { bridge.moveSelectionByArrow(1, 0, ev.isShiftPressed || bridge.stickyShift); true }
-                        Key.DirectionLeft -> { bridge.moveSelectionByArrow(0, -1, ev.isShiftPressed || bridge.stickyShift); true }
-                        Key.DirectionRight -> { bridge.moveSelectionByArrow(0, 1, ev.isShiftPressed || bridge.stickyShift); true }
+                        Key.DirectionUp -> { bridge.moveSelectionByArrow(-1, 0, ev.isShiftPressed); true }
+                        Key.DirectionDown -> { bridge.moveSelectionByArrow(1, 0, ev.isShiftPressed); true }
+                        Key.DirectionLeft -> { bridge.moveSelectionByArrow(0, -1, ev.isShiftPressed); true }
+                        Key.DirectionRight -> { bridge.moveSelectionByArrow(0, 1, ev.isShiftPressed); true }
                         Key.Enter, Key.NumPadEnter -> { bridge.onPerformEnterKey(); true }
                         Key.F2 -> {
                             if (bridge.onGuardEditable()) {
@@ -211,7 +206,7 @@ internal fun WsSheetsWorkspacePane(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(bridge.palette.sheetsGreen)
+                                .background(bridge.palette.themeAccent)
                                 .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
                                 .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
                                 .testTag("ws_smart_autofill_chip"),
@@ -353,14 +348,16 @@ private fun WsSheetsGridSection(
 
     var showQuickFormulaKeys by remember { mutableStateOf(false) }
     val previewEngine = remember(bridge.workbook) { FormulaEngine(bridge.workbook) }
-    val livePreviewValue = remember(bridge.formulaText, previewEngine, bridge.activeSheetIndex) {
+    val isEditingAny = bridge.isInlineEditing || bridge.isFormulaBarFocused
+    val previewOriginSheetIdx = if (isEditingAny) bridge.originSheetIndex else bridge.activeSheetIndex
+    val livePreviewValue = remember(bridge.formulaText, previewEngine, previewOriginSheetIdx) {
         val t = bridge.formulaText.trim()
         val lastChar = t.lastOrNull()
         val looksIncomplete = lastChar == null || lastChar in charArrayOf('=', '(', ',', ';', '+', '-', '*', '/', '^', '&', ':')
         if (t.startsWith("=") && t.length > 2 && !looksIncomplete) {
             runCatching {
                 val res = previewEngine
-                    .evaluateExpression(bridge.activeSheetIndex, t.removePrefix("="))
+                    .evaluateExpression(previewOriginSheetIdx, t.removePrefix("="))
                     .asPlainString()
                 if (res.isBlank() || res.startsWith("#")) null else res
             }.getOrNull()
@@ -369,8 +366,11 @@ private fun WsSheetsGridSection(
     val refModeActive = remember(bridge.formulaText, bridge.isInlineEditing, bridge.isFormulaBarFocused, bridge.formulaCursorPos) {
         isInFormulaRefMode(bridge.formulaText, bridge.isInlineEditing || bridge.isFormulaBarFocused, bridge.formulaCursorPos)
     }
-    val activeAddress = if (bridge.isInlineEditing || bridge.isFormulaBarFocused) {
-        bridge.editingTargetKey
+    val originSheet = bridge.sheets.getOrElse(bridge.originSheetIndex) { currentSheet }
+    val isCrossSheetBrowsing = isEditingAny && !bridge.isEditingOnOriginSheet
+    val activeAddress = if (isEditingAny) {
+        if (isCrossSheetBrowsing) "${formatSheetPrefix(originSheet.name)}${bridge.editingTargetKey}"
+        else bridge.editingTargetKey
     } else {
         bridge.selectedCellRange?.takeUnless { it.isSingleCell }?.formatRef() ?: selectedKey
     }
@@ -379,7 +379,12 @@ private fun WsSheetsGridSection(
     var collapsedFormulaBarHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val gridTopPadDp = with(density) { collapsedFormulaBarHeightPx.toDp() }
-    val isFormulaDirty = bridge.formulaText != currentSheet.cells[bridge.editingTargetKey].orEmpty()
+    val existingOriginVal = if (isEditingAny) {
+        originSheet.cells[bridge.editingTargetKey].orEmpty()
+    } else {
+        currentSheet.cells[selectedKey].orEmpty()
+    }
+    val isFormulaDirty = bridge.formulaText != existingOriginVal
 
     Box(modifier = modifier) {
         // Keep grid anchored at collapsed Formula Bar height so 3-line expansion floats cleanly without shifting canvas
@@ -405,6 +410,21 @@ private fun WsSheetsGridSection(
             dependents = bridge.traceDependents,
             liveFormulaText = bridge.formulaText,
             isInlineEditing = bridge.isInlineEditing,
+            editingTargetRow = bridge.editingTargetRow,
+            editingTargetCol = bridge.editingTargetCol,
+            isEditingOnOriginSheet = bridge.isEditingOnOriginSheet,
+            originSheetName = originSheet.name,
+            onInterceptSoftChange = { oldT, newT, newCursor ->
+                bridge.handleSoftTextFieldChange(oldT, newT, newCursor) {
+                    val tR = bridge.editingTargetRow
+                    val tC = bridge.editingTargetCol
+                    bridge.onCommitPendingCell()
+                    val maxR = (bridge.currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
+                    bridge.onSelectCell((tR + 1).coerceAtMost(maxR), tC)
+                    bridge.focusManager.clearFocus()
+                    bridge.keyboard?.hide()
+                }
+            },
             showFormulas = bridge.showFormulas,
             zoomPercent = bridge.zoomPercent,
             viewMode = bridge.viewMode,
@@ -934,6 +954,14 @@ private fun WsSheetsGridSection(
         }
 
         // Top floating overlay stack: compact/3-line Formula Bar + live syntax & autocomplete overlay
+        val effectiveOffscreen = bridge.isEditingCellOffscreen || isCrossSheetBrowsing
+        val onJumpBackToActiveCell: () -> Unit = {
+            if (isEditingAny && !bridge.isEditingOnOriginSheet) {
+                bridge.onSetActiveSheetIndex(bridge.originSheetIndex)
+                bridge.recomputeEvaluated()
+            }
+            bridge.scrollToSelectedSignal++
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -957,13 +985,20 @@ private fun WsSheetsGridSection(
                 onApplySuggestion = bridge.onApplyFormulaSuggestion,
                 isActivelyEditing = bridge.isInlineEditing || bridge.isFormulaBarFocused,
                 isDirty = isFormulaDirty,
-                isOffscreenEditing = bridge.isEditingCellOffscreen,
+                isOffscreenEditing = effectiveOffscreen,
                 isRefModeActive = refModeActive,
                 livePreviewValue = livePreviewValue,
-                onScrollToActiveCell = { bridge.scrollToSelectedSignal++ },
+                onScrollToActiveCell = onJumpBackToActiveCell,
                 showQuickKeys = showQuickFormulaKeys,
                 onToggleQuickKeys = { showQuickFormulaKeys = !showQuickFormulaKeys },
                 onExpandedChange = { isFormulaExpanded = it },
+                onInterceptSoftChange = { oldT, newT, newCursor ->
+                    bridge.handleSoftTextFieldChange(oldT, newT, newCursor) {
+                        bridge.onCommitPendingCell()
+                        bridge.focusManager.clearFocus()
+                        bridge.keyboard?.hide()
+                    }
+                },
                 modifier = Modifier.onSizeChanged { sz ->
                     if (!isFormulaExpanded && sz.height > 0) {
                         collapsedFormulaBarHeightPx = sz.height
@@ -976,12 +1011,12 @@ private fun WsSheetsGridSection(
                 formulaText = bridge.formulaText,
                 cursorPos = bridge.formulaCursorPos,
                 isActivelyEditing = bridge.isInlineEditing || bridge.isFormulaBarFocused,
-                isOffscreenEditing = bridge.isEditingCellOffscreen,
+                isOffscreenEditing = effectiveOffscreen,
                 isRefModeActive = refModeActive,
                 livePreviewValue = livePreviewValue,
                 showQuickKeys = bridge.excelRibbonConfig.showFormulaKeyboardBtn && showQuickFormulaKeys,
                 onApplySuggestion = bridge.onApplyFormulaSuggestion,
-                onScrollToActiveCell = { bridge.scrollToSelectedSignal++ },
+                onScrollToActiveCell = onJumpBackToActiveCell,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -1006,14 +1041,14 @@ private fun WsSheetsSlicerAndObjectsStrip(bridge: WsSheetsHostBridge) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Slicer ${wsColLetter(sCol)}:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.sheetsGreen)
+            Text("Slicer ${wsColLetter(sCol)}:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.themeAccent)
             Text(
                 "All",
                 fontSize = 11.sp,
                 color = if (currentSheet.filterValue == null) Color.White else palette.textPrimary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(if (currentSheet.filterValue == null) palette.sheetsGreen else palette.hoverBg)
+                    .background(if (currentSheet.filterValue == null) palette.themeAccent else palette.hoverBg)
                     .clickable {
                         if (bridge.onGuardEditable()) {
                             bridge.mutateSheet { it.copy(filterValue = null) }
@@ -1029,7 +1064,7 @@ private fun WsSheetsSlicerAndObjectsStrip(bridge: WsSheetsHostBridge) {
                     color = if (act) Color.White else palette.textPrimary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (act) palette.sheetsGreen else palette.hoverBg)
+                        .background(if (act) palette.themeAccent else palette.hoverBg)
                         .clickable {
                             if (bridge.onGuardEditable()) {
                                 bridge.mutateSheet { it.copy(filterColumn = sCol, filterValue = v) }
@@ -1134,11 +1169,11 @@ private fun WsSheetsSlicerAndObjectsStrip(bridge: WsSheetsHostBridge) {
             currentSheet.formControls.forEach { fc ->
                 val curVal = currentSheet.cells[fc.targetCell]?.toFloatOrNull() ?: 0f
                 Row(
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.sheetsPillBg).padding(horizontal = 8.dp, vertical = 3.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.activeTabBg).padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("${fc.targetCell}:", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.sheetsGreen)
+                    Text("${fc.targetCell}:", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.themeAccent)
                     when (fc.kind) {
                         "SLIDER" -> Slider(
                             value = curVal.coerceIn(fc.minVal, fc.maxVal),
@@ -1150,7 +1185,7 @@ private fun WsSheetsSlicerAndObjectsStrip(bridge: WsSheetsHostBridge) {
                             },
                             valueRange = fc.minVal..fc.maxVal,
                             modifier = Modifier.width(84.dp),
-                            colors = SliderDefaults.colors(thumbColor = palette.sheetsGreen, activeTrackColor = palette.sheetsGreen)
+                            colors = SliderDefaults.colors(thumbColor = palette.themeAccent, activeTrackColor = palette.themeAccent)
                         )
                         "BUTTON" -> Text(
                             "Run +1 (${curVal.roundToInt()})",
@@ -1159,7 +1194,7 @@ private fun WsSheetsSlicerAndObjectsStrip(bridge: WsSheetsHostBridge) {
                             color = Color.White,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(palette.sheetsGreen)
+                                .background(palette.themeAccent)
                                 .clickable {
                                     if (bridge.onGuardEditable()) {
                                         val nv = (curVal + 1f).roundToInt().toString()
@@ -1171,7 +1206,7 @@ private fun WsSheetsSlicerAndObjectsStrip(bridge: WsSheetsHostBridge) {
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                         else -> {
-                            Text("-", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.sheetsGreen, modifier = Modifier.clickable {
+                            Text("-", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.themeAccent, modifier = Modifier.clickable {
                                 if (bridge.onGuardEditable()) {
                                     val nv = (curVal - 1f).roundToInt().toString()
                                     bridge.mutateSheet { s -> s.copy(cells = s.cells + (fc.targetCell to nv)) }
@@ -1179,7 +1214,7 @@ private fun WsSheetsSlicerAndObjectsStrip(bridge: WsSheetsHostBridge) {
                                 }
                             }.padding(horizontal = 4.dp))
                             Text(curVal.roundToInt().toString(), fontSize = 11.sp, color = palette.textPrimary)
-                            Text("+", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.sheetsGreen, modifier = Modifier.clickable {
+                            Text("+", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.themeAccent, modifier = Modifier.clickable {
                                 if (bridge.onGuardEditable()) {
                                     val nv = (curVal + 1f).roundToInt().toString()
                                     bridge.mutateSheet { s -> s.copy(cells = s.cells + (fc.targetCell to nv)) }
@@ -1389,21 +1424,13 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
         WsSheetTabStrip(
             sheets = sheets,
             activeIndex = bridge.activeSheetIndex,
-            onSelectSheet = {
-                bridge.onCommitPendingCell()
-                bridge.onSetActiveSheetIndex(it)
-                bridge.onSetSelectedRowRange(null)
-                bridge.onSetSelectedColRange(null)
-                bridge.onSetSelectedCellRange(null)
-                bridge.onSetSelectAll(false)
-                bridge.onSetFormulaText(sheets[it].cells[bridge.selectedKey].orEmpty())
-                bridge.onPushWorkbook()
-            },
+            onSelectSheet = bridge::selectSheetTab,
             onAddSheet = {
                 bridge.onCommitPendingCell()
                 val nextNum = sheets.size + 1
                 sheets.add(WsSheetData("s_$nextNum", "Sheet$nextNum"))
                 bridge.onSetActiveSheetIndex(sheets.lastIndex)
+                bridge.formulaOriginSheetIndex = sheets.lastIndex
                 bridge.onSetSelectedRowRange(null)
                 bridge.onSetSelectedColRange(null)
                 bridge.onSetSelectedCellRange(null)
@@ -1416,12 +1443,15 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
                 val src = sheets[idx]
                 sheets.add(src.copy(id = "dup_${System.currentTimeMillis()}", name = "${src.name} Copy"))
                 bridge.onSetActiveSheetIndex(sheets.lastIndex)
+                bridge.formulaOriginSheetIndex = sheets.lastIndex
                 bridge.onPushWorkbook()
             },
             onDeleteSheet = { idx ->
                 if (sheets.size > 1) {
                     sheets.removeAt(idx)
-                    bridge.onSetActiveSheetIndex(idx.coerceAtMost(sheets.lastIndex))
+                    val safeIdx = idx.coerceAtMost(sheets.lastIndex)
+                    bridge.onSetActiveSheetIndex(safeIdx)
+                    bridge.formulaOriginSheetIndex = safeIdx
                     bridge.onPushWorkbook()
                 }
             },
@@ -1435,14 +1465,16 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
                     val curId = sheets[bridge.activeSheetIndex].id
                     val moved = sheets.removeAt(fromIdx)
                     sheets.add(toIdx, moved)
-                    bridge.onSetActiveSheetIndex(sheets.indexOfFirst { it.id == curId }.coerceAtLeast(0))
+                    val nextIdx = sheets.indexOfFirst { it.id == curId }.coerceAtLeast(0)
+                    bridge.onSetActiveSheetIndex(nextIdx)
+                    bridge.formulaOriginSheetIndex = nextIdx
                     bridge.onPushWorkbook()
                 }
             }
         )
     }
 
-    val showDesktopShortcutStrip = bridge.stickyCtrl || bridge.stickyAlt || bridge.stickyShift
+    val showDesktopShortcutStrip = bridge.stickyAlt
     androidx.compose.animation.AnimatedVisibility(
         visible = showDesktopShortcutStrip,
         enter = androidx.compose.animation.expandVertically(tween(150)) + fadeIn(tween(120)),
@@ -1454,19 +1486,22 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
     // Isolate edit-key visibility and status text checks via derivedStateOf so sheet tabs don't recompose on every cell tap
     val sheetsShowEditKeys by remember(bridge) {
         derivedStateOf {
-            bridge.isInlineEditing ||
-                bridge.isFormulaBarFocused ||
+            val editingAny = bridge.isInlineEditing || bridge.isFormulaBarFocused
+            val origCellVal = if (editingAny) {
+                bridge.sheets.getOrElse(bridge.originSheetIndex) { bridge.currentSheet }.cells[bridge.editingTargetKey].orEmpty()
+            } else {
+                bridge.currentSheet.cells[bridge.selectedKey].orEmpty()
+            }
+            editingAny ||
                 bridge.isImeOpen ||
-                bridge.formulaText != bridge.currentSheet.cells[bridge.selectedKey].orEmpty() ||
+                bridge.formulaText != origCellVal ||
                 bridge.selectedRowRange != null ||
                 bridge.selectedColRange != null ||
                 bridge.selectedCellRange != null ||
                 bridge.selectAll ||
                 bridge.sheetFormatPainterStyle != null ||
                 bridge.isSheetContextMenuOpen ||
-                bridge.stickyCtrl ||
-                bridge.stickyAlt ||
-                bridge.stickyShift
+                bridge.stickyAlt
         }
     }
     val liveStatus by remember(bridge) { derivedStateOf { bridge.liveSelectionStatus } }
@@ -1490,12 +1525,8 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
         onEscKey = bridge.onPerformEscKey,
         onTabKey = bridge.onPerformTabKey,
         showModifierKeys = true,
-        ctrlActive = bridge.stickyCtrl,
         altActive = bridge.stickyAlt,
-        shiftActive = bridge.stickyShift,
-        onToggleCtrl = bridge.onToggleStickyCtrl,
         onToggleAlt = bridge.onToggleStickyAlt,
-        onToggleShift = bridge.onToggleStickyShift,
         showImeActions = bridge.isImeOpen,
         canUndo = bridge.canUndo,
         canRedo = bridge.canRedo,
@@ -1523,30 +1554,12 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
     )
 }
 
-// Translucent desktop Ctrl / Alt KeyTips & Shift chord bar above WsStatusBar
+// Translucent desktop Alt KeyTips chord bar above WsStatusBar (tap chip or type Alt letter on soft/hardware keyboard)
 @Composable
 private fun WsDesktopShortcutStrip(bridge: WsSheetsHostBridge) {
     val p = bridge.palette
-    val items: List<Pair<Char, String>> = when {
-        bridge.stickyCtrl -> listOf(
-            'X' to "Cut",
-            'C' to "Copy",
-            'V' to "Paste",
-            'Z' to "Undo",
-            'Y' to "Redo",
-            'B' to "Bold",
-            'I' to "Italic",
-            'U' to "Undl",
-            'F' to "Find",
-            'H' to "Repl",
-            'G' to "GoTo",
-            'D' to "Fill↓",
-            'R' to "Fill→",
-            'A' to "All",
-            'P' to "Print",
-            'S' to "Save"
-        )
-        bridge.stickyAlt && bridge.altKeyTipTab == null -> listOf(
+    val items: List<Pair<Char, String>> = if (bridge.altKeyTipTab == null) {
+        listOf(
             'F' to "File",
             'H' to "Home",
             'N' to "Insert",
@@ -1558,7 +1571,8 @@ private fun WsDesktopShortcutStrip(bridge: WsSheetsHostBridge) {
             'W' to "View",
             '=' to "AutoSum"
         )
-        bridge.stickyAlt -> when (bridge.altKeyTipTab) {
+    } else {
+        when (bridge.altKeyTipTab) {
             WsSheetsRibbonTab.HOME -> listOf(
                 'X' to "Cut", 'C' to "Copy", 'V' to "Paste", 'B' to "Bold", 'I' to "Italic",
                 'U' to "Undl", 'S' to "Strike", 'W' to "Wrap", 'M' to "Merge", 'A' to "AutoSum", 'G' to "Borders"
@@ -1583,7 +1597,6 @@ private fun WsDesktopShortcutStrip(bridge: WsSheetsHostBridge) {
             )
             else -> emptyList()
         }
-        else -> emptyList()
     }
 
     Row(
@@ -1597,11 +1610,10 @@ private fun WsDesktopShortcutStrip(bridge: WsSheetsHostBridge) {
         horizontalArrangement = Arrangement.spacedBy((-4).dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val headerLabel = when {
-            bridge.stickyCtrl -> "Ctrl +"
-            bridge.stickyAlt && bridge.altKeyTipTab != null -> "Alt → ${bridge.altKeyTipTab?.label}"
-            bridge.stickyAlt -> "Alt KeyTips"
-            else -> "Shift active"
+        val headerLabel = if (bridge.altKeyTipTab != null) {
+            "Alt → ${bridge.altKeyTipTab?.label}"
+        } else {
+            "Alt KeyTips"
         }
         Text(
             text = headerLabel,
@@ -1611,7 +1623,7 @@ private fun WsDesktopShortcutStrip(bridge: WsSheetsHostBridge) {
             maxLines = 1,
             modifier = Modifier.padding(end = 6.dp)
         )
-        if (bridge.stickyAlt && bridge.altKeyTipTab != null) {
+        if (bridge.altKeyTipTab != null) {
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -1630,57 +1642,41 @@ private fun WsDesktopShortcutStrip(bridge: WsSheetsHostBridge) {
                 )
             }
         }
-        if (bridge.stickyShift && !bridge.stickyCtrl && !bridge.stickyAlt) {
-            Text(
-                text = "Tap any cell to select range • Tap ⇧Tab to go left",
-                fontSize = 10.sp,
-                color = p.textSecondary,
-                maxLines = 1
-            )
-        } else {
-            items.forEach { (keyChar, label) ->
-                Row(
+        items.forEach { (keyChar, label) ->
+            Row(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(p.inputBg)
+                    .border(0.65.dp, p.inputBorder, RoundedCornerShape(7.dp))
+                    .clickable { bridge.executeAltKeyTip(keyChar) }
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .testTag("ws_shortcut_chip_$keyChar"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(p.inputBg)
-                        .border(0.65.dp, p.inputBorder, RoundedCornerShape(7.dp))
-                        .clickable {
-                            if (bridge.stickyCtrl) {
-                                bridge.executeCtrlShortcut(keyChar)
-                                bridge.stickyCtrl = false
-                            } else if (bridge.stickyAlt) {
-                                bridge.executeAltKeyTip(keyChar)
-                            }
-                        }
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                        .testTag("ws_shortcut_chip_$keyChar"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(p.themeAccent.copy(alpha = 0.18f))
+                        .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(p.themeAccent.copy(alpha = 0.18f))
-                            .padding(horizontal = 4.dp, vertical = 0.5.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = keyChar.toString(),
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = p.themeAccent,
-                            maxLines = 1
-                        )
-                    }
                     Text(
-                        text = label,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = p.textPrimary,
+                        text = keyChar.toString(),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = p.themeAccent,
                         maxLines = 1
                     )
                 }
+                Text(
+                    text = label,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = p.textPrimary,
+                    maxLines = 1
+                )
             }
         }
     }

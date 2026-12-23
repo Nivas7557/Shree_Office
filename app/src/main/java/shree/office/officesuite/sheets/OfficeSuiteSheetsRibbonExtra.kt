@@ -100,7 +100,7 @@ fun WsSheetsPageLayoutContent(
     sections.forEachIndexed { idx, key ->
         val divAfter = idx < sections.lastIndex
         when (key) {
-            "SETUP" -> WsCollapsibleRibbonGroup("Page Setup", expansion.isExpanded("SETUP"), { expansion.toggle("SETUP") }, Icons.Outlined.Margin, p.sheetsGreen, divAfter) {
+            "SETUP" -> WsCollapsibleRibbonGroup("Page Setup", expansion.isExpanded("SETUP"), { expansion.toggle("SETUP") }, Icons.Outlined.Margin, p.themeAccent, divAfter) {
                 if (on("x_pl_preview")) {
                     WsRibbonLargeBtn("Print\nPreview", icon = Icons.Outlined.Print, onClick = onOpenPrintPreview)
                 }
@@ -115,7 +115,7 @@ fun WsSheetsPageLayoutContent(
                         menuContent = { dismiss ->
                             WsMarginsPopover(
                                 currentPreset = pageSetup.marginPreset,
-                                accent = p.sheetsGreen,
+                                accent = p.themeAccent,
                                 onPickPreset = { preset ->
                                     when (preset) {
                                         "Normal" -> onUpdatePageSetup { ps -> ps.copy(marginPreset = "Normal", leftIn = 0.7f, rightIn = 0.7f, topIn = 0.75f, bottomIn = 0.75f) }
@@ -141,7 +141,7 @@ fun WsSheetsPageLayoutContent(
                         menuContent = { dismiss ->
                             WsOrientationPopover(
                                 isLandscape = pageSetup.orientation == "Landscape",
-                                accent = p.sheetsGreen
+                                accent = p.themeAccent
                             ) { land ->
                                 onUpdatePageSetup { ps -> ps.copy(orientation = if (land) "Landscape" else "Portrait") }
                                 dismiss()
@@ -160,7 +160,7 @@ fun WsSheetsPageLayoutContent(
                         menuContent = { dismiss ->
                             WsPaperSizePopover(
                                 currentSize = pageSetup.paperSize,
-                                accent = p.sheetsGreen
+                                accent = p.themeAccent
                             ) { sz ->
                                 onUpdatePageSetup { ps -> ps.copy(paperSize = sz) }
                                 dismiss()
@@ -202,7 +202,7 @@ fun WsSheetsPageLayoutContent(
                 }
             }
 
-            "SCALE" -> WsCollapsibleRibbonGroup("Scale", expansion.isExpanded("SCALE"), { expansion.toggle("SCALE") }, Icons.Outlined.ZoomIn, p.sheetsGreen, divAfter) {
+            "SCALE" -> WsCollapsibleRibbonGroup("Scale", expansion.isExpanded("SCALE"), { expansion.toggle("SCALE") }, Icons.Outlined.ZoomIn, p.themeAccent, divAfter) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Box {
                         val wLabel = if (pageSetup.fitWidthPages == 0) "W: Auto" else "W: ${pageSetup.fitWidthPages} pg"
@@ -233,7 +233,7 @@ fun WsSheetsPageLayoutContent(
                 }
             }
 
-            "OPTS" -> WsCollapsibleRibbonGroup("Options", expansion.isExpanded("OPTS"), { expansion.toggle("OPTS") }, Icons.Outlined.GridOn, p.sheetsGreen, divAfter) {
+            "OPTS" -> WsCollapsibleRibbonGroup("Options", expansion.isExpanded("OPTS"), { expansion.toggle("OPTS") }, Icons.Outlined.GridOn, p.themeAccent, divAfter) {
                 if (on("x_pl_gridlines")) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.Start) {
                         WsRibbonMiniRowBtn(
@@ -300,7 +300,7 @@ fun WsSheetsFormulasContent(
     sections.forEachIndexed { idx, key ->
         val divAfter = idx < sections.lastIndex
         when (key) {
-            "LIB" -> WsCollapsibleRibbonGroup("Library", expansion.isExpanded("LIB"), { expansion.toggle("LIB") }, Icons.Outlined.Functions, p.sheetsGreen, divAfter) {
+            "LIB" -> WsCollapsibleRibbonGroup("Library", expansion.isExpanded("LIB"), { expansion.toggle("LIB") }, Icons.Outlined.Functions, p.themeAccent, divAfter) {
                 if (on("x_fx_insert")) {
                     WsRibbonLargeBtn("Insert\nFunction", icon = Icons.Outlined.Functions, onClick = { onFormulaAction("PICK_FUNCTION") })
                 }
@@ -314,7 +314,7 @@ fun WsSheetsFormulasContent(
                         onClick = { showAutoSumMenu = true },
                         menuContent = { dismiss ->
                             WsAutoSumPopover(
-                                accent = p.sheetsGreen,
+                                accent = p.themeAccent,
                                 onPickFn = { fn -> onInsertFunction("AUTO_$fn"); dismiss() },
                                 onMoreFunctions = { dismiss(); onFormulaAction("PICK_FUNCTION") }
                             )
@@ -367,7 +367,7 @@ fun WsSheetsFormulasContent(
                 }
             }
 
-            "NAME" -> WsCollapsibleRibbonGroup("Names", expansion.isExpanded("NAME"), { expansion.toggle("NAME") }, Icons.AutoMirrored.Outlined.Label, p.sheetsGreen, divAfter) {
+            "NAME" -> WsCollapsibleRibbonGroup("Names", expansion.isExpanded("NAME"), { expansion.toggle("NAME") }, Icons.AutoMirrored.Outlined.Label, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn("Name\nManager", icon = Icons.AutoMirrored.Outlined.Label, onClick = { onFormulaAction("NAME_MANAGER") })
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Box {
@@ -390,7 +390,7 @@ fun WsSheetsFormulasContent(
                 }
             }
 
-            "AUDIT" -> WsCollapsibleRibbonGroup("Auditing", expansion.isExpanded("AUDIT"), { expansion.toggle("AUDIT") }, Icons.Outlined.BugReport, p.sheetsGreen, divAfter) {
+            "AUDIT" -> WsCollapsibleRibbonGroup("Auditing", expansion.isExpanded("AUDIT"), { expansion.toggle("AUDIT") }, Icons.Outlined.BugReport, p.themeAccent, divAfter) {
                 if (on("x_fx_trace")) {
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         WsRibbonMiniRowBtn("Precedents", icon = Icons.AutoMirrored.Outlined.TrendingUp, onClick = { onFormulaAction("TRACE_PREC") })
@@ -440,10 +440,10 @@ fun WsSheetsDataContent(
     sections.forEachIndexed { idx, key ->
         val divAfter = idx < sections.lastIndex
         when (key) {
-            "IMP" -> WsCollapsibleRibbonGroup("Import", expansion.isExpanded("IMP"), { expansion.toggle("IMP") }, Icons.Outlined.TableView, p.sheetsGreen, divAfter) {
+            "IMP" -> WsCollapsibleRibbonGroup("Import", expansion.isExpanded("IMP"), { expansion.toggle("IMP") }, Icons.Outlined.TableView, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn("From\nCSV / XLSX", icon = Icons.Outlined.TableView, onClick = { onDataAction("IMPORT_CSV") })
             }
-            "SORT" -> WsCollapsibleRibbonGroup("Filter", expansion.isExpanded("SORT"), { expansion.toggle("SORT") }, Icons.Outlined.FilterAlt, p.sheetsGreen, divAfter) {
+            "SORT" -> WsCollapsibleRibbonGroup("Filter", expansion.isExpanded("SORT"), { expansion.toggle("SORT") }, Icons.Outlined.FilterAlt, p.themeAccent, divAfter) {
                 if (on("x_data_sort")) {
                     WsRibbonLargeBtn(
                         label = "Sort",
@@ -473,18 +473,18 @@ fun WsSheetsDataContent(
                     }
                 }
             }
-            "TOOL" -> WsCollapsibleRibbonGroup("Tools", expansion.isExpanded("TOOL"), { expansion.toggle("TOOL") }, Icons.Outlined.AutoFixHigh, p.sheetsGreen, divAfter) {
+            "TOOL" -> WsCollapsibleRibbonGroup("Tools", expansion.isExpanded("TOOL"), { expansion.toggle("TOOL") }, Icons.Outlined.AutoFixHigh, p.themeAccent, divAfter) {
                 if (on("x_data_t2c")) WsRibbonLargeBtn("Text to\nColumns", icon = Icons.Outlined.ViewColumn, onClick = { onDataAction("TEXT_TO_COLS") })
                 if (on("x_data_flash")) WsRibbonLargeBtn("Flash\nFill", icon = Icons.Outlined.AutoFixHigh, onClick = { onDataAction("FLASH_FILL") })
                 if (on("x_data_dedup")) WsRibbonLargeBtn("Remove\nDuplicates", icon = Icons.Outlined.HorizontalSplit, onClick = { onDataAction("REMOVE_DUPES") })
                 if (on("x_data_validate")) WsRibbonLargeBtn("Data\nValidation", icon = Icons.AutoMirrored.Outlined.FactCheck, onClick = { onDataAction("VALIDATION") })
             }
-            "FCST" -> WsCollapsibleRibbonGroup("Forecast", expansion.isExpanded("FCST"), { expansion.toggle("FCST") }, Icons.Outlined.Analytics, p.sheetsGreen, divAfter) {
+            "FCST" -> WsCollapsibleRibbonGroup("Forecast", expansion.isExpanded("FCST"), { expansion.toggle("FCST") }, Icons.Outlined.Analytics, p.themeAccent, divAfter) {
                 if (on("x_data_goal_seek")) WsRibbonLargeBtn("Goal\nSeek", icon = Icons.Outlined.Psychology, onClick = { onDataAction("GOAL_SEEK") })
                 if (on("x_data_forecast")) WsRibbonLargeBtn("Forecast\nSheet", icon = Icons.AutoMirrored.Outlined.TrendingUp, onClick = { onDataAction("FORECAST") })
                 if (on("x_data_stats")) WsRibbonLargeBtn("Data\nAnalysis", icon = Icons.Outlined.Analytics, onClick = { onDataAction("STATS") })
             }
-            "OUT" -> WsCollapsibleRibbonGroup("Outline", expansion.isExpanded("OUT"), { expansion.toggle("OUT") }, Icons.Outlined.UnfoldMore, p.sheetsGreen, divAfter) {
+            "OUT" -> WsCollapsibleRibbonGroup("Outline", expansion.isExpanded("OUT"), { expansion.toggle("OUT") }, Icons.Outlined.UnfoldMore, p.themeAccent, divAfter) {
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     WsRibbonMiniRowBtn("Group", icon = Icons.Outlined.UnfoldLess, onClick = { onDataAction("GROUP") })
                     WsRibbonMiniRowBtn("Ungroup", icon = Icons.Outlined.UnfoldMore, onClick = { onDataAction("UNGROUP") })
@@ -527,13 +527,13 @@ fun WsSheetsReviewContent(
     sections.forEachIndexed { idx, key ->
         val divAfter = idx < sections.lastIndex
         when (key) {
-            "PROOF" -> WsCollapsibleRibbonGroup("Proofing", expansion.isExpanded("PROOF"), { expansion.toggle("PROOF") }, Icons.Outlined.Spellcheck, p.sheetsGreen, divAfter) {
+            "PROOF" -> WsCollapsibleRibbonGroup("Proofing", expansion.isExpanded("PROOF"), { expansion.toggle("PROOF") }, Icons.Outlined.Spellcheck, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn("Error\nCheck", icon = Icons.Outlined.Spellcheck, onClick = { onFormulaAction("CHECK_ERRORS") })
             }
-            "CMT" -> WsCollapsibleRibbonGroup("Comments", expansion.isExpanded("CMT"), { expansion.toggle("CMT") }, Icons.AutoMirrored.Outlined.Comment, p.sheetsGreen, divAfter) {
+            "CMT" -> WsCollapsibleRibbonGroup("Comments", expansion.isExpanded("CMT"), { expansion.toggle("CMT") }, Icons.AutoMirrored.Outlined.Comment, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn("New\nNote", icon = Icons.AutoMirrored.Outlined.Comment, onClick = { onInsertAction("COMMENT") })
             }
-            "PROT" -> WsCollapsibleRibbonGroup("Protect", expansion.isExpanded("PROT"), { expansion.toggle("PROT") }, Icons.Outlined.Lock, p.sheetsGreen, divAfter) {
+            "PROT" -> WsCollapsibleRibbonGroup("Protect", expansion.isExpanded("PROT"), { expansion.toggle("PROT") }, Icons.Outlined.Lock, p.themeAccent, divAfter) {
                 if (on("x_rev_protect_sheet")) {
                     WsRibbonLargeBtn(
                         label = if (isProtected) "Unprotect\nSheet" else "Protect\nSheet",
@@ -593,19 +593,19 @@ fun WsSheetsViewContent(
     sections.forEachIndexed { idx, key ->
         val divAfter = idx < sections.lastIndex
         when (key) {
-            "VIEW" -> WsCollapsibleRibbonGroup("Views", expansion.isExpanded("VIEW"), { expansion.toggle("VIEW") }, Icons.Outlined.GridOn, p.sheetsGreen, divAfter) {
+            "VIEW" -> WsCollapsibleRibbonGroup("Views", expansion.isExpanded("VIEW"), { expansion.toggle("VIEW") }, Icons.Outlined.GridOn, p.themeAccent, divAfter) {
                 if (on("x_view_normal")) WsRibbonLargeBtn("Normal", icon = Icons.Outlined.GridOn, active = sheetViewMode == WsSheetViewMode.NORMAL, onClick = { onSetSheetViewMode(WsSheetViewMode.NORMAL) })
                 if (on("x_view_page_layout")) WsRibbonLargeBtn("Page\nLayout", icon = Icons.Outlined.Description, active = sheetViewMode == WsSheetViewMode.PAGE_LAYOUT, onClick = { onSetSheetViewMode(WsSheetViewMode.PAGE_LAYOUT) })
                 if (on("x_view_page_break")) WsRibbonLargeBtn("Page Break\nPreview", icon = Icons.AutoMirrored.Outlined.ViewQuilt, active = sheetViewMode == WsSheetViewMode.PAGE_BREAK, onClick = { onSetSheetViewMode(WsSheetViewMode.PAGE_BREAK) })
             }
-            "SHOW" -> WsCollapsibleRibbonGroup("Show", expansion.isExpanded("SHOW"), { expansion.toggle("SHOW") }, Icons.Outlined.Visibility, p.sheetsGreen, divAfter) {
+            "SHOW" -> WsCollapsibleRibbonGroup("Show", expansion.isExpanded("SHOW"), { expansion.toggle("SHOW") }, Icons.Outlined.Visibility, p.themeAccent, divAfter) {
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     if (on("x_view_gridlines")) WsRibbonMiniRowBtn("Gridlines", icon = if (showGridlines) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, active = showGridlines, onClick = onToggleGridlines)
                     if (on("x_view_headings")) WsRibbonMiniRowBtn("Headings", icon = if (showHeadings) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, active = showHeadings, onClick = onToggleHeadings)
                     if (on("x_view_formulas")) WsRibbonMiniRowBtn("Formulas", leadingText = "fx", active = showFormulas, onClick = onToggleShowFormulas)
                 }
             }
-            "FRZ" -> WsCollapsibleRibbonGroup("Freeze", expansion.isExpanded("FRZ"), { expansion.toggle("FRZ") }, Icons.Outlined.RateReview, p.sheetsGreen, divAfter) {
+            "FRZ" -> WsCollapsibleRibbonGroup("Freeze", expansion.isExpanded("FRZ"), { expansion.toggle("FRZ") }, Icons.Outlined.RateReview, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn(
                     label = "Freeze\nPanes",
                     icon = Icons.Outlined.RateReview,
@@ -621,7 +621,7 @@ fun WsSheetsViewContent(
                     }
                 )
             }
-            "ZOOM" -> WsCollapsibleRibbonGroup("Zoom", expansion.isExpanded("ZOOM"), { expansion.toggle("ZOOM") }, Icons.Outlined.ZoomIn, p.sheetsGreen, divAfter) {
+            "ZOOM" -> WsCollapsibleRibbonGroup("Zoom", expansion.isExpanded("ZOOM"), { expansion.toggle("ZOOM") }, Icons.Outlined.ZoomIn, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn(
                     label = "Zoom",
                     icon = Icons.Outlined.ZoomIn,
@@ -632,7 +632,7 @@ fun WsSheetsViewContent(
                     menuContent = { d ->
                         WsZoomPresetsPopover(
                             presets = listOf(75 to "75%", 100 to "100%", 125 to "125%", 150 to "150%"),
-                            accent = p.sheetsGreen
+                            accent = p.themeAccent
                         ) { z -> onZoomPreset(z); d() }
                     }
                 )

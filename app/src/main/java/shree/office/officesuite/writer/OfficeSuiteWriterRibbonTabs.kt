@@ -79,7 +79,7 @@ internal fun WsWriterInsertRibbonRow(
     sections.forEachIndexed { idx, key ->
         val divAfter = idx < sections.lastIndex
         when (key) {
-            "PAGES" -> WsCollapsibleRibbonGroup("Pages & Tables", expansion.isExpanded("PAGES"), { expansion.toggle("PAGES") }, Icons.AutoMirrored.Outlined.NoteAdd, p.writerBlue, divAfter) {
+            "PAGES" -> WsCollapsibleRibbonGroup("Pages & Tables", expansion.isExpanded("PAGES"), { expansion.toggle("PAGES") }, Icons.AutoMirrored.Outlined.NoteAdd, p.themeAccent, divAfter) {
                 if (on("w_ins_blank_page") || on("w_ins_page_break") || on("w_ins_cover_page")) {
                     WsRibbonLargeBtn(
                         "Pages", icon = Icons.AutoMirrored.Outlined.NoteAdd, hasDropdown = true,
@@ -95,7 +95,7 @@ internal fun WsWriterInsertRibbonRow(
                     WsRibbonLargeBtn("Table", icon = Icons.Outlined.TableChart, onClick = { uiState.onOpenDialog("INSERT_TABLE") })
                 }
             }
-            "ILLUS" -> WsCollapsibleRibbonGroup("Media", expansion.isExpanded("ILLUS"), { expansion.toggle("ILLUS") }, Icons.Outlined.Image, p.writerBlue, divAfter) {
+            "ILLUS" -> WsCollapsibleRibbonGroup("Media", expansion.isExpanded("ILLUS"), { expansion.toggle("ILLUS") }, Icons.Outlined.Image, p.themeAccent, divAfter) {
                 if (on("w_ins_pictures")) WsRibbonLargeBtn("Pictures", icon = Icons.Outlined.Image, onClick = uiState.onPickPicture)
                 if (on("w_ins_shapes")) {
                     WsRibbonLargeBtn(
@@ -104,7 +104,7 @@ internal fun WsWriterInsertRibbonRow(
                         menuContent = { d ->
                             WsShapesGridPopover(
                                 shapes = listOf("Notice Box", "Warning Callout", "Key Takeaway", "Approval Stamp", "Action Item"),
-                                accent = p.writerBlue
+                                accent = p.themeAccent
                             ) { sh ->
                                 uiState.onInsertShapeBadge(sh)
                                 uiState.onCommandExecuted()
@@ -121,7 +121,7 @@ internal fun WsWriterInsertRibbonRow(
                             WsSymbolGridPopover(
                                 title = "Document Icons",
                                 items = listOf("✓" to "Verified", "★" to "Priority", "⚑" to "Milestone", "⚠" to "Caution", "✉" to "Contact", "☎" to "Phone", "📍" to "Place", "📅" to "Date"),
-                                accent = p.writerBlue
+                                accent = p.themeAccent
                             ) { sym ->
                                 uiState.onInsertField(sym)
                                 uiState.onCommandExecuted()
@@ -131,12 +131,12 @@ internal fun WsWriterInsertRibbonRow(
                     )
                 }
             }
-            "LINKS" -> WsCollapsibleRibbonGroup("Links & Hdr", expansion.isExpanded("LINKS"), { expansion.toggle("LINKS") }, Icons.Outlined.Link, p.writerBlue, divAfter) {
+            "LINKS" -> WsCollapsibleRibbonGroup("Links & Hdr", expansion.isExpanded("LINKS"), { expansion.toggle("LINKS") }, Icons.Outlined.Link, p.themeAccent, divAfter) {
                 if (on("w_ins_hyperlink")) WsRibbonLargeBtn("Link", icon = Icons.Outlined.Link, onClick = { uiState.onOpenDialog("HYPERLINK") })
                 WsRibbonLargeBtn("Comment", icon = Icons.AutoMirrored.Outlined.Comment, onClick = { uiState.onOpenDialog("ADD_COMMENT") })
                 if (on("w_ins_header") || on("w_ins_footer")) WsRibbonLargeBtn("Header &\nFooter", icon = Icons.Outlined.TableRows, onClick = { uiState.onOpenDialog("HEADER_FOOTER") })
             }
-            "TEXT" -> WsCollapsibleRibbonGroup("Text & Sym", expansion.isExpanded("TEXT"), { expansion.toggle("TEXT") }, Icons.Outlined.TextFields, p.writerBlue, divAfter) {
+            "TEXT" -> WsCollapsibleRibbonGroup("Text & Sym", expansion.isExpanded("TEXT"), { expansion.toggle("TEXT") }, Icons.Outlined.TextFields, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn(
                     "Text", icon = Icons.Outlined.TextFields, hasDropdown = true,
                     expanded = openMenu == "text", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("text") },
@@ -171,16 +171,16 @@ internal fun WsWriterDrawRibbonRow(
 ) {
     val p = LocalWsPalette.current
     val drawKind = uiState.drawKind
-    WsCollapsibleRibbonGroup("Select", expansion.isExpanded("TOOLS"), { expansion.toggle("TOOLS") }, Icons.Outlined.NearMe, p.writerBlue, true) {
+    WsCollapsibleRibbonGroup("Select", expansion.isExpanded("TOOLS"), { expansion.toggle("TOOLS") }, Icons.Outlined.NearMe, p.themeAccent, true) {
         WsRibbonLargeBtn("Select", icon = Icons.Outlined.NearMe, active = drawKind == WsWriterDrawKind.SELECT, onClick = { uiState.onSelectDrawKind(WsWriterDrawKind.SELECT) })
         WsRibbonLargeBtn("Eraser", customIcon = { WsEraserIcon() }, active = drawKind == WsWriterDrawKind.ERASER, onClick = { uiState.onSelectDrawKind(WsWriterDrawKind.ERASER) })
     }
-    WsCollapsibleRibbonGroup("Pens", expansion.isExpanded("PENS"), { expansion.toggle("PENS") }, Icons.Outlined.Palette, p.writerBlue, true) {
+    WsCollapsibleRibbonGroup("Pens", expansion.isExpanded("PENS"), { expansion.toggle("PENS") }, Icons.Outlined.Palette, p.themeAccent, true) {
         WsRibbonLargeBtn("Pen", customIcon = { WsPenNibIcon(hexToColor(uiState.drawColorHex) ?: Color(0xFF185ABD)) }, active = drawKind == WsWriterDrawKind.PEN, onClick = { uiState.onSelectDrawKind(WsWriterDrawKind.PEN) })
         WsRibbonLargeBtn("Pencil", customIcon = { WsPenNibIcon(Color(0xFF475569)) }, active = drawKind == WsWriterDrawKind.PENCIL, onClick = { uiState.onSelectDrawKind(WsWriterDrawKind.PENCIL) })
         WsRibbonLargeBtn("Highlighter", customIcon = { WsPenNibIcon(Color(0xFFFACC15), isHighlighter = true) }, active = drawKind == WsWriterDrawKind.HIGHLIGHTER, onClick = { uiState.onSelectDrawKind(WsWriterDrawKind.HIGHLIGHTER) })
     }
-    WsCollapsibleRibbonGroup("Ink Style", expansion.isExpanded("INK"), { expansion.toggle("INK") }, Icons.Outlined.Straighten, p.writerBlue, false) {
+    WsCollapsibleRibbonGroup("Ink Style", expansion.isExpanded("INK"), { expansion.toggle("INK") }, Icons.Outlined.Straighten, p.themeAccent, false) {
         WsRibbonLargeBtn(
             "Ink Color", icon = Icons.Outlined.Palette, hasDropdown = true,
             expanded = openMenu == "inkcolor", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("inkcolor") },
@@ -189,7 +189,7 @@ internal fun WsWriterDrawRibbonRow(
                     title = "Ink Pen Color",
                     swatches = WsWriterInkColors.filter { it.hex.isNotEmpty() }.map { it.hex to it.color },
                     selectedHex = uiState.drawColorHex,
-                    accent = p.writerBlue,
+                    accent = p.themeAccent,
                     allowAutoClear = false
                 ) { hex ->
                     uiState.onSelectDrawColor(hex)
@@ -219,7 +219,7 @@ internal fun WsWriterDesignRibbonRow(
     onSetOpenMenu: (String?) -> Unit
 ) {
     val p = LocalWsPalette.current
-    WsCollapsibleRibbonGroup("Formatting", expansion.isExpanded("DOCFMT"), { expansion.toggle("DOCFMT") }, Icons.Outlined.Palette, p.writerBlue, true) {
+    WsCollapsibleRibbonGroup("Formatting", expansion.isExpanded("DOCFMT"), { expansion.toggle("DOCFMT") }, Icons.Outlined.Palette, p.themeAccent, true) {
         WsRibbonLargeBtn(
             "Themes", icon = Icons.Outlined.Palette, hasDropdown = true,
             expanded = openMenu == "themes", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("themes") },
@@ -239,13 +239,13 @@ internal fun WsWriterDesignRibbonRow(
             }
         )
     }
-    WsCollapsibleRibbonGroup("Background", expansion.isExpanded("PGBG"), { expansion.toggle("PGBG") }, Icons.Outlined.FormatColorFill, p.writerBlue, false) {
+    WsCollapsibleRibbonGroup("Background", expansion.isExpanded("PGBG"), { expansion.toggle("PGBG") }, Icons.Outlined.FormatColorFill, p.themeAccent, false) {
         WsRibbonLargeBtn("Watermark", icon = Icons.Outlined.GridOn, onClick = { uiState.onOpenDialog("WATERMARK") })
         WsRibbonLargeBtn(
             "Page\nColor", icon = Icons.Outlined.FormatColorFill, hasDropdown = true,
             expanded = openMenu == "pgcolor", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("pgcolor") },
             menuContent = { d ->
-                WsPaperThemePopover(currentTheme = uiState.doc.pageSetup.paperTheme, accent = p.writerBlue) { pt ->
+                WsPaperThemePopover(currentTheme = uiState.doc.pageSetup.paperTheme, accent = p.themeAccent) { pt ->
                     uiState.onSetPaperTheme(pt)
                     uiState.onCommandExecuted()
                     d()
@@ -287,7 +287,7 @@ internal fun WsWriterLayoutRibbonRow(
     sections.forEachIndexed { idx, key ->
         val divAfter = idx < sections.lastIndex
         when (key) {
-            "SETUP" -> WsCollapsibleRibbonGroup("Page Setup", expansion.isExpanded("SETUP"), { expansion.toggle("SETUP") }, Icons.Outlined.Margin, p.writerBlue, divAfter) {
+            "SETUP" -> WsCollapsibleRibbonGroup("Page Setup", expansion.isExpanded("SETUP"), { expansion.toggle("SETUP") }, Icons.Outlined.Margin, p.themeAccent, divAfter) {
                 if (on("w_lay_margins")) {
                     WsRibbonLargeBtn(
                         "Margins", icon = Icons.Outlined.Margin, hasDropdown = true,
@@ -295,7 +295,7 @@ internal fun WsWriterLayoutRibbonRow(
                         menuContent = { d ->
                             WsMarginsPopover(
                                 currentPreset = currentMarginPreset,
-                                accent = p.writerBlue,
+                                accent = p.themeAccent,
                                 onPickPreset = { m -> uiState.onApplyMarginPreset(m); uiState.onCommandExecuted(); d() },
                                 onCustomClick = { uiState.onOpenDialog("PAGE_SETUP"); uiState.onCommandExecuted(); d() }
                             )
@@ -307,7 +307,7 @@ internal fun WsWriterLayoutRibbonRow(
                         "Orientation", icon = Icons.Outlined.Description, hasDropdown = true,
                         expanded = openMenu == "orient", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("orient") },
                         menuContent = { d ->
-                            WsOrientationPopover(isLandscape = setup.isLandscape, accent = p.writerBlue) { land ->
+                            WsOrientationPopover(isLandscape = setup.isLandscape, accent = p.themeAccent) { land ->
                                 uiState.onSetOrientation(land)
                                 uiState.onCommandExecuted()
                                 d()
@@ -320,7 +320,7 @@ internal fun WsWriterLayoutRibbonRow(
                         "Size", icon = Icons.Outlined.InsertPageBreak, hasDropdown = true,
                         expanded = openMenu == "size", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("size") },
                         menuContent = { d ->
-                            WsPaperSizePopover(currentSize = setup.paperSize, accent = p.writerBlue) { sz ->
+                            WsPaperSizePopover(currentSize = setup.paperSize, accent = p.themeAccent) { sz ->
                                 uiState.onSetPaperSize(sz)
                                 uiState.onCommandExecuted()
                                 d()
@@ -333,7 +333,7 @@ internal fun WsWriterLayoutRibbonRow(
                         "Columns", icon = Icons.Outlined.ViewColumn, hasDropdown = true,
                         expanded = openMenu == "cols", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("cols") },
                         menuContent = { d ->
-                            WsColumnsDiagramPopover(currentCols = setup.columnCount, accent = p.writerBlue) { cols ->
+                            WsColumnsDiagramPopover(currentCols = setup.columnCount, accent = p.themeAccent) { cols ->
                                 uiState.onSetColumns(cols)
                                 uiState.onCommandExecuted()
                                 d()
@@ -344,10 +344,10 @@ internal fun WsWriterLayoutRibbonRow(
                 if (on("w_lay_breaks")) WsRibbonLargeBtn("Breaks", icon = Icons.Outlined.InsertPageBreak, onClick = { uiState.onInsertBlock(DocBlockType.PAGE_BREAK, ""); uiState.onCommandExecuted() })
                 if (on("w_lay_line_numbers")) WsRibbonLargeBtn("Line\nNumbers", icon = Icons.AutoMirrored.Outlined.Rule, active = setup.showLineNumbers, onClick = { uiState.onToggleLineNumbers(); uiState.onCommandExecuted() })
             }
-            "PARA_LAY" -> WsCollapsibleRibbonGroup("Spacing", expansion.isExpanded("PARA_LAY"), { expansion.toggle("PARA_LAY") }, Icons.Outlined.Tune, p.writerBlue, divAfter) {
+            "PARA_LAY" -> WsCollapsibleRibbonGroup("Spacing", expansion.isExpanded("PARA_LAY"), { expansion.toggle("PARA_LAY") }, Icons.Outlined.Tune, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn("Indent &\nSpacing", icon = Icons.Outlined.Tune, onClick = { uiState.onOpenDialog("PARAGRAPH_OPTIONS") })
             }
-            "ARRANGE" -> WsCollapsibleRibbonGroup("Arrange", expansion.isExpanded("ARRANGE"), { expansion.toggle("ARRANGE") }, Icons.Outlined.GridOn, p.writerBlue, divAfter) {
+            "ARRANGE" -> WsCollapsibleRibbonGroup("Arrange", expansion.isExpanded("ARRANGE"), { expansion.toggle("ARRANGE") }, Icons.Outlined.GridOn, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn(
                     "Arrange", icon = Icons.Outlined.GridOn, hasDropdown = true,
                     expanded = openMenu == "arrange", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("arrange") },
@@ -370,10 +370,10 @@ internal fun WsWriterReferencesRibbonRow(
     expansion: WsRibbonGroupExpansionState
 ) {
     val p = LocalWsPalette.current
-    WsCollapsibleRibbonGroup("Contents", expansion.isExpanded("TOC"), { expansion.toggle("TOC") }, Icons.AutoMirrored.Outlined.MenuBook, p.writerBlue, true) {
+    WsCollapsibleRibbonGroup("Contents", expansion.isExpanded("TOC"), { expansion.toggle("TOC") }, Icons.AutoMirrored.Outlined.MenuBook, p.themeAccent, true) {
         WsRibbonLargeBtn("Table of\nContents", icon = Icons.AutoMirrored.Outlined.MenuBook, onClick = uiState.onInsertToc)
     }
-    WsCollapsibleRibbonGroup("Citations", expansion.isExpanded("CITES"), { expansion.toggle("CITES") }, Icons.Outlined.HistoryEdu, p.writerBlue, false) {
+    WsCollapsibleRibbonGroup("Citations", expansion.isExpanded("CITES"), { expansion.toggle("CITES") }, Icons.Outlined.HistoryEdu, p.themeAccent, false) {
         WsRibbonLargeBtn("Footnote", icon = Icons.Outlined.HistoryEdu, onClick = { uiState.onInsertBlock(DocBlockType.FOOTNOTE, "Footnote: Add source reference here.") })
         WsRibbonLargeBtn("Citation", icon = Icons.Outlined.Description, onClick = { uiState.onOpenDialog("CITATION") })
         WsRibbonLargeBtn("Divider", icon = Icons.Outlined.TableRows, onClick = { uiState.onInsertBlock(DocBlockType.DIVIDER, "") })
@@ -402,16 +402,16 @@ internal fun WsWriterReviewRibbonRow(
     sections.forEachIndexed { idx, key ->
         val divAfter = idx < sections.lastIndex
         when (key) {
-            "PROOF" -> WsCollapsibleRibbonGroup("Proofing", expansion.isExpanded("PROOF"), { expansion.toggle("PROOF") }, Icons.Outlined.Spellcheck, p.writerBlue, divAfter) {
+            "PROOF" -> WsCollapsibleRibbonGroup("Proofing", expansion.isExpanded("PROOF"), { expansion.toggle("PROOF") }, Icons.Outlined.Spellcheck, p.themeAccent, divAfter) {
                 if (on("w_rev_spelling")) WsRibbonLargeBtn("Editor", icon = Icons.Outlined.Spellcheck, onClick = { uiState.onOpenDialog("EDITOR") })
                 if (on("w_rev_word_count")) WsRibbonLargeBtn("Word\nCount", icon = Icons.Outlined.FormatSize, onClick = { uiState.onOpenDialog("EDITOR") })
                 if (on("w_rev_read_aloud")) WsRibbonLargeBtn("Read\nAloud", icon = Icons.Outlined.RecordVoiceOver, onClick = uiState.onReadAloud)
             }
-            "CMT" -> WsCollapsibleRibbonGroup("Comments", expansion.isExpanded("CMT"), { expansion.toggle("CMT") }, Icons.AutoMirrored.Outlined.Comment, p.writerBlue, divAfter) {
+            "CMT" -> WsCollapsibleRibbonGroup("Comments", expansion.isExpanded("CMT"), { expansion.toggle("CMT") }, Icons.AutoMirrored.Outlined.Comment, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn("New\nComment", icon = Icons.AutoMirrored.Outlined.Comment, onClick = { uiState.onOpenDialog("ADD_COMMENT") })
                 WsRibbonLargeBtn("Comments\n(${doc.comments.size})", icon = Icons.AutoMirrored.Outlined.Comment, onClick = { uiState.onOpenDialog("VIEW_COMMENTS") })
             }
-            "TRACK" -> WsCollapsibleRibbonGroup("Tracking", expansion.isExpanded("TRACK"), { expansion.toggle("TRACK") }, Icons.Outlined.TrackChanges, p.writerBlue, divAfter) {
+            "TRACK" -> WsCollapsibleRibbonGroup("Tracking", expansion.isExpanded("TRACK"), { expansion.toggle("TRACK") }, Icons.Outlined.TrackChanges, p.themeAccent, divAfter) {
                 if (on("w_rev_track")) {
                     WsRibbonLargeBtn("Track\nChanges", icon = Icons.Outlined.TrackChanges, active = doc.trackChangesEnabled, onClick = uiState.onToggleTrackChanges)
                     WsRibbonLargeBtn("Revisions\n(${doc.revisions.size})", icon = Icons.Outlined.HistoryEdu, onClick = { uiState.onOpenDialog("REVISIONS") })
@@ -446,25 +446,25 @@ internal fun WsWriterViewRibbonRow(
     sections.forEachIndexed { idx, key ->
         val divAfter = idx < sections.lastIndex
         when (key) {
-            "VIEWS" -> WsCollapsibleRibbonGroup("Views", expansion.isExpanded("VIEWS"), { expansion.toggle("VIEWS") }, Icons.Outlined.Description, p.writerBlue, divAfter) {
+            "VIEWS" -> WsCollapsibleRibbonGroup("Views", expansion.isExpanded("VIEWS"), { expansion.toggle("VIEWS") }, Icons.Outlined.Description, p.themeAccent, divAfter) {
                 if (on("w_view_print")) WsRibbonLargeBtn("Print\nLayout", icon = Icons.Outlined.Description, active = viewMode == WsWriterViewMode.PRINT_LAYOUT, onClick = { uiState.onSetViewMode(WsWriterViewMode.PRINT_LAYOUT) })
                 if (on("w_view_outline")) WsRibbonLargeBtn("Page\nBreak", icon = Icons.Outlined.InsertPageBreak, active = viewMode == WsWriterViewMode.PAGE_BREAK, onClick = { uiState.onSetViewMode(WsWriterViewMode.PAGE_BREAK) })
                 if (on("w_view_read")) WsRibbonLargeBtn("Read\nMode", icon = Icons.AutoMirrored.Outlined.MenuBook, active = viewMode == WsWriterViewMode.READ_MODE, onClick = { uiState.onSetViewMode(WsWriterViewMode.READ_MODE) })
                 if (on("w_view_draft")) WsRibbonLargeBtn("Web\nLayout", icon = Icons.Outlined.Web, active = viewMode == WsWriterViewMode.WEB_LAYOUT, onClick = { uiState.onSetViewMode(WsWriterViewMode.WEB_LAYOUT) })
             }
-            "SHOW" -> WsCollapsibleRibbonGroup("Show", expansion.isExpanded("SHOW"), { expansion.toggle("SHOW") }, Icons.Outlined.Visibility, p.writerBlue, divAfter) {
+            "SHOW" -> WsCollapsibleRibbonGroup("Show", expansion.isExpanded("SHOW"), { expansion.toggle("SHOW") }, Icons.Outlined.Visibility, p.themeAccent, divAfter) {
                 if (on("w_view_ruler")) WsRibbonLargeBtn("Ruler", icon = Icons.Outlined.Straighten, active = uiState.showRuler, onClick = uiState.onToggleRuler)
                 WsRibbonLargeBtn("Marks ¶", icon = Icons.Outlined.Visibility, active = uiState.showFormattingMarks, onClick = uiState.onToggleFormattingMarks)
                 if (on("w_view_nav_pane")) WsRibbonLargeBtn("Nav\nPane", icon = Icons.Outlined.Search, onClick = { uiState.onOpenDialog("NAV_PANE") })
             }
-            "ZOOM" -> WsCollapsibleRibbonGroup("Zoom", expansion.isExpanded("ZOOM"), { expansion.toggle("ZOOM") }, Icons.Outlined.ZoomIn, p.writerBlue, divAfter) {
+            "ZOOM" -> WsCollapsibleRibbonGroup("Zoom", expansion.isExpanded("ZOOM"), { expansion.toggle("ZOOM") }, Icons.Outlined.ZoomIn, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn(
                     "Zoom", icon = Icons.Outlined.ZoomIn, hasDropdown = true,
                     expanded = openMenu == "zoom", onDismiss = { onSetOpenMenu(null) }, onClick = { onSetOpenMenu("zoom") },
                     menuContent = { d ->
                         WsZoomPresetsPopover(
                             presets = listOf(100 to "100% (Fit)", 75 to "75%", 125 to "125%", 150 to "150%"),
-                            accent = p.writerBlue
+                            accent = p.themeAccent
                         ) { z ->
                             uiState.onSetZoom(z)
                             uiState.onCommandExecuted()

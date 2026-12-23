@@ -140,7 +140,7 @@ fun WsRibbonCard(
                                 .height(76.dp)
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(p.inputBg.copy(alpha = 0.72f))
-                                .border(0.7.dp, p.ribbonBorder, RoundedCornerShape(9.dp))
+                                .border(0.75.dp, p.themeAccent.copy(alpha = 0.28f), RoundedCornerShape(9.dp))
                                 .clickable(onClick = onToggleAll)
                                 .padding(horizontal = 4.dp, vertical = 4.dp)
                                 .testTag("ws_ribbon_toggle_all_btn"),
@@ -360,8 +360,8 @@ fun WsRibbonLargeBtn(
     onDismiss: () -> Unit = {}
 ) {
     val p = LocalWsPalette.current
-    val bg = if (active) (activeTint ?: p.sheetsPillBg) else Color.Transparent
-    val borderColor = if (active) p.sheetsGreen.copy(alpha = 0.4f) else Color.Transparent
+    val bg = if (active) (activeTint ?: p.activeTabBg) else Color.Transparent
+    val borderColor = if (active) p.themeAccent.copy(alpha = 0.45f) else Color.Transparent
     Box(contentAlignment = Alignment.TopStart) {
         Column(
             modifier = Modifier
@@ -380,7 +380,7 @@ fun WsRibbonLargeBtn(
                     icon != null -> Icon(
                         imageVector = icon,
                         contentDescription = label.replace("\n", " "),
-                        tint = if (active) p.sheetsGreen else p.iconTint,
+                        tint = if (active) p.themeAccent else p.iconTint,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -394,7 +394,7 @@ fun WsRibbonLargeBtn(
                     text = label,
                     fontSize = 10.sp,
                     lineHeight = 11.sp,
-                    color = if (active) p.sheetsGreen else p.textPrimary,
+                    color = if (active) p.themeAccent else p.textPrimary,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
@@ -439,7 +439,7 @@ fun WsRibbonMiniRowBtn(
         modifier = Modifier
             .height(24.dp)
             .clip(RoundedCornerShape(4.dp))
-            .background(if (active) p.sheetsPillBg else Color.Transparent)
+            .background(if (active) p.activeTabBg else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -455,7 +455,7 @@ fun WsRibbonMiniRowBtn(
             icon != null -> Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) p.sheetsGreen else (leadingColor ?: p.iconTint),
+                tint = if (active) p.themeAccent else (leadingColor ?: p.iconTint),
                 modifier = Modifier.size(17.dp)
             )
         }
@@ -463,7 +463,7 @@ fun WsRibbonMiniRowBtn(
             Text(
                 text = label,
                 fontSize = 11.sp,
-                color = if (active) p.sheetsGreen else p.textPrimary,
+                color = if (active) p.themeAccent else p.textPrimary,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1
             )
@@ -516,13 +516,13 @@ fun WsRibbonTinyIconBtn(
                     fontWeight = if (glyphBold) FontWeight.Bold else FontWeight.Medium,
                     fontStyle = if (glyphItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
                     textDecoration = if (deco.isEmpty()) androidx.compose.ui.text.style.TextDecoration.None else androidx.compose.ui.text.style.TextDecoration.combine(deco),
-                    color = if (active) p.sheetsGreen else p.iconTint
+                    color = if (active) p.themeAccent else p.iconTint
                 )
             } else if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (active) p.sheetsGreen else p.iconTint,
+                    tint = if (active) p.themeAccent else p.iconTint,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -599,7 +599,7 @@ fun WsMenuItem(
                     text = text,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) p.sheetsGreen else p.textPrimary
+                    color = if (selected) p.themeAccent else p.textPrimary
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
@@ -612,6 +612,6 @@ fun WsMenuItem(
         },
         leadingIcon = leading,
         onClick = onClick,
-        modifier = Modifier.background(if (selected) p.sheetsPillBg else Color.Transparent)
+        modifier = Modifier.background(if (selected) p.activeTabBg else Color.Transparent)
     )
 }

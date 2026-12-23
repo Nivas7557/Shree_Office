@@ -25,14 +25,44 @@ internal data class FormulaRefHighlight(
     val textStart: Int,
     val textEnd: Int,
     val range: WsCellRange,
-    val color: Color
+    val color: Color,
+    val sheetName: String? = null
 )
 
 private val FORMULA_REF_REGEX = Regex(
-    """"(?:[^"]|"")*"|(\$?[A-Za-z]{1,3}\$?\d+):(\$?[A-Za-z]{1,3}\$?\d+)|(\$?[A-Za-z]{1,3}\$?\d+)(?!\s*\()"""
+    """"(?:[^"]|"")*"|(?:('(?:[^']|'')+'|[A-Za-z0-9_]+)!)?(\$?[A-Za-z]{1,3}\$?\d+):(?:(?:'(?:[^']|'')+'|[A-Za-z0-9_]+)!)?(\$?[A-Za-z]{1,3}\$?\d+)|(?:('(?:[^']|'')+'|[A-Za-z0-9_]+)!)?(\$?[A-Za-z]{1,3}\$?\d+)(?!\s*\()"""
 )
 
-// Parses local cell and range references inside a live formula (ignoring quoted strings & function names)
+private val SIMPLE_SHEET_NAME_REGEX = Regex("""^[A-Za-z_][A-Za-z0-9_]*$""")
+private val CELL_LOOKALIKE_REGEX = Regex("""^[A-Za-z]{1,3}\d+$""")
+
+internal fun formatSheetPrefix(sheetName: String): String {
+    val clean = sheetName.trim()
+    val looksLikeCell = CELL_LOOKALIKE_REGEX.matches(clean) &&
+        SpreadsheetUtils.parseCellKey(clean.uppercase(Locale.US))
+            ?.let { (row, col) -> row in 0..1_048_575 && col in 0..16_383 } == true
+    val needsQuotes = clean.isEmpty() ||
+        !SIMPLE_SHEET_NAME_REGEX.matches(clean) ||
+        looksLikeCell
+    return if (needsQuotes) "'${clean.replace("'", "''")}'!" else "$clean!"
+}
+
+internal fun matchesFormulaRefSheet(
+    refSheetName: String?,
+    displayedSheetName: String,
+    originSheetName: String
+): Boolean {
+    return if (refSheetName == null) {
+        displayedSheetName.equals(originSheetName, ignoreCase = true)
+    } else {
+        displayedSheetName.equals(refSheetName, ignoreCase = true)
+    }
+}
+
+private fun cleanSheetRefToken(rawSheet: String?): String? =
+    rawSheet?.trim()?.removeSurrounding("'")?.replace("''", "'")
+
+// Parses local & cross-sheet cell and range references inside a live formula (ignoring quoted strings & function names)
 internal fun extractFormulaRefHighlights(formulaText: String): List<FormulaRefHighlight> {
     if (!formulaText.trimStart().startsWith("=")) return emptyList()
     val out = mutableListOf<FormulaRefHighlight>()
@@ -40,20 +70,23 @@ internal fun extractFormulaRefHighlights(formulaText: String): List<FormulaRefHi
     val refColorMap = mutableMapOf<String, Color>()
 
     for (m in FORMULA_REF_REGEX.findAll(formulaText)) {
-        val g1 = m.groups[1]?.value
-        val g2 = m.groups[2]?.value
-        val g3 = m.groups[3]?.value
+        val gSheetRange = m.groups[1]?.value
+        val g1 = m.groups[2]?.value
+        val g2 = m.groups[3]?.value
+        val gSheetSingle = m.groups[4]?.value
+        val g3 = m.groups[5]?.value
         val token = when {
             g1 != null && g2 != null -> {
                 val p1 = SpreadsheetUtils.parseCellKey(g1.uppercase(Locale.US).replace("$", ""))
                 val p2 = SpreadsheetUtils.parseCellKey(g2.uppercase(Locale.US).replace("$", ""))
                 if (p1 != null && p2 != null) {
                     val range = WsCellRange(p1.first, p1.second, p2.first, p2.second).normalized()
-                    val key = "${range.startRow}:${range.startCol}:${range.endRow}:${range.endCol}"
+                    val sheetName = cleanSheetRefToken(gSheetRange)
+                    val key = "${sheetName?.lowercase(Locale.US) ?: ""}:${range.startRow}:${range.startCol}:${range.endRow}:${range.endCol}"
                     val col = refColorMap.getOrPut(key) {
                         FORMULA_REF_PALETTE[colorIdx++ % FORMULA_REF_PALETTE.size]
                     }
-                    out.add(FormulaRefHighlight(m.range.first, m.range.last + 1, range, col))
+                    out.add(FormulaRefHighlight(m.range.first, m.range.last + 1, range, col, sheetName))
                 }
                 true
             }
@@ -61,11 +94,12 @@ internal fun extractFormulaRefHighlights(formulaText: String): List<FormulaRefHi
                 val p1 = SpreadsheetUtils.parseCellKey(g3.uppercase(Locale.US).replace("$", ""))
                 if (p1 != null) {
                     val range = WsCellRange(p1.first, p1.second, p1.first, p1.second)
-                    val key = "${p1.first}:${p1.second}"
+                    val sheetName = cleanSheetRefToken(gSheetSingle)
+                    val key = "${sheetName?.lowercase(Locale.US) ?: ""}:${p1.first}:${p1.second}"
                     val col = refColorMap.getOrPut(key) {
                         FORMULA_REF_PALETTE[colorIdx++ % FORMULA_REF_PALETTE.size]
                     }
-                    out.add(FormulaRefHighlight(m.range.first, m.range.last + 1, range, col))
+                    out.add(FormulaRefHighlight(m.range.first, m.range.last + 1, range, col, sheetName))
                 }
                 true
             }
@@ -232,7 +266,9 @@ internal fun isInFormulaRefMode(
         TRAILING_CELL_REF_REGEX.containsMatchIn(tail)
 }
 
-private val TRAILING_CELL_REF_REGEX = Regex("""(\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?)$""")
+private val TRAILING_CELL_REF_REGEX = Regex(
+    """((?:(?:'(?:[^']|'')+'|[A-Za-z0-9_]+)!)?\$?[A-Za-z]{1,3}\$?\d+(?::(?:(?:'(?:[^']|'')+'|[A-Za-z0-9_]+)!)?\$?[A-Za-z]{1,3}\$?\d+)?)$"""
+)
 
 internal data class FormulaRefInsertResult(
     val text: String,
@@ -240,7 +276,7 @@ internal data class FormulaRefInsertResult(
     val insertedSpan: IntRange
 )
 
-// Inserts or replaces a cell/range reference at cursorPos inside a formula while keeping editing active
+// Inserts or replaces a cell/range reference (preserving cross-sheet prefix casing) at cursorPos inside a formula
 internal fun insertOrReplaceFormulaRef(
     formulaText: String,
     cursorPos: Int,
@@ -248,7 +284,19 @@ internal fun insertOrReplaceFormulaRef(
     lastInsertedSpan: IntRange? = null
 ): FormulaRefInsertResult {
     val safeCursor = cursorPos.coerceIn(0, formulaText.length)
-    val cleanRef = ref.trim().uppercase(Locale.US)
+    val rawTrimmed = ref.trim()
+    val bangIdx = rawTrimmed.lastIndexOf('!')
+    val formattedRef = if (bangIdx >= 0) {
+        rawTrimmed.substring(0, bangIdx + 1) + rawTrimmed.substring(bangIdx + 1).uppercase(Locale.US)
+    } else {
+        rawTrimmed.uppercase(Locale.US)
+    }
+    val before = formulaText.substring(0, safeCursor)
+    val cleanRef = if (before.endsWith(":") && bangIdx >= 0) {
+        formattedRef.substring(bangIdx + 1)
+    } else {
+        formattedRef
+    }
     val replaceSpan: IntRange = when {
         lastInsertedSpan != null &&
             lastInsertedSpan.first >= 0 &&
@@ -256,7 +304,6 @@ internal fun insertOrReplaceFormulaRef(
             safeCursor in lastInsertedSpan.first..(lastInsertedSpan.last + 1) -> lastInsertedSpan
         else -> {
             // If cursor is immediately right after a cell ref preceded by a range operator ':' keep ':' and append/replace right side
-            val before = formulaText.substring(0, safeCursor)
             if (before.endsWith(":")) {
                 safeCursor until safeCursor
             } else {

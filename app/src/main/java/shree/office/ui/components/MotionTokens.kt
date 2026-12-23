@@ -38,6 +38,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import shree.office.officesuite.WsBottomBarSizePreset
+import shree.office.officesuite.WsBottomPanelConfig
 
 // Global user toggles controlling spring micro-animations, crystal translucent popups, overlay transparency (10..90%), contrast text, and Sheets tap-again quick menus
 val LocalSpringMotionEnabled = compositionLocalOf { true }
@@ -49,6 +51,8 @@ val LocalExcelDelayedTapMs = compositionLocalOf { 420 }
 val LocalOverlayTransparencyPct = compositionLocalOf { 22 }
 val LocalSelectionTintOpacityPct = compositionLocalOf { 7 }
 val LocalHighContrastOverlayText = compositionLocalOf { true }
+val LocalBottomBarSizePreset = compositionLocalOf { WsBottomBarSizePreset.NORMAL }
+val LocalBottomPanelConfig = compositionLocalOf { WsBottomPanelConfig() }
 
 // Converts 10%..90% user transparency setting into surface alpha (0.90f down to 0.10f)
 fun overlaySurfaceAlpha(transparencyPct: Int): Float =

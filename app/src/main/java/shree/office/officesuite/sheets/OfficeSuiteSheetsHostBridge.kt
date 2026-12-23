@@ -153,6 +153,13 @@ internal class WsSheetsHostBridge(
     var selectedCol by mutableIntStateOf(0)
     var editingTargetRow by mutableIntStateOf(0)
     var editingTargetCol by mutableIntStateOf(0)
+    var formulaOriginSheetIndex by mutableIntStateOf(
+        initialWorkbook.activeSheetIndex.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
+    )
+    val originSheetIndex: Int
+        get() = formulaOriginSheetIndex.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
+    val isEditingOnOriginSheet: Boolean
+        get() = activeSheetIndex == originSheetIndex
     val selectedKey: String
         get() = wsCellKey(selectedRow, selectedCol)
     val editingTargetKey: String
@@ -203,10 +210,8 @@ internal class WsSheetsHostBridge(
     var escDismissSignal by mutableIntStateOf(0)
     var customStatusMsg by mutableStateOf<String?>(null)
 
-    // Desktop sticky modifier & Alt KeyTip state (supports hardware + mobile touch chord flows)
-    var stickyCtrl by mutableStateOf(false)
+    // Desktop Alt KeyTip & keyboard-shift range anchor state (hardware Ctrl shortcuts still work silently)
     var stickyAlt by mutableStateOf(false)
-    var stickyShift by mutableStateOf(false)
     var shiftRangeAnchor by mutableStateOf<Pair<Int, Int>?>(null)
     var altKeyTipTab by mutableStateOf<WsSheetsRibbonTab?>(null)
 
@@ -249,6 +254,7 @@ internal class WsSheetsHostBridge(
             sheets.clear()
             sheets.addAll(mapped)
             activeSheetIndex = nextWb.activeSheetIndex.coerceIn(0, sheets.lastIndex)
+            formulaOriginSheetIndex = activeSheetIndex
             formulaText = sheets[activeSheetIndex].cells[wsCellKey(selectedRow, selectedCol)].orEmpty()
             isInlineEditing = false
             selectedCellRange = null
@@ -286,12 +292,51 @@ internal class WsSheetsHostBridge(
         return true
     }
 
-    // Inserts or replaces a tapped cell reference into the active formula and auto-hides soft keyboard for full worksheet visibility
+    // Formats a cell or range ref with Sheet2! / 'Sheet 2'! when browsing another sheet while editing a formula
+    fun formatRefForCurrentSheet(rawRef: String): String {
+        val editing = isInlineEditing || isFormulaBarFocused
+        return if (editing && activeSheetIndex != originSheetIndex && !rawRef.contains('!')) {
+            "${formatSheetPrefix(currentSheet.name)}$rawRef"
+        } else {
+            rawRef
+        }
+    }
+
+    // Switches active sheet tab, keeping formula editing live across sheets when editing '=' expressions
+    fun selectSheetTab(targetIdx: Int) {
+        if (targetIdx !in sheets.indices) return
+        val editingCrossSheetFormula = (isInlineEditing || isFormulaBarFocused) &&
+            formulaText.trimStart().startsWith("=")
+        if (editingCrossSheetFormula) {
+            activeSheetIndex = targetIdx
+            selectedRowRange = null
+            selectedColRange = null
+            selectedCellRange = null
+            selectAll = false
+            lastInsertedRefSpan = null
+            recomputeEvaluated()
+            return
+        }
+        commitPendingCell()
+        activeSheetIndex = targetIdx
+        formulaOriginSheetIndex = targetIdx
+        selectedRowRange = null
+        selectedColRange = null
+        selectedCellRange = null
+        selectAll = false
+        formulaText = sheets[targetIdx].cells[selectedKey].orEmpty()
+        formulaCursorPos = formulaText.length
+        lastInsertedRefSpan = null
+        pushWorkbook()
+    }
+
+    // Inserts or replaces a tapped cell/range reference into the active formula and auto-hides soft keyboard
     fun insertFormulaCellRef(ref: String) {
+        val qualifiedRef = formatRefForCurrentSheet(ref)
         val result = insertOrReplaceFormulaRef(
             formulaText = formulaText,
             cursorPos = formulaCursorPos,
-            ref = ref,
+            ref = qualifiedRef,
             lastInsertedSpan = lastInsertedRefSpan
         )
         formulaText = result.text
@@ -336,44 +381,72 @@ internal class WsSheetsHostBridge(
         smartAutofillSuggestion = null
     }
 
-    // Updates formula text from user typing, intercepting sticky Ctrl/Alt chords typed via soft keyboard
-    fun updateFormulaText(next: String) {
-        if ((stickyCtrl || stickyAlt) && next.length == formulaText.length + 1) {
+    // Intercepts soft-keyboard '\n' Return (commit vs Alt+Enter newline) and sticky Alt KeyTip characters BEFORE mutation
+    fun handleSoftTextFieldChange(
+        oldText: String,
+        newText: String,
+        newCursor: Int,
+        onCommit: () -> Unit
+    ): Pair<String, Int>? {
+        if (newText.length == oldText.length + 1) {
             var diffIdx = 0
-            while (diffIdx < formulaText.length && formulaText[diffIdx] == next[diffIdx]) diffIdx++
-            val typedChar = next[diffIdx]
-            if (!typedChar.isWhitespace()) {
-                if (stickyCtrl) {
-                    val handled = executeCtrlShortcut(typedChar)
-                    stickyCtrl = false
-                    if (handled) return
-                } else if (stickyAlt) {
-                    val handled = executeAltKeyTip(typedChar)
+            while (diffIdx < oldText.length && oldText[diffIdx] == newText[diffIdx]) diffIdx++
+            if (oldText.substring(diffIdx) == newText.substring(diffIdx + 1)) {
+                val inserted = newText[diffIdx]
+                if (inserted == '\n') {
+                    if (stickyAlt) {
+                        stickyAlt = false
+                        altKeyTipTab = null
+                        return newText to (diffIdx + 1)
+                    }
+                    onCommit()
+                    return null
+                }
+                if (stickyAlt && !inserted.isWhitespace()) {
+                    val handled = executeAltKeyTip(inserted)
                     if (!handled) {
                         stickyAlt = false
                         altKeyTipTab = null
                     }
-                    if (handled) return
+                    return null
                 }
             }
+        } else if (newText.contains('\n') && !oldText.contains('\n')) {
+            val cleaned = newText.replace("\n", "")
+            val safeCursor = newCursor.coerceIn(0, cleaned.length)
+            formulaText = cleaned
+            formulaCursorPos = safeCursor
+            onCommit()
+            return null
         }
+        return newText to newCursor.coerceIn(0, newText.length)
+    }
+
+    // Updates formula text from user typing while locking target cell + origin sheet coordinates
+    fun updateFormulaText(next: String) {
         if (!isInlineEditing && !isFormulaBarFocused) {
             editingTargetRow = selectedRow
             editingTargetCol = selectedCol
+            formulaOriginSheetIndex = activeSheetIndex
         }
         formulaText = next
         lastInsertedRefSpan = null
     }
 
-    // Commits pending formula/inline edit into the locked target cell with auto-closing parentheses
-    fun commitPendingCell(row: Int = editingTargetRow, col: Int = editingTargetCol) {
+    // Commits pending formula/inline edit into the locked origin sheet & target cell (restoring origin sheet if cross-sheet)
+    fun commitPendingCell(
+        row: Int = editingTargetRow,
+        col: Int = editingTargetCol,
+        targetSheetIdx: Int = if (isInlineEditing || isFormulaBarFocused) originSheetIndex else activeSheetIndex
+    ) {
+        val safeSheetIdx = targetSheetIdx.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
         val sanitizedFormula = autoCloseFormulaParentheses(formulaText)
         if (sanitizedFormula != formulaText) {
             formulaText = sanitizedFormula
             formulaCursorPos = sanitizedFormula.length
         }
         val key = wsCellKey(row, col)
-        val latest = currentSheet
+        val latest = sheets[safeSheetIdx]
         val existing = latest.cells[key].orEmpty()
         if (sanitizedFormula != existing && latest.isProtected) {
             formulaText = existing
@@ -381,6 +454,8 @@ internal class WsSheetsHostBridge(
             lastInsertedRefSpan = null
             isInlineEditing = false
             isFormulaBarFocused = false
+            if (activeSheetIndex != safeSheetIdx) activeSheetIndex = safeSheetIdx
+            formulaOriginSheetIndex = safeSheetIdx
             onToast("Sheet is protected — unprotect in Review tab to edit")
             return
         }
@@ -392,12 +467,18 @@ internal class WsSheetsHostBridge(
                 return
             }
         }
+        val wasCrossSheet = activeSheetIndex != safeSheetIdx
+        if (wasCrossSheet) {
+            activeSheetIndex = safeSheetIdx
+        }
+        formulaOriginSheetIndex = safeSheetIdx
         if (sanitizedFormula != existing) {
             val committedVal = sanitizedFormula
             val updatedCells = latest.cells.toMutableMap().apply {
                 if (committedVal.isEmpty()) remove(key) else put(key, committedVal)
             }
-            mutateSheet { s -> s.copy(cells = updatedCells) }
+            sheets[safeSheetIdx] = latest.copy(cells = updatedCells)
+            pushWorkbook()
             smartAutofillSuggestion = if (committedVal.trimStart().startsWith("=")) {
                 computeSmartFormulaAutofillSuggestion(
                     cells = updatedCells,
@@ -408,6 +489,8 @@ internal class WsSheetsHostBridge(
             } else {
                 null
             }
+        } else if (wasCrossSheet) {
+            recomputeEvaluated()
         }
         selectedRow = row
         selectedCol = col
@@ -418,44 +501,26 @@ internal class WsSheetsHostBridge(
         isFormulaBarFocused = false
     }
 
-    // Selects target cell immediately with Shift+Tap range extension, pending edit commit & Format Painter apply
+    // Selects target cell immediately with pending edit commit & Format Painter apply
     fun selectCell(r: Int, c: Int) {
-        val latest = currentSheet
-        val maxR = (latest.effectiveRowCount() - 1).coerceAtLeast(0)
-        val maxC = (latest.effectiveColCount() - 1).coerceAtLeast(0)
+        val editingNow = isInlineEditing || isFormulaBarFocused
+        val commitOriginIdx = if (editingNow) originSheetIndex else activeSheetIndex
+        if (editingNow) {
+            commitPendingCell(editingTargetRow, editingTargetCol, commitOriginIdx)
+        } else if (r != selectedRow || c != selectedCol) {
+            commitPendingCell(selectedRow, selectedCol, activeSheetIndex)
+        }
+        val postLatest = currentSheet
+        val maxR = (postLatest.effectiveRowCount() - 1).coerceAtLeast(0)
+        val maxC = (postLatest.effectiveColCount() - 1).coerceAtLeast(0)
         val nextR = r.coerceIn(0, maxR)
         val nextC = c.coerceIn(0, maxC)
 
-        // Sticky Shift + Tap extends rectangular cell selection just like desktop Shift+Click
-        if (stickyShift && !isInlineEditing && !isFormulaBarFocused && sheetFormatPainterStyle == null) {
-            val anchor = shiftRangeAnchor ?: (selectedRow to selectedCol)
-            shiftRangeAnchor = anchor
-            selectedRow = nextR
-            selectedCol = nextC
-            selectedRowRange = null
-            selectedColRange = null
-            selectAll = false
-            selectedCellRange = if (anchor.first == nextR && anchor.second == nextC) {
-                null
-            } else {
-                WsCellRange(anchor.first, anchor.second, nextR, nextC).normalized()
-            }
-            customStatusMsg = null
-            formulaText = currentSheet.cells[wsCellKey(nextR, nextC)].orEmpty()
-            formulaCursorPos = formulaText.length
-            return
-        }
-
-        if (isInlineEditing || isFormulaBarFocused) {
-            commitPendingCell(editingTargetRow, editingTargetCol)
-        } else if (r != selectedRow || c != selectedCol) {
-            commitPendingCell(selectedRow, selectedCol)
-        }
-        val postLatest = currentSheet
         selectedRow = nextR
         selectedCol = nextC
         editingTargetRow = nextR
         editingTargetCol = nextC
+        formulaOriginSheetIndex = activeSheetIndex
         selectedRowRange = null
         selectedColRange = null
         selectedCellRange = null
@@ -476,17 +541,24 @@ internal class WsSheetsHostBridge(
         lastInsertedRefSpan = null
     }
 
-    // Reverts active edit, dismisses contextual menus, disarms sticky modifiers, and clears selections
+    // Reverts active edit (including cross-sheet browse), dismisses menus, disarms Alt KeyTips, and clears selections
     fun performEscKey() {
         escDismissSignal++
-        stickyCtrl = false
         stickyAlt = false
-        stickyShift = false
         shiftRangeAnchor = null
         altKeyTipTab = null
+        val targetIdx = if (isInlineEditing || isFormulaBarFocused) originSheetIndex else activeSheetIndex
+        val originSheet = sheets[targetIdx]
         val targetKey = wsCellKey(editingTargetRow, editingTargetCol)
-        if (isInlineEditing || isFormulaBarFocused || formulaText != currentSheet.cells[targetKey].orEmpty()) {
-            formulaText = currentSheet.cells[targetKey].orEmpty()
+        val restored = originSheet.cells[targetKey].orEmpty()
+        if (activeSheetIndex != targetIdx) {
+            activeSheetIndex = targetIdx
+            recomputeEvaluated()
+        }
+        formulaOriginSheetIndex = targetIdx
+        if (isInlineEditing || isFormulaBarFocused || formulaText != restored) {
+            formulaText = restored
+            formulaCursorPos = restored.length
             isInlineEditing = false
         }
         selectedRow = editingTargetRow
@@ -501,7 +573,7 @@ internal class WsSheetsHostBridge(
         keyboard?.hide()
     }
 
-    // Accepts top formula autocomplete suggestion on Tab; otherwise commits cell and moves right
+    // Accepts top formula autocomplete suggestion on Tab; otherwise commits cell on origin sheet and moves right
     fun performTabKey() {
         val editingFormula = (isInlineEditing || isFormulaBarFocused) && formulaText.trimStart().startsWith("=")
         if (editingFormula) {
@@ -521,9 +593,10 @@ internal class WsSheetsHostBridge(
         }
         val targetR = editingTargetRow
         val targetC = editingTargetCol
+        val targetIdx = if (isInlineEditing || isFormulaBarFocused) originSheetIndex else activeSheetIndex
         val keepInlineEdit = isInlineEditing
         escDismissSignal++
-        commitPendingCell(targetR, targetC)
+        commitPendingCell(targetR, targetC, targetIdx)
         val maxC = (currentSheet.effectiveColCount() - 1).coerceAtLeast(0)
         val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
         val (nextR, nextC) = if (targetC < maxC) {
@@ -535,23 +608,26 @@ internal class WsSheetsHostBridge(
         if (keepInlineEdit && !currentSheet.isProtected) {
             editingTargetRow = nextR
             editingTargetCol = nextC
+            formulaOriginSheetIndex = activeSheetIndex
             isInlineEditing = true
         }
     }
 
-    // Commits pending cell input and advances selection down one row from target cell
+    // Commits pending cell input on origin sheet and advances selection down one row
     fun performEnterKey() {
         val targetR = editingTargetRow
         val targetC = editingTargetCol
+        val targetIdx = if (isInlineEditing || isFormulaBarFocused) originSheetIndex else activeSheetIndex
         val keepInlineEdit = isInlineEditing
         escDismissSignal++
-        commitPendingCell(targetR, targetC)
+        commitPendingCell(targetR, targetC, targetIdx)
         val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
         val nextR = (targetR + 1).coerceAtMost(maxR)
         selectCell(nextR, targetC)
         if (keepInlineEdit && !currentSheet.isProtected) {
             editingTargetRow = nextR
             editingTargetCol = targetC
+            formulaOriginSheetIndex = activeSheetIndex
             isInlineEditing = true
         }
     }
@@ -644,9 +720,10 @@ internal class WsSheetsHostBridge(
     fun performShiftTabKey() {
         val targetR = editingTargetRow
         val targetC = editingTargetCol
+        val targetIdx = if (isInlineEditing || isFormulaBarFocused) originSheetIndex else activeSheetIndex
         val keepInlineEdit = isInlineEditing
         escDismissSignal++
-        commitPendingCell(targetR, targetC)
+        commitPendingCell(targetR, targetC, targetIdx)
         val maxC = (currentSheet.effectiveColCount() - 1).coerceAtLeast(0)
         val (nextR, nextC) = if (targetC > 0) {
             targetR to (targetC - 1)
@@ -655,16 +732,14 @@ internal class WsSheetsHostBridge(
         } else {
             0 to 0
         }
-        val wasShift = stickyShift
-        stickyShift = false
         shiftRangeAnchor = null
         selectCell(nextR, nextC)
         if (keepInlineEdit && !currentSheet.isProtected) {
             editingTargetRow = nextR
             editingTargetCol = nextC
+            formulaOriginSheetIndex = activeSheetIndex
             isInlineEditing = true
         }
-        if (wasShift) stickyShift = false
     }
 
     // Navigates or extends cell range by arrow deltas
@@ -1017,6 +1092,7 @@ internal class WsSheetsHostBridge(
         if (editing && !isInlineEditing && !isFormulaBarFocused) {
             editingTargetRow = selectedRow
             editingTargetCol = selectedCol
+            formulaOriginSheetIndex = activeSheetIndex
         }
         isInlineEditing = editing
     }
@@ -1024,6 +1100,7 @@ internal class WsSheetsHostBridge(
         if (focused && !isFormulaBarFocused && !isInlineEditing) {
             editingTargetRow = selectedRow
             editingTargetCol = selectedCol
+            formulaOriginSheetIndex = activeSheetIndex
         }
         isFormulaBarFocused = focused
     }
@@ -1054,25 +1131,11 @@ internal class WsSheetsHostBridge(
     val onCommitPendingCell: () -> Unit = { commitPendingCell() }
     val onSelectCell: (Int, Int) -> Unit = ::selectCell
     val onPerformEscKey: () -> Unit = ::performEscKey
-    val onPerformTabKey: () -> Unit = {
-        if (stickyShift) performShiftTabKey() else performTabKey()
-    }
+    val onPerformTabKey: () -> Unit = ::performTabKey
     val onPerformEnterKey: () -> Unit = ::performEnterKey
-    val onToggleStickyCtrl: () -> Unit = {
-        val next = !stickyCtrl
-        stickyCtrl = next
-        if (next) { stickyAlt = false; altKeyTipTab = null }
-    }
     val onToggleStickyAlt: () -> Unit = {
-        val next = !stickyAlt
-        stickyAlt = next
+        stickyAlt = !stickyAlt
         altKeyTipTab = null
-        if (next) stickyCtrl = false
-    }
-    val onToggleStickyShift: () -> Unit = {
-        val next = !stickyShift
-        stickyShift = next
-        shiftRangeAnchor = if (next) (selectedRow to selectedCol) else null
     }
     val onCopyCellRangeToClipboard: (WsCellRange) -> Unit = ::copyCellRangeToClipboard
     val onCopyRowToClipboard: (Int) -> Unit = ::copyRowToClipboard

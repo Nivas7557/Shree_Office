@@ -90,6 +90,8 @@ import shree.office.ui.components.LocalSpringMotionEnabled
 import shree.office.ui.components.LocalExcelDelayedTapMs
 import shree.office.ui.components.LocalExcelDoubleTapEnabled
 import shree.office.ui.components.LocalExcelDoubleTapWindowMs
+import shree.office.ui.components.LocalBottomBarSizePreset
+import shree.office.ui.components.LocalBottomPanelConfig
 import shree.office.ui.components.LocalSelectionTintOpacityPct
 import shree.office.ui.components.LocalTapAgainContextEnabled
 import shree.office.ui.components.MotionTokens
@@ -240,7 +242,9 @@ class MainActivity : ComponentActivity() {
                 LocalTapAgainContextEnabled provides state.tapAgainContextMenuEnabled,
                 LocalExcelDoubleTapEnabled provides state.excelDoubleTapToEditEnabled,
                 LocalExcelDoubleTapWindowMs provides state.excelDoubleTapWindowMs,
-                LocalExcelDelayedTapMs provides state.excelDelayedTapMs
+                LocalExcelDelayedTapMs provides state.excelDelayedTapMs,
+                LocalBottomBarSizePreset provides state.bottomBarSizePreset,
+                LocalBottomPanelConfig provides state.bottomPanelConfig
             ) {
                 ShreeOfficeTheme(
                     darkTheme = state.isDarkTheme,
@@ -437,6 +441,8 @@ class MainActivity : ComponentActivity() {
                                     onSetExcelDoubleTapWindowMs = { vm.setExcelDoubleTapWindowMs(it) },
                                     onSetExcelDelayedTapMs = { vm.setExcelDelayedTapMs(it) },
                                     onSetSelectionTintOpacityPct = { vm.setSelectionTintOpacityPct(it) },
+                                    onSelectBottomBarSizePreset = { vm.setBottomBarSizePreset(it) },
+                                    onUpdateBottomPanelConfig = { vm.updateBottomPanelConfig(it) },
                                     onSetShowAiFloatingBubble = { vm.setShowAiFloatingBubble(it) },
                                     onSelectDiyTheme = { vm.selectDiyTheme(it) },
                                     onSaveDiyTheme = { vm.saveDiyTheme(it) },

@@ -1003,6 +1003,8 @@ fun WsWriterStatusBar(
     onZoomChange: (Int) -> Unit
 ) {
     val p = LocalWsPalette.current
+    val barScale = shree.office.ui.components.LocalBottomBarSizePreset.current.scale
+    val panelConfig = shree.office.ui.components.LocalBottomPanelConfig.current
     val normalizedZoom = if (zoomPercent <= 0) 100 else zoomPercent
     val isOutOfResetRange = normalizedZoom != 100
 
@@ -1011,7 +1013,7 @@ fun WsWriterStatusBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(p.statusBarBg)
-            .height(26.dp)
+            .height((28f * barScale).dp)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1058,8 +1060,8 @@ fun WsWriterStatusBar(
                         .padding(horizontal = 4.dp)
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .background(p.writerBlue.copy(alpha = 0.14f))
-                        .border(0.55.dp, p.writerBlue.copy(alpha = 0.45f), CircleShape)
+                        .background(p.themeAccent.copy(alpha = 0.14f))
+                        .border(0.55.dp, p.themeAccent.copy(alpha = 0.45f), CircleShape)
                         .clickable { onZoomChange(100) }
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                         .testTag("status_reset_zoom_btn"),
@@ -1069,64 +1071,70 @@ fun WsWriterStatusBar(
                         text = "Reset 100%",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = p.writerBlue,
+                        color = p.themeAccent,
                         maxLines = 1
                     )
                 }
             }
 
-            // Right section: Read / Print / Page Break views + Zoom control
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (viewMode == WsWriterViewMode.READ_MODE) p.writerPillBg else Color.Transparent)
-                        .clickable { onSetViewMode(WsWriterViewMode.READ_MODE) },
-                    contentAlignment = Alignment.Center
+            // Right section: Read / Print / Page Break views + Zoom control (optional per Settings)
+            if (panelConfig.showStatusViewModes || panelConfig.showStatusZoomBadge) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.AutoMirrored.Outlined.MenuBook, "Read Mode", tint = if (viewMode == WsWriterViewMode.READ_MODE) p.writerBlue else p.textMuted, modifier = Modifier.size(14.dp))
+                    if (panelConfig.showStatusViewModes) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (viewMode == WsWriterViewMode.READ_MODE) p.activeTabBg else Color.Transparent)
+                                .clickable { onSetViewMode(WsWriterViewMode.READ_MODE) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.MenuBook, "Read Mode", tint = if (viewMode == WsWriterViewMode.READ_MODE) p.themeAccent else p.textMuted, modifier = Modifier.size(14.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (viewMode == WsWriterViewMode.PRINT_LAYOUT) p.activeTabBg else Color.Transparent)
+                                .clickable { onSetViewMode(WsWriterViewMode.PRINT_LAYOUT) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.Description, "Print Layout", tint = if (viewMode == WsWriterViewMode.PRINT_LAYOUT) p.themeAccent else p.textMuted, modifier = Modifier.size(14.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (viewMode == WsWriterViewMode.PAGE_BREAK) p.activeTabBg else Color.Transparent)
+                                .clickable { onSetViewMode(WsWriterViewMode.PAGE_BREAK) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.InsertPageBreak, "Page Break View", tint = if (viewMode == WsWriterViewMode.PAGE_BREAK) p.themeAccent else p.textMuted, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                    if (panelConfig.showStatusZoomBadge) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "$normalizedZoom%",
+                            fontSize = 10.sp,
+                            color = if (isOutOfResetRange) p.themeAccent else p.textSecondary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { if (isOutOfResetRange) onZoomChange(100) }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (viewMode == WsWriterViewMode.PRINT_LAYOUT) p.writerPillBg else Color.Transparent)
-                        .clickable { onSetViewMode(WsWriterViewMode.PRINT_LAYOUT) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.Description, "Print Layout", tint = if (viewMode == WsWriterViewMode.PRINT_LAYOUT) p.writerBlue else p.textMuted, modifier = Modifier.size(14.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (viewMode == WsWriterViewMode.PAGE_BREAK) p.writerPillBg else Color.Transparent)
-                        .clickable { onSetViewMode(WsWriterViewMode.PAGE_BREAK) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.InsertPageBreak, "Page Break View", tint = if (viewMode == WsWriterViewMode.PAGE_BREAK) p.writerBlue else p.textMuted, modifier = Modifier.size(14.dp))
-                }
-                Spacer(Modifier.width(4.dp))
-                // Compact read-only zoom % badge (pinch-to-zoom handles zooming; centered pill resets to 100%)
-                Text(
-                    text = "$normalizedZoom%",
-                    fontSize = 10.sp,
-                    color = if (isOutOfResetRange) p.writerBlue else p.textSecondary,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable { if (isOutOfResetRange) onZoomChange(100) }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                )
             }
         }
     }

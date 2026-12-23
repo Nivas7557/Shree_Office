@@ -178,6 +178,8 @@ import shree.office.engine.SheetPageBreakPlan
 import shree.office.model.SheetCell
 import shree.office.model.Worksheet
 import shree.office.ui.components.CrystalFloatingPopup
+import shree.office.ui.components.LocalBottomBarSizePreset
+import shree.office.ui.components.LocalBottomPanelConfig
 import shree.office.ui.components.LocalGlassPopupsEnabled
 import shree.office.ui.components.LocalTapAgainContextEnabled
 import shree.office.ui.components.renderNodeScrollLayer
@@ -262,7 +264,7 @@ fun WsSelectionContextualBar(
                     color = Color.White,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(if (normCellRange != null) p.sheetsGreen else Color(0xFF2563EB))
+                        .background(if (normCellRange != null) p.themeAccent else Color(0xFF2563EB))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 )
                 if (stats != null) {
@@ -280,12 +282,12 @@ fun WsSelectionContextualBar(
                             text = label,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = p.sheetsGreen,
+                            color = p.themeAccent,
                             modifier = Modifier
                                 .springPressScale()
                                 .clip(CircleShape)
-                                .background(p.sheetsGreen.copy(alpha = 0.13f))
-                                .border(0.55.dp, p.sheetsGreen.copy(alpha = 0.35f), CircleShape)
+                                .background(p.themeAccent.copy(alpha = 0.13f))
+                                .border(0.55.dp, p.themeAccent.copy(alpha = 0.35f), CircleShape)
                                 .clickable {
                                     clipboard.setText(AnnotatedString(rawVal))
                                     onToast("Copied $rawVal")
@@ -298,19 +300,19 @@ fun WsSelectionContextualBar(
                     WsThumbBarChip("Copy", p.textPrimary, p.inputBg, onCopySelectionRange)
                 }
                 if (normCellRange != null && onMergeCellRange != null) {
-                    WsThumbBarChip("Merge", p.sheetsGreen, p.sheetsGreen.copy(alpha = 0.14f)) { onMergeCellRange(normCellRange) }
+                    WsThumbBarChip("Merge", p.themeAccent, p.themeAccent.copy(alpha = 0.14f)) { onMergeCellRange(normCellRange) }
                 }
                 if (hasClipboard && !selectAll) {
                     WsThumbBarChip("Paste", p.textPrimary, p.inputBg, onPasteSelection)
                 }
                 if (selectedRowRange != null) {
-                    WsThumbBarChip("+1 Row", p.sheetsGreen, p.sheetsGreen.copy(alpha = 0.12f)) { onInsertRowsCount(selectedRowRange, 1) }
+                    WsThumbBarChip("+1 Row", p.themeAccent, p.themeAccent.copy(alpha = 0.12f)) { onInsertRowsCount(selectedRowRange, 1) }
                 }
                 if (selectedColRange != null) {
-                    WsThumbBarChip("+1 Col", p.sheetsGreen, p.sheetsGreen.copy(alpha = 0.12f)) { onInsertColsCount(selectedColRange, 1) }
+                    WsThumbBarChip("+1 Col", p.themeAccent, p.themeAccent.copy(alpha = 0.12f)) { onInsertColsCount(selectedColRange, 1) }
                     WsThumbBarChip("A→Z", p.textPrimary, p.inputBg) { onSortCol(selectedColRange.first, true) }
                     WsThumbBarChip("Z→A", p.textPrimary, p.inputBg) { onSortCol(selectedColRange.first, false) }
-                    WsThumbBarChip("AutoFit", p.sheetsGreen, p.sheetsGreen.copy(alpha = 0.12f)) { onAutoFitColRange(selectedColRange) }
+                    WsThumbBarChip("AutoFit", p.themeAccent, p.themeAccent.copy(alpha = 0.12f)) { onAutoFitColRange(selectedColRange) }
                 }
                 if (normCellRange != null && onSetPrintAreaSelection != null) {
                     WsThumbBarChip("Print Area", Color(0xFF2563EB), Color(0xFF2563EB).copy(alpha = 0.13f), onSetPrintAreaSelection)
@@ -372,6 +374,7 @@ fun WsSheetTabStrip(
     onMoveSheet: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val p = LocalWsPalette.current
+    val barScale = LocalBottomBarSizePreset.current.scale
     var showSheetList by remember { mutableStateOf(false) }
     var tabContextIdx by remember { mutableStateOf<Int?>(null) }
 
@@ -379,7 +382,7 @@ fun WsSheetTabStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height((34f * barScale).dp)
             .background(p.chromeBrush)
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -389,7 +392,11 @@ fun WsSheetTabStrip(
                 Icons.AutoMirrored.Outlined.FormatListBulleted,
                 contentDescription = "All sheets",
                 tint = p.textMuted,
-                modifier = Modifier.size(18.dp).clickable { showSheetList = true }.padding(end = 2.dp)
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(18.dp)
+                    .clickable { showSheetList = true }
+                    .padding(end = 2.dp)
             )
             CrystalFloatingPopup(expanded = showSheetList, onDismissRequest = { showSheetList = false }) {
                 sheets.forEachIndexed { idx, s ->
@@ -397,20 +404,26 @@ fun WsSheetTabStrip(
                 }
             }
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
         Icon(
             Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
             contentDescription = "Previous sheet",
             tint = p.textMuted,
-            modifier = Modifier.size(17.dp).clickable { if (activeIndex > 0) onSelectSheet(activeIndex - 1) }
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(17.dp)
+                .clickable { if (activeIndex > 0) onSelectSheet(activeIndex - 1) }
         )
         Icon(
             Icons.AutoMirrored.Outlined.KeyboardArrowRight,
             contentDescription = "Next sheet",
             tint = p.textMuted,
-            modifier = Modifier.size(17.dp).clickable { if (activeIndex < sheets.lastIndex) onSelectSheet(activeIndex + 1) }
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(17.dp)
+                .clickable { if (activeIndex < sheets.lastIndex) onSelectSheet(activeIndex + 1) }
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
         Row(
             modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.Bottom
@@ -418,11 +431,11 @@ fun WsSheetTabStrip(
             sheets.forEachIndexed { idx, s ->
                 val active = idx == activeIndex
                 val customTabCol = s.tabColorHex?.let { Color(it) }
-                val indicatorCol = customTabCol ?: p.sheetsGreen
+                val indicatorCol = customTabCol ?: p.themeAccent
                 Box {
                     Column(
                         modifier = Modifier
-                            .height(32.dp)
+                            .height((32f * barScale).dp)
                             .background(if (active) p.surfaceBg else Color.Transparent)
                             .combinedClickable(
                                 onClick = { onSelectSheet(idx) },
@@ -506,6 +519,7 @@ fun WsSheetTabStrip(
             }
             Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .size(30.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onAddSheet),
@@ -517,8 +531,8 @@ fun WsSheetTabStrip(
     }
 }
 
-// Glossy theme-synced Bottom Status Bar with dynamic responsive sizing, Opened Tabs badge,
-// Esc / Tab / Enter keys & keyboard-open Undo/Redo/Search actions
+// Glossy theme-synced Bottom Status Bar with user-configurable height scale, Opened Tabs badge,
+// Esc / Tab / Alt keys & keyboard-open Undo/Redo/Search actions
 @Composable
 fun WsStatusBar(
     statusText: String = "Ready",
@@ -533,12 +547,8 @@ fun WsStatusBar(
     onTabKey: () -> Unit = {},
     onEnterKey: () -> Unit = {},
     showModifierKeys: Boolean = false,
-    ctrlActive: Boolean = false,
     altActive: Boolean = false,
-    shiftActive: Boolean = false,
-    onToggleCtrl: () -> Unit = {},
     onToggleAlt: () -> Unit = {},
-    onToggleShift: () -> Unit = {},
     showImeActions: Boolean = false,
     canUndo: Boolean = false,
     canRedo: Boolean = false,
@@ -554,8 +564,10 @@ fun WsStatusBar(
     onToggleKeyboard: (() -> Unit)? = null
 ) {
     val p = LocalWsPalette.current
+    val barScale = LocalBottomBarSizePreset.current.scale
+    val panelConfig = LocalBottomPanelConfig.current
     val isOutOfResetRange = zoomPercent != 100
-    val accent = if (slidesViewMode != null) p.slidesOrange else p.themeAccent
+    val accent = p.themeAccent
 
     HorizontalDivider(thickness = 0.5.dp, color = p.divider)
     BoxWithConstraints(
@@ -564,9 +576,9 @@ fun WsStatusBar(
             .background(p.chromeBrush)
             .height(
                 when {
-                    showImeActions -> 38.dp
-                    showEditKeys || showKeyboardToggle -> 35.dp
-                    else -> 27.dp
+                    showImeActions -> (38f * barScale).dp
+                    showEditKeys || showKeyboardToggle -> (35f * barScale).dp
+                    else -> (27f * barScale).dp
                 }
             )
             .then(
@@ -671,47 +683,36 @@ fun WsStatusBar(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = when {
-                                    shiftActive -> "⇧Tab"
-                                    compactImeLayout -> "Tab"
-                                    else -> "Tab ⇥"
-                                },
+                                text = if (compactImeLayout) "Tab" else "Tab ⇥",
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = accent,
                                 maxLines = 1
                             )
                         }
-                        if (showModifierKeys) {
-                            listOf(
-                                Triple("Ctrl", ctrlActive, "status_ctrl_btn") to onToggleCtrl,
-                                Triple("Alt", altActive, "status_alt_btn") to onToggleAlt,
-                                Triple("Shift", shiftActive, "status_shift_btn") to onToggleShift
-                            ).forEach { (meta, onToggle) ->
-                                val (lbl, active, tag) = meta
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (active) accent else p.inputBg)
-                                        .border(
-                                            width = if (active) 1.dp else 0.6.dp,
-                                            color = if (active) accent else p.strongDivider,
-                                            shape = RoundedCornerShape(6.dp)
-                                        )
-                                        .clickable(onClick = onToggle)
-                                        .padding(horizontal = keyPadH, vertical = 3.5.dp)
-                                        .testTag(tag),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (ultraCompact && lbl == "Shift") "Shft" else lbl,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (active) Color.White else p.textPrimary,
-                                        maxLines = 1
+                        if (showModifierKeys && panelConfig.showStatusAltKey) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (altActive) accent else p.inputBg)
+                                    .border(
+                                        width = if (altActive) 1.dp else 0.6.dp,
+                                        color = if (altActive) accent else p.strongDivider,
+                                        shape = RoundedCornerShape(6.dp)
                                     )
-                                }
+                                    .clickable(onClick = onToggleAlt)
+                                    .padding(horizontal = keyPadH, vertical = 3.5.dp)
+                                    .testTag("status_alt_btn"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Alt",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (altActive) Color.White else p.textPrimary,
+                                    maxLines = 1
+                                )
                             }
                         }
                         if (showImeActions) {
@@ -880,7 +881,7 @@ fun WsStatusBar(
                     }
                     Spacer(Modifier.width(5.dp))
                 }
-                if (slidesViewMode != null && onSetSlidesViewMode != null) {
+                if (panelConfig.showStatusViewModes && slidesViewMode != null && onSetSlidesViewMode != null) {
                     if (showBothViewIcons) {
                         listOf(
                             Triple(WsSlidesViewMode.NORMAL, Icons.Outlined.Slideshow, "Normal Slide"),
@@ -924,7 +925,7 @@ fun WsStatusBar(
                             )
                         }
                     }
-                } else {
+                } else if (panelConfig.showStatusViewModes) {
                     if (showBothViewIcons) {
                         listOf(
                             Triple(WsSheetViewMode.NORMAL, Icons.Outlined.GridOn, "Normal View"),
@@ -969,7 +970,7 @@ fun WsStatusBar(
                         }
                     }
                 }
-                if (showZoomReadout) {
+                if (showZoomReadout && panelConfig.showStatusZoomBadge) {
                     Spacer(Modifier.width(2.dp))
                     Text(
                         text = "$zoomPercent%",
