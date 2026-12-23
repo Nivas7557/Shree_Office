@@ -73,7 +73,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewCarousel
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -117,6 +116,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -141,7 +141,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import shree.office.model.OpenTab
 import shree.office.ui.components.MotionTokens
+import shree.office.ui.components.LocalGlassPopupsEnabled
+import shree.office.ui.components.LocalOverlayTransparencyPct
 import shree.office.ui.components.gpu120HzScrollLayer
+import shree.office.ui.components.overlaySurfaceAlpha
 import shree.office.ui.components.renderNodeScrollLayer
 import shree.office.ui.components.renderNodeZoomLayer
 import shree.office.ui.components.springPressScale
@@ -381,11 +384,21 @@ fun PdfViewerArea(
         }
     }
 
+    val glassEnabled = LocalGlassPopupsEnabled.current
+    val overlayAlpha = overlaySurfaceAlpha(LocalOverlayTransparencyPct.current)
+    val themedGlassBg = if (glassEnabled) {
+        crystal.glassPopoverBg.copy(alpha = overlayAlpha)
+    } else {
+        crystal.popoverBg
+    }
+    val themedBorder = if (glassEnabled) crystal.specularRim else androidx.compose.ui.graphics.SolidColor(crystal.hairlineBorder)
+    val themeTint = crystal.glowStops.firstOrNull() ?: crystal.accent
+
     val paperBg by animateColorAsState(
         targetValue = when (readMode) {
             PdfReadMode.CRISP -> Color.White
             PdfReadMode.SEPIA -> Color(0xFFF6EFE0)
-            PdfReadMode.NIGHT -> Color(0xFF141821)
+            PdfReadMode.NIGHT -> lerp(Color(0xFF141A26), themeTint, 0.16f)
         },
         animationSpec = tween(220),
         label = "pdf_paper_bg"
@@ -613,13 +626,15 @@ fun PdfViewerArea(
                                 if (matchOnPage.isNotEmpty()) {
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = crystal.popoverBg,
+                                        color = themedGlassBg,
                                         border = BorderStroke(1.dp, crystal.accent.copy(alpha = 0.8f)),
                                         shadowElevation = 6.dp,
                                         modifier = Modifier.padding(top = 8.dp)
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            modifier = Modifier
+                                                .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
@@ -647,13 +662,15 @@ fun PdfViewerArea(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = crystal.popoverBg,
+                        color = themedGlassBg,
                         shadowElevation = 14.dp,
-                        border = BorderStroke(1.dp, crystal.hairlineBorder),
+                        border = BorderStroke(1.dp, themedBorder),
                         modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -731,7 +748,7 @@ fun PdfViewerArea(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = if (crystal.isDark) 0.34f else 0.16f))
+                            .background(crystal.scrimColor(if (crystal.isDark) 0.34f else 0.16f))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -758,13 +775,16 @@ fun PdfViewerArea(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = crystal.popoverBg.copy(alpha = 0.96f),
+                            color = themedGlassBg,
                             shadowElevation = 12.dp,
-                            border = BorderStroke(0.65.dp, crystal.hairlineBorder),
+                            border = BorderStroke(0.85.dp, themedBorder),
                             modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                                    .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 LazyRow(
@@ -808,15 +828,17 @@ fun PdfViewerArea(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(22.dp),
-                            color = crystal.popoverBg,
+                            color = themedGlassBg,
                             shadowElevation = 18.dp,
-                            border = BorderStroke(0.7.dp, crystal.hairlineBorder),
+                            border = BorderStroke(0.9.dp, themedBorder),
                             modifier = Modifier
                                 .fillMaxWidth(0.76f)
                                 .widthIn(min = 220.dp, max = 290.dp)
                         ) {
                             Column(
-                                modifier = Modifier.padding(vertical = 8.dp),
+                                modifier = Modifier
+                                    .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                                    .padding(vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 PdfMenuRow(
@@ -917,12 +939,14 @@ fun PdfViewerArea(
                     // Ultra-compact floating bottom thumb-zone capsule
                     Surface(
                         shape = CircleShape,
-                        color = crystal.popoverBg.copy(alpha = if (crystal.isDark) 0.94f else 0.96f),
+                        color = themedGlassBg,
                         shadowElevation = if (crystal.isDark) 14.dp else 10.dp,
-                        border = BorderStroke(0.65.dp, crystal.hairlineBorder)
+                        border = BorderStroke(0.85.dp, themedBorder)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
@@ -1077,13 +1101,15 @@ fun PdfViewerArea(
         Dialog(onDismissRequest = { showJumpDialog = false }) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = crystal.popoverBg,
+                color = themedGlassBg,
                 shadowElevation = 18.dp,
-                border = BorderStroke(1.dp, crystal.hairlineBorder),
+                border = BorderStroke(1.dp, themedBorder),
                 modifier = Modifier.fillMaxWidth().widthIn(max = 380.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier
+                        .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                        .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Row(
@@ -1172,13 +1198,15 @@ fun PdfViewerArea(
         Dialog(onDismissRequest = { showInfoDialog = false }) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = crystal.popoverBg,
+                color = themedGlassBg,
                 shadowElevation = 18.dp,
-                border = BorderStroke(1.dp, crystal.hairlineBorder),
+                border = BorderStroke(1.dp, themedBorder),
                 modifier = Modifier.fillMaxWidth().widthIn(max = 400.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier
+                        .then(if (glassEnabled) Modifier.background(crystal.cardGradient) else Modifier)
+                        .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
@@ -1396,7 +1424,7 @@ fun PdfQuickPreviewDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.68f))
+                .background(crystal.scrimColor(if (crystal.isDark) 0.62f else 0.34f))
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 16.dp),
@@ -1404,15 +1432,19 @@ fun PdfQuickPreviewDialog(
         ) {
             Surface(
                 shape = RoundedCornerShape(26.dp),
-                color = crystal.popoverBg,
+                color = crystal.glassPopoverBg,
                 tonalElevation = 0.dp,
                 shadowElevation = 20.dp,
-                border = BorderStroke(0.75.dp, crystal.hairlineBorder),
+                border = BorderStroke(0.9.dp, crystal.specularRim),
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(0.95f)
             ) {
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(crystal.cardGradient)
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1596,8 +1628,10 @@ private fun PdfPageCard(
         animationSpec = tween(160),
         label = "pdf_page_reveal"
     )
-    val placeholderBg = remember(isDark) {
-        if (isDark) Color(0xFF1A2232) else Color(0xFFE9EFF6)
+    val crystal = LocalCrystalTheme.current
+    val placeholderBg = remember(isDark, crystal.accent, crystal.glowStops) {
+        val tint = crystal.glowStops.firstOrNull() ?: crystal.accent
+        if (isDark) lerp(Color(0xFF182234), tint, 0.18f) else lerp(Color(0xFFE9EFF6), tint, 0.08f)
     }
 
     LaunchedEffect(cacheKey, session) {

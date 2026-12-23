@@ -62,7 +62,9 @@ import androidx.compose.material.icons.outlined.FormatPaint
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.InsertPageBreak
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Margin
 import androidx.compose.material.icons.outlined.Print
@@ -295,7 +297,11 @@ fun WsSelectionContextualBar(
                 if (hasClipboard && !selectAll) {
                     WsThumbBarChip("Paste", p.textPrimary, p.inputBg, onPasteSelection)
                 }
+                if (selectedRowRange != null) {
+                    WsThumbBarChip("+1 Row", p.sheetsGreen, p.sheetsGreen.copy(alpha = 0.12f)) { onInsertRowsCount(selectedRowRange, 1) }
+                }
                 if (selectedColRange != null) {
+                    WsThumbBarChip("+1 Col", p.sheetsGreen, p.sheetsGreen.copy(alpha = 0.12f)) { onInsertColsCount(selectedColRange, 1) }
                     WsThumbBarChip("A→Z", p.textPrimary, p.inputBg) { onSortCol(selectedColRange.first, true) }
                     WsThumbBarChip("Z→A", p.textPrimary, p.inputBg) { onSortCol(selectedColRange.first, false) }
                     WsThumbBarChip("AutoFit", p.sheetsGreen, p.sheetsGreen.copy(alpha = 0.12f)) { onAutoFitColRange(selectedColRange) }
@@ -321,60 +327,6 @@ fun WsSelectionContextualBar(
                     Icon(Icons.Outlined.Close, contentDescription = "Clear selection", tint = Color(0xFF2563EB), modifier = Modifier.size(15.dp))
                 }
             }
-
-            // Row B: Inline Insert Count & Height/Width steppers when row/col range is active
-            if (selectedRowRange != null || selectedColRange != null) {
-                val isRow = selectedRowRange != null
-                val unit = if (isRow) "Row(s)" else "Col(s)"
-                var insCount by remember(selectedRowRange, selectedColRange, lastInsertRowCount, lastInsertColCount) {
-                    mutableIntStateOf((if (isRow) lastInsertRowCount else lastInsertColCount).coerceIn(1, 99))
-                }
-                val initialDim = if (isRow) {
-                    (sheet.rowHeightsDp[selectedRowRange!!.first] ?: 24f).roundToInt()
-                } else {
-                    (sheet.colWidthsDp[selectedColRange!!.first] ?: 74f).roundToInt()
-                }
-                var dimVal by remember(selectedRowRange, selectedColRange) { mutableIntStateOf(initialDim) }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Compact Insert − [N] + Row(s)/Col(s) [✓]
-                    WsCompactBarStepper(
-                        prefix = "+$unit",
-                        value = insCount,
-                        minVal = 1,
-                        maxVal = 99,
-                        accent = p.sheetsGreen,
-                        onValueChange = { insCount = it },
-                        onApply = {
-                            if (isRow) onInsertRowsCount(selectedRowRange!!, insCount)
-                            else onInsertColsCount(selectedColRange!!, insCount)
-                        }
-                    )
-                    // Compact Height/Width − [dp] + [✓]
-                    WsCompactBarStepper(
-                        prefix = if (isRow) "H dp" else "W dp",
-                        value = dimVal,
-                        minVal = if (isRow) 16 else 36,
-                        maxVal = if (isRow) 140 else 280,
-                        accent = p.themeAccent,
-                        onValueChange = { nv ->
-                            dimVal = nv
-                            if (isRow) onSetRowHeightRange(selectedRowRange!!, nv.toFloat())
-                            else onSetColWidthRange(selectedColRange!!, nv.toFloat())
-                        },
-                        onApply = {
-                            if (isRow) onSetRowHeightRange(selectedRowRange!!, dimVal.toFloat())
-                            else onSetColWidthRange(selectedColRange!!, dimVal.toFloat())
-                        }
-                    )
-                }
-            }
         }
     }
 }
@@ -397,102 +349,7 @@ private fun WsThumbBarChip(label: String, textColor: Color, bg: Color, onClick: 
     )
 }
 
-@Composable
-private fun WsCompactBarStepper(
-    prefix: String,
-    value: Int,
-    minVal: Int,
-    maxVal: Int,
-    accent: Color,
-    onValueChange: (Int) -> Unit,
-    onApply: () -> Unit
-) {
-    val p = LocalWsPalette.current
-    var text by remember(value) { mutableStateOf(value.toString()) }
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(p.inputBg)
-            .border(0.6.dp, p.divider, RoundedCornerShape(9.dp))
-            .padding(horizontal = 5.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Text(prefix, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary, maxLines = 1)
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(p.surfaceBg)
-                .clickable {
-                    val nv = (value - 1).coerceIn(minVal, maxVal)
-                    text = nv.toString()
-                    onValueChange(nv)
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Outlined.Remove, contentDescription = "Decrease $prefix", tint = p.textPrimary, modifier = Modifier.size(12.dp))
-        }
-        Box(
-            modifier = Modifier
-                .width(34.dp)
-                .height(22.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(p.elevatedBg)
-                .border(0.5.dp, p.strongDivider, RoundedCornerShape(5.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            BasicTextField(
-                value = text,
-                onValueChange = { raw ->
-                    val filtered = raw.filter(Char::isDigit).take(3)
-                    text = filtered
-                    filtered.toIntOrNull()?.let { onValueChange(it.coerceIn(minVal, maxVal)) }
-                },
-                singleLine = true,
-                textStyle = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = p.textPrimary, textAlign = TextAlign.Center),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = {
-                    val clamped = (text.toIntOrNull() ?: value).coerceIn(minVal, maxVal)
-                    text = clamped.toString()
-                    onValueChange(clamped)
-                    onApply()
-                }),
-                cursorBrush = SolidColor(accent),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(p.surfaceBg)
-                .clickable {
-                    val nv = (value + 1).coerceIn(minVal, maxVal)
-                    text = nv.toString()
-                    onValueChange(nv)
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Outlined.Add, contentDescription = "Increase $prefix", tint = p.textPrimary, modifier = Modifier.size(12.dp))
-        }
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(accent)
-                .clickable {
-                    val clamped = (text.toIntOrNull() ?: value).coerceIn(minVal, maxVal)
-                    text = clamped.toString()
-                    onValueChange(clamped)
-                    onApply()
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Outlined.Check, contentDescription = "Apply $prefix", tint = Color.White, modifier = Modifier.size(12.dp))
-        }
-    }
-}
+
 
 // Glossy theme-synced Sheet Tabs Strip with Color Swatches, Reorder, Rename, Duplicate, Delete & Jump List!
 @OptIn(ExperimentalFoundationApi::class)
@@ -678,7 +535,10 @@ fun WsStatusBar(
     openTabsCount: Int = 0,
     onOpenTabsDrawer: (() -> Unit)? = null,
     isBottomChromeHidden: Boolean = false,
-    onRevealBottomChrome: (() -> Unit)? = null
+    onRevealBottomChrome: (() -> Unit)? = null,
+    showKeyboardToggle: Boolean = false,
+    isKeyboardOpen: Boolean = false,
+    onToggleKeyboard: (() -> Unit)? = null
 ) {
     val p = LocalWsPalette.current
     val isOutOfResetRange = zoomPercent != 100
@@ -908,12 +768,33 @@ fun WsStatusBar(
                 }
             }
 
-            // Right section: responsive view mode control(s) + optional zoom % badge
+            // Right section: single-cell keyboard toggle + responsive view mode control(s) + optional zoom % badge
             Row(
                 modifier = Modifier.wrapContentWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End
             ) {
+                if (showKeyboardToggle && onToggleKeyboard != null) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(iconBtnSize)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isKeyboardOpen) accent.copy(alpha = 0.14f) else p.inputBg)
+                            .border(0.6.dp, if (isKeyboardOpen) accent.copy(alpha = 0.5f) else p.inputBorder, RoundedCornerShape(6.dp))
+                            .clickable(onClick = onToggleKeyboard)
+                            .testTag("status_keyboard_toggle_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isKeyboardOpen) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard,
+                            contentDescription = if (isKeyboardOpen) "Hide keyboard" else "Open cell keyboard",
+                            tint = if (isKeyboardOpen) accent else p.textPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 if (slidesViewMode != null && onSetSlidesViewMode != null) {
                     if (showBothViewIcons) {
                         listOf(

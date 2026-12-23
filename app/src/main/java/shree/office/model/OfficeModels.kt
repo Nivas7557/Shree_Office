@@ -517,6 +517,8 @@ data class Worksheet(
     val pageSetup: SheetPageSetup = SheetPageSetup(),
     val groupedRows: Set<Int> = emptySet(),
     val collapsedGroups: Boolean = false,
+    val groupedCols: Set<Int> = emptySet(),
+    val colGroupCollapsed: Boolean = false,
     val tabColorHex: Long? = null,
     val checkboxes: Set<String> = emptySet(),
     val links: Map<String, String> = emptyMap(),

@@ -203,10 +203,11 @@ internal fun Modifier.wsSheet2DPanGesture(
                     totalDx += delta.x
                     totalDy += delta.y
                     val dist = hypot(totalDx, totalDy)
-                    if (dist > touchSlop) {
+                    val panThreshold = touchSlop * 1.15f
+                    if (dist > panThreshold) {
                         pastSlop = true
                         change.consume()
-                        val excess = ((dist - touchSlop) / dist).coerceIn(0f, 1f)
+                        val excess = ((dist - panThreshold) / dist).coerceIn(0f, 1f)
                         latestH.dispatchRawDelta(-totalDx * excess)
                         latestV.dispatchRawDelta(-totalDy * excess)
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
@@ -261,92 +262,57 @@ internal fun WsSheetsRowHeadersColumn(
     val p = LocalWsPalette.current
     val density = LocalDensity.current
 
-    Box {
-        Column(modifier = Modifier.width(rowHeaderWidthDp)) {
-            if (topSpacerDp > 0.dp) key("hdr_top_spacer") { Spacer(Modifier.height(topSpacerDp)) }
-            windowRows.forEach { r ->
-                key(r) {
-                    WsSheetsRowHeaderCell(
-                        r = r,
-                        sheet = sheet,
-                        pageSetup = pageSetup,
-                        breakPlan = breakPlan,
-                        visibleRows = visibleRows,
-                        visibleRowIndexMap = visibleRowIndexMap,
-                        rowTopOffsetsDp = rowTopOffsetsDp,
-                        numRows = numRows,
-                        defaultRowH = defaultRowH,
-                        rowHeaderWidthDp = rowHeaderWidthDp,
-                        scale = scale,
-                        viewMode = viewMode,
-                        selectedRow = selectedRow,
-                        effectiveRowRange = effectiveRowRange,
-                        normCellRange = normCellRange,
-                        selectAll = selectAll,
-                        tapAgainEnabled = tapAgainEnabled,
-                        isContextOpen = contextRow == r,
-                        onSetContextRow = onSetContextRow,
-                        hasClipboard = hasClipboard,
-                        lastInsertRowCount = lastInsertRowCount,
-                        onSelectRow = onSelectRow,
-                        onRowAction = onRowAction,
-                        onInsertRowsCount = onInsertRowsCount,
-                        onSetRowHeight = onSetRowHeight,
-                        onUpdatePageBreak = onUpdatePageBreak,
-                        onClearSelection = onClearSelection,
-                        onSetActiveResizingRow = onSetActiveResizingRow
-                    )
-                }
-            }
-            if (bottomSpacerDp > 0.dp) key("hdr_bot_spacer") { Spacer(Modifier.height(bottomSpacerDp)) }
+    val minGroupedRow = remember(sheet.groupedRows) { sheet.groupedRows.minOrNull() }
+    val maxGroupedRow = remember(sheet.groupedRows) { sheet.groupedRows.maxOrNull() }
+    val expandRowTarget = remember(sheet.groupedRows, sheet.groupCollapsed, visibleRows) {
+        if (!sheet.groupCollapsed || minGroupedRow == null || visibleRows.isEmpty()) null
+        else {
+            (minGroupedRow - 1).takeIf { it >= 0 && it in visibleRows }
+                ?: visibleRows.firstOrNull { it > (maxGroupedRow ?: -1) }
+                ?: visibleRows.firstOrNull()
         }
+    }
 
-        // Stable multi-row range drag handle overlaid on row header column so dragging never unmounts mid-gesture
-        if (effectiveRowRange != null && onSelectRowRange != null && rowTopOffsetsDp.size > 1) {
-            val endVisIdx = (visibleRowIndexMap[effectiveRowRange.last] ?: 0).coerceIn(0, visibleRows.lastIndex.coerceAtLeast(0))
-            val handleY = rowTopOffsetsDp[(endVisIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
-            val latestRowAnchor by rememberUpdatedState(effectiveRowRange.first)
-            var rowDragDeltaPx by remember { mutableFloatStateOf(0f) }
-            var dragStartBottomDp by remember { mutableFloatStateOf(0f) }
-            Box(
-                modifier = Modifier
-                    .offset(x = (rowHeaderWidthDp - 16.dp).coerceAtLeast(0.dp), y = (handleY - 14.dp).coerceAtLeast(0.dp))
-                    .size(28.dp)
-                    .zIndex(5f)
-                    .pointerInput(visibleRows, rowTopOffsetsDp) {
-                        detectVerticalDragGestures(
-                            onDragStart = {
-                                rowDragDeltaPx = 0f
-                                dragStartBottomDp = rowTopOffsetsDp[(endVisIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)]
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                rowDragDeltaPx += dragAmount
-                                val targetYDp = dragStartBottomDp + with(density) { rowDragDeltaPx.toDp().value }
-                                var bestVisIdx = 0
-                                for (vi in visibleRows.indices) {
-                                    val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
-                                    if (targetYDp >= mid) bestVisIdx = vi
-                                }
-                                val targetActualRow = visibleRows[bestVisIdx]
-                                val a = latestRowAnchor.coerceIn(0, (numRows - 1).coerceAtLeast(0))
-                                onSelectRowRange(minOf(a, targetActualRow)..maxOf(a, targetActualRow))
-                            }
-                        )
-                    }
-                    .testTag("ws_row_drag_handle_${effectiveRowRange.last}"),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .shadow(3.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(Color(0xFF2563EB))
-                        .border(1.5.dp, Color.White, CircleShape)
+    Column(modifier = Modifier.width(rowHeaderWidthDp)) {
+        if (topSpacerDp > 0.dp) key("hdr_top_spacer") { Spacer(Modifier.height(topSpacerDp)) }
+        windowRows.forEach { r ->
+            key(r) {
+                WsSheetsRowHeaderCell(
+                    r = r,
+                    sheet = sheet,
+                    pageSetup = pageSetup,
+                    breakPlan = breakPlan,
+                    visibleRows = visibleRows,
+                    visibleRowIndexMap = visibleRowIndexMap,
+                    rowTopOffsetsDp = rowTopOffsetsDp,
+                    numRows = numRows,
+                    defaultRowH = defaultRowH,
+                    rowHeaderWidthDp = rowHeaderWidthDp,
+                    scale = scale,
+                    viewMode = viewMode,
+                    selectedRow = selectedRow,
+                    effectiveRowRange = effectiveRowRange,
+                    normCellRange = normCellRange,
+                    selectAll = selectAll,
+                    tapAgainEnabled = tapAgainEnabled,
+                    minGroupedRow = minGroupedRow,
+                    maxGroupedRow = maxGroupedRow,
+                    expandRowTarget = expandRowTarget,
+                    isContextOpen = contextRow == r,
+                    onSetContextRow = onSetContextRow,
+                    hasClipboard = hasClipboard,
+                    lastInsertRowCount = lastInsertRowCount,
+                    onSelectRow = onSelectRow,
+                    onRowAction = onRowAction,
+                    onInsertRowsCount = onInsertRowsCount,
+                    onSetRowHeight = onSetRowHeight,
+                    onUpdatePageBreak = onUpdatePageBreak,
+                    onClearSelection = onClearSelection,
+                    onSetActiveResizingRow = onSetActiveResizingRow
                 )
             }
         }
+        if (bottomSpacerDp > 0.dp) key("hdr_bot_spacer") { Spacer(Modifier.height(bottomSpacerDp)) }
     }
 }
 
@@ -370,6 +336,9 @@ private fun WsSheetsRowHeaderCell(
     normCellRange: WsCellRange?,
     selectAll: Boolean,
     tapAgainEnabled: Boolean,
+    minGroupedRow: Int?,
+    maxGroupedRow: Int?,
+    expandRowTarget: Int?,
     isContextOpen: Boolean,
     onSetContextRow: (Int?) -> Unit,
     hasClipboard: Boolean,
@@ -392,14 +361,17 @@ private fun WsSheetsRowHeaderCell(
     val isFullBlueRow = isInBlueRowRange || selectAll
     val showRowResizeGrip = (r == selectedRow || (effectiveRowRange != null && r == effectiveRowRange.last))
     val isGrouped = r in sheet.groupedRows
+    val showCollapseBadge = !sheet.groupCollapsed && isGrouped && r == minGroupedRow
+    val showExpandBadge = sheet.groupCollapsed && r == expandRowTarget
     val isRowBreakEdge = viewMode == WsSheetViewMode.PAGE_BREAK &&
         (r in breakPlan.manualRowBreakAfter || r in pageSetup.pageBreaks || r in breakPlan.autoRowBreakAfter || r in breakPlan.paperEdgeRows)
     var rowDragAccumPx by remember(r) { mutableFloatStateOf(0f) }
     val latestRawRowH by rememberUpdatedState(rawRowH)
+    val blueTint = Color(0xFF2563EB)
 
     Box(
         contentAlignment = Alignment.CenterEnd,
-        modifier = Modifier.zIndex(if (showRowResizeGrip || isRowBreakEdge) 3f else 0f)
+        modifier = Modifier.zIndex(if (showRowResizeGrip || isRowBreakEdge || showCollapseBadge || showExpandBadge) 3f else 0f)
     ) {
         Box(modifier = Modifier.width(rowHeaderWidthDp).height(rowH)) {
             Box(
@@ -407,14 +379,30 @@ private fun WsSheetsRowHeaderCell(
                     .fillMaxSize()
                     .background(
                         when {
-                            isFullBlueRow -> Color(0xFF2563EB).copy(alpha = if (p.isDark) 0.35f else 0.18f)
+                            isFullBlueRow -> blueTint.copy(alpha = if (p.isDark) 0.16f else 0.11f)
                             isSelectedRow -> p.gridHeaderSelectedBg
                             else -> p.gridHeaderBg
                         }
                     )
                     .border(
-                        width = if (isFullBlueRow) 1.dp else 0.5.dp,
-                        color = if (isFullBlueRow) Color(0xFF2563EB) else p.gridLine
+                        width = if (isFullBlueRow) 0.85.dp else 0.5.dp,
+                        color = if (isFullBlueRow) blueTint.copy(alpha = 0.72f) else p.gridLine
+                    )
+                    .then(
+                        if (isGrouped && !sheet.groupCollapsed) {
+                            Modifier.drawBehind {
+                                val lineX = 2.5.dp.toPx()
+                                val lineColor = p.sheetsGreen
+                                val stroke = 1.8.dp.toPx()
+                                drawLine(lineColor, Offset(lineX, 0f), Offset(lineX, size.height), strokeWidth = stroke)
+                                if (r == minGroupedRow) {
+                                    drawLine(lineColor, Offset(lineX, 1f), Offset(lineX + 5.dp.toPx(), 1f), strokeWidth = stroke)
+                                }
+                                if (r == maxGroupedRow) {
+                                    drawLine(lineColor, Offset(lineX, size.height - 1f), Offset(lineX + 5.dp.toPx(), size.height - 1f), strokeWidth = stroke)
+                                }
+                            }
+                        } else Modifier
                     )
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -435,25 +423,49 @@ private fun WsSheetsRowHeaderCell(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isGrouped) {
-                        Box(Modifier.width(3.dp).height(10.dp).background(p.sheetsGreen))
-                        Spacer(Modifier.width(2.dp))
+                Text(
+                    text = "${r + 1}",
+                    fontSize = (10.5f * scale).sp,
+                    fontWeight = if (isSelectedRow) FontWeight.SemiBold else FontWeight.Normal,
+                    color = when {
+                        isFullBlueRow -> if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+                        isSelectedRow -> p.sheetsGreen
+                        else -> p.gridTextSecondary
+                    },
+                    modifier = Modifier.padding(start = if (showCollapseBadge || showExpandBadge) 10.dp else 0.dp)
+                )
+            }
+
+            if (showCollapseBadge || showExpandBadge) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .minimumInteractiveComponentSize()
+                        .clickable { onRowAction("TOGGLE_GROUP_ROWS", r) }
+                        .padding(start = 1.dp)
+                        .testTag("ws_row_group_toggle_$r"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(13.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(if (showExpandBadge) p.sheetsGreen else p.surfaceBg)
+                            .border(0.9.dp, p.sheetsGreen, RoundedCornerShape(3.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (showExpandBadge) "+" else "−",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (showExpandBadge) Color.White else p.sheetsGreen,
+                            lineHeight = 10.sp
+                        )
                     }
-                    Text(
-                        text = "${r + 1}",
-                        fontSize = (10.5f * scale).sp,
-                        fontWeight = if (isSelectedRow) FontWeight.SemiBold else FontWeight.Normal,
-                        color = when {
-                            isFullBlueRow -> Color(0xFF93C5FD)
-                            isSelectedRow -> p.sheetsGreen
-                            else -> p.gridTextSecondary
-                        }
-                    )
                 }
             }
 
-            // Generous row resize grip with crisp vertical double-sided resize arrow
+            // Sleek hairline row resize grip pinned to bottom border edge (generous drag/double-tap hitbox, never covers row number)
             if (showRowResizeGrip && !isRowBreakEdge && onSetRowHeight != null) {
                 var resizeStartH by remember(r) { mutableFloatStateOf(rawRowH) }
                 var resizeAccumPx by remember(r) { mutableFloatStateOf(0f) }
@@ -461,7 +473,7 @@ private fun WsSheetsRowHeaderCell(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(18.dp)
+                        .height(14.dp)
                         .combinedClickable(
                             onClick = {},
                             onDoubleClick = { onRowAction("AUTOFIT_ROW", r) }
@@ -490,25 +502,11 @@ private fun WsSheetsRowHeaderCell(
                 ) {
                     Box(
                         modifier = Modifier
-                            .padding(bottom = 1.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (isFullBlueRow) Color(0xFF2563EB) else p.sheetsGreen.copy(alpha = 0.88f))
-                            .padding(horizontal = 3.dp, vertical = 1.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Canvas(modifier = Modifier.size(width = 10.dp, height = 11.dp)) {
-                            val cx = size.width / 2f
-                            val stroke = 1.35.dp.toPx()
-                            val tipH = 2.6.dp.toPx()
-                            val tipW = 2.6.dp.toPx()
-                            drawLine(Color.White, Offset(cx - tipW, tipH + 0.5f), Offset(cx, 0.5f), strokeWidth = stroke, cap = StrokeCap.Round)
-                            drawLine(Color.White, Offset(cx + tipW, tipH + 0.5f), Offset(cx, 0.5f), strokeWidth = stroke, cap = StrokeCap.Round)
-                            drawLine(Color.White, Offset(cx - tipW - 0.8f, size.height / 2f), Offset(cx + tipW + 0.8f, size.height / 2f), strokeWidth = stroke * 0.9f, cap = StrokeCap.Round)
-                            val by = size.height - 0.5f
-                            drawLine(Color.White, Offset(cx - tipW, by - tipH), Offset(cx, by), strokeWidth = stroke, cap = StrokeCap.Round)
-                            drawLine(Color.White, Offset(cx + tipW, by - tipH), Offset(cx, by), strokeWidth = stroke, cap = StrokeCap.Round)
-                        }
-                    }
+                            .width(18.dp)
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(if (isFullBlueRow) blueTint else p.sheetsGreen)
+                    )
                 }
             }
 
@@ -583,6 +581,8 @@ private fun WsSheetsRowHeaderCell(
                 hasHiddenRows = sheet.hiddenRows.isNotEmpty(),
                 isFrozenAtRow = sheet.frozenRows > 0 && sheet.frozenRows >= r + 1,
                 isRowGrouped = r in sheet.groupedRows,
+                hasGroupedRows = sheet.groupedRows.isNotEmpty(),
+                isRowGroupCollapsed = sheet.groupCollapsed,
                 onDismiss = { onSetContextRow(null) },
                 onRowAction = onRowAction,
                 onInsertRowsCount = onInsertRowsCount,
@@ -648,6 +648,7 @@ internal fun WsSheetsCellsViewport(
     showQuickPageLayoutMenu: Boolean,
     onSetShowQuickPageLayoutMenu: (Boolean) -> Unit,
     lastInsertRowCount: Int,
+    hasClipboard: Boolean = false,
     onSelectCell: (Int, Int) -> Unit,
     onSelectCellRange: ((WsCellRange?) -> Unit)?,
     onStartInlineEdit: (Int, Int) -> Unit,
@@ -666,6 +667,7 @@ internal fun WsSheetsCellsViewport(
     onInsertColsCount: ((Int, Int) -> Unit)?,
     onOpenFormatCells: ((Int, Int) -> Unit)?,
     onOpenHyperlink: ((Int, Int) -> Unit)?,
+    onOpenComment: ((Int, Int) -> Unit)? = null,
     onOpenLink: (String) -> Unit,
     onUpdatePageBreak: ((Boolean, Int, Int) -> Unit)?,
     onUpdatePrintAreaBounds: ((Int, Int, Int, Int) -> Unit)?,
@@ -738,6 +740,7 @@ internal fun WsSheetsCellsViewport(
                         onSetOpenValidationKey = onSetOpenValidationKey,
                         onSetOpenFilterCol = onSetOpenFilterCol,
                         lastInsertRowCount = lastInsertRowCount,
+                        hasClipboard = hasClipboard,
                         onSelectCell = onSelectCell,
                         onStartInlineEdit = onStartInlineEdit,
                         onInlineTextChange = onInlineTextChange,
@@ -754,6 +757,7 @@ internal fun WsSheetsCellsViewport(
                         onInsertColsCount = onInsertColsCount,
                         onOpenFormatCells = onOpenFormatCells,
                         onOpenHyperlink = onOpenHyperlink,
+                        onOpenComment = onOpenComment,
                         onOpenLink = onOpenLink,
                         onEscKey = onEscKey,
                         onTabKey = onTabKey
@@ -920,6 +924,7 @@ private fun WsSheetsGridRow(
     onSetOpenValidationKey: (String?) -> Unit,
     onSetOpenFilterCol: (Int?) -> Unit,
     lastInsertRowCount: Int,
+    hasClipboard: Boolean,
     onSelectCell: (Int, Int) -> Unit,
     onStartInlineEdit: (Int, Int) -> Unit,
     onInlineTextChange: (String) -> Unit,
@@ -936,36 +941,44 @@ private fun WsSheetsGridRow(
     onInsertColsCount: ((Int, Int) -> Unit)?,
     onOpenFormatCells: ((Int, Int) -> Unit)?,
     onOpenHyperlink: ((Int, Int) -> Unit)?,
+    onOpenComment: ((Int, Int) -> Unit)?,
     onOpenLink: (String) -> Unit,
     onEscKey: (() -> Unit)?,
     onTabKey: (() -> Unit)?
 ) {
     val p = LocalWsPalette.current
     val rowH = ((sheet.rowHeightsDp[r] ?: defaultRowH) * scale).dp
+    fun isColHidden(colIdx: Int): Boolean =
+        colIdx in sheet.hiddenCols || (sheet.colGroupCollapsed && colIdx in sheet.groupedCols)
+
     Row {
         for (c in 0 until numCols) {
+            if (isColHidden(c)) continue
             val merge = mergedAt[(r.toLong() shl 20) or (c.toLong() and 0xFFFFFL)]
             if (merge != null && !merge.isOrigin(r, c)) {
                 if (r > merge.startRow && c == merge.startCol) {
                     var skipWVal = 0f
                     for (mc in merge.startCol..merge.endCol.coerceAtMost(numCols - 1)) {
-                        skipWVal += (sheet.colWidthsDp[mc] ?: defaultColW) * scale
+                        if (!isColHidden(mc)) skipWVal += (sheet.colWidthsDp[mc] ?: defaultColW) * scale
                     }
-                    val originStyle = sheet.styles[wsCellKey(merge.startRow, merge.startCol)]
-                    Spacer(
-                        Modifier
-                            .width(skipWVal.dp)
-                            .height(rowH)
-                            .background(originStyle?.fillColor ?: p.gridBg)
-                    )
+                    if (skipWVal > 0f) {
+                        val originStyle = sheet.styles[wsCellKey(merge.startRow, merge.startCol)]
+                        Spacer(
+                            Modifier
+                                .width(skipWVal.dp)
+                                .height(rowH)
+                                .background(originStyle?.fillColor ?: p.gridBg)
+                        )
+                    }
                 }
                 continue
             }
             val spanCols = if (merge != null) merge.endCol - merge.startCol + 1 else 1
             var colWVal = 0f
             for (mc in c until (c + spanCols).coerceAtMost(numCols)) {
-                colWVal += (sheet.colWidthsDp[mc] ?: defaultColW) * scale
+                if (!isColHidden(mc)) colWVal += (sheet.colWidthsDp[mc] ?: defaultColW) * scale
             }
+            if (colWVal <= 0f) continue
             WsSheetsGridCellItem(
                 r = r,
                 c = c,
@@ -1008,6 +1021,8 @@ private fun WsSheetsGridRow(
                 onSetOpenValidationKey = onSetOpenValidationKey,
                 onSetOpenFilterCol = onSetOpenFilterCol,
                 lastInsertRowCount = lastInsertRowCount,
+                hasClipboard = hasClipboard,
+                isMergedAtCell = merge != null,
                 onSelectCell = onSelectCell,
                 onStartInlineEdit = onStartInlineEdit,
                 onInlineTextChange = onInlineTextChange,
@@ -1024,6 +1039,7 @@ private fun WsSheetsGridRow(
                 onInsertColsCount = onInsertColsCount,
                 onOpenFormatCells = onOpenFormatCells,
                 onOpenHyperlink = onOpenHyperlink,
+                onOpenComment = onOpenComment,
                 onOpenLink = onOpenLink,
                 onEscKey = onEscKey,
                 onTabKey = onTabKey
@@ -1076,6 +1092,8 @@ private fun WsSheetsGridCellItem(
     onSetOpenValidationKey: (String?) -> Unit,
     onSetOpenFilterCol: (Int?) -> Unit,
     lastInsertRowCount: Int,
+    hasClipboard: Boolean,
+    isMergedAtCell: Boolean,
     onSelectCell: (Int, Int) -> Unit,
     onStartInlineEdit: (Int, Int) -> Unit,
     onInlineTextChange: (String) -> Unit,
@@ -1092,6 +1110,7 @@ private fun WsSheetsGridCellItem(
     onInsertColsCount: ((Int, Int) -> Unit)?,
     onOpenFormatCells: ((Int, Int) -> Unit)?,
     onOpenHyperlink: ((Int, Int) -> Unit)?,
+    onOpenComment: ((Int, Int) -> Unit)?,
     onOpenLink: (String) -> Unit,
     onEscKey: (() -> Unit)?,
     onTabKey: (() -> Unit)?
@@ -1236,6 +1255,28 @@ private fun WsSheetsGridCellItem(
                 )
                 .then(
                     if (activeDrawTool == WsDrawTool.SELECT) {
+                        val latestIsSelected by rememberUpdatedState(isSelected)
+                        val latestIsInlineEditing by rememberUpdatedState(isInlineEditing)
+                        val latestEffRowRange by rememberUpdatedState(effectiveRowRange)
+                        val latestEffColRange by rememberUpdatedState(effectiveColRange)
+                        val latestSelectAll by rememberUpdatedState(selectAll)
+                        val latestTapAgain by rememberUpdatedState(tapAgainEnabled)
+                        val latestDoubleTap by rememberUpdatedState(doubleTapEnabled)
+                        val latestDoubleWindowMs by rememberUpdatedState(doubleTapWindowMs)
+                        val latestDelayedTapMs by rememberUpdatedState(delayedTapMs)
+                        val latestFormulaText by rememberUpdatedState(liveFormulaText)
+                        val latestFormulaFocused by rememberUpdatedState(isFormulaBarFocused)
+                        val latestFormulaCursor by rememberUpdatedState(formulaCursorPos)
+                        val latestRaw by rememberUpdatedState(raw)
+                        val latestIsCheckbox by rememberUpdatedState(isCheckbox)
+                        val latestValidation by rememberUpdatedState(validation)
+                        val latestProtected by rememberUpdatedState(sheet.isProtected)
+                        val latestOnSelectCell by rememberUpdatedState(onSelectCell)
+                        val latestOnStartInlineEdit by rememberUpdatedState(onStartInlineEdit)
+                        val latestOnInsertRef by rememberUpdatedState(onInsertFormulaCellRef)
+                        val latestOnSetCellDirect by rememberUpdatedState(onSetCellValueDirect)
+                        val latestOnSetContextCell by rememberUpdatedState(onSetContextCell)
+                        val latestOnSetValidationKey by rememberUpdatedState(onSetOpenValidationKey)
                         Modifier.combinedClickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -1243,52 +1284,57 @@ private fun WsSheetsGridCellItem(
                                 val now = SystemClock.uptimeMillis()
                                 val sameCell = tapTracker.lastCellKey == key && tapTracker.lastUptimeMs > 0L
                                 val elapsed = if (sameCell) now - tapTracker.lastUptimeMs else Long.MAX_VALUE
-                                val doubleWindow = doubleTapWindowMs.coerceIn(300, 1000).toLong()
-                                val delayedStart = if (doubleTapEnabled) doubleWindow + 1L else 1L
-                                val delayedEnd = maxOf(delayedTapMs.toLong(), delayedStart)
-                                val isDoubleTap = doubleTapEnabled && sameCell && elapsed in 1L..doubleWindow
-                                val isDelayedTap = tapAgainEnabled &&
-                                    isSelected &&
-                                    !isInlineEditing &&
-                                    effectiveRowRange == null &&
-                                    effectiveColRange == null &&
-                                    !selectAll &&
+                                val doubleWindow = latestDoubleWindowMs.coerceIn(300, 1000).toLong()
+                                val delayedStart = if (latestDoubleTap) doubleWindow + 1L else 0L
+                                val delayedEnd = maxOf(latestDelayedTapMs.toLong(), delayedStart)
+                                val isDoubleTap = latestDoubleTap && sameCell && elapsed in 0L..doubleWindow
+                                val isDelayedTap = latestTapAgain &&
+                                    latestIsSelected &&
+                                    !latestIsInlineEditing &&
+                                    latestEffRowRange == null &&
+                                    latestEffColRange == null &&
+                                    !latestSelectAll &&
                                     sameCell &&
                                     elapsed in delayedStart..delayedEnd
-                                val canInsertRef = onInsertFormulaCellRef != null &&
-                                    !isSelected &&
-                                    isInFormulaRefMode(liveFormulaText, isInlineEditing || isFormulaBarFocused, formulaCursorPos)
+                                val insertRefFn = latestOnInsertRef
+                                val canInsertRef = insertRefFn != null &&
+                                    !latestIsSelected &&
+                                    isInFormulaRefMode(
+                                        latestFormulaText,
+                                        latestIsInlineEditing || latestFormulaFocused,
+                                        latestFormulaCursor
+                                    )
                                 when {
                                     canInsertRef -> {
                                         tapTracker.delayedMenuJob?.cancel()
                                         tapTracker.lastCellKey = null
                                         tapTracker.lastUptimeMs = 0L
-                                        onInsertFormulaCellRef?.invoke(key)
+                                        insertRefFn?.invoke(key)
                                         keyboard?.hide()
-                                        if (isInlineEditing) {
+                                        if (latestIsInlineEditing) {
                                             runCatching { inlineFocus.requestFocus() }
                                         }
                                     }
-                                    isCheckbox -> {
+                                    latestIsCheckbox -> {
                                         tapTracker.delayedMenuJob?.cancel()
                                         tapTracker.lastCellKey = null
                                         tapTracker.lastUptimeMs = 0L
-                                        val next = if (raw.equals("TRUE", true)) "FALSE" else "TRUE"
-                                        onSetCellValueDirect(r, c, next)
+                                        val next = if (latestRaw.equals("TRUE", true)) "FALSE" else "TRUE"
+                                        latestOnSetCellDirect(r, c, next)
                                     }
-                                    isDoubleTap && !sheet.isProtected -> {
+                                    isDoubleTap && !latestProtected -> {
                                         tapTracker.delayedMenuJob?.cancel()
                                         tapTracker.delayedMenuJob = null
                                         tapTracker.lastCellKey = null
                                         tapTracker.lastUptimeMs = 0L
-                                        onSetContextCell(null)
-                                        onStartInlineEdit(r, c)
+                                        latestOnSetContextCell(null)
+                                        latestOnStartInlineEdit(r, c)
                                     }
-                                    isSelected && validation?.type == "LIST" && !sheet.isProtected -> {
+                                    latestIsSelected && latestValidation?.type == "LIST" && !latestProtected -> {
                                         tapTracker.delayedMenuJob?.cancel()
                                         tapTracker.lastCellKey = null
                                         tapTracker.lastUptimeMs = 0L
-                                        onSetOpenValidationKey(key)
+                                        latestOnSetValidationKey(key)
                                     }
                                     isDelayedTap -> {
                                         // Delayed tap in (doubleWindow+1..delayedTapMs) opens quick context menu without timer overlap
@@ -1296,14 +1342,14 @@ private fun WsSheetsGridCellItem(
                                         tapTracker.delayedMenuJob = null
                                         tapTracker.lastCellKey = null
                                         tapTracker.lastUptimeMs = 0L
-                                        onSetContextCell(r to c)
+                                        latestOnSetContextCell(r to c)
                                     }
                                     else -> {
                                         tapTracker.delayedMenuJob?.cancel()
                                         tapTracker.lastCellKey = key
                                         tapTracker.lastUptimeMs = now
-                                        onSetContextCell(null)
-                                        onSelectCell(r, c)
+                                        latestOnSetContextCell(null)
+                                        latestOnSelectCell(r, c)
                                     }
                                 }
                             },
@@ -1313,8 +1359,8 @@ private fun WsSheetsGridCellItem(
                                 tapTracker.delayedMenuJob = null
                                 tapTracker.lastCellKey = null
                                 tapTracker.lastUptimeMs = 0L
-                                onSelectCell(r, c)
-                                onSetContextCell(r to c)
+                                latestOnSelectCell(r, c)
+                                latestOnSetContextCell(r to c)
                             }
                         )
                     } else Modifier
@@ -1373,6 +1419,11 @@ private fun WsSheetsGridCellItem(
                 expanded = true,
                 style = style,
                 linkUrl = linkUrl,
+                rawValue = raw,
+                hasComment = hasComment,
+                hasClipboard = hasClipboard,
+                selectedCellRange = normCellRange,
+                isMergedAtCell = isMergedAtCell,
                 lastInsertRowCount = lastInsertRowCount,
                 onDismiss = { onSetContextCell(null) },
                 onCellAction = onCellAction,
@@ -1385,6 +1436,7 @@ private fun WsSheetsGridCellItem(
                 onInsertColsCount = onInsertColsCount,
                 onOpenFormatCells = onOpenFormatCells,
                 onOpenHyperlink = onOpenHyperlink,
+                onOpenComment = onOpenComment,
                 onOpenLink = onOpenLink
             )
         }
@@ -1467,10 +1519,12 @@ private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
                 mutableStateOf(TextFieldValue(liveFormulaText, TextRange(safeInlineCursor)))
             }
             // Wait one frame after BasicTextField attaches so requestFocus always succeeds and opens IME
-            LaunchedEffect(key) {
-                withFrameNanos { }
-                runCatching { inlineFocus.requestFocus() }
-                inlineKeyboard?.show()
+            LaunchedEffect(key, isInlineEditing) {
+                if (isInlineEditing) {
+                    withFrameNanos { }
+                    runCatching { inlineFocus.requestFocus() }
+                    inlineKeyboard?.show()
+                }
             }
             LaunchedEffect(liveFormulaText, safeInlineCursor) {
                 if (inlineFieldValue.text != liveFormulaText || inlineFieldValue.selection.end != safeInlineCursor) {

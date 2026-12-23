@@ -89,7 +89,7 @@ fun RibbonSettingsModal(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (crystal.isDark) 0.56f else 0.34f))
+                .background(crystal.scrimColor(if (crystal.isDark) 0.56f else 0.34f))
                 .clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center
         ) {

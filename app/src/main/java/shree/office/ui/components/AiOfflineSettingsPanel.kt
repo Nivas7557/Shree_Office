@@ -613,6 +613,9 @@ fun AiOfflineSettingsPanel(
     if (confirmClearModels) {
         AlertDialog(
             onDismissRequest = { confirmClearModels = false },
+            containerColor = crystal.popoverBg,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurface,
             title = { Text("Delete all offline AI models?", fontWeight = FontWeight.Bold) },
             text = {
                 Text(

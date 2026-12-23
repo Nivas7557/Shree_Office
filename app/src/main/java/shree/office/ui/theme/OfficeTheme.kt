@@ -331,7 +331,14 @@ data class CrystalPaletteTokens(
     val accent: Color,
     val glowStops: List<Color> = palette.swatchStops,
     val themeLabel: String = palette.label
-)
+) {
+    // Theme-tinted backdrop scrim replacing stark flat black overlays
+    fun scrimColor(alpha: Float): Color {
+        val tint = glowStops.firstOrNull() ?: accent
+        val base = if (isDark) Color(0xFF090E1A) else Color(0xFF0F172A)
+        return lerp(base, tint, if (isDark) 0.22f else 0.16f).copy(alpha = alpha)
+    }
+}
 
 val LocalCrystalTheme = staticCompositionLocalOf {
     buildCrystalTokens(AppThemePalette.AURORA_MIST, customDiyTheme = null, isDark = true, glossyPolymorphic = true)
@@ -404,26 +411,35 @@ private fun buildCrystalTokens(
         else -> Brush.verticalGradient(listOf(Color(0xFFF3F6FA), Color(0xFFEDF2F7)))
     }
 
-    // Clean tonal fills: matte & calm in Light/Dark, opaque-frosted glass in Glossy Polymorphic to prevent bleed-through
+    // Infuse active theme & gradient tints into cards, popovers, docks, and crystal frosted surfaces
+    val themeTintBase = if (isDark) resolved.darkStops.first() else resolved.lightStops.first()
+    val themeTintEnd = if (isDark) resolved.darkStops.last() else resolved.lightStops.last()
     val cardBg = when {
-        isDark && glossyPolymorphic -> Color(0xFF101827).copy(alpha = 0.80f)
-        isDark -> Color(0xFF131B2A)
-        glossyPolymorphic -> Color.White.copy(alpha = 0.84f)
+        isDark && glossyPolymorphic -> lerp(Color(0xFF101827), themeTintBase, 0.36f).copy(alpha = 0.80f)
+        isDark -> lerp(Color(0xFF131B2A), themeTintBase, 0.18f)
+        glossyPolymorphic -> lerp(Color.White, themeTintBase, 0.32f).copy(alpha = 0.86f)
         else -> Color.White
     }
     val cardElevatedBg = when {
-        isDark && glossyPolymorphic -> Color(0xFF162135).copy(alpha = 0.88f)
-        isDark -> Color(0xFF192336)
-        glossyPolymorphic -> Color.White.copy(alpha = 0.94f)
+        isDark && glossyPolymorphic -> lerp(Color(0xFF162135), themeTintBase, 0.38f).copy(alpha = 0.86f)
+        isDark -> lerp(Color(0xFF192336), themeTintBase, 0.20f)
+        glossyPolymorphic -> lerp(Color.White, themeTintBase, 0.24f).copy(alpha = 0.93f)
         else -> Color(0xFFF8FAFC)
     }
-    // High-opacity popover and crystal frosted glass tokens preventing underlying grid/text bleed-through
-    val popoverBg = if (isDark) Color(0xFF0E1523).copy(alpha = 0.985f) else Color(0xFFFFFFFF).copy(alpha = 0.985f)
-    val glassPopoverBg = if (isDark) Color(0xFF0C1322).copy(alpha = 0.975f) else Color(0xFFF8FAFC).copy(alpha = 0.98f)
+    val popoverBg = if (isDark) {
+        lerp(Color(0xFF101828), themeTintBase, if (glossyPolymorphic) 0.34f else 0.20f).copy(alpha = 0.94f)
+    } else {
+        lerp(Color(0xFFFFFFFF), themeTintBase, if (glossyPolymorphic) 0.26f else 0.08f).copy(alpha = 0.96f)
+    }
+    val glassPopoverBg = if (isDark) {
+        lerp(Color(0xFF0E1626), themeTintBase, if (glossyPolymorphic) 0.42f else 0.24f).copy(alpha = 0.88f)
+    } else {
+        lerp(Color(0xFFF8FAFC), themeTintEnd, if (glossyPolymorphic) 0.34f else 0.12f).copy(alpha = 0.92f)
+    }
     val dockBg = when {
-        isDark && glossyPolymorphic -> Color(0xFF0D1422).copy(alpha = 0.92f)
-        isDark -> Color(0xFF0F1522).copy(alpha = 0.97f)
-        glossyPolymorphic -> Color(0xFFF8FAFC).copy(alpha = 0.94f)
+        isDark && glossyPolymorphic -> lerp(Color(0xFF0F1727), themeTintBase, 0.38f).copy(alpha = 0.90f)
+        isDark -> lerp(Color(0xFF111827), themeTintBase, 0.20f).copy(alpha = 0.96f)
+        glossyPolymorphic -> lerp(Color(0xFFF8FAFC), themeTintBase, 0.28f).copy(alpha = 0.92f)
         else -> Color(0xFFFFFFFF).copy(alpha = 0.98f)
     }
 
@@ -431,15 +447,21 @@ private fun buildCrystalTokens(
         isDark && glossyPolymorphic -> Brush.verticalGradient(
             listOf(
                 Color.White.copy(alpha = 0.14f),
-                Color.White.copy(alpha = 0.03f),
-                Color.Black.copy(alpha = 0.16f)
+                accent.copy(alpha = 0.04f),
+                accent.copy(alpha = 0.11f)
+            )
+        )
+        isDark -> Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.05f),
+                accent.copy(alpha = 0.05f)
             )
         )
         !isDark && glossyPolymorphic -> Brush.verticalGradient(
             listOf(
                 Color.White.copy(alpha = 0.48f),
                 Color.White.copy(alpha = 0.12f),
-                accent.copy(alpha = 0.06f)
+                accent.copy(alpha = 0.07f)
             )
         )
         else -> Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
@@ -548,8 +570,8 @@ fun Modifier.glossySurface(
 ): Modifier = composed {
     val crystal = LocalCrystalTheme.current
     val baseFill = when {
-        accentTint != null && crystal.isDark -> lerp(Color(0xFF101827), accentTint, 0.16f).copy(alpha = if (crystal.glossyPolymorphic) 0.72f else 0.94f)
-        accentTint != null && !crystal.isDark -> lerp(Color.White, accentTint, 0.08f)
+        accentTint != null && crystal.isDark -> lerp(crystal.cardBg.copy(alpha = 1f), accentTint, 0.22f).copy(alpha = if (crystal.glossyPolymorphic) 0.76f else 0.94f)
+        accentTint != null && !crystal.isDark -> lerp(Color.White, accentTint, 0.09f)
         elevated -> crystal.cardElevatedBg
         else -> crystal.cardBg
     }
@@ -602,17 +624,19 @@ fun Modifier.crystalAuraSurface(
 ): Modifier = composed {
     val crystal = LocalCrystalTheme.current
     val fillBrush = if (crystal.isDark) {
+        val baseTop = lerp(crystal.cardElevatedBg.copy(alpha = 1f), crystal.glowStops.firstOrNull() ?: accent, 0.18f)
+        val baseBot = lerp(crystal.cardBg.copy(alpha = 1f), crystal.glowStops.lastOrNull() ?: accent, 0.14f)
         Brush.verticalGradient(
             listOf(
-                lerp(Color(0xFF101827), accent, if (selected) 0.24f else 0.08f).copy(alpha = if (crystal.glossyPolymorphic) 0.78f else 0.96f),
-                lerp(Color(0xFF0C1220), accent, if (selected) 0.14f else 0.04f).copy(alpha = if (crystal.glossyPolymorphic) 0.84f else 0.98f)
+                lerp(baseTop, accent, if (selected) 0.24f else 0.08f).copy(alpha = if (crystal.glossyPolymorphic) 0.80f else 0.96f),
+                lerp(baseBot, accent, if (selected) 0.14f else 0.04f).copy(alpha = if (crystal.glossyPolymorphic) 0.86f else 0.98f)
             )
         )
     } else {
         Brush.verticalGradient(
             listOf(
-                if (selected) lerp(Color.White, accent, 0.10f) else Color.White.copy(alpha = if (crystal.glossyPolymorphic) 0.82f else 1f),
-                if (selected) lerp(Color.White, accent, 0.15f) else lerp(Color.White, accent, 0.03f)
+                if (selected) lerp(Color.White, accent, 0.10f) else Color.White.copy(alpha = if (crystal.glossyPolymorphic) 0.84f else 1f),
+                if (selected) lerp(Color.White, accent, 0.15f) else lerp(Color.White, accent, 0.04f)
             )
         )
     }

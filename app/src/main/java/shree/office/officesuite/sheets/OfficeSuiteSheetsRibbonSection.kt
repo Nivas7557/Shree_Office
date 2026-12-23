@@ -457,15 +457,42 @@ internal fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                     }
                     "GROUP" -> {
                         if (!bridge.onGuardEditable()) return@WsSheetsRibbon
-                        val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
-                        val rng = (bridge.selectedRow..(bridge.selectedRow + 3).coerceAtMost(maxR)).toSet()
-                        bridge.mutateSheet { it.copy(groupedRows = it.groupedRows + rng) }
-                        bridge.onToast("Grouped rows ${bridge.selectedRow + 1}–${(bridge.selectedRow + 4).coerceAtMost(maxR + 1)}")
+                        val cRng = bridge.selectedColRange
+                        if (cRng != null) {
+                            bridge.mutateSheet { it.copy(groupedCols = it.groupedCols + cRng.toSet(), colGroupCollapsed = false) }
+                            bridge.onToast("Grouped columns ${wsColLetter(cRng.first)}–${wsColLetter(cRng.last)}")
+                        } else {
+                            val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
+                            val rRng = bridge.selectedRowRange ?: (bridge.selectedRow..(bridge.selectedRow + 3).coerceAtMost(maxR))
+                            bridge.mutateSheet { it.copy(groupedRows = it.groupedRows + rRng.toSet(), groupCollapsed = false) }
+                            bridge.onToast("Grouped rows ${rRng.first + 1}–${rRng.last + 1}")
+                        }
                     }
                     "UNGROUP" -> {
                         if (!bridge.onGuardEditable()) return@WsSheetsRibbon
-                        bridge.mutateSheet { it.copy(groupedRows = emptySet(), groupCollapsed = false) }
-                        bridge.onToast("Ungrouped rows")
+                        val cRng = bridge.selectedColRange
+                        if (cRng != null) {
+                            bridge.mutateSheet { s ->
+                                val next = s.groupedCols - cRng.toSet()
+                                s.copy(groupedCols = next, colGroupCollapsed = if (next.isEmpty()) false else s.colGroupCollapsed)
+                            }
+                            bridge.onToast("Ungrouped columns")
+                        } else {
+                            val rRng = bridge.selectedRowRange
+                            if (rRng != null) {
+                                bridge.mutateSheet { s ->
+                                    val next = s.groupedRows - rRng.toSet()
+                                    s.copy(groupedRows = next, groupCollapsed = if (next.isEmpty()) false else s.groupCollapsed)
+                                }
+                                bridge.onToast("Ungrouped rows")
+                            } else {
+                                bridge.mutateSheet {
+                                    if (it.groupedRows.isNotEmpty()) it.copy(groupedRows = emptySet(), groupCollapsed = false)
+                                    else it.copy(groupedCols = emptySet(), colGroupCollapsed = false)
+                                }
+                                bridge.onToast("Cleared outline group")
+                            }
+                        }
                     }
                     "SUBTOTAL" -> {
                         if (!bridge.onGuardEditable()) return@WsSheetsRibbon
@@ -482,13 +509,19 @@ internal fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                     }
                     "SHOW_DETAIL" -> {
                         if (!bridge.onGuardEditable()) return@WsSheetsRibbon
-                        bridge.mutateSheet { it.copy(groupCollapsed = false) }
+                        bridge.mutateSheet { it.copy(groupCollapsed = false, colGroupCollapsed = false) }
                         bridge.onToast("Details expanded")
                     }
                     "HIDE_DETAIL" -> {
                         if (!bridge.onGuardEditable()) return@WsSheetsRibbon
-                        bridge.mutateSheet { it.copy(groupCollapsed = true) }
-                        bridge.onToast("Grouped rows collapsed")
+                        bridge.mutateSheet {
+                            when {
+                                bridge.selectedColRange != null || (it.groupedRows.isEmpty() && it.groupedCols.isNotEmpty()) ->
+                                    it.copy(colGroupCollapsed = true)
+                                else -> it.copy(groupCollapsed = true)
+                            }
+                        }
+                        bridge.onToast("Grouped outline collapsed")
                     }
                     "OUTLINE_SETTINGS" -> bridge.onOpenPageSetupDialog()
                     "STATS" -> {

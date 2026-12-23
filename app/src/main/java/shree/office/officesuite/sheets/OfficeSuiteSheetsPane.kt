@@ -394,7 +394,7 @@ private fun WsSheetsGridSection(
                 bridge.onSetSelectedColRange(null); bridge.onSetSelectedCellRange(null); bridge.onSetCustomStatusMsg(null)
             },
             onCellAction = { action, r, c ->
-                if (action != "COPY" && !bridge.onGuardEditable()) return@WsSheetsGrid
+                if (action != "COPY" && action != "TRACE_PRECEDENTS" && !bridge.onGuardEditable()) return@WsSheetsGrid
                 val k = wsCellKey(r, c)
                 when (action) {
                     "CUT" -> {
@@ -416,6 +416,69 @@ private fun WsSheetsGridSection(
                             s.copy(cells = nc, styles = ns)
                         }
                         bridge.onSetFormulaText(bridge.clipboardVal)
+                    }
+                    "PASTE_VALUES" -> {
+                        val v = bridge.clipboardComputed.ifEmpty { bridge.clipboardVal }
+                        bridge.mutateSheet { s ->
+                            val nc = s.cells.toMutableMap().apply { if (v.isEmpty()) remove(k) else put(k, v) }
+                            s.copy(cells = nc)
+                        }
+                        if (k == selectedKey) bridge.onSetFormulaText(v)
+                        bridge.onToast("Pasted values only")
+                    }
+                    "PASTE_FORMATS" -> {
+                        bridge.clipboardStyle?.let { st ->
+                            bridge.mutateSheet { s -> s.copy(styles = s.styles + (k to st)) }
+                            bridge.onToast("Pasted formatting only")
+                        }
+                    }
+                    "PASTE_TRANSPOSE" -> {
+                        val clipTsv = bridge.clipboardManager.getText()?.text.orEmpty()
+                        if (clipTsv.contains('\t') || clipTsv.contains('\n')) {
+                            val srcRows = clipTsv.split('\n')
+                            bridge.mutateSheet { s ->
+                                val nc = s.cells.toMutableMap()
+                                srcRows.forEachIndexed { sr, line ->
+                                    line.split('\t').forEachIndexed { sc, txt ->
+                                        val tk = wsCellKey(r + sc, c + sr)
+                                        if (txt.isEmpty()) nc.remove(tk) else nc[tk] = txt
+                                    }
+                                }
+                                s.copy(cells = nc)
+                            }
+                        } else {
+                            bridge.mutateSheet { s ->
+                                val nc = s.cells.toMutableMap().apply { if (bridge.clipboardVal.isEmpty()) remove(k) else put(k, bridge.clipboardVal) }
+                                val ns = s.styles.toMutableMap().apply { bridge.clipboardStyle?.let { put(k, it) } }
+                                s.copy(cells = nc, styles = ns)
+                            }
+                        }
+                        bridge.onToast("Pasted transposed")
+                    }
+                    "CONVERT_TO_VALUE" -> {
+                        val v = evaluatedValues[k] ?: currentSheet.cells[k].orEmpty()
+                        bridge.mutateSheet { s ->
+                            val nc = s.cells.toMutableMap().apply { if (v.isEmpty()) remove(k) else put(k, v) }
+                            s.copy(cells = nc)
+                        }
+                        if (k == selectedKey) bridge.onSetFormulaText(v)
+                        bridge.onToast("Converted formula to value")
+                    }
+                    "TRACE_PRECEDENTS" -> {
+                        val precs = wsExtractPrecedents(currentSheet.cells[k].orEmpty())
+                        bridge.onSetTracePrecedents(precs)
+                        bridge.onToast(if (precs.isEmpty()) "No precedents for $k" else "Tracing ${precs.size} precedent(s)")
+                    }
+                    "MERGE_CELL" -> {
+                        val rng = bridge.selectedCellRange?.normalized()
+                        if (rng != null && !rng.isSingleCell) {
+                            bridge.mutateSheet { it.mergeCellRange(rng, centerAlign = true) }
+                            bridge.onToast("Merged ${rng.formatRef()}")
+                        }
+                    }
+                    "UNMERGE_CELL" -> {
+                        bridge.mutateSheet { s -> s.copy(merged = s.merged.filterNot { it.contains(r, c) }) }
+                        bridge.onToast("Cells unmerged")
                     }
                     "CLEAR" -> { bridge.mutateSheet { it.copy(cells = it.cells - k) }; bridge.onSetFormulaText("") }
                     "CLEAR_FORMAT" -> { bridge.mutateSheet { it.copy(styles = it.styles - k) }; bridge.onToast("Formatting cleared") }
@@ -489,8 +552,16 @@ private fun WsSheetsGridSection(
                     }
                     "UNGROUP_ROWS" -> {
                         val range = rRange ?: (r..r)
-                        bridge.mutateSheet { it.copy(groupedRows = it.groupedRows - range.toSet()) }
+                        bridge.mutateSheet { s ->
+                            val next = s.groupedRows - range.toSet()
+                            s.copy(groupedRows = next, groupCollapsed = if (next.isEmpty()) false else s.groupCollapsed)
+                        }
                         bridge.onToast("Ungrouped row(s)")
+                    }
+                    "TOGGLE_GROUP_ROWS" -> {
+                        val nextCollapsed = !currentSheet.groupCollapsed
+                        bridge.mutateSheet { it.copy(groupCollapsed = nextCollapsed) }
+                        bridge.onToast(if (nextCollapsed) "Collapsed row group" else "Expanded row group")
                     }
                     "FREEZE_ROW" -> {
                         val targetFreeze = (r + 1).coerceIn(1, 20)
@@ -574,6 +645,33 @@ private fun WsSheetsGridSection(
                     "WIDER" -> bridge.mutateSheet { s -> val cur = s.colWidthsDp[c] ?: 74f; s.copy(colWidthsDp = s.colWidthsDp + (c to (cur + 20f).coerceAtMost(240f))) }
                     "NARROWER" -> bridge.mutateSheet { s -> val cur = s.colWidthsDp[c] ?: 74f; s.copy(colWidthsDp = s.colWidthsDp + (c to (cur - 20f).coerceAtLeast(44f))) }
                     "AUTOFIT" -> { bridge.mutateSheet { it.autoFitCol(c) }; bridge.onToast("Column auto-fitted") }
+                    "HIDE_COL" -> {
+                        val range = cRange ?: (c..c)
+                        bridge.mutateSheet { it.copy(hiddenCols = it.hiddenCols + range.toSet()) }
+                        bridge.onToast("Hid ${range.count()} column(s)")
+                    }
+                    "UNHIDE_COLS" -> {
+                        bridge.mutateSheet { it.copy(hiddenCols = emptySet()) }
+                        bridge.onToast("All columns unhidden")
+                    }
+                    "GROUP_COLS" -> {
+                        val range = cRange ?: (c..c)
+                        bridge.mutateSheet { it.copy(groupedCols = it.groupedCols + range.toSet(), colGroupCollapsed = false) }
+                        bridge.onToast("Grouped ${range.count()} column(s)")
+                    }
+                    "UNGROUP_COLS" -> {
+                        val range = cRange ?: (c..c)
+                        bridge.mutateSheet { s ->
+                            val next = s.groupedCols - range.toSet()
+                            s.copy(groupedCols = next, colGroupCollapsed = if (next.isEmpty()) false else s.colGroupCollapsed)
+                        }
+                        bridge.onToast("Ungrouped column(s)")
+                    }
+                    "TOGGLE_GROUP_COLS" -> {
+                        val nextCollapsed = !currentSheet.colGroupCollapsed
+                        bridge.mutateSheet { it.copy(colGroupCollapsed = nextCollapsed) }
+                        bridge.onToast(if (nextCollapsed) "Collapsed column group" else "Expanded column group")
+                    }
                 }
             },
             onSetFilter = { col, value ->
@@ -757,6 +855,7 @@ private fun WsSheetsGridSection(
             onOffscreenEditingChanged = { bridge.isEditingCellOffscreen = it },
             scrollToSelectedSignal = bridge.scrollToSelectedSignal,
             onScrollBottomChromeVisibleChanged = { visible -> bridge.bottomChromeVisible = visible },
+            onMutatePageSetup = { transform -> bridge.mutatePageSetup(transform) },
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
             }
@@ -884,7 +983,7 @@ private fun WsSheetsSlicerAndObjectsStrip(bridge: WsSheetsHostBridge) {
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .size(16.dp)
-                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                            .background(shree.office.ui.theme.LocalCrystalTheme.current.scrimColor(0.55f), RoundedCornerShape(4.dp))
                             .clickable {
                                 if (bridge.onGuardEditable()) {
                                     bridge.mutateSheet { s -> s.copy(pictureUris = s.pictureUris.filterIndexed { i, _ -> i != idx }) }
@@ -1249,6 +1348,15 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
     }
     val liveStatus by remember(bridge) { derivedStateOf { bridge.liveSelectionStatus } }
 
+    val isSingleCellActive by remember(bridge) {
+        derivedStateOf {
+            !bridge.selectAll &&
+                bridge.selectedRowRange == null &&
+                bridge.selectedColRange == null &&
+                (bridge.selectedCellRange == null || bridge.selectedCellRange?.isSingleCell == true)
+        }
+    }
+
     WsStatusBar(
         statusText = liveStatus,
         viewMode = bridge.viewMode,
@@ -1268,6 +1376,20 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
         openTabsCount = bridge.openTabsCount,
         onOpenTabsDrawer = bridge.onOpenTabsDrawer,
         isBottomChromeHidden = !showSheetTabs,
-        onRevealBottomChrome = { bridge.bottomChromeVisible = true }
+        onRevealBottomChrome = { bridge.bottomChromeVisible = true },
+        showKeyboardToggle = isSingleCellActive,
+        isKeyboardOpen = bridge.isImeOpen,
+        onToggleKeyboard = {
+            if (bridge.isImeOpen) {
+                bridge.keyboard?.hide()
+                bridge.focusManager.clearFocus()
+            } else if (bridge.onGuardEditable()) {
+                bridge.editingTargetRow = bridge.selectedRow
+                bridge.editingTargetCol = bridge.selectedCol
+                bridge.onSetIsFormulaBarFocused(false)
+                bridge.onSetIsInlineEditing(true)
+                bridge.keyboard?.show()
+            }
+        }
     )
 }

@@ -536,8 +536,9 @@ fun WsSlideshowPlayer(
     // Reuse scratch Path across slideshow laser annotation frames.
     val laserScratchPath = remember { Path() }
 
+    val crystal = shree.office.ui.theme.LocalCrystalTheme.current
     Dialog(onDismissRequest = onExit, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        Box(modifier = Modifier.fillMaxSize().background(crystal.scrimColor(0.94f))) {
             AnimatedContent(
                 targetState = idx,
                 transitionSpec = {
@@ -623,8 +624,8 @@ fun WsSlideshowPlayer(
                     .align(Alignment.BottomCenter)
                     .padding(20.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .background(Color.Black.copy(alpha = 0.62f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(28.dp))
+                    .background(crystal.glassPopoverBg.copy(alpha = 0.86f))
+                    .border(0.75.dp, crystal.glassRimColor, RoundedCornerShape(28.dp))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically

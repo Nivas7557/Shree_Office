@@ -261,6 +261,7 @@ fun WsSheetsGrid(
     onOffscreenEditingChanged: ((Boolean) -> Unit)? = null,
     scrollToSelectedSignal: Int = 0,
     onScrollBottomChromeVisibleChanged: ((Boolean) -> Unit)? = null,
+    onMutatePageSetup: (((WsPageSetup) -> WsPageSetup) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val p = LocalWsPalette.current
@@ -542,13 +543,17 @@ fun WsSheetsGrid(
                 onSetPrintAreaToSelection = onSetPrintAreaToSelection,
                 onAddPageBreakAt = onAddPageBreakAt,
                 onResetPageBreaks = onResetPageBreaks,
-                onOpenPageSetup = { onCellAction("PAGE_SETUP", selectedRow, selectedCol) }
+                onOpenPageSetup = { onCellAction("PAGE_SETUP", selectedRow, selectedCol) },
+                onMutatePageSetup = onMutatePageSetup
             )
         }
 
         // Precompute exact cumulative column & row coordinates shared by headers, grid overlays, resize guides, and range handles
-        val colWidthsScaled = remember(numCols, sheet.colWidthsDp, scale) {
-            List(numCols) { cc -> (sheet.colWidthsDp[cc] ?: defaultColW) * scale }
+        val colWidthsScaled = remember(numCols, sheet.colWidthsDp, sheet.hiddenCols, sheet.groupedCols, sheet.colGroupCollapsed, scale) {
+            List(numCols) { cc ->
+                if (cc in sheet.hiddenCols || (sheet.colGroupCollapsed && cc in sheet.groupedCols)) 0f
+                else (sheet.colWidthsDp[cc] ?: defaultColW) * scale
+            }
         }
         val colLeftOffsetsDp = remember(colWidthsScaled) {
             val list = FloatArray(colWidthsScaled.size + 1)
@@ -612,15 +617,35 @@ fun WsSheetsGrid(
                             }
                         }
 
+                        val isColVisible: (Int) -> Boolean = { cc -> colWidthsScaled.getOrElse(cc) { 0f } > 0.01f }
+                        val visibleGroupedCols = remember(numCols, sheet.groupedCols, colWidthsScaled) {
+                            sheet.groupedCols.filter { it in 0 until numCols && colWidthsScaled.getOrElse(it) { 0f } > 0.01f }
+                        }
+                        val minVisGroupedCol = visibleGroupedCols.minOrNull()
+                        val maxVisGroupedCol = visibleGroupedCols.maxOrNull()
+                        val colExpandAnchor = remember(numCols, sheet.groupedCols, sheet.colGroupCollapsed, colWidthsScaled) {
+                            if (!sheet.colGroupCollapsed || sheet.groupedCols.isEmpty()) null
+                            else {
+                                val minG = sheet.groupedCols.minOrNull() ?: 0
+                                (0 until numCols).lastOrNull { it < minG && isColVisible(it) }
+                                    ?: (0 until numCols).firstOrNull { isColVisible(it) }
+                            }
+                        }
+
                         Box(modifier = Modifier.renderNodeScrollLayer().horizontalScroll(hScroll)) {
                             Row {
                                 for (c in 0 until numCols) {
+                                    if (colWidthsScaled.getOrElse(c) { 0f } <= 0.01f) continue
                                     val rawColW = sheet.colWidthsDp[c] ?: defaultColW
                                     val colW = (rawColW * scale).dp
                                     val isInBlueColRange = effectiveColRange != null && c in effectiveColRange
                                     val isInCellRangeCol = normCellRange != null && c in normCellRange.startCol..normCellRange.endCol
                                     val isSelectedCol = c == selectedCol || isInCellRangeCol || isInBlueColRange || selectAll
                                     val isFullBlueCol = isInBlueColRange || selectAll
+                                    val blueColTint = Color(0xFF2563EB)
+                                    val isColGrouped = c in sheet.groupedCols
+                                    val showColCollapseBadge = isColGrouped && !sheet.colGroupCollapsed && c == minVisGroupedCol
+                                    val showColExpandBadge = sheet.colGroupCollapsed && c == colExpandAnchor
                                     val showColResizeGrip = (c == selectedCol || (effectiveColRange != null && c == effectiveColRange.last))
                                     val isColBreakEdge = viewMode == WsSheetViewMode.PAGE_BREAK &&
                                         (c in breakPlan.manualColBreakAfter || c in breakPlan.autoColBreakAfter || c in breakPlan.paperEdgeCols)
@@ -636,14 +661,30 @@ fun WsSheetsGrid(
                                                     .fillMaxSize()
                                                     .background(
                                                         when {
-                                                            isFullBlueCol -> Color(0xFF2563EB).copy(alpha = if (p.isDark) 0.35f else 0.18f)
+                                                            isFullBlueCol -> blueColTint.copy(alpha = if (p.isDark) 0.16f else 0.11f)
                                                             isSelectedCol -> p.gridHeaderSelectedBg
                                                             else -> p.gridHeaderBg
                                                         }
                                                     )
                                                     .border(
-                                                        width = if (isFullBlueCol) 1.dp else 0.5.dp,
-                                                        color = if (isFullBlueCol) Color(0xFF2563EB) else p.gridLine
+                                                        width = if (isFullBlueCol) 0.85.dp else 0.5.dp,
+                                                        color = if (isFullBlueCol) blueColTint.copy(alpha = 0.72f) else p.gridLine
+                                                    )
+                                                    .then(
+                                                        if (isColGrouped && !sheet.colGroupCollapsed) {
+                                                            Modifier.drawBehind {
+                                                                val lineY = 2.5.dp.toPx()
+                                                                val lineColor = p.sheetsGreen
+                                                                val stroke = 1.8.dp.toPx()
+                                                                drawLine(lineColor, Offset(0f, lineY), Offset(size.width, lineY), strokeWidth = stroke)
+                                                                if (c == minVisGroupedCol) {
+                                                                    drawLine(lineColor, Offset(1f, lineY), Offset(1f, lineY + 5.dp.toPx()), strokeWidth = stroke)
+                                                                }
+                                                                if (c == maxVisGroupedCol) {
+                                                                    drawLine(lineColor, Offset(size.width - 1f, lineY), Offset(size.width - 1f, lineY + 5.dp.toPx()), strokeWidth = stroke)
+                                                                }
+                                                            }
+                                                        } else Modifier
                                                     )
                                                     .combinedClickable(
                                                         interactionSource = remember { MutableInteractionSource() },
@@ -671,13 +712,41 @@ fun WsSheetsGrid(
                                                     fontSize = (11f * scale).sp,
                                                     fontWeight = if (isSelectedCol) FontWeight.SemiBold else FontWeight.Normal,
                                                     color = when {
-                                                        isFullBlueCol -> Color(0xFF93C5FD)
+                                                        isFullBlueCol -> if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
                                                         isSelectedCol -> p.sheetsGreen
                                                         else -> p.gridTextSecondary
                                                     }
                                                 )
                                             }
-                                            // Generous 48dp-touch column resize grip (active col or selected col range end)
+                                            if (showColCollapseBadge || showColExpandBadge) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .minimumInteractiveComponentSize()
+                                                        .clickable { onColAction("TOGGLE_GROUP_COLS", c) }
+                                                        .padding(start = 2.dp, top = 2.dp)
+                                                        .testTag("ws_col_group_toggle_$c"),
+                                                    contentAlignment = Alignment.TopStart
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(13.dp)
+                                                            .clip(RoundedCornerShape(3.dp))
+                                                            .background(if (showColExpandBadge) p.sheetsGreen else p.surfaceBg)
+                                                            .border(0.9.dp, p.sheetsGreen, RoundedCornerShape(3.dp)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = if (showColExpandBadge) "+" else "−",
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = if (showColExpandBadge) Color.White else p.sheetsGreen,
+                                                            lineHeight = 10.sp
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            // Sleek hairline column resize grip pinned to right border edge (generous drag/double-tap hitbox, never covers letter)
                                             if (showColResizeGrip && !isColBreakEdge && onSetColWidth != null) {
                                                 var resizeStartW by remember(c) { mutableFloatStateOf(rawColW) }
                                                 var resizeAccumPx by remember(c) { mutableFloatStateOf(0f) }
@@ -714,22 +783,11 @@ fun WsSheetsGrid(
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .padding(end = 1.dp)
-                                                            .clip(RoundedCornerShape(4.dp))
-                                                            .background(
-                                                                if (isFullBlueCol) Color(0xFF2563EB)
-                                                                else p.sheetsGreen.copy(alpha = 0.88f)
-                                                            )
-                                                            .padding(horizontal = 3.dp, vertical = 1.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "‹|›",
-                                                            fontSize = 8.sp,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            color = Color.White,
-                                                            maxLines = 1
-                                                        )
-                                                    }
+                                                            .width(2.5.dp)
+                                                            .height(16.dp)
+                                                            .clip(CircleShape)
+                                                            .background(if (isFullBlueCol) blueColTint else p.sheetsGreen)
+                                                    )
                                                 }
                                             }
                                             // Draggable blue vertical page break grip in Page Break Preview with live offset preview & exact snap
@@ -796,6 +854,10 @@ fun WsSheetsGrid(
                                                 selectedColRange = effectiveColRange,
                                                 isFrozenAtCol = sheet.frozenCols > 0 && sheet.frozenCols >= c + 1,
                                                 isFilteredOnCol = sheet.hasFilter && sheet.filterColumn == c && sheet.filterValue != null,
+                                                hasHiddenCols = sheet.hiddenCols.isNotEmpty(),
+                                                isColGrouped = c in sheet.groupedCols,
+                                                hasGroupedCols = sheet.groupedCols.isNotEmpty(),
+                                                isColGroupCollapsed = sheet.colGroupCollapsed,
                                                 onDismiss = { contextCol = null },
                                                 onColAction = onColAction,
                                                 onInsertColsCount = onInsertColsCount,
@@ -818,51 +880,6 @@ fun WsSheetsGrid(
                                             }
                                         }
                                     }
-                                }
-                            }
-                            // Stable Multi-Column Range Drag Handle overlaid above header strip so dragging NEVER unmounts mid-gesture
-                            if (effectiveColRange != null && onSelectColRange != null && colLeftOffsetsDp.size > 1) {
-                                val endColIdx = effectiveColRange.last.coerceIn(0, numCols - 1)
-                                val handleX = colLeftOffsetsDp[(endColIdx + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)].dp
-                                val latestColAnchor by rememberUpdatedState(effectiveColRange.first)
-                                var colDragDeltaPx by remember { mutableFloatStateOf(0f) }
-                                var dragStartRightDp by remember { mutableFloatStateOf(0f) }
-                                Box(
-                                    modifier = Modifier
-                                        .offset(x = (handleX - 18.dp).coerceAtLeast(0.dp), y = (colHeaderHeightDp - 18.dp).coerceAtLeast(0.dp))
-                                        .size(28.dp)
-                                        .zIndex(5f)
-                                        .pointerInput(numCols, colLeftOffsetsDp) {
-                                            detectHorizontalDragGestures(
-                                                onDragStart = {
-                                                    colDragDeltaPx = 0f
-                                                    dragStartRightDp = colLeftOffsetsDp[(endColIdx + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)]
-                                                },
-                                                onHorizontalDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    colDragDeltaPx += dragAmount
-                                                    val targetXDp = dragStartRightDp + with(density) { colDragDeltaPx.toDp().value }
-                                                    var bestCol = 0
-                                                    for (cc in 0 until numCols) {
-                                                        val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
-                                                        if (targetXDp >= mid) bestCol = cc
-                                                    }
-                                                    val a = latestColAnchor.coerceIn(0, numCols - 1)
-                                                    onSelectColRange(minOf(a, bestCol)..maxOf(a, bestCol))
-                                                }
-                                            )
-                                        }
-                                        .testTag("ws_col_drag_handle_$endColIdx"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .shadow(3.dp, CircleShape)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF2563EB))
-                                            .border(1.5.dp, Color.White, CircleShape)
-                                    )
                                 }
                             }
                         }
@@ -1087,6 +1104,7 @@ fun WsSheetsGrid(
                             showQuickPageLayoutMenu = showQuickPageLayoutMenu,
                             onSetShowQuickPageLayoutMenu = { showQuickPageLayoutMenu = it },
                             lastInsertRowCount = lastInsertRowCount,
+                            hasClipboard = hasClipboard,
                             onSelectCell = onSelectCell,
                             onSelectCellRange = onSelectCellRange,
                             onStartInlineEdit = onStartInlineEdit,
@@ -1105,6 +1123,7 @@ fun WsSheetsGrid(
                             onInsertColsCount = onInsertColsCount,
                             onOpenFormatCells = onOpenFormatCells,
                             onOpenHyperlink = onOpenHyperlink,
+                            onOpenComment = onOpenComment,
                             onOpenLink = onOpenLink,
                             onUpdatePageBreak = onUpdatePageBreak,
                             onUpdatePrintAreaBounds = onUpdatePrintAreaBounds,
@@ -1116,6 +1135,30 @@ fun WsSheetsGrid(
                             onResetPageBreaks = onResetPageBreaks,
                             onEscKey = onEscKey,
                             onTabKey = onTabKey
+                        )
+                    }
+
+                    // Centered viewport-edge capsule handles for active multi-row / multi-column ranges
+                    if (effectiveRowRange != null || effectiveColRange != null) {
+                        val edgeScrollLeftDp = with(density) { hScroll.value.toDp().value }
+                        val edgeScrollTopDp = with(density) { vScroll.value.toDp().value }
+                        WsHeaderRangeEdgeHandlesOverlay(
+                            effectiveRowRange = effectiveRowRange,
+                            effectiveColRange = effectiveColRange,
+                            visibleRows = visibleRows,
+                            visibleRowIndexMap = visibleRowIndexMap,
+                            numRows = numRows,
+                            numCols = numCols,
+                            colLeftOffsetsDp = colLeftOffsetsDp,
+                            rowTopOffsetsDp = rowTopOffsetsDp,
+                            rowHeaderWidthDp = if (sheet.showHeadings) rowHeaderWidthDp else 0.dp,
+                            scrollLeftDp = edgeScrollLeftDp,
+                            scrollTopDp = edgeScrollTopDp,
+                            viewportWidthDp = viewportWidthDp,
+                            viewportHeightDp = viewportHeightDp,
+                            isContextMenuOpen = contextCell != null || contextRow != null || contextCol != null || openFilterCol != null || openValidationKey != null,
+                            onSelectRowRange = onSelectRowRange,
+                            onSelectColRange = onSelectColRange
                         )
                     }
                 } // End BoxWithConstraints viewport windowing

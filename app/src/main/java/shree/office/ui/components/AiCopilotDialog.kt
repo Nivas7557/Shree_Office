@@ -185,11 +185,7 @@ private fun CrystalModalShell(
     val secondaryInk = overlayInkColor(colors.onSurfaceVariant, crystal.isDark, transparencyPct, highContrastText, isSecondary = true)
 
     val modalShape = RoundedCornerShape(20.dp)
-    val modalBg = if (crystal.isDark) {
-        Color(0xFF0C1322).copy(alpha = effectiveAlpha)
-    } else {
-        crystal.glassPopoverBg.copy(alpha = effectiveAlpha)
-    }
+    val modalBg = crystal.glassPopoverBg.copy(alpha = effectiveAlpha)
     val safeAccent = OfficeTokens.adaptiveAccent(accent, crystal.isDark)
     val scope = rememberCoroutineScope()
     var isClosing by remember { mutableStateOf(false) }
@@ -233,7 +229,7 @@ private fun CrystalModalShell(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = (if (crystal.isDark) 0.30f else 0.14f) * surfaceAlpha * animatedAlpha)),
+                .background(crystal.scrimColor((if (crystal.isDark) 0.30f else 0.14f) * surfaceAlpha * animatedAlpha)),
             contentAlignment = Alignment.Center
         ) {
             val maxDialogHeight = maxHeight * 0.78f

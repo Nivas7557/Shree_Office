@@ -236,7 +236,7 @@ fun BoxScope.HomeCreateRollupOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (isDark) 0.52f else 0.28f))
+                .background(crystal.scrimColor(if (isDark) 0.52f else 0.28f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1774,8 +1774,13 @@ fun DocumentPropertiesDialog(
         java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault())
             .format(java.util.Date(tab.fileEntry.lastModified))
     }
+    val crystal = LocalCrystalTheme.current
+    val colors = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = crystal.popoverBg,
+        titleContentColor = colors.onSurface,
+        textContentColor = colors.onSurface,
         title = { Text("Document Properties") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

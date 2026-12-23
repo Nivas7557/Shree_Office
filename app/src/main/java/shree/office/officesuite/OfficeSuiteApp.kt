@@ -677,7 +677,7 @@ fun OfficeSuiteEditorHost(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.44f))
+                        .background(LocalCrystalTheme.current.scrimColor(0.44f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -841,7 +841,7 @@ fun OfficeSuiteEditorHost(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.48f))
+                        .background(LocalCrystalTheme.current.scrimColor(0.48f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,

@@ -33,6 +33,7 @@ import shree.office.engine.EvalValue
 import shree.office.engine.SpreadsheetUtils
 import shree.office.model.*
 import shree.office.ui.theme.JetBrainsMonoFamily
+import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
 import java.util.Locale
 
@@ -463,8 +464,13 @@ fun SheetFlashFillDialog(
         SheetsDataToolsEngine.computeFlashFillPairs(sheet, evaluated, selectedCol, selectedRow, mode, sep)
     }
 
+    val crystal = LocalCrystalTheme.current
+    val colors = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = crystal.popoverBg,
+        titleContentColor = colors.onSurface,
+        textContentColor = colors.onSurface,
         title = { Text("Flash Fill & Pattern") },
         text = {
             Column(
@@ -570,8 +576,13 @@ fun SheetTextToColumnsDialog(
         }
     }
 
+    val crystal = LocalCrystalTheme.current
+    val colors = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = crystal.popoverBg,
+        titleContentColor = colors.onSurface,
+        textContentColor = colors.onSurface,
         title = { Text("Text to Columns") },
         text = {
             Column(
@@ -671,8 +682,13 @@ fun SheetAdvancedFilterDialog(
         }
     }
 
+    val crystal = LocalCrystalTheme.current
+    val colors = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = crystal.popoverBg,
+        titleContentColor = colors.onSurface,
+        textContentColor = colors.onSurface,
         title = { Text("Advanced Filter") },
         text = {
             Column(
@@ -779,8 +795,13 @@ fun SheetColumnStatsDialog(
         SheetsDataToolsEngine.computeColumnStats(sheet, evaluated, selectedCol)
     }
 
+    val crystal = LocalCrystalTheme.current
+    val colors = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = crystal.popoverBg,
+        titleContentColor = colors.onSurface,
+        textContentColor = colors.onSurface,
         title = { Text("Column Stats • ${SpreadsheetUtils.colIndexToName(selectedCol)}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -868,8 +889,13 @@ fun SheetPivotWizardDialog(
         SheetsDataToolsEngine.computePivot(sheet, evaluated, groupCol, valueCol, aggMode)
     }
 
+    val crystal = LocalCrystalTheme.current
+    val colors = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = crystal.popoverBg,
+        titleContentColor = colors.onSurface,
+        textContentColor = colors.onSurface,
         title = {
             Column {
                 Text("Pivot Wizard • Step ${step + 1}/3", fontWeight = FontWeight.Bold, fontSize = 17.sp)

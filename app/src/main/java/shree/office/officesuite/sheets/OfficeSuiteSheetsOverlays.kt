@@ -45,6 +45,10 @@ import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.InsertPageBreak
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.automirrored.outlined.WrapText
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Functions
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Margin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Remove
@@ -85,11 +89,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import shree.office.engine.SheetPageBreakPlan
+import shree.office.ui.components.BubbleDirection
 import shree.office.ui.components.CrystalFloatingPopup
+import shree.office.ui.theme.LocalCrystalTheme
 import kotlin.math.roundToInt
 
 // Modularized Page Break HUD, Overlay Handles, Range Selection Overlay, and Grid Context Menus
@@ -108,16 +115,20 @@ internal fun WsSheetsPageBreakHudStrip(
     onSetPrintAreaToSelection: (() -> Unit)?,
     onAddPageBreakAt: ((Boolean, Int) -> Unit)?,
     onResetPageBreaks: (() -> Unit)?,
-    onOpenPageSetup: () -> Unit
+    onOpenPageSetup: () -> Unit,
+    onMutatePageSetup: (((WsPageSetup) -> WsPageSetup) -> Unit)? = null
 ) {
     val p = LocalWsPalette.current
+    val crystal = LocalCrystalTheme.current
     val pbAccent = Color(0xFF3B82F6)
     val pbText = if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
     val printAreaLabel = "${wsColLetter(breakPlan.printMinCol)}${breakPlan.printMinRow + 1}:${wsColLetter(breakPlan.printMaxCol)}${breakPlan.printMaxRow + 1}"
+    var openMenu by remember { mutableStateOf<String?>(null) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF0F172A).copy(alpha = if (p.isDark) 0.72f else 0.08f))
+            .background(crystal.dockBg.copy(alpha = if (p.isDark) 0.78f else 0.14f))
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -141,42 +152,137 @@ internal fun WsSheetsPageBreakHudStrip(
                 maxLines = 1
             )
         }
-        if (onToggleOrientation != null) {
+        if (onMutatePageSetup != null || onToggleOrientation != null) {
             val isLand = pageSetup.orientation.equals("Landscape", true)
-            WsPageHudChip(
-                icon = if (isLand) Icons.Outlined.StayCurrentLandscape else Icons.Outlined.StayCurrentPortrait,
-                label = if (isLand) "Landscape" else "Portrait",
-                active = isLand,
-                accent = pbAccent,
-                onClick = onToggleOrientation
-            )
+            Box {
+                WsPageHudChip(
+                    icon = if (isLand) Icons.Outlined.StayCurrentLandscape else Icons.Outlined.StayCurrentPortrait,
+                    label = if (isLand) "Landscape ▾" else "Portrait ▾",
+                    active = isLand,
+                    accent = pbAccent,
+                    onClick = {
+                        if (onMutatePageSetup != null) openMenu = if (openMenu == "ORI") null else "ORI"
+                        else onToggleOrientation?.invoke()
+                    }
+                )
+                CrystalFloatingPopup(
+                    expanded = openMenu == "ORI",
+                    onDismissRequest = { openMenu = null },
+                    direction = BubbleDirection.ROLL_DOWN
+                ) {
+                    listOf("Portrait", "Landscape").forEach { opt ->
+                        WsMenuItem(opt, {
+                            onMutatePageSetup?.invoke { it.copy(orientation = opt) }
+                            openMenu = null
+                        }, selected = pageSetup.orientation.equals(opt, true))
+                    }
+                }
+            }
         }
-        if (onCyclePaperSize != null) {
-            WsPageHudChip(
-                icon = Icons.Outlined.Description,
-                label = pageSetup.paperSize,
-                active = false,
-                accent = pbAccent,
-                onClick = onCyclePaperSize
-            )
+        if (onMutatePageSetup != null || onCyclePaperSize != null) {
+            Box {
+                WsPageHudChip(
+                    icon = Icons.Outlined.Description,
+                    label = "${pageSetup.paperSize} ▾",
+                    active = false,
+                    accent = pbAccent,
+                    onClick = {
+                        if (onMutatePageSetup != null) openMenu = if (openMenu == "PAPER") null else "PAPER"
+                        else onCyclePaperSize?.invoke()
+                    }
+                )
+                CrystalFloatingPopup(
+                    expanded = openMenu == "PAPER",
+                    onDismissRequest = { openMenu = null },
+                    direction = BubbleDirection.ROLL_DOWN
+                ) {
+                    listOf("A4", "Letter", "Legal", "A3").forEach { sz ->
+                        WsMenuItem(sz, {
+                            onMutatePageSetup?.invoke { it.copy(paperSize = sz) }
+                            openMenu = null
+                        }, selected = pageSetup.paperSize.equals(sz, true))
+                    }
+                }
+            }
         }
-        if (onCycleMarginPreset != null) {
-            WsPageHudChip(
-                icon = Icons.Outlined.Margin,
-                label = pageSetup.marginPreset,
-                active = pageSetup.marginPreset != "Normal",
-                accent = pbAccent,
-                onClick = onCycleMarginPreset
-            )
+        if (onMutatePageSetup != null || onCycleMarginPreset != null) {
+            Box {
+                WsPageHudChip(
+                    icon = Icons.Outlined.Margin,
+                    label = "${pageSetup.marginPreset} ▾",
+                    active = pageSetup.marginPreset != "Normal",
+                    accent = pbAccent,
+                    onClick = {
+                        if (onMutatePageSetup != null) openMenu = if (openMenu == "MARGIN") null else "MARGIN"
+                        else onCycleMarginPreset?.invoke()
+                    }
+                )
+                CrystalFloatingPopup(
+                    expanded = openMenu == "MARGIN",
+                    onDismissRequest = { openMenu = null },
+                    direction = BubbleDirection.ROLL_DOWN
+                ) {
+                    listOf("Normal", "Narrow", "Wide").forEach { preset ->
+                        WsMenuItem(preset, {
+                            onMutatePageSetup?.invoke { ps ->
+                                when (preset) {
+                                    "Narrow" -> ps.copy(marginPreset = "Narrow", leftIn = 0.25f, rightIn = 0.25f, topIn = 0.45f, bottomIn = 0.45f)
+                                    "Wide" -> ps.copy(marginPreset = "Wide", leftIn = 1.0f, rightIn = 1.0f, topIn = 1.0f, bottomIn = 1.0f)
+                                    else -> ps.copy(marginPreset = "Normal", leftIn = 0.7f, rightIn = 0.7f, topIn = 0.75f, bottomIn = 0.75f)
+                                }
+                            }
+                            openMenu = null
+                        }, selected = pageSetup.marginPreset.equals(preset, true))
+                    }
+                }
+            }
         }
-        if (onToggleFitToOnePage != null) {
-            WsPageHudChip(
-                icon = Icons.Outlined.Tune,
-                label = "Fit 1 Pg",
-                active = pageSetup.fitToOnePage,
-                accent = pbAccent,
-                onClick = onToggleFitToOnePage
-            )
+        if (onMutatePageSetup != null || onToggleFitToOnePage != null) {
+            val scaleLabel = when {
+                pageSetup.fitToOnePage -> "Fit 1 Pg ▾"
+                pageSetup.fitWidthPages == 1 && pageSetup.fitHeightPages == 0 -> "Fit Cols ▾"
+                else -> "${pageSetup.fitScalePct}% ▾"
+            }
+            Box {
+                WsPageHudChip(
+                    icon = Icons.Outlined.Tune,
+                    label = scaleLabel,
+                    active = pageSetup.fitToOnePage || pageSetup.fitWidthPages > 0 || pageSetup.fitScalePct != 100,
+                    accent = pbAccent,
+                    onClick = {
+                        if (onMutatePageSetup != null) openMenu = if (openMenu == "SCALE") null else "SCALE"
+                        else onToggleFitToOnePage?.invoke()
+                    }
+                )
+                CrystalFloatingPopup(
+                    expanded = openMenu == "SCALE",
+                    onDismissRequest = { openMenu = null },
+                    direction = BubbleDirection.ROLL_DOWN
+                ) {
+                    WsMenuItem("Fit Sheet on 1 Page", {
+                        onMutatePageSetup?.invoke { it.copy(fitToOnePage = true, fitWidthPages = 1, fitHeightPages = 1) }
+                        openMenu = null
+                    }, selected = pageSetup.fitToOnePage)
+                    WsMenuItem("Fit All Columns on 1 Page", {
+                        onMutatePageSetup?.invoke { it.copy(fitToOnePage = false, fitWidthPages = 1, fitHeightPages = 0) }
+                        openMenu = null
+                    }, selected = !pageSetup.fitToOnePage && pageSetup.fitWidthPages == 1)
+                    WsMenuItem("100% (Actual Size)", {
+                        onMutatePageSetup?.invoke { it.copy(fitToOnePage = false, fitWidthPages = 0, fitHeightPages = 0, fitScalePct = 100) }
+                        openMenu = null
+                    }, selected = !pageSetup.fitToOnePage && pageSetup.fitWidthPages == 0 && pageSetup.fitScalePct == 100)
+                    WsMenuItem("85% Scale", {
+                        onMutatePageSetup?.invoke { it.copy(fitToOnePage = false, fitWidthPages = 0, fitHeightPages = 0, fitScalePct = 85) }
+                        openMenu = null
+                    }, selected = !pageSetup.fitToOnePage && pageSetup.fitScalePct == 85)
+                    WsMenuItem("70% Scale", {
+                        onMutatePageSetup?.invoke { it.copy(fitToOnePage = false, fitWidthPages = 0, fitHeightPages = 0, fitScalePct = 70) }
+                        openMenu = null
+                    }, selected = !pageSetup.fitToOnePage && pageSetup.fitScalePct == 70)
+                    HorizontalDivider(color = p.divider, thickness = 0.5.dp)
+                    WsMenuItem("Custom Page Setup...", { openMenu = null; onOpenPageSetup() })
+                }
+            }
         }
         if (onSetPrintAreaToSelection != null) {
             WsPageHudChip(
@@ -213,7 +319,7 @@ internal fun WsSheetsPageBreakHudStrip(
             )
         }
         WsPageHudChip(
-            icon = Icons.Outlined.Tune,
+            icon = Icons.Outlined.Settings,
             label = "Setup",
             active = false,
             accent = pbAccent,
@@ -221,6 +327,36 @@ internal fun WsSheetsPageBreakHudStrip(
         )
     }
     HorizontalDivider(thickness = 0.6.dp, color = pbAccent.copy(alpha = 0.35f))
+}
+
+@Composable
+private fun WsContextCompactPill(
+    label: String,
+    accent: Color,
+    selected: Boolean = false,
+    onClick: () -> Unit
+) {
+    val p = LocalWsPalette.current
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(7.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) Color.White else accent,
+            maxLines = 1,
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(if (selected) accent else p.surfaceBg.copy(alpha = 0.65f))
+                .border(0.6.dp, if (selected) accent else p.divider, RoundedCornerShape(7.dp))
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
 }
 
 @Composable
@@ -235,6 +371,8 @@ internal fun WsSheetsRowContextMenu(
     hasHiddenRows: Boolean,
     isFrozenAtRow: Boolean,
     isRowGrouped: Boolean,
+    hasGroupedRows: Boolean = false,
+    isRowGroupCollapsed: Boolean = false,
     onDismiss: () -> Unit,
     onRowAction: (String, Int) -> Unit,
     onInsertRowsCount: ((Int, Int) -> Unit)?,
@@ -250,8 +388,7 @@ internal fun WsSheetsRowContextMenu(
         "Row ${row + 1}"
     }
     CrystalFloatingPopup(expanded = expanded, onDismissRequest = onDismiss) {
-        var insRows by remember(expanded, lastInsertRowCount) { mutableIntStateOf(lastInsertRowCount.coerceIn(1, 99)) }
-        var rowHVal by remember(expanded, row) { mutableIntStateOf(initialRowHeightDp.roundToInt()) }
+        val curH = initialRowHeightDp.roundToInt()
         Row(
             modifier = Modifier
                 .width(248.dp)
@@ -261,7 +398,7 @@ internal fun WsSheetsRowContextMenu(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(headerLabel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
-            Text("${rowHVal} dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+            Text("$curH dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
         }
         HorizontalDivider(color = p.divider, thickness = 0.6.dp)
         Row(
@@ -271,7 +408,7 @@ internal fun WsSheetsRowContextMenu(
         ) {
             WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onRowAction("COPY_ROW", row); onDismiss() }
             if (hasClipboard) {
-                WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onRowAction("PASTE_ROW", row); onDismiss() }
+                WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.sheetsGreen) { onRowAction("PASTE_ROW", row); onDismiss() }
             }
             WsContextMiniAction(Icons.Outlined.Add, "Below", p.sheetsGreen) { onRowAction("INSERT_BELOW", row); onDismiss() }
             WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", p.textPrimary) {
@@ -284,36 +421,36 @@ internal fun WsSheetsRowContextMenu(
             }
         }
         HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-        WsInlineStepperActionRow(
-            label = "Insert",
-            unit = "Row(s)",
-            value = insRows,
-            minVal = 1,
-            maxVal = 99,
-            accent = p.sheetsGreen,
-            onValueChange = { insRows = it },
-            onApply = {
-                if (onInsertRowsCount != null) onInsertRowsCount(row, insRows)
-                else repeat(insRows) { onRowAction("INSERT_ABOVE", row) }
+        Row(
+            modifier = Modifier.width(248.dp).padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("Insert", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary, modifier = Modifier.width(38.dp))
+            WsContextCompactPill("+1 Above", p.sheetsGreen) {
+                if (onInsertRowsCount != null) onInsertRowsCount(row, 1) else onRowAction("INSERT_ABOVE", row)
                 onDismiss()
             }
-        )
-        WsInlineStepperActionRow(
-            label = "Height",
-            unit = "dp",
-            value = rowHVal,
-            minVal = 16,
-            maxVal = 140,
-            accent = p.themeAccent,
-            onValueChange = { next ->
-                rowHVal = next
-                onSetRowHeight?.invoke(row, next.toFloat())
-            },
-            onApply = {
-                onSetRowHeight?.invoke(row, rowHVal.toFloat())
+            WsContextCompactPill("+3 Above", p.sheetsGreen) {
+                if (onInsertRowsCount != null) onInsertRowsCount(row, 3) else onRowAction("INSERT_ABOVE_3", row)
                 onDismiss()
             }
-        )
+            WsContextCompactPill("+1 Below", p.textPrimary) {
+                onRowAction("INSERT_BELOW", row)
+                onDismiss()
+            }
+        }
+        Row(
+            modifier = Modifier.width(248.dp).padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("Height", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary, modifier = Modifier.width(38.dp))
+            WsContextCompactPill("AutoFit", p.sheetsGreen) { onRowAction("AUTOFIT_ROW", row); onDismiss() }
+            WsContextCompactPill("20", p.textPrimary, selected = curH in 18..21) { onSetRowHeight?.invoke(row, 20f); onDismiss() }
+            WsContextCompactPill("24", p.textPrimary, selected = curH in 22..27) { onSetRowHeight?.invoke(row, 24f); onDismiss() }
+            WsContextCompactPill("36", p.textPrimary, selected = curH >= 32) { onSetRowHeight?.invoke(row, 36f); onDismiss() }
+        }
         HorizontalDivider(color = p.divider, thickness = 0.6.dp)
         WsHybridMenuItem(
             Icons.Outlined.PushPin,
@@ -345,7 +482,16 @@ internal fun WsSheetsRowContextMenu(
             onRowAction(if (isRowGrouped) "UNGROUP_ROWS" else "GROUP_ROWS", row)
             onDismiss()
         }
-        WsHybridMenuItem(Icons.Outlined.Tune, "AutoFit Row", p.sheetsGreen) { onRowAction("AUTOFIT_ROW", row); onDismiss() }
+        if (hasGroupedRows) {
+            WsHybridMenuItem(
+                if (isRowGroupCollapsed) Icons.Outlined.UnfoldMore else Icons.Outlined.UnfoldLess,
+                if (isRowGroupCollapsed) "Expand Grouped Rows" else "Collapse Grouped Rows",
+                p.sheetsGreen
+            ) {
+                onRowAction("TOGGLE_GROUP_ROWS", row)
+                onDismiss()
+            }
+        }
         WsHybridMenuItem(
             Icons.Outlined.FormatClear,
             if (isMulti) "Clear Format ($rangeCount Rows)" else "Clear Format Only",
@@ -372,6 +518,10 @@ internal fun WsSheetsColContextMenu(
     selectedColRange: IntRange? = null,
     isFrozenAtCol: Boolean = false,
     isFilteredOnCol: Boolean = false,
+    hasHiddenCols: Boolean = false,
+    isColGrouped: Boolean = false,
+    hasGroupedCols: Boolean = false,
+    isColGroupCollapsed: Boolean = false,
     onDismiss: () -> Unit,
     onColAction: (String, Int) -> Unit,
     onInsertColsCount: ((Int, Int) -> Unit)?,
@@ -387,8 +537,7 @@ internal fun WsSheetsColContextMenu(
         "Column ${wsColLetter(col)}"
     }
     CrystalFloatingPopup(expanded = expanded, onDismissRequest = onDismiss) {
-        var insCols by remember(expanded, lastInsertColCount) { mutableIntStateOf(lastInsertColCount.coerceIn(1, 99)) }
-        var colWVal by remember(expanded, col) { mutableIntStateOf(initialColWidthDp.roundToInt()) }
+        val curW = initialColWidthDp.roundToInt()
         Row(
             modifier = Modifier
                 .width(248.dp)
@@ -398,7 +547,7 @@ internal fun WsSheetsColContextMenu(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(headerLabel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
-            Text("${colWVal} dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+            Text("$curW dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
         }
         HorizontalDivider(color = p.divider, thickness = 0.6.dp)
         Row(
@@ -408,7 +557,7 @@ internal fun WsSheetsColContextMenu(
         ) {
             WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onColAction("COPY_COL", col); onDismiss() }
             if (hasClipboard) {
-                WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onColAction("PASTE_COL", col); onDismiss() }
+                WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.sheetsGreen) { onColAction("PASTE_COL", col); onDismiss() }
             }
             WsContextMiniAction(Icons.Outlined.SwapVert, "A→Z", p.textPrimary) { onColAction("SORT_ASC", col); onDismiss() }
             WsContextMiniAction(Icons.Outlined.SwapVert, "Z→A", p.textPrimary) { onColAction("SORT_DESC", col); onDismiss() }
@@ -422,38 +571,37 @@ internal fun WsSheetsColContextMenu(
             }
         }
         HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-        WsInlineStepperActionRow(
-            label = "Insert",
-            unit = "Col(s)",
-            value = insCols,
-            minVal = 1,
-            maxVal = 99,
-            accent = p.sheetsGreen,
-            onValueChange = { insCols = it },
-            onApply = {
-                if (onInsertColsCount != null) onInsertColsCount(col, insCols)
-                else repeat(insCols) { onColAction("INSERT_LEFT", col) }
+        Row(
+            modifier = Modifier.width(248.dp).padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("Insert", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary, modifier = Modifier.width(38.dp))
+            WsContextCompactPill("+1 Left", p.sheetsGreen) {
+                if (onInsertColsCount != null) onInsertColsCount(col, 1) else onColAction("INSERT_LEFT", col)
                 onDismiss()
             }
-        )
-        WsInlineStepperActionRow(
-            label = "Width",
-            unit = "dp",
-            value = colWVal,
-            minVal = 36,
-            maxVal = 280,
-            accent = p.themeAccent,
-            onValueChange = { next ->
-                colWVal = next
-                if (onSetColWidth != null) onSetColWidth(col, next.toFloat())
-            },
-            onApply = {
-                if (onSetColWidth != null) onSetColWidth(col, colWVal.toFloat())
+            WsContextCompactPill("+3 Left", p.sheetsGreen) {
+                if (onInsertColsCount != null) onInsertColsCount(col, 3) else onColAction("INSERT_LEFT_3", col)
                 onDismiss()
             }
-        )
+            WsContextCompactPill("+1 Right", p.textPrimary) {
+                onColAction("INSERT_RIGHT", col)
+                onDismiss()
+            }
+        }
+        Row(
+            modifier = Modifier.width(248.dp).padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("Width", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary, modifier = Modifier.width(38.dp))
+            WsContextCompactPill("AutoFit", p.sheetsGreen) { onColAction("AUTOFIT", col); onDismiss() }
+            WsContextCompactPill("56", p.textPrimary, selected = curW in 36..62) { onSetColWidth?.invoke(col, 56f); onDismiss() }
+            WsContextCompactPill("74", p.textPrimary, selected = curW in 63..90) { onSetColWidth?.invoke(col, 74f); onDismiss() }
+            WsContextCompactPill("115", p.textPrimary, selected = curW >= 100) { onSetColWidth?.invoke(col, 115f); onDismiss() }
+        }
         HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-        WsHybridMenuItem(Icons.Outlined.Add, "Insert Column Right", p.sheetsGreen) { onColAction("INSERT_RIGHT", col); onDismiss() }
         WsHybridMenuItem(
             Icons.Outlined.PushPin,
             if (isFrozenAtCol) "Unfreeze Columns" else "Freeze up to Col ${wsColLetter(col)}",
@@ -463,6 +611,38 @@ internal fun WsSheetsColContextMenu(
             onDismiss()
         }
         WsHybridMenuItem(
+            Icons.Outlined.VisibilityOff,
+            if (isMulti) "Hide $rangeCount Cols" else "Hide Col ${wsColLetter(col)}",
+            p.textPrimary
+        ) {
+            onColAction("HIDE_COL", col)
+            onDismiss()
+        }
+        if (hasHiddenCols) {
+            WsHybridMenuItem(Icons.Outlined.Visibility, "Unhide All Cols", p.sheetsGreen) {
+                onColAction("UNHIDE_COLS", col)
+                onDismiss()
+            }
+        }
+        WsHybridMenuItem(
+            if (isColGrouped) Icons.Outlined.UnfoldMore else Icons.Outlined.UnfoldLess,
+            if (isColGrouped) "Ungroup Col(s)" else if (isMulti) "Group $rangeCount Cols" else "Group Col",
+            p.textPrimary
+        ) {
+            onColAction(if (isColGrouped) "UNGROUP_COLS" else "GROUP_COLS", col)
+            onDismiss()
+        }
+        if (hasGroupedCols) {
+            WsHybridMenuItem(
+                if (isColGroupCollapsed) Icons.Outlined.UnfoldMore else Icons.Outlined.UnfoldLess,
+                if (isColGroupCollapsed) "Expand Grouped Cols" else "Collapse Grouped Cols",
+                p.sheetsGreen
+            ) {
+                onColAction("TOGGLE_GROUP_COLS", col)
+                onDismiss()
+            }
+        }
+        WsHybridMenuItem(
             Icons.Outlined.FilterAlt,
             if (isFilteredOnCol) "Clear Column Filter" else "AutoFilter ${wsColLetter(col)}",
             if (isFilteredOnCol) Color(0xFF2563EB) else p.textPrimary
@@ -470,7 +650,6 @@ internal fun WsSheetsColContextMenu(
             onColAction("TOGGLE_FILTER", col)
             onDismiss()
         }
-        WsHybridMenuItem(Icons.Outlined.Tune, "AutoFit Column", p.sheetsGreen) { onColAction("AUTOFIT", col); onDismiss() }
         WsHybridMenuItem(
             Icons.Outlined.FormatClear,
             if (isMulti) "Clear Format ($rangeCount Cols)" else "Clear Format Only",
@@ -493,6 +672,11 @@ internal fun WsSheetsCellContextMenu(
     expanded: Boolean,
     style: WsCellStyle?,
     linkUrl: String?,
+    rawValue: String = "",
+    hasComment: Boolean = false,
+    hasClipboard: Boolean = false,
+    selectedCellRange: WsCellRange? = null,
+    isMergedAtCell: Boolean = false,
     lastInsertRowCount: Int,
     onDismiss: () -> Unit,
     onCellAction: (String, Int, Int) -> Unit,
@@ -505,53 +689,76 @@ internal fun WsSheetsCellContextMenu(
     onInsertColsCount: ((Int, Int) -> Unit)?,
     onOpenFormatCells: ((Int, Int) -> Unit)?,
     onOpenHyperlink: ((Int, Int) -> Unit)?,
+    onOpenComment: ((Int, Int) -> Unit)? = null,
     onOpenLink: (String) -> Unit
 ) {
     val p = LocalWsPalette.current
+    val isFormula = rawValue.trimStart().startsWith("=")
+    val hasMultiCellRange = selectedCellRange != null && !selectedCellRange.isSingleCell
+
     CrystalFloatingPopup(expanded = expanded, onDismissRequest = onDismiss) {
         var colorPanel by remember(expanded) { mutableStateOf<String?>(null) }
         var subPanel by remember(expanded) { mutableStateOf<String?>(null) }
         var insCnt by remember(expanded, lastInsertRowCount) { mutableIntStateOf(lastInsertRowCount.coerceIn(1, 99)) }
 
-        // Row 1: Clipboard & Painter
+        // Row 1: Clipboard & Painter (Paste visually dims when clipboard empty)
         Row(
             modifier = Modifier
-                .width(236.dp)
+                .width(244.dp)
                 .padding(horizontal = 6.dp, vertical = 3.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             WsContextMiniAction(Icons.Outlined.ContentCut, "Cut", p.textPrimary) { onCellAction("CUT", row, col); onDismiss() }
             WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onCellAction("COPY", row, col); onDismiss() }
-            WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onCellAction("PASTE", row, col); onDismiss() }
-            WsContextMiniAction(Icons.Outlined.FormatPaint, "Format", p.textPrimary) { onCellAction("PAINTER", row, col); onDismiss() }
+            WsContextMiniAction(
+                Icons.Outlined.ContentPaste,
+                "Paste",
+                if (hasClipboard) p.sheetsGreen else p.textMuted.copy(alpha = 0.45f)
+            ) {
+                if (hasClipboard) {
+                    onCellAction("PASTE", row, col)
+                    onDismiss()
+                }
+            }
+            WsContextMiniAction(Icons.Outlined.FormatPaint, "Painter", p.textPrimary) { onCellAction("PAINTER", row, col); onDismiss() }
             WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", Color(0xFFDC2626)) { onCellAction("CLEAR", row, col); onDismiss() }
         }
         HorizontalDivider(color = p.divider, thickness = 0.55.dp)
 
-        // Row 2: Quick Formatting & Color Toggles
+        // Row 2: Quick Formatting & Color Toggles WITH short labels
         Row(
             modifier = Modifier
-                .width(236.dp)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .width(244.dp)
+                .padding(horizontal = 4.dp, vertical = 3.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            WsContextIconOnlyBtn(Icons.Outlined.Edit, "Edit Cell", p.sheetsGreen) { onStartInlineEdit(row, col); onDismiss() }
-            WsContextIconOnlyBtn(Icons.Outlined.FormatBold, "Bold", if (style?.bold == true) p.sheetsGreen else p.textPrimary, active = style?.bold == true) { onCellAction("BOLD", row, col) }
-            WsContextIconOnlyBtn(Icons.Outlined.FormatItalic, "Italic", if (style?.italic == true) p.sheetsGreen else p.textPrimary, active = style?.italic == true) { onCellAction("ITALIC", row, col) }
-            WsContextIconOnlyBtn(Icons.AutoMirrored.Outlined.WrapText, "Wrap Text", if (style?.wrapText == true) p.sheetsGreen else p.textPrimary, active = style?.wrapText == true) { onCellAction("WRAP", row, col) }
-            WsContextIconOnlyBtn(
+            WsContextMiniAction(Icons.Outlined.Edit, "Edit", p.sheetsGreen) { onStartInlineEdit(row, col); onDismiss() }
+            WsContextMiniAction(
+                Icons.Outlined.FormatBold,
+                "Bold",
+                if (style?.bold == true) p.sheetsGreen else p.textPrimary
+            ) { onCellAction("BOLD", row, col) }
+            WsContextMiniAction(
+                Icons.Outlined.FormatItalic,
+                "Italic",
+                if (style?.italic == true) p.sheetsGreen else p.textPrimary
+            ) { onCellAction("ITALIC", row, col) }
+            WsContextMiniAction(
+                Icons.AutoMirrored.Outlined.WrapText,
+                "Wrap",
+                if (style?.wrapText == true) p.sheetsGreen else p.textPrimary
+            ) { onCellAction("WRAP", row, col) }
+            WsContextMiniAction(
                 Icons.Outlined.FormatColorFill,
-                "Fill Color",
-                style?.fillColor ?: p.sheetsGreen,
-                active = colorPanel == "FILL"
+                "Fill",
+                if (colorPanel == "FILL") p.sheetsGreen else (style?.fillColor ?: p.textPrimary)
             ) { colorPanel = if (colorPanel == "FILL") null else "FILL" }
-            WsContextIconOnlyBtn(
+            WsContextMiniAction(
                 Icons.Outlined.FormatColorText,
-                "Font Color",
-                style?.textColor ?: p.textPrimary,
-                active = colorPanel == "TEXT"
+                "Color",
+                if (colorPanel == "TEXT") p.sheetsGreen else (style?.textColor ?: p.textPrimary)
             ) { colorPanel = if (colorPanel == "TEXT") null else "TEXT" }
         }
 
@@ -564,7 +771,7 @@ internal fun WsSheetsCellContextMenu(
             }
             Row(
                 modifier = Modifier
-                    .width(236.dp)
+                    .width(244.dp)
                     .background(p.surfaceBg.copy(alpha = 0.45f))
                     .padding(horizontal = 8.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -597,14 +804,57 @@ internal fun WsSheetsCellContextMenu(
             }
         }
 
+        // Dynamic Context Section (ranked first by active clipboard / formula / link / merge state)
         HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+        if (hasClipboard) {
+            WsHybridMenuItem(Icons.Outlined.ContentPaste, "Paste Special...", p.sheetsGreen) {
+                subPanel = if (subPanel == "PASTE_SPECIAL") null else "PASTE_SPECIAL"
+            }
+            if (subPanel == "PASTE_SPECIAL") {
+                Row(
+                    modifier = Modifier
+                        .width(244.dp)
+                        .background(p.surfaceBg.copy(alpha = 0.45f))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    WsContextCompactPill("Values", p.sheetsGreen) { onCellAction("PASTE_VALUES", row, col); onDismiss() }
+                    WsContextCompactPill("Formats", p.textPrimary) { onCellAction("PASTE_FORMATS", row, col); onDismiss() }
+                    WsContextCompactPill("Transpose", p.textPrimary) { onCellAction("PASTE_TRANSPOSE", row, col); onDismiss() }
+                }
+            }
+        }
+        if (isFormula) {
+            WsHybridMenuItem(Icons.Outlined.Functions, "Convert Formula to Value", p.sheetsGreen) {
+                onCellAction("CONVERT_TO_VALUE", row, col); onDismiss()
+            }
+            WsHybridMenuItem(Icons.Outlined.Tune, "Trace Precedents", Color(0xFF2563EB)) {
+                onCellAction("TRACE_PRECEDENTS", row, col); onDismiss()
+            }
+        }
+        if (!linkUrl.isNullOrBlank()) {
+            WsHybridMenuItem(Icons.Outlined.Link, "Open Hyperlink", Color(0xFF2563EB)) {
+                onOpenLink(linkUrl); onDismiss()
+            }
+        }
+        if (hasMultiCellRange) {
+            WsHybridMenuItem(Icons.Outlined.GridOn, "Merge Selected Cells", p.sheetsGreen) {
+                onCellAction("MERGE_CELL", row, col); onDismiss()
+            }
+        }
+        if (isMergedAtCell) {
+            WsHybridMenuItem(Icons.Outlined.GridOn, "Unmerge Cells", p.textPrimary) {
+                onCellAction("UNMERGE_CELL", row, col); onDismiss()
+            }
+        }
+
         WsHybridMenuItem(Icons.Outlined.AddBox, "Insert...", p.sheetsGreen) {
             subPanel = if (subPanel == "INSERT") null else "INSERT"
         }
         if (subPanel == "INSERT") {
             Column(
                 modifier = Modifier
-                    .width(236.dp)
+                    .width(244.dp)
                     .background(p.surfaceBg.copy(alpha = 0.45f))
                     .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -669,7 +919,7 @@ internal fun WsSheetsCellContextMenu(
         if (subPanel == "DELETE") {
             Row(
                 modifier = Modifier
-                    .width(236.dp)
+                    .width(244.dp)
                     .background(p.surfaceBg.copy(alpha = 0.45f))
                     .padding(horizontal = 8.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -702,6 +952,15 @@ internal fun WsSheetsCellContextMenu(
                 )
             }
         }
+        if (onOpenComment != null) {
+            WsHybridMenuItem(
+                Icons.Outlined.ChatBubbleOutline,
+                if (hasComment) "Edit Comment..." else "Add Comment...",
+                p.textPrimary
+            ) {
+                onOpenComment(row, col); onDismiss()
+            }
+        }
         WsHybridMenuItem(Icons.Outlined.FormatClear, "Clear Format Only", p.textPrimary) {
             onCellAction("CLEAR_FORMAT", row, col)
             onDismiss()
@@ -710,33 +969,9 @@ internal fun WsSheetsCellContextMenu(
             onOpenFormatCells?.invoke(row, col)
             onDismiss()
         }
-        Row(
-            modifier = Modifier
-                .width(236.dp)
-                .minimumInteractiveComponentSize()
-                .clickable {
-                    onOpenHyperlink?.invoke(row, col)
-                    onDismiss()
-                }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            Icon(Icons.Outlined.Link, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(15.dp))
-            Text("Hyperlink...", fontSize = 11.5.sp, color = p.textPrimary, modifier = Modifier.weight(1f))
-            if (!linkUrl.isNullOrBlank()) {
-                Text(
-                    "Open",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF2563EB),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(0xFF2563EB).copy(alpha = 0.14f))
-                        .clickable { onOpenLink(linkUrl); onDismiss() }
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                )
-            }
+        WsHybridMenuItem(Icons.Outlined.Link, if (linkUrl.isNullOrBlank()) "Add Hyperlink..." else "Edit Hyperlink...", Color(0xFF2563EB)) {
+            onOpenHyperlink?.invoke(row, col)
+            onDismiss()
         }
     }
 }
@@ -842,12 +1077,13 @@ internal fun WsSheetsCellRangeOverlay(
                         .testTag("ws_cell_range_drag_handle"),
                     contentAlignment = Alignment.Center
                 ) {
+                    val crystal = LocalCrystalTheme.current
                     Box(
                         modifier = Modifier
                             .size(16.dp)
                             .shadow(3.dp, CircleShape)
                             .clip(CircleShape)
-                            .background(if (isDraggingCellRange) p.sheetsGreen else Color(0xFF0F172A))
+                            .background(if (isDraggingCellRange) p.sheetsGreen else crystal.dockBg)
                             .border(1.5.dp, p.sheetsGreen, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1579,5 +1815,149 @@ internal fun WsSheetsPageBreakOverlay(
                 .background(pbBlue)
                 .padding(horizontal = 8.dp, vertical = 3.dp)
         )
+    }
+}
+
+// Centered viewport-edge capsule drag handles for Row & Column multi-selection ranges (hidden while context menus are open)
+@Composable
+internal fun WsHeaderRangeEdgeHandlesOverlay(
+    effectiveRowRange: IntRange?,
+    effectiveColRange: IntRange?,
+    visibleRows: List<Int>,
+    visibleRowIndexMap: Map<Int, Int>,
+    numRows: Int,
+    numCols: Int,
+    colLeftOffsetsDp: FloatArray,
+    rowTopOffsetsDp: FloatArray,
+    rowHeaderWidthDp: Dp,
+    scrollLeftDp: Float,
+    scrollTopDp: Float,
+    viewportWidthDp: Float,
+    viewportHeightDp: Float,
+    isContextMenuOpen: Boolean,
+    onSelectRowRange: ((IntRange) -> Unit)?,
+    onSelectColRange: ((IntRange) -> Unit)?
+) {
+    if (isContextMenuOpen) return
+    val density = LocalDensity.current
+    val blueHandle = Color(0xFF2563EB)
+
+    // Centered horizontal Top/Bottom capsule handles for active row selection
+    if (effectiveRowRange != null && onSelectRowRange != null && visibleRows.isNotEmpty() && rowTopOffsetsDp.size > 1) {
+        val startVisIdx = (visibleRowIndexMap[effectiveRowRange.first] ?: 0).coerceIn(0, visibleRows.lastIndex)
+        val endVisIdx = (visibleRowIndexMap[effectiveRowRange.last] ?: startVisIdx).coerceIn(startVisIdx, visibleRows.lastIndex)
+        val topRelY = (rowTopOffsetsDp[startVisIdx] - scrollTopDp).coerceIn(8f, (viewportHeightDp - 12f).coerceAtLeast(8f))
+        val botRelY = (rowTopOffsetsDp[(endVisIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)] - scrollTopDp)
+            .coerceIn(12f, (viewportHeightDp - 6f).coerceAtLeast(12f))
+        val centerRelX = rowHeaderWidthDp.value + viewportWidthDp / 2f
+        val latestTopAnchor by rememberUpdatedState(effectiveRowRange.first)
+        val latestBotAnchor by rememberUpdatedState(effectiveRowRange.last)
+
+        listOf(true, false).forEach { isTopEdge ->
+            val edgeY = if (isTopEdge) topRelY else botRelY
+            var dragDeltaPx by remember(isTopEdge) { mutableFloatStateOf(0f) }
+            var startDocYDp by remember(isTopEdge) { mutableFloatStateOf(0f) }
+            Box(
+                modifier = Modifier
+                    .zIndex(7f)
+                    .offset(x = (centerRelX - 24f).dp, y = (edgeY - 24f).coerceAtLeast(0f).dp)
+                    .size(48.dp)
+                    .pointerInput(isTopEdge, visibleRows, rowTopOffsetsDp) {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                dragDeltaPx = 0f
+                                val idx = if (isTopEdge) startVisIdx else (endVisIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)
+                                startDocYDp = rowTopOffsetsDp[idx]
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragDeltaPx += dragAmount
+                                val targetYDp = startDocYDp + with(density) { dragDeltaPx.toDp().value }
+                                var bestVis = 0
+                                for (vi in visibleRows.indices) {
+                                    val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
+                                    if (targetYDp >= mid) bestVis = vi
+                                }
+                                val targetRow = visibleRows[bestVis].coerceIn(0, (numRows - 1).coerceAtLeast(0))
+                                val anchor = if (isTopEdge) latestBotAnchor else latestTopAnchor
+                                onSelectRowRange(minOf(anchor, targetRow)..maxOf(anchor, targetRow))
+                            }
+                        )
+                    }
+                    .testTag(if (isTopEdge) "ws_row_top_edge_handle" else "ws_row_bot_edge_handle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(28.dp)
+                        .height(8.dp)
+                        .shadow(3.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(2.dp, blueHandle, CircleShape)
+                )
+            }
+        }
+    }
+
+    // Centered vertical Left/Right capsule handles for active column selection
+    if (effectiveColRange != null && onSelectColRange != null && colLeftOffsetsDp.size > 1) {
+        val cFirst = effectiveColRange.first.coerceIn(0, (numCols - 1).coerceAtLeast(0))
+        val cLast = effectiveColRange.last.coerceIn(cFirst, (numCols - 1).coerceAtLeast(0))
+        val leftDocX = colLeftOffsetsDp[cFirst]
+        val rightDocX = colLeftOffsetsDp[(cLast + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)]
+        val leftRelX = rowHeaderWidthDp.value + (leftDocX - scrollLeftDp).coerceIn(8f, (viewportWidthDp - 12f).coerceAtLeast(8f))
+        val rightRelX = rowHeaderWidthDp.value + (rightDocX - scrollLeftDp).coerceIn(12f, (viewportWidthDp - 6f).coerceAtLeast(12f))
+        val centerRelY = viewportHeightDp / 2f
+        val latestLeftAnchor by rememberUpdatedState(cFirst)
+        val latestRightAnchor by rememberUpdatedState(cLast)
+
+        listOf(true, false).forEach { isLeftEdge ->
+            val edgeX = if (isLeftEdge) leftRelX else rightRelX
+            var dragDeltaPx by remember(isLeftEdge) { mutableFloatStateOf(0f) }
+            var startDocXDp by remember(isLeftEdge) { mutableFloatStateOf(0f) }
+            Box(
+                modifier = Modifier
+                    .zIndex(7f)
+                    .offset(x = (edgeX - 24f).coerceAtLeast(0f).dp, y = (centerRelY - 24f).coerceAtLeast(0f).dp)
+                    .size(48.dp)
+                    .pointerInput(isLeftEdge, numCols, colLeftOffsetsDp) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                dragDeltaPx = 0f
+                                val idx = if (isLeftEdge) cFirst else (cLast + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)
+                                startDocXDp = colLeftOffsetsDp[idx]
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragDeltaPx += dragAmount
+                                val targetXDp = startDocXDp + with(density) { dragDeltaPx.toDp().value }
+                                var bestCol = 0
+                                for (cc in 0 until numCols) {
+                                    if (cc + 1 < colLeftOffsetsDp.size && colLeftOffsetsDp[cc + 1] > colLeftOffsetsDp[cc]) {
+                                        val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
+                                        if (targetXDp >= mid) bestCol = cc
+                                    }
+                                }
+                                val targetC = bestCol.coerceIn(0, (numCols - 1).coerceAtLeast(0))
+                                val anchor = if (isLeftEdge) latestRightAnchor else latestLeftAnchor
+                                onSelectColRange(minOf(anchor, targetC)..maxOf(anchor, targetC))
+                            }
+                        )
+                    }
+                    .testTag(if (isLeftEdge) "ws_col_left_edge_handle" else "ws_col_right_edge_handle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(8.dp)
+                        .height(28.dp)
+                        .shadow(3.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(2.dp, blueHandle, CircleShape)
+                )
+            }
+        }
     }
 }

@@ -241,6 +241,9 @@ fun FileManagerScreen(
     if (showNewFolderDialog) {
         AlertDialog(
             onDismissRequest = { showNewFolderDialog = false },
+            containerColor = crystal.popoverBg,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurface,
             title = { Text("New Folder") },
             text = {
                 OutlinedTextField(
@@ -265,6 +268,9 @@ fun FileManagerScreen(
     if (renameTarget != null) {
         AlertDialog(
             onDismissRequest = { renameTarget = null },
+            containerColor = crystal.popoverBg,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurface,
             title = { Text("Rename") },
             text = {
                 OutlinedTextField(
@@ -288,6 +294,9 @@ fun FileManagerScreen(
     if (moveTarget != null) {
         AlertDialog(
             onDismissRequest = { moveTarget = null },
+            containerColor = crystal.popoverBg,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurface,
             title = { Text("Move \"${moveTarget?.title}\"") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

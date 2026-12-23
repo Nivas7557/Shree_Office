@@ -721,7 +721,7 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (crystal.isDark) 0.50f else 0.25f))
+                    .background(crystal.scrimColor(if (crystal.isDark) 0.50f else 0.25f))
                     .clickable { showOpenTabsOverlay = false },
                 contentAlignment = Alignment.BottomCenter
             ) {
@@ -907,6 +907,9 @@ fun HomeScreen(
     if (renameTarget != null) {
         AlertDialog(
             onDismissRequest = { renameTarget = null },
+            containerColor = crystal.popoverBg,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurface,
             title = { Text("Rename File") },
             text = {
                 OutlinedTextField(
