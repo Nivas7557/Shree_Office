@@ -1,5 +1,6 @@
 package shree.office.officesuite
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -43,7 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -53,7 +54,29 @@ import androidx.compose.ui.unit.sp
 import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
 
-// Compact bottom-up, unboxed Open Tabs switcher anchored at bottom-left so it never collides with top Ribbon controls
+@Composable
+private fun WsDrawerDottedDivider(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(4f, 6f), 0f) }
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(1.dp)
+    ) {
+        val y = size.height / 2f
+        drawLine(
+            color = color,
+            start = Offset(0f, y),
+            end = Offset(size.width, y),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = dashEffect
+        )
+    }
+}
+
+// Compact plain-list Open Tabs switcher with zero pill/pipe borders and dotted-line row separation
 @Composable
 internal fun WsOpenTabsOverlayDrawer(
     openTabs: List<OpenTab>,
@@ -69,7 +92,8 @@ internal fun WsOpenTabsOverlayDrawer(
 ) {
     val p = LocalWsPalette.current
     val shape = RoundedCornerShape(18.dp)
-    val drawerBg = p.surfaceBg.copy(alpha = if (p.isDark) 0.94f else 0.96f)
+    val drawerBg = p.surfaceBg.copy(alpha = if (p.isDark) 0.94f else 0.97f)
+    val dotColor = p.divider.copy(alpha = if (p.isDark) 0.55f else 0.72f)
 
     Surface(
         modifier = modifier
@@ -94,7 +118,7 @@ internal fun WsOpenTabsOverlayDrawer(
                 .fillMaxWidth()
                 .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
         ) {
-            // Compact unboxed header row
+            // Plain unboxed header row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -152,14 +176,14 @@ internal fun WsOpenTabsOverlayDrawer(
                 }
             }
 
-            HorizontalDivider(thickness = 0.5.dp, color = p.divider.copy(alpha = 0.65f))
+            WsDrawerDottedDivider(color = dotColor, modifier = Modifier.padding(end = 6.dp))
 
-            // Sleek borderless list of open tabs growing cleanly from bottom-up
+            // Plain borderless flat list of open tabs separated strictly by dotted lines
             LazyColumn(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = 3.dp)
+                contentPadding = PaddingValues(vertical = 2.dp)
             ) {
                 itemsIndexed(openTabs, key = { _, tab -> tab.tabId }) { idx, tab ->
                     val isActive = tab.tabId == activeTabId
@@ -169,23 +193,22 @@ internal fun WsOpenTabsOverlayDrawer(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    if (isActive) accent.copy(alpha = if (p.isDark) 0.14f else 0.09f)
+                                    if (isActive) accent.copy(alpha = if (p.isDark) 0.11f else 0.07f)
                                     else Color.Transparent
                                 )
                                 .clickable {
                                     onDismiss()
                                     if (!isActive) onSelectTab(tab.tabId)
                                 }
-                                .padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+                                .padding(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
                                 .testTag("drawer_open_tab_${tab.tabId}"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(3.dp)
+                                    .width(2.5.dp)
                                     .height(18.dp)
                                     .clip(CircleShape)
                                     .background(if (isActive) accent else Color.Transparent)
@@ -194,7 +217,7 @@ internal fun WsOpenTabsOverlayDrawer(
                                 imageVector = icon,
                                 contentDescription = tab.type.displayName,
                                 tint = accent,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -234,19 +257,18 @@ internal fun WsOpenTabsOverlayDrawer(
                             }
                         }
                         if (idx < openTabs.lastIndex) {
-                            HorizontalDivider(
-                                thickness = 0.45.dp,
-                                color = p.divider.copy(alpha = 0.40f),
-                                modifier = Modifier.padding(start = 32.dp, end = 8.dp)
+                            WsDrawerDottedDivider(
+                                color = dotColor,
+                                modifier = Modifier.padding(start = 26.dp, end = 8.dp)
                             )
                         }
                     }
                 }
             }
 
-            HorizontalDivider(thickness = 0.5.dp, color = p.divider.copy(alpha = 0.65f))
+            WsDrawerDottedDivider(color = dotColor, modifier = Modifier.padding(end = 6.dp))
 
-            // Compact unboxed bottom bar: Home + inline +Doc / +Sheet / +Slide links
+            // Compact unboxed inline bottom links: Home + +Doc / +Sheet / +Slide
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -257,12 +279,11 @@ internal fun WsOpenTabsOverlayDrawer(
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
                         .clickable {
                             onDismiss()
                             onGoHome()
                         }
-                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
                         .testTag("drawer_go_home_btn"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -298,7 +319,6 @@ internal fun WsOpenTabsOverlayDrawer(
                             maxLines = 1,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     onDismiss()
                                     onCreateNew(type)

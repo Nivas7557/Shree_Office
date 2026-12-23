@@ -655,7 +655,12 @@ fun WsSheetsGrid(
                                                                 onSelectCol(c)
                                                             }
                                                         },
-                                                        onLongClick = { onSelectCol(c); contextCol = c }
+                                                        onLongClick = {
+                                                            if (effectiveColRange == null || c !in effectiveColRange) {
+                                                                onSelectCol(c)
+                                                            }
+                                                            contextCol = c
+                                                        }
                                                     )
                                                     .padding(horizontal = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -788,6 +793,9 @@ fun WsSheetsGrid(
                                                 lastInsertColCount = lastInsertColCount,
                                                 hasClipboard = hasClipboard,
                                                 showClearSelection = effectiveColRange != null || selectAll,
+                                                selectedColRange = effectiveColRange,
+                                                isFrozenAtCol = sheet.frozenCols > 0 && sheet.frozenCols >= c + 1,
+                                                isFilteredOnCol = sheet.hasFilter && sheet.filterColumn == c && sheet.filterValue != null,
                                                 onDismiss = { contextCol = null },
                                                 onColAction = onColAction,
                                                 onInsertColsCount = onInsertColsCount,

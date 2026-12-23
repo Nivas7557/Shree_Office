@@ -423,6 +423,7 @@ private fun WsSheetsGridSection(
             },
             onRowAction = { action, r ->
                 if (action != "COPY_ROW" && !bridge.onGuardEditable()) return@WsSheetsGrid
+                val rRange = bridge.selectedRowRange?.takeIf { r in it }
                 when (action) {
                     "COPY_ROW" -> bridge.onCopyRowToClipboard(r)
                     "PASTE_ROW" -> {
@@ -445,8 +446,53 @@ private fun WsSheetsGridSection(
                     "INSERT_ABOVE_5" -> { bridge.mutateSheet { it.insertRowsAt(r, 5) }; bridge.onToast("5 rows inserted") }
                     "INSERT_BELOW" -> { bridge.mutateSheet { it.insertRowAt(r + 1) }; bridge.onToast("Row inserted below") }
                     "DELETE" -> { bridge.mutateSheet { it.deleteRowAt(r) }; bridge.onToast("Row ${r + 1} deleted") }
+                    "DELETE_RANGE" -> {
+                        val range = rRange ?: (r..r)
+                        bridge.mutateSheet { it.deleteRowRange(range) }
+                        bridge.onSetSelectedRowRange(null)
+                        bridge.onToast("Deleted ${range.count()} rows")
+                    }
                     "CLEAR" -> { bridge.mutateSheet { it.clearRowAt(r) }; bridge.onSetFormulaText(""); bridge.onToast("Row ${r + 1} cleared") }
+                    "CLEAR_RANGE" -> {
+                        val range = rRange ?: (r..r)
+                        bridge.mutateSheet { it.clearRowRange(range) }
+                        bridge.onSetFormulaText("")
+                        bridge.onToast("Cleared ${range.count()} rows")
+                    }
                     "CLEAR_FORMAT" -> { bridge.mutateSheet { it.clearRowFormat(r) }; bridge.onToast("Row ${r + 1} formatting cleared") }
+                    "CLEAR_FORMAT_RANGE" -> {
+                        val range = rRange ?: (r..r)
+                        bridge.mutateSheet { it.clearRowRangeFormat(range) }
+                        bridge.onToast("Cleared formatting on ${range.count()} rows")
+                    }
+                    "HIDE_ROW" -> {
+                        val range = rRange ?: (r..r)
+                        bridge.mutateSheet { it.copy(hiddenRows = it.hiddenRows + range.toSet()) }
+                        bridge.onToast("Hid ${range.count()} row(s)")
+                    }
+                    "UNHIDE_ROWS" -> {
+                        bridge.mutateSheet { it.copy(hiddenRows = emptySet()) }
+                        bridge.onToast("All rows unhidden")
+                    }
+                    "GROUP_ROWS" -> {
+                        val range = rRange ?: (r..r)
+                        bridge.mutateSheet { it.copy(groupedRows = it.groupedRows + range.toSet()) }
+                        bridge.onToast("Grouped ${range.count()} row(s)")
+                    }
+                    "UNGROUP_ROWS" -> {
+                        val range = rRange ?: (r..r)
+                        bridge.mutateSheet { it.copy(groupedRows = it.groupedRows - range.toSet()) }
+                        bridge.onToast("Ungrouped row(s)")
+                    }
+                    "FREEZE_ROW" -> {
+                        val targetFreeze = (r + 1).coerceIn(1, 20)
+                        bridge.mutateSheet { it.copy(frozenRows = targetFreeze) }
+                        bridge.onToast("Frozen top $targetFreeze row(s)")
+                    }
+                    "UNFREEZE_ROWS" -> {
+                        bridge.mutateSheet { it.copy(frozenRows = 0) }
+                        bridge.onToast("Rows unfrozen")
+                    }
                     "AUTOFIT_ROW" -> { bridge.mutateSheet { it.autoFitRow(r) }; bridge.onToast("Row ${r + 1} auto-fitted") }
                     "TALLER" -> bridge.mutateSheet { s -> val cur = s.rowHeightsDp[r] ?: 24f; s.copy(rowHeightsDp = s.rowHeightsDp + (r to (cur + 8f).coerceAtMost(96f))) }
                     "SHORTER" -> bridge.mutateSheet { s -> val cur = s.rowHeightsDp[r] ?: 24f; s.copy(rowHeightsDp = s.rowHeightsDp + (r to (cur - 8f).coerceAtLeast(18f))) }
@@ -454,6 +500,7 @@ private fun WsSheetsGridSection(
             },
             onColAction = { action, c ->
                 if (action != "COPY_COL" && !bridge.onGuardEditable()) return@WsSheetsGrid
+                val cRange = bridge.selectedColRange?.takeIf { c in it }
                 when (action) {
                     "COPY_COL" -> bridge.onCopyColToClipboard(c)
                     "PASTE_COL" -> {
@@ -476,8 +523,44 @@ private fun WsSheetsGridSection(
                     "INSERT_LEFT_5" -> { bridge.mutateSheet { it.insertColsAt(c, 5) }; bridge.onToast("5 columns inserted") }
                     "INSERT_RIGHT" -> { bridge.mutateSheet { it.insertColAt(c + 1) }; bridge.onToast("Column inserted right") }
                     "DELETE" -> { bridge.mutateSheet { it.deleteColAt(c) }; bridge.onToast("Column deleted") }
+                    "DELETE_RANGE" -> {
+                        val range = cRange ?: (c..c)
+                        bridge.mutateSheet { it.deleteColRange(range) }
+                        bridge.onSetSelectedColRange(null)
+                        bridge.onToast("Deleted ${range.count()} columns")
+                    }
                     "CLEAR" -> { bridge.mutateSheet { it.clearColAt(c) }; bridge.onSetFormulaText(""); bridge.onToast("Column cleared") }
+                    "CLEAR_RANGE" -> {
+                        val range = cRange ?: (c..c)
+                        bridge.mutateSheet { it.clearColRange(range) }
+                        bridge.onSetFormulaText("")
+                        bridge.onToast("Cleared ${range.count()} columns")
+                    }
                     "CLEAR_FORMAT" -> { bridge.mutateSheet { it.clearColFormat(c) }; bridge.onToast("Column ${wsColLetter(c)} formatting cleared") }
+                    "CLEAR_FORMAT_RANGE" -> {
+                        val range = cRange ?: (c..c)
+                        bridge.mutateSheet { it.clearColRangeFormat(range) }
+                        bridge.onToast("Cleared formatting on ${range.count()} columns")
+                    }
+                    "FREEZE_COL" -> {
+                        val targetFreeze = (c + 1).coerceIn(1, 10)
+                        bridge.mutateSheet { it.copy(frozenCols = targetFreeze) }
+                        bridge.onToast("Frozen first $targetFreeze column(s)")
+                    }
+                    "UNFREEZE_COLS" -> {
+                        bridge.mutateSheet { it.copy(frozenCols = 0) }
+                        bridge.onToast("Columns unfrozen")
+                    }
+                    "TOGGLE_FILTER" -> {
+                        bridge.mutateSheet { s ->
+                            if (s.hasFilter && s.filterColumn == c && s.filterValue != null) {
+                                s.copy(filterColumn = null, filterValue = null, filterQuery = null)
+                            } else {
+                                s.copy(hasFilter = true, filterHeaderRow = s.detectBestFilterHeaderRow(bridge.selectedRow), filterColumn = c)
+                            }
+                        }
+                        bridge.onToast("Updated filter on Column ${wsColLetter(c)}")
+                    }
                     "SORT_ASC" -> { bridge.mutateSheet { it.sortByColumn(c, true) }; bridge.onToast("Sorted A → Z") }
                     "SORT_DESC" -> { bridge.mutateSheet { it.sortByColumn(c, false) }; bridge.onToast("Sorted Z → A") }
                     "WIDER" -> bridge.mutateSheet { s -> val cur = s.colWidthsDp[c] ?: 74f; s.copy(colWidthsDp = s.colWidthsDp + (c to (cur + 20f).coerceAtMost(240f))) }

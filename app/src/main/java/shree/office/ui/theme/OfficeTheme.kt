@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.serialization.Serializable
 import shree.office.R
 
 // Bundled local Google Font families installed into res/font/
@@ -92,7 +93,33 @@ val LatoFamily = FontFamily(
     Font(R.font.lato, FontWeight.Bold)
 )
 
-// 8 curated high-contrast theme palettes: 4 Solid + 4 Gradient
+// Custom user-created Solid or Gradient DIY theme persisted as JSON (max 6 slots)
+@Serializable
+data class CustomDiyTheme(
+    val id: String,
+    val name: String,
+    val isGradient: Boolean = true,
+    val stopHexes: List<String> = listOf("#06B6D4", "#3B82F6", "#8B5CF6"),
+    val accentHex: String = "#38BDF8"
+)
+
+internal fun parseThemeHexColorOrNull(hex: String?): Color? {
+    if (hex.isNullOrBlank()) return null
+    return try {
+        Color(android.graphics.Color.parseColor(hex.trim()))
+    } catch (_: Exception) {
+        null
+    }
+}
+
+internal fun colorToHex6(color: Color): String {
+    val r = (color.red * 255f).toInt().coerceIn(0, 255)
+    val g = (color.green * 255f).toInt().coerceIn(0, 255)
+    val b = (color.blue * 255f).toInt().coerceIn(0, 255)
+    return String.format("#%02X%02X%02X", r, g, b)
+}
+
+// Curated high-contrast theme palettes: 6 Solid + 8 Modern Multi-Stop Gradients
 enum class AppThemePalette(
     val label: String,
     val isGradient: Boolean,
@@ -102,7 +129,7 @@ enum class AppThemePalette(
     val accentLight: Color,
     val swatchStops: List<Color>
 ) {
-    // --- 4 Solid Crystal Palettes ---
+    // --- 6 Solid Crystal Palettes ---
     EMERALD_GLASS(
         label = "Emerald",
         isGradient = false,
@@ -131,7 +158,7 @@ enum class AppThemePalette(
         swatchStops = listOf(Color(0xFFA78BFA), Color(0xFF6D28D9))
     ),
     AMBER_ROSE(
-        label = "Amber Rose",
+        label = "Amber",
         isGradient = false,
         previewColorsDark = listOf(Color(0xFF160E0F), Color(0xFFFB923C)),
         previewColorsLight = listOf(Color(0xFFFDF5F3), Color(0xFFEA580C)),
@@ -139,31 +166,49 @@ enum class AppThemePalette(
         accentLight = Color(0xFFC2410C),
         swatchStops = listOf(Color(0xFFFB923C), Color(0xFFC2410C))
     ),
+    RUBY_CRIMSON(
+        label = "Crimson",
+        isGradient = false,
+        previewColorsDark = listOf(Color(0xFF180A10), Color(0xFFF43F5E)),
+        previewColorsLight = listOf(Color(0xFFFFF2F4), Color(0xFFE11D48)),
+        accentDark = Color(0xFFFB7185),
+        accentLight = Color(0xFFBE123C),
+        swatchStops = listOf(Color(0xFFF43F5E), Color(0xFFBE123C))
+    ),
+    CYAN_FROST(
+        label = "Cyan",
+        isGradient = false,
+        previewColorsDark = listOf(Color(0xFF07161B), Color(0xFF22D3EE)),
+        previewColorsLight = listOf(Color(0xFFEFFBFE), Color(0xFF0891B2)),
+        accentDark = Color(0xFF22D3EE),
+        accentLight = Color(0xFF0E7490),
+        swatchStops = listOf(Color(0xFF22D3EE), Color(0xFF0E7490))
+    ),
 
-    // --- 4 Fresh Modern Gradient Crystal Palettes ---
+    // --- 8 Rich Multi-Stop Gradient Crystal Palettes ---
     AURORA_MIST(
         label = "Aurora Borealis",
         isGradient = true,
-        previewColorsDark = listOf(Color(0xFF061C1B), Color(0xFF0A2438), Color(0xFF1A1238)),
-        previewColorsLight = listOf(Color(0xFFE0FBF3), Color(0xFFE6F2FF), Color(0xFFF2EBFF)),
+        previewColorsDark = listOf(Color(0xFF052422), Color(0xFF0A2847), Color(0xFF221346)),
+        previewColorsLight = listOf(Color(0xFFD5F9EF), Color(0xFFDEEFFF), Color(0xFFEEDFFF)),
         accentDark = Color(0xFF2EE6C5),
         accentLight = Color(0xFF0D7A6E),
-        swatchStops = listOf(Color(0xFF10D9B5), Color(0xFF3B82F6), Color(0xFF8B5CF6))
+        swatchStops = listOf(Color(0xFF10E8BD), Color(0xFF3B82F6), Color(0xFF9333EA))
     ),
     OCEAN_TWILIGHT(
         label = "Deep Lagoon",
         isGradient = true,
-        previewColorsDark = listOf(Color(0xFF051829), Color(0xFF0B2942), Color(0xFF0E1730)),
-        previewColorsLight = listOf(Color(0xFFDCF3FF), Color(0xFFE6F0FF), Color(0xFFE8EDFC)),
+        previewColorsDark = listOf(Color(0xFF041C30), Color(0xFF0B3054), Color(0xFF151942)),
+        previewColorsLight = listOf(Color(0xFFD2F0FF), Color(0xFFDFEAFF), Color(0xFFE5E6FD)),
         accentDark = Color(0xFF38BDF8),
         accentLight = Color(0xFF0369A1),
-        swatchStops = listOf(Color(0xFF06B6D4), Color(0xFF2563EB), Color(0xFF3730A3))
+        swatchStops = listOf(Color(0xFF06B6D4), Color(0xFF2563EB), Color(0xFF4338CA))
     ),
     SUNSET_PRISM(
         label = "Solar Coral",
         isGradient = true,
-        previewColorsDark = listOf(Color(0xFF241016), Color(0xFF23132E), Color(0xFF121024)),
-        previewColorsLight = listOf(Color(0xFFFFEAE2), Color(0xFFFEEAF4), Color(0xFFF1EBFE)),
+        previewColorsDark = listOf(Color(0xFF2E1216), Color(0xFF2C1333), Color(0xFF15112E)),
+        previewColorsLight = listOf(Color(0xFFFFE2D8), Color(0xFFFDE3F0), Color(0xFFEEE4FE)),
         accentDark = Color(0xFFFF7A90),
         accentLight = Color(0xFFC81E4C),
         swatchStops = listOf(Color(0xFFFB923C), Color(0xFFF43F5E), Color(0xFF9333EA))
@@ -171,11 +216,47 @@ enum class AppThemePalette(
     COSMIC_MINT(
         label = "Jade Horizon",
         isGradient = true,
-        previewColorsDark = listOf(Color(0xFF061E19), Color(0xFF0B262B), Color(0xFF141833)),
-        previewColorsLight = listOf(Color(0xFFDDFBEA), Color(0xFFE2F7F6), Color(0xFFECEFFD)),
+        previewColorsDark = listOf(Color(0xFF05241D), Color(0xFF0A2E33), Color(0xFF161C3F)),
+        previewColorsLight = listOf(Color(0xFFD2FBE5), Color(0xFFDCF6F7), Color(0xFFE8EBFE)),
         accentDark = Color(0xFF4ADE80),
         accentLight = Color(0xFF047857),
         swatchStops = listOf(Color(0xFF22C55E), Color(0xFF06B6D4), Color(0xFF4F46E5))
+    ),
+    MIDNIGHT_VELVET(
+        label = "Midnight Velvet",
+        isGradient = true,
+        previewColorsDark = listOf(Color(0xFF260D38), Color(0xFF1B1344), Color(0xFF0D1B3E)),
+        previewColorsLight = listOf(Color(0xFFF8E5FF), Color(0xFFEDE8FF), Color(0xFFE4EEFF)),
+        accentDark = Color(0xFFE879F9),
+        accentLight = Color(0xFFA21CAF),
+        swatchStops = listOf(Color(0xFFEC4899), Color(0xFF8B5CF6), Color(0xFF2563EB))
+    ),
+    CYBER_SUNRISE(
+        label = "Cyber Sunrise",
+        isGradient = true,
+        previewColorsDark = listOf(Color(0xFF2A1809), Color(0xFF2E1222), Color(0xFF1A1030)),
+        previewColorsLight = listOf(Color(0xFFFFF0D4), Color(0xFFFFE4DE), Color(0xFFF5E6FF)),
+        accentDark = Color(0xFFFBBF24),
+        accentLight = Color(0xFFB45309),
+        swatchStops = listOf(Color(0xFFFACC15), Color(0xFFF97316), Color(0xFFE11D48))
+    ),
+    NORDIC_GLACIER(
+        label = "Nordic Glacier",
+        isGradient = true,
+        previewColorsDark = listOf(Color(0xFF07212B), Color(0xFF0E263D), Color(0xFF19223B)),
+        previewColorsLight = listOf(Color(0xFFD8F7FF), Color(0xFFE5F0FF), Color(0xFFEDF2FA)),
+        accentDark = Color(0xFF67E8F9),
+        accentLight = Color(0xFF0284C7),
+        swatchStops = listOf(Color(0xFF22D3EE), Color(0xFF60A5FA), Color(0xFF6366F1))
+    ),
+    SAKURA_BREEZE(
+        label = "Sakura Dusk",
+        isGradient = true,
+        previewColorsDark = listOf(Color(0xFF2B1022), Color(0xFF241438), Color(0xFF131936)),
+        previewColorsLight = listOf(Color(0xFFFFE4EE), Color(0xFFF6E6FC), Color(0xFFE7EEFF)),
+        accentDark = Color(0xFFF472B6),
+        accentLight = Color(0xFFBE185D),
+        swatchStops = listOf(Color(0xFFFB7185), Color(0xFFD946EF), Color(0xFF6366F1))
     );
 
     companion object {
@@ -211,21 +292,78 @@ data class CrystalPaletteTokens(
     val specularRim: Brush,
     val cardGradient: Brush,
     val glossTopHighlight: Color,
-    val accent: Color
+    val accent: Color,
+    val glowStops: List<Color> = palette.swatchStops,
+    val themeLabel: String = palette.label
 )
 
 val LocalCrystalTheme = staticCompositionLocalOf {
-    buildCrystalTokens(AppThemePalette.AURORA_MIST, isDark = true, glossyPolymorphic = true)
+    buildCrystalTokens(AppThemePalette.AURORA_MIST, customDiyTheme = null, isDark = true, glossyPolymorphic = true)
+}
+
+private data class ResolvedThemeStops(
+    val label: String,
+    val isGradient: Boolean,
+    val darkStops: List<Color>,
+    val lightStops: List<Color>,
+    val accentDark: Color,
+    val accentLight: Color,
+    val swatchStops: List<Color>
+)
+
+private fun resolveThemeStops(
+    palette: AppThemePalette,
+    customDiyTheme: CustomDiyTheme?
+): ResolvedThemeStops {
+    if (customDiyTheme == null) {
+        return ResolvedThemeStops(
+            label = palette.label,
+            isGradient = palette.isGradient,
+            darkStops = palette.previewColorsDark,
+            lightStops = palette.previewColorsLight,
+            accentDark = palette.accentDark,
+            accentLight = palette.accentLight,
+            swatchStops = palette.swatchStops
+        )
+    }
+    val parsedStops = customDiyTheme.stopHexes.mapNotNull { parseThemeHexColorOrNull(it) }
+        .ifEmpty { listOf(Color(0xFF06B6D4), Color(0xFF6366F1)) }
+    val rawAccent = parseThemeHexColorOrNull(customDiyTheme.accentHex) ?: parsedStops.first()
+    val accentDark = if (rawAccent.luminance() < 0.34f) lerp(rawAccent, Color.White, 0.38f) else rawAccent
+    val accentLight = if (rawAccent.luminance() > 0.45f) lerp(rawAccent, Color(0xFF0F172A), 0.38f) else rawAccent
+    val darkStops = parsedStops.map { c -> lerp(Color(0xFF080D18), c, 0.24f) }
+        .let { if (it.size == 1) listOf(it.first(), lerp(it.first(), accentDark, 0.14f)) else it }
+    val lightStops = parsedStops.map { c -> lerp(Color(0xFFF6F9FE), c, 0.16f) }
+        .let { if (it.size == 1) listOf(it.first(), lerp(it.first(), accentLight, 0.08f)) else it }
+    return ResolvedThemeStops(
+        label = customDiyTheme.name.ifBlank { "Custom DIY" },
+        isGradient = customDiyTheme.isGradient,
+        darkStops = darkStops,
+        lightStops = lightStops,
+        accentDark = accentDark,
+        accentLight = accentLight,
+        swatchStops = if (parsedStops.size == 1) listOf(parsedStops.first(), lerp(parsedStops.first(), Color.Black, 0.18f)) else parsedStops
+    )
 }
 
 private fun buildCrystalTokens(
     palette: AppThemePalette,
+    customDiyTheme: CustomDiyTheme?,
     isDark: Boolean,
     glossyPolymorphic: Boolean
 ): CrystalPaletteTokens {
-    val accent = if (isDark) palette.accentDark else palette.accentLight
+    val resolved = resolveThemeStops(palette, customDiyTheme)
+    val accent = if (isDark) resolved.accentDark else resolved.accentLight
     val bgBrush = when {
-        glossyPolymorphic && palette.isGradient -> Brush.verticalGradient(if (isDark) palette.previewColorsDark else palette.previewColorsLight)
+        glossyPolymorphic && resolved.isGradient -> Brush.linearGradient(
+            colors = if (isDark) resolved.darkStops else resolved.lightStops,
+            start = Offset.Zero,
+            end = Offset(1200f, 2200f)
+        )
+        glossyPolymorphic && !resolved.isGradient -> Brush.verticalGradient(
+            if (isDark) listOf(resolved.darkStops.first(), lerp(resolved.darkStops.first(), accent, 0.10f))
+            else listOf(resolved.lightStops.first(), lerp(resolved.lightStops.first(), accent, 0.07f))
+        )
         isDark -> Brush.verticalGradient(listOf(Color(0xFF0B0F17), Color(0xFF0F1624)))
         else -> Brush.verticalGradient(listOf(Color(0xFFF3F6FA), Color(0xFFEDF2F7)))
     }
@@ -319,33 +457,35 @@ private fun buildCrystalTokens(
         specularRim = specularRim,
         cardGradient = cardGradient,
         glossTopHighlight = glossTopHighlight,
-        accent = accent
+        accent = accent,
+        glowStops = resolved.swatchStops,
+        themeLabel = resolved.label
     )
 }
 
 // Paints the active solid or flowing gradient crystal backdrop with cached ambient radial glows behind any screen
 fun Modifier.crystalBackground(): Modifier = composed {
     val crystal = LocalCrystalTheme.current
-    val primaryGlow = crystal.palette.swatchStops.firstOrNull() ?: crystal.accent
-    val secondaryGlow = crystal.palette.swatchStops.lastOrNull() ?: crystal.accent
+    val primaryGlow = crystal.glowStops.firstOrNull() ?: crystal.accent
+    val secondaryGlow = crystal.glowStops.lastOrNull() ?: crystal.accent
     val topAlpha = when {
-        crystal.glossyPolymorphic && crystal.isDark -> 0.16f
-        crystal.glossyPolymorphic -> 0.13f
-        crystal.isDark -> 0.07f
-        else -> 0.06f
+        crystal.glossyPolymorphic && crystal.isDark -> 0.21f
+        crystal.glossyPolymorphic -> 0.16f
+        crystal.isDark -> 0.08f
+        else -> 0.07f
     }
     val bottomAlpha = when {
-        crystal.glossyPolymorphic && crystal.isDark -> 0.11f
-        crystal.glossyPolymorphic -> 0.09f
-        else -> 0.03f
+        crystal.glossyPolymorphic && crystal.isDark -> 0.16f
+        crystal.glossyPolymorphic -> 0.12f
+        else -> 0.04f
     }
     this
         .background(crystal.backgroundBrush)
         .drawWithCache {
             val topCenter = Offset(size.width * 0.92f, size.height * 0.08f)
             val bottomCenter = Offset(size.width * 0.10f, size.height * 0.88f)
-            val topRadius = size.maxDimension * 0.62f
-            val bottomRadius = size.maxDimension * 0.54f
+            val topRadius = size.maxDimension * 0.66f
+            val bottomRadius = size.maxDimension * 0.58f
             val topBrush = Brush.radialGradient(
                 colors = listOf(primaryGlow.copy(alpha = topAlpha), Color.Transparent),
                 center = topCenter,
@@ -577,12 +717,17 @@ fun rememberAdaptiveAccent(base: Color): Color {
     return remember(base, isDark) { OfficeTokens.adaptiveAccent(base, isDark) }
 }
 
-// Builds a guaranteed high-contrast Material 3 ColorScheme for any of the 8 palettes in Dark or Light mode
-private fun buildColorScheme(palette: AppThemePalette, isDark: Boolean): ColorScheme {
-    val accent = if (isDark) palette.accentDark else palette.accentLight
+// Builds a guaranteed high-contrast Material 3 ColorScheme for any curated or DIY palette in Dark or Light mode
+private fun buildColorScheme(
+    palette: AppThemePalette,
+    customDiyTheme: CustomDiyTheme?,
+    isDark: Boolean
+): ColorScheme {
+    val resolved = resolveThemeStops(palette, customDiyTheme)
+    val accent = if (isDark) resolved.accentDark else resolved.accentLight
     return if (isDark) {
-        val baseBg = palette.previewColorsDark.first()
-        val surfaceTone = palette.previewColorsDark.last()
+        val baseBg = resolved.darkStops.first()
+        val surfaceTone = resolved.darkStops.last()
         darkColorScheme(
             primary = accent,
             onPrimary = OfficeTokens.contrastInkOn(accent),
@@ -602,7 +747,7 @@ private fun buildColorScheme(palette: AppThemePalette, isDark: Boolean): ColorSc
             error = OfficeTokens.DangerRedSoft
         )
     } else {
-        val baseBg = palette.previewColorsLight.first()
+        val baseBg = resolved.lightStops.first()
         lightColorScheme(
             primary = accent,
             onPrimary = Color.White,
@@ -682,17 +827,20 @@ val OfficeTypography = Typography(
     )
 )
 
-// Root Material 3 + Clear Crystal theme composable supporting 4 Solid + 4 Gradient palettes in Dark & Light modes
+// Root Material 3 + Clear Crystal theme composable supporting Solid, multi-stop Gradient, and DIY palettes in Dark & Light modes
 @Composable
 fun ShreeOfficeTheme(
     darkTheme: Boolean = true,
     palette: AppThemePalette = AppThemePalette.AURORA_MIST,
+    customDiyTheme: CustomDiyTheme? = null,
     glossyPolymorphic: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = remember(palette, darkTheme) { buildColorScheme(palette, darkTheme) }
-    val crystalTokens = remember(palette, darkTheme, glossyPolymorphic) {
-        buildCrystalTokens(palette, darkTheme, glossyPolymorphic)
+    val colorScheme = remember(palette, customDiyTheme, darkTheme) {
+        buildColorScheme(palette, customDiyTheme, darkTheme)
+    }
+    val crystalTokens = remember(palette, customDiyTheme, darkTheme, glossyPolymorphic) {
+        buildCrystalTokens(palette, customDiyTheme, darkTheme, glossyPolymorphic)
     }
 
     CompositionLocalProvider(

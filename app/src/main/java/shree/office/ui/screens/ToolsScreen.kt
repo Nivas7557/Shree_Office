@@ -15,12 +15,32 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -51,7 +71,9 @@ import shree.office.engine.AiSettingsStore
 import shree.office.engine.CrashLogger
 import shree.office.engine.FormulaCatalog
 import shree.office.model.PaperTheme
+import shree.office.model.StorageBreakdown
 import shree.office.model.TabSleepMode
+import shree.office.model.newUid
 import shree.office.ui.components.AiEngineInteractivePanel
 import shree.office.ui.components.CrashLoggerDialog
 import shree.office.ui.components.MotionTokens
@@ -65,10 +87,12 @@ import shree.office.ui.components.springPressScale
 import shree.office.ui.components.suiteAccentColor
 import shree.office.ui.components.suiteIcon
 import shree.office.ui.theme.AppThemePalette
+import shree.office.ui.theme.CustomDiyTheme
 import shree.office.ui.theme.JetBrainsMonoFamily
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.OfficeTokens
-import shree.office.ui.theme.crystalBackground
+import shree.office.ui.theme.colorToHex6
+import shree.office.ui.theme.parseThemeHexColorOrNull
 import shree.office.viewmodel.OfficeUiState
 import shree.office.viewmodel.RibbonLayoutMode
 import java.util.Locale
@@ -109,7 +133,15 @@ fun ToolsScreen(
     onSetExcelDoubleTapEdit: (Boolean) -> Unit = {},
     onSetExcelDoubleTapWindowMs: (Int) -> Unit = {},
     onSetExcelDelayedTapMs: (Int) -> Unit = {},
-    onSetShowAiFloatingBubble: (Boolean) -> Unit = {}
+    onSetShowAiFloatingBubble: (Boolean) -> Unit = {},
+    onSelectDiyTheme: (String) -> Unit = {},
+    onSaveDiyTheme: (CustomDiyTheme) -> Unit = {},
+    onDeleteDiyTheme: (String) -> Unit = {},
+    onClearAllRecents: () -> Unit = {},
+    onRestoreAllRecents: () -> Unit = {},
+    onSetMaxRecentFiles: (Int) -> Unit = {},
+    onRefreshStorageBreakdown: () -> Unit = {},
+    onClearAllCaches: () -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -118,21 +150,31 @@ fun ToolsScreen(
     var activeTabName by rememberSaveable { mutableStateOf(SettingsHubTab.SETTINGS.name) }
     val activeTab = SettingsHubTab.entries.firstOrNull { it.name == activeTabName } ?: SettingsHubTab.SETTINGS
     val tabStateHolder = rememberSaveableStateHolder()
-    var paletteCategoryGradient by remember(state.themePalette) { mutableStateOf(state.themePalette.isGradient) }
+    var paletteCategoryGradient by remember(state.themePalette, state.activeDiyTheme) {
+        mutableStateOf(state.activeDiyTheme?.isGradient ?: state.themePalette.isGradient)
+    }
     var aiConfig by remember { mutableStateOf(AiSettingsStore.load(context)) }
     var showTemplatesSheet by remember { mutableStateOf(false) }
     var showFormulaRefDialog by remember { mutableStateOf(false) }
     var showCrashLoggerDialog by remember { mutableStateOf(false) }
+    var diyEditorTarget by remember { mutableStateOf<CustomDiyTheme?>(null) }
 
     val crashLogs by CrashLogger.logs.collectAsStateWithLifecycle()
 
-    val totalBytes = remember(state.recentFiles) { state.recentFiles.sumOf { it.sizeBytes } }
-    val storageText = remember(totalBytes) {
-        when {
-            totalBytes < 1024 -> "$totalBytes B"
-            totalBytes < 1024 * 1024 -> "${totalBytes / 1024} KB"
-            else -> String.format(Locale.US, "%.1f MB", totalBytes / (1024f * 1024f))
-        }
+    LaunchedEffect(activeTab) {
+        if (activeTab == SettingsHubTab.SETTINGS) onRefreshStorageBreakdown()
+    }
+
+    val totalBytes = remember(state.storageBreakdown, state.recentFiles) {
+        val b = state.storageBreakdown
+        if (b.grandTotalBytes > 0L) b.grandTotalBytes else state.recentFiles.sumOf { it.sizeBytes }
+    }
+    val storageText = remember(totalBytes) { formatBytesLabel(totalBytes) }
+
+    val activePaletteLabel = state.activeDiyTheme?.name ?: state.themePalette.label
+    val activePaletteStops = remember(state.activeDiyTheme, state.themePalette) {
+        state.activeDiyTheme?.stopHexes?.mapNotNull(::parseThemeHexColorOrNull)?.ifEmpty { null }
+            ?: state.themePalette.swatchStops
     }
 
     BoxWithConstraints(
@@ -175,7 +217,7 @@ fun ToolsScreen(
                     Text(
                         text = when (activeTab) {
                             SettingsHubTab.SETTINGS -> "${state.ribbonLayoutMode.label} • ${state.openTabs.size}/${state.maxOpenTabs} tabs • $storageText"
-                            SettingsHubTab.THEMES -> "${state.surfaceModeBadge} • ${state.themePalette.label} • ${state.overlayTransparencyPct}% transparent"
+                            SettingsHubTab.THEMES -> "${state.surfaceModeBadge} • $activePaletteLabel • ${state.overlayTransparencyPct}% transparent"
                             SettingsHubTab.AI -> "${aiConfig.executionMode.label} • ${aiConfig.activeTier.label}"
                         },
                         fontSize = 11.5.sp,
@@ -604,108 +646,36 @@ fun ToolsScreen(
 
                                 item(key = "div_excel_interaction") { HairlineSectionRule(hPad) }
 
-                                // 5) Dedicated Excel / Sheets Cell Gesture Controls (Double-Tap & Delayed-Tap)
+                                // 5) Unified Non-Overlapping Excel / Sheets Cell Gesture Sliders + Timeline
                                 item(key = "settings_excel_interaction") {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = hPad)
-                                    ) {
-                                        InspectorSectionHeader("EXCEL / SHEETS INTERACTION", null)
-                                        Spacer(Modifier.height(4.dp))
-                                        OpenToggleRow(
-                                            title = "Double-Tap to Edit Cells",
-                                            subtitle = if (state.excelDoubleTapToEditEnabled) {
-                                                "Double-tap any cell within ${state.excelDoubleTapWindowMs}ms to start inline editing"
-                                            } else {
-                                                "Disabled • Use Formula Bar or Long-Press -> Edit"
-                                            },
-                                            checked = state.excelDoubleTapToEditEnabled,
-                                            testTag = "settings_excel_double_tap_switch",
-                                            onToggle = { onSetExcelDoubleTapEdit(!state.excelDoubleTapToEditEnabled) }
-                                        )
-                                        if (state.excelDoubleTapToEditEnabled) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(bottom = 8.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "Speed",
-                                                    fontSize = 11.sp,
-                                                    color = colors.onSurfaceVariant
-                                                )
-                                                listOf(320 to "Fast", 480 to "Normal", 680 to "Relaxed").forEach { (ms, label) ->
-                                                    val sel = kotlin.math.abs(state.excelDoubleTapWindowMs - ms) <= 60
-                                                    Text(
-                                                        text = label,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (sel) colors.primary else colors.onSurfaceVariant,
-                                                        modifier = Modifier
-                                                            .minimumInteractiveComponentSize()
-                                                            .clip(CircleShape)
-                                                            .background(if (sel) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
-                                                            .border(0.6.dp, if (sel) colors.primary else crystal.hairlineBorder, CircleShape)
-                                                            .clickable { onSetExcelDoubleTapWindowMs(ms) }
-                                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                                            .testTag("settings_excel_double_tap_ms_$ms")
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder.copy(alpha = 0.6f))
-                                        OpenToggleRow(
-                                            title = "Delayed Tap Quick Menu",
-                                            subtitle = if (state.tapAgainContextMenuEnabled) {
-                                                "Re-tapping an active cell opens quick actions (${state.excelDelayedTapMs}ms delay)"
-                                            } else {
-                                                "Disabled • Use Long-Press for cell quick actions"
-                                            },
-                                            checked = state.tapAgainContextMenuEnabled,
-                                            testTag = "settings_tap_again_ctx_switch",
-                                            onToggle = { onSetTapAgainContext(!state.tapAgainContextMenuEnabled) }
-                                        )
-                                        if (state.tapAgainContextMenuEnabled) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(bottom = 8.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "Delay",
-                                                    fontSize = 11.sp,
-                                                    color = colors.onSurfaceVariant
-                                                )
-                                                val delayChoices = if (state.excelDoubleTapToEditEnabled) {
-                                                    listOf(320 to "320ms", 420 to "420ms", 650 to "650ms")
-                                                } else {
-                                                    listOf(0 to "Instant", 320 to "320ms", 500 to "500ms")
-                                                }
-                                                delayChoices.forEach { (ms, label) ->
-                                                    val sel = kotlin.math.abs(state.excelDelayedTapMs - ms) <= 60
-                                                    Text(
-                                                        text = label,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (sel) colors.primary else colors.onSurfaceVariant,
-                                                        modifier = Modifier
-                                                            .minimumInteractiveComponentSize()
-                                                            .clip(CircleShape)
-                                                            .background(if (sel) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
-                                                            .border(0.6.dp, if (sel) colors.primary else crystal.hairlineBorder, CircleShape)
-                                                            .clickable { onSetExcelDelayedTapMs(ms) }
-                                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                                            .testTag("settings_excel_delayed_tap_ms_$ms")
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                    ToolsExcelGesturesSection(
+                                        hPad = hPad,
+                                        doubleTapEnabled = state.excelDoubleTapToEditEnabled,
+                                        doubleTapWindowMs = state.excelDoubleTapWindowMs,
+                                        delayedTapEnabled = state.tapAgainContextMenuEnabled,
+                                        delayedTapMs = state.excelDelayedTapMs,
+                                        onToggleDoubleTap = { onSetExcelDoubleTapEdit(!state.excelDoubleTapToEditEnabled) },
+                                        onChangeDoubleTapMs = onSetExcelDoubleTapWindowMs,
+                                        onToggleDelayedTap = { onSetTapAgainContext(!state.tapAgainContextMenuEnabled) },
+                                        onChangeDelayedTapMs = onSetExcelDelayedTapMs
+                                    )
+                                }
+
+                                item(key = "div_recents_storage") { HairlineSectionRule(hPad) }
+
+                                // 6) Recents Feed & Overall Storage / Cache Manager
+                                item(key = "settings_recents_storage") {
+                                    ToolsRecentsStorageSection(
+                                        hPad = hPad,
+                                        maxRecentFiles = state.maxRecentFiles,
+                                        visibleRecentCount = state.recentFiles.size,
+                                        hiddenRecentsCount = state.hiddenRecentsCount,
+                                        storageBreakdown = state.storageBreakdown,
+                                        onSetMaxRecentFiles = onSetMaxRecentFiles,
+                                        onClearAllRecents = onClearAllRecents,
+                                        onRestoreAllRecents = onRestoreAllRecents,
+                                        onClearAllCaches = onClearAllCaches
+                                    )
                                 }
                             }
 
@@ -718,7 +688,7 @@ fun ToolsScreen(
                                         floatingMotionEnabled = state.springAnimationsEnabled,
                                         glassEnabled = state.glassPopupsEnabled,
                                         accent = colors.primary,
-                                        paletteStops = state.themePalette.swatchStops,
+                                        paletteStops = activePaletteStops,
                                         surfaceModeBadge = state.surfaceModeBadge,
                                         hPad = hPad
                                     )
@@ -873,70 +843,30 @@ fun ToolsScreen(
 
                                 item(key = "visual_div_2") { HairlineSectionRule(hPad) }
 
-                                // 4) Unboxed Color Palettes Strip
+                                // 4) Wrapped 6 Solid + 8 Gradient Palettes + Custom DIY Themes (max 6)
                                 item(key = "palette_rail") {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = hPad),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                InspectorSectionHeader("COLOR PALETTES", null)
-                                                Text(
-                                                    text = state.themePalette.label,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = colors.onSurface
-                                                )
-                                            }
-                                            Row(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(if (crystal.isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF0F172A).copy(alpha = 0.045f))
-                                                    .padding(3.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                listOf(false to "Solid", true to "Gradient").forEach { (isGrad, label) ->
-                                                    val active = paletteCategoryGradient == isGrad
-                                                    Text(
-                                                        text = label,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (active) colors.primary else colors.onSurfaceVariant,
-                                                        modifier = Modifier
-                                                            .minimumInteractiveComponentSize()
-                                                            .clip(CircleShape)
-                                                            .background(if (active) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
-                                                            .clickable { paletteCategoryGradient = isGrad }
-                                                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        val palettes = if (paletteCategoryGradient) AppThemePalette.GRADIENTS else AppThemePalette.SOLIDS
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            palettes.forEach { pal ->
-                                                PaletteSwatchCard(
-                                                    palette = pal,
-                                                    selected = state.themePalette == pal,
-                                                    isDark = state.isDarkTheme,
-                                                    onClick = { onSelectThemePalette(pal) }
-                                                )
-                                            }
-                                        }
-                                    }
+                                    ToolsPalettesAndDiySection(
+                                        hPad = hPad,
+                                        activePaletteLabel = activePaletteLabel,
+                                        themePalette = state.themePalette,
+                                        activeDiyThemeId = state.activeDiyThemeId,
+                                        customDiyThemes = state.customDiyThemes,
+                                        isDarkTheme = state.isDarkTheme,
+                                        paletteCategoryGradient = paletteCategoryGradient,
+                                        onToggleCategory = { paletteCategoryGradient = it },
+                                        onSelectPalette = onSelectThemePalette,
+                                        onSelectDiyTheme = onSelectDiyTheme,
+                                        onOpenDiyBuilder = { target ->
+                                            diyEditorTarget = target ?: CustomDiyTheme(
+                                                id = newUid("diy"),
+                                                name = "My Theme ${state.customDiyThemes.size + 1}",
+                                                isGradient = true,
+                                                stopHexes = listOf("#06B6D4", "#3B82F6", "#8B5CF6"),
+                                                accentHex = "#38BDF8"
+                                            )
+                                        },
+                                        onDeleteDiyTheme = onDeleteDiyTheme
+                                    )
                                 }
 
                                 item(key = "visual_div_3") { HairlineSectionRule(hPad) }
@@ -1071,6 +1001,25 @@ fun ToolsScreen(
         CrashLoggerDialog(
             openTabCount = state.openTabs.size,
             onDismiss = { showCrashLoggerDialog = false }
+        )
+    }
+
+    diyEditorTarget?.let { target ->
+        val isExisting = state.customDiyThemes.any { it.id == target.id }
+        DiyThemeBuilderDialog(
+            initial = target,
+            isExisting = isExisting,
+            onDismiss = { diyEditorTarget = null },
+            onSave = { saved ->
+                onSaveDiyTheme(saved)
+                diyEditorTarget = null
+            },
+            onDelete = if (isExisting) {
+                {
+                    onDeleteDiyTheme(target.id)
+                    diyEditorTarget = null
+                }
+            } else null
         )
     }
 }
@@ -1552,6 +1501,834 @@ private fun FormulaCatalogModal(onDismiss: () -> Unit) {
                             Text(fn.description, fontSize = 11.sp, color = colors.onSurfaceVariant)
                         }
                         HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder.copy(alpha = 0.4f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatBytesLabel(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+    else -> String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f))
+}
+
+// Unified Non-Overlapping Excel / Sheets Tap Timeline Section with Continuous Sliders
+@Composable
+private fun ToolsExcelGesturesSection(
+    hPad: Dp,
+    doubleTapEnabled: Boolean,
+    doubleTapWindowMs: Int,
+    delayedTapEnabled: Boolean,
+    delayedTapMs: Int,
+    onToggleDoubleTap: () -> Unit,
+    onChangeDoubleTapMs: (Int) -> Unit,
+    onToggleDelayedTap: () -> Unit,
+    onChangeDelayedTapMs: (Int) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+    val effectiveDelayedEndMs = if (doubleTapEnabled) delayedTapMs.coerceAtLeast(doubleTapWindowMs) else delayedTapMs
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = hPad),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        InspectorSectionHeader("EXCEL / SHEETS TAP TIMELINE", "Long-press cancels both")
+
+        // Visual non-overlapping timeline indicator bar
+        if (doubleTapEnabled || delayedTapEnabled) {
+            val totalSpan = effectiveDelayedEndMs.coerceAtLeast(1000).toFloat()
+            val dtWeight = if (doubleTapEnabled) (doubleTapWindowMs / totalSpan).coerceIn(0.10f, 0.72f) else 0f
+            val delaySpan = if (delayedTapEnabled) (effectiveDelayedEndMs - if (doubleTapEnabled) doubleTapWindowMs else 0).coerceAtLeast(0) else 0
+            val delWeight = if (delayedTapEnabled && delaySpan > 0) (delaySpan / totalSpan).coerceIn(0.12f, 0.80f) else 0f
+            val normWeight = (1f - dtWeight - delWeight).coerceAtLeast(0.16f)
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(CircleShape)
+                        .background(crystal.hairlineBorder.copy(alpha = 0.25f)),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (dtWeight > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .weight(dtWeight)
+                                .fillMaxHeight()
+                                .background(OfficeTokens.SheetGreen)
+                        )
+                    }
+                    if (delWeight > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .weight(delWeight)
+                                .fillMaxHeight()
+                                .background(colors.primary)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(normWeight)
+                            .fillMaxHeight()
+                            .background(colors.onSurfaceVariant.copy(alpha = 0.35f))
+                    )
+                }
+                val timelineSummary = buildString {
+                    if (doubleTapEnabled) append("0–${doubleTapWindowMs}ms Edit")
+                    if (doubleTapEnabled && delayedTapEnabled && delaySpan > 0) append("  |  ")
+                    if (delayedTapEnabled) {
+                        val startMs = if (doubleTapEnabled) doubleTapWindowMs else 0
+                        append("${startMs}–${effectiveDelayedEndMs}ms Menu")
+                    }
+                    append("  |  >${effectiveDelayedEndMs}ms Normal")
+                }
+                Text(
+                    text = timelineSummary,
+                    fontSize = 10.5.sp,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        OpenToggleRow(
+            title = "Double-Tap to Edit Cells",
+            subtitle = if (doubleTapEnabled) {
+                "Tap twice within ${doubleTapWindowMs}ms for inline editing"
+            } else {
+                "Disabled • Use Formula Bar or Long-Press -> Edit"
+            },
+            checked = doubleTapEnabled,
+            testTag = "settings_excel_double_tap_switch",
+            onToggle = onToggleDoubleTap
+        )
+        if (doubleTapEnabled) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Double-Tap Window (300–1000ms)", fontSize = 11.sp, color = colors.onSurfaceVariant)
+                Text(
+                    text = "${doubleTapWindowMs}ms",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = OfficeTokens.SheetGreen
+                )
+            }
+            Slider(
+                value = doubleTapWindowMs.toFloat(),
+                onValueChange = { raw ->
+                    val snapped = ((raw / 25f).roundToInt() * 25).coerceIn(300, 1000)
+                    onChangeDoubleTapMs(snapped)
+                },
+                valueRange = 300f..1000f,
+                steps = 27,
+                colors = SliderDefaults.colors(
+                    thumbColor = OfficeTokens.SheetGreen,
+                    activeTrackColor = OfficeTokens.SheetGreen,
+                    inactiveTrackColor = crystal.hairlineBorder
+                ),
+                modifier = Modifier.fillMaxWidth().testTag("settings_excel_double_tap_slider")
+            )
+        }
+
+        HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder.copy(alpha = 0.6f))
+
+        OpenToggleRow(
+            title = "Delayed Tap Quick Menu",
+            subtitle = if (delayedTapEnabled) {
+                val startMs = if (doubleTapEnabled) doubleTapWindowMs else 0
+                "Opens action menu when re-tapped between ${startMs}ms and ${effectiveDelayedEndMs}ms"
+            } else {
+                "Disabled • Use Long-Press for cell actions"
+            },
+            checked = delayedTapEnabled,
+            testTag = "settings_tap_again_ctx_switch",
+            onToggle = onToggleDelayedTap
+        )
+        if (delayedTapEnabled) {
+            val minSliderMs = if (doubleTapEnabled) doubleTapWindowMs.coerceAtLeast(500) else 500
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Delayed-Tap Cutoff (500–5000ms)", fontSize = 11.sp, color = colors.onSurfaceVariant)
+                Text(
+                    text = String.format(Locale.US, "%.1fs (%dms)", effectiveDelayedEndMs / 1000f, effectiveDelayedEndMs),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = colors.primary
+                )
+            }
+            Slider(
+                value = effectiveDelayedEndMs.toFloat(),
+                onValueChange = { raw ->
+                    val snapped = ((raw / 500f).roundToInt() * 500).coerceIn(minSliderMs, 5000)
+                    onChangeDelayedTapMs(snapped)
+                },
+                valueRange = 500f..5000f,
+                steps = 8,
+                colors = SliderDefaults.colors(
+                    thumbColor = colors.primary,
+                    activeTrackColor = colors.primary,
+                    inactiveTrackColor = crystal.hairlineBorder
+                ),
+                modifier = Modifier.fillMaxWidth().testTag("settings_excel_delayed_tap_slider")
+            )
+        }
+    }
+}
+
+// Recents Limit, Clear/Restore Controls, and Segmented Workspace & Cache Storage Manager
+@Composable
+private fun ToolsRecentsStorageSection(
+    hPad: Dp,
+    maxRecentFiles: Int,
+    visibleRecentCount: Int,
+    hiddenRecentsCount: Int,
+    storageBreakdown: StorageBreakdown,
+    onSetMaxRecentFiles: (Int) -> Unit,
+    onClearAllRecents: () -> Unit,
+    onRestoreAllRecents: () -> Unit,
+    onClearAllCaches: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+    val grand = storageBreakdown.grandTotalBytes.coerceAtLeast(1L).toFloat()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = hPad),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        InspectorSectionHeader(
+            eyebrow = "RECENTS & STORAGE",
+            trailing = "${storageBreakdown.totalFilesCount} files • ${formatBytesLabel(storageBreakdown.grandTotalBytes)}"
+        )
+
+        // Segmented workspace + cache bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(9.dp)
+                .clip(CircleShape)
+                .background(crystal.hairlineBorder.copy(alpha = 0.25f)),
+            horizontalArrangement = Arrangement.spacedBy(1.5.dp)
+        ) {
+            val segments = listOf(
+                storageBreakdown.docsBytes to OfficeTokens.DocBlue,
+                storageBreakdown.sheetsBytes to OfficeTokens.SheetGreen,
+                storageBreakdown.slidesBytes to OfficeTokens.SlideOrange,
+                storageBreakdown.pdfsBytes to OfficeTokens.DangerRed,
+                storageBreakdown.cacheBytes to colors.primary
+            )
+            segments.forEach { (bytes, segColor) ->
+                val frac = (bytes / grand).coerceAtLeast(0f)
+                if (frac > 0.01f) {
+                    Box(modifier = Modifier.weight(frac).fillMaxHeight().background(segColor))
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Docs ${formatBytesLabel(storageBreakdown.docsBytes)} • Sheets ${formatBytesLabel(storageBreakdown.sheetsBytes)} • Slides ${formatBytesLabel(storageBreakdown.slidesBytes)}",
+                    fontSize = 10.5.sp,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "PDFs ${formatBytesLabel(storageBreakdown.pdfsBytes)} • App Cache ${formatBytesLabel(storageBreakdown.cacheBytes)}",
+                    fontSize = 10.5.sp,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = "Clear Cache",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.primary,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .background(colors.primary.copy(alpha = 0.13f))
+                    .clickable(onClick = onClearAllCaches)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("settings_clear_cache_btn")
+            )
+        }
+
+        HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder.copy(alpha = 0.6f))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Max Recents ($visibleRecentCount shown)",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(5, 10, 15, 25, 50).forEach { limit ->
+                    val sel = maxRecentFiles == limit
+                    Text(
+                        text = "$limit",
+                        fontSize = 11.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                        color = if (sel) colors.primary else colors.onSurfaceVariant,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(if (sel) colors.primary.copy(alpha = 0.15f) else Color.Transparent)
+                            .border(0.6.dp, if (sel) colors.primary else crystal.hairlineBorder, CircleShape)
+                            .clickable { onSetMaxRecentFiles(limit) }
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                            .testTag("settings_max_recents_$limit")
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Clear Recents",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = OfficeTokens.DangerRed,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .background(OfficeTokens.DangerRed.copy(alpha = 0.11f))
+                    .clickable(onClick = onClearAllRecents)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("settings_clear_recents_btn")
+            )
+            if (hiddenRecentsCount > 0) {
+                Text(
+                    text = "Restore Hidden ($hiddenRecentsCount)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(colors.primary.copy(alpha = 0.12f))
+                        .clickable(onClick = onRestoreAllRecents)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("settings_restore_recents_btn")
+                )
+            }
+        }
+    }
+}
+
+// Wrapped Color Palettes (6 Solid + 8 Gradient) + Custom DIY Themes (max 6)
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ToolsPalettesAndDiySection(
+    hPad: Dp,
+    activePaletteLabel: String,
+    themePalette: AppThemePalette,
+    activeDiyThemeId: String?,
+    customDiyThemes: List<CustomDiyTheme>,
+    isDarkTheme: Boolean,
+    paletteCategoryGradient: Boolean,
+    onToggleCategory: (Boolean) -> Unit,
+    onSelectPalette: (AppThemePalette) -> Unit,
+    onSelectDiyTheme: (String) -> Unit,
+    onOpenDiyBuilder: (CustomDiyTheme?) -> Unit,
+    onDeleteDiyTheme: (String) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = hPad),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                InspectorSectionHeader("COLOR PALETTES", null)
+                Text(
+                    text = activePaletteLabel,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onSurface
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (crystal.isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF0F172A).copy(alpha = 0.045f))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                listOf(false to "Solid (6)", true to "Gradient (8)").forEach { (isGrad, label) ->
+                    val active = paletteCategoryGradient == isGrad
+                    Text(
+                        text = label,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) colors.primary else colors.onSurfaceVariant,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(if (active) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
+                            .clickable { onToggleCategory(isGrad) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        val palettes = if (paletteCategoryGradient) AppThemePalette.GRADIENTS else AppThemePalette.SOLIDS
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            maxItemsInEachRow = 6,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            palettes.forEach { pal ->
+                PaletteSwatchCard(
+                    palette = pal,
+                    selected = activeDiyThemeId == null && themePalette == pal,
+                    isDark = isDarkTheme,
+                    onClick = { onSelectPalette(pal) }
+                )
+            }
+        }
+
+        HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder.copy(alpha = 0.6f))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            InspectorSectionHeader("DIY CUSTOM THEMES", "${customDiyThemes.size}/6 saved", modifier = Modifier.weight(1f))
+            if (customDiyThemes.size < 6) {
+                Text(
+                    text = "+ Create DIY",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(colors.primary.copy(alpha = 0.14f))
+                        .clickable { onOpenDiyBuilder(null) }
+                        .padding(horizontal = 11.dp, vertical = 5.dp)
+                        .testTag("diy_theme_create_btn")
+                )
+            }
+        }
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            maxItemsInEachRow = 6,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            customDiyThemes.forEach { diy ->
+                val isSelected = activeDiyThemeId == diy.id
+                val stops = diy.stopHexes.mapNotNull(::parseThemeHexColorOrNull)
+                    .ifEmpty { listOf(colors.primary, colors.secondary) }
+                    .let { if (it.size == 1) listOf(it.first(), it.first()) else it }
+                val diyAccent = parseThemeHexColorOrNull(diy.accentHex) ?: colors.primary
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.width(60.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(stops))
+                            .border(
+                                width = if (isSelected) 2.2.dp else 0.75.dp,
+                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.25f),
+                                shape = CircleShape
+                            )
+                            .clickable { onSelectDiyTheme(diy.id) }
+                            .testTag("diy_swatch_${diy.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSelected) {
+                            Icon(Icons.Default.Check, contentDescription = "Selected ${diy.name}", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Text(
+                        text = diy.name,
+                        fontSize = 10.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) diyAccent else colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Edit",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.primary,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onOpenDiyBuilder(diy) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            if (customDiyThemes.size < 6) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .width(60.dp)
+                        .minimumInteractiveComponentSize()
+                        .clickable { onOpenDiyBuilder(null) }
+                        .padding(vertical = 2.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(colors.primary.copy(alpha = 0.12f))
+                            .border(1.dp, colors.primary.copy(alpha = 0.45f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "New DIY Theme", tint = colors.primary, modifier = Modifier.size(20.dp))
+                    }
+                    Text("New DIY", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = colors.primary, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+private val DIY_QUICK_COLORS = listOf(
+    Color(0xFF06B6D4), Color(0xFF3B82F6), Color(0xFF6366F1), Color(0xFF8B5CF6),
+    Color(0xFFEC4899), Color(0xFFF43F5E), Color(0xFFF97316), Color(0xFFEAB308),
+    Color(0xFF10B981), Color(0xFF14B8A6), Color(0xFF0F172A), Color(0xFFF8FAFC)
+)
+
+// Interactive DIY Solid/Gradient Theme Builder Popup
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DiyThemeBuilderDialog(
+    initial: CustomDiyTheme,
+    isExisting: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (CustomDiyTheme) -> Unit,
+    onDelete: (() -> Unit)?
+) {
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+
+    var name by remember(initial.id) { mutableStateOf(initial.name) }
+    var isGradient by remember(initial.id) { mutableStateOf(initial.isGradient) }
+    var stops by remember(initial.id) {
+        mutableStateOf(
+            initial.stopHexes.mapNotNull(::parseThemeHexColorOrNull)
+                .ifEmpty { listOf(Color(0xFF06B6D4), Color(0xFF3B82F6), Color(0xFF8B5CF6)) }
+                .take(3)
+        )
+    }
+    var accent by remember(initial.id) {
+        mutableStateOf(parseThemeHexColorOrNull(initial.accentHex) ?: Color(0xFF38BDF8))
+    }
+    // targetIndex: 0..2 = gradient stops, -1 = accent color
+    var selectedTargetIdx by remember(initial.id) { mutableStateOf(0) }
+
+    val activeColor = if (selectedTargetIdx == -1) accent else stops.getOrElse(selectedTargetIdx) { stops.first() }
+    val previewStops = if (isGradient) {
+        if (stops.size >= 2) stops else listOf(stops.first(), accent)
+    } else {
+        listOf(stops.first(), stops.first())
+    }
+
+    fun updateActiveColor(next: Color) {
+        if (selectedTargetIdx == -1) {
+            accent = next
+        } else {
+            val idx = selectedTargetIdx.coerceIn(0, stops.lastIndex)
+            stops = stops.toMutableList().also { it[idx] = next }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 460.dp)
+                    .heightIn(max = maxHeight * 0.85f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(crystal.popoverBg)
+                    .border(0.85.dp, crystal.specularRim, RoundedCornerShape(22.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (isExisting) "Edit DIY Theme" else "Create DIY Theme",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.onSurfaceVariant)
+                    }
+                }
+
+                // Live Preview Banner
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(74.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Brush.linearGradient(previewStops))
+                        .padding(14.dp),
+                    contentAlignment = Alignment.BottomStart
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = name.ifBlank { "Custom DIY" },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(accent)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("Accent", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(22) },
+                    label = { Text("Theme Name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Solid vs Gradient mode + Stop count
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(false to "Solid", true to "Gradient").forEach { (grad, lbl) ->
+                        val sel = isGradient == grad
+                        Text(
+                            text = lbl,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) colors.primary else colors.onSurfaceVariant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (sel) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
+                                .border(0.7.dp, if (sel) colors.primary else crystal.hairlineBorder, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    isGradient = grad
+                                    if (grad && stops.size < 2) {
+                                        stops = stops + Color(0xFF6366F1)
+                                    } else if (!grad && selectedTargetIdx > 0) {
+                                        selectedTargetIdx = 0
+                                    }
+                                }
+                                .padding(vertical = 8.dp, horizontal = 10.dp)
+                        )
+                    }
+                }
+
+                // Target slot selector: Stop 1..3 + Accent
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val stopSlots = if (isGradient) stops.indices else listOf(0)
+                    stopSlots.forEach { idx ->
+                        val sel = selectedTargetIdx == idx
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .border(if (sel) 1.5.dp else 0.7.dp, if (sel) colors.primary else crystal.hairlineBorder, CircleShape)
+                                .clickable { selectedTargetIdx = idx }
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(modifier = Modifier.size(14.dp).clip(CircleShape).background(stops[idx]))
+                            Text(if (isGradient) "Stop ${idx + 1}" else "Base", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (isGradient && stops.size < 3) {
+                        Text(
+                            text = "+ Stop",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.primary,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    stops = stops + Color(0xFF8B5CF6)
+                                    selectedTargetIdx = stops.lastIndex
+                                }
+                                .padding(horizontal = 6.dp, vertical = 5.dp)
+                        )
+                    }
+                    val accSel = selectedTargetIdx == -1
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .border(if (accSel) 1.5.dp else 0.7.dp, if (accSel) colors.primary else crystal.hairlineBorder, CircleShape)
+                            .clickable { selectedTargetIdx = -1 }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(modifier = Modifier.size(14.dp).clip(CircleShape).background(accent))
+                        Text("Accent", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                // 12 Curated Quick Color Swatches
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DIY_QUICK_COLORS.forEach { presetColor ->
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(presetColor)
+                                .border(1.dp, crystal.hairlineBorder, CircleShape)
+                                .clickable { updateActiveColor(presetColor) }
+                        )
+                    }
+                }
+
+                // Fine-tune RGB Sliders for the selected stop/accent
+                val rInt = (activeColor.red * 255f).roundToInt().coerceIn(0, 255)
+                val gInt = (activeColor.green * 255f).roundToInt().coerceIn(0, 255)
+                val bInt = (activeColor.blue * 255f).roundToInt().coerceIn(0, 255)
+
+                listOf(
+                    Triple("R", rInt, Color(0xFFEF4444)),
+                    Triple("G", gInt, Color(0xFF10B981)),
+                    Triple("B", bInt, Color(0xFF3B82F6))
+                ).forEach { (ch, value, tint) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(ch, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = tint, modifier = Modifier.width(14.dp))
+                        Slider(
+                            value = value.toFloat(),
+                            onValueChange = { nv ->
+                                val v = (nv.roundToInt().coerceIn(0, 255)) / 255f
+                                val next = when (ch) {
+                                    "R" -> activeColor.copy(red = v)
+                                    "G" -> activeColor.copy(green = v)
+                                    else -> activeColor.copy(blue = v)
+                                }
+                                updateActiveColor(next)
+                            },
+                            valueRange = 0f..255f,
+                            modifier = Modifier.weight(1f),
+                            colors = SliderDefaults.colors(thumbColor = tint, activeTrackColor = tint)
+                        )
+                        Text("$value", fontSize = 10.5.sp, fontFamily = JetBrainsMonoFamily, modifier = Modifier.width(28.dp))
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onDelete != null) {
+                        TextButton(onClick = onDelete) {
+                            Text("Delete", color = OfficeTokens.DangerRed, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Button(
+                        onClick = {
+                            val finalStops = (if (isGradient) stops else listOf(stops.first())).map(::colorToHex6)
+                            onSave(
+                                initial.copy(
+                                    name = name.trim().ifBlank { "My Theme" },
+                                    isGradient = isGradient,
+                                    stopHexes = finalStops,
+                                    accentHex = colorToHex6(accent)
+                                )
+                            )
+                        }
+                    ) {
+                        Text("Save & Apply")
                     }
                 }
             }

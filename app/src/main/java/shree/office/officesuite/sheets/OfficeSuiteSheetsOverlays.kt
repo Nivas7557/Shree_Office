@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.FormatBold
 import androidx.compose.material.icons.outlined.FormatClear
 import androidx.compose.material.icons.outlined.FormatColorFill
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.outlined.InsertPageBreak
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material.icons.outlined.Margin
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Settings
@@ -52,6 +54,10 @@ import androidx.compose.material.icons.outlined.StayCurrentLandscape
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.UnfoldLess
+import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -218,6 +224,144 @@ internal fun WsSheetsPageBreakHudStrip(
 }
 
 @Composable
+internal fun WsSheetsRowContextMenu(
+    row: Int,
+    expanded: Boolean,
+    initialRowHeightDp: Float,
+    lastInsertRowCount: Int,
+    hasClipboard: Boolean,
+    selectedRowRange: IntRange?,
+    selectAll: Boolean,
+    hasHiddenRows: Boolean,
+    isFrozenAtRow: Boolean,
+    isRowGrouped: Boolean,
+    onDismiss: () -> Unit,
+    onRowAction: (String, Int) -> Unit,
+    onInsertRowsCount: ((Int, Int) -> Unit)?,
+    onSetRowHeight: ((Int, Float) -> Unit)?,
+    onClearSelection: (() -> Unit)?
+) {
+    val p = LocalWsPalette.current
+    val rangeCount = if (selectedRowRange != null && row in selectedRowRange) selectedRowRange.count() else 1
+    val isMulti = rangeCount > 1
+    val headerLabel = if (isMulti && selectedRowRange != null) {
+        "Rows ${selectedRowRange.first + 1}–${selectedRowRange.last + 1} ($rangeCount)"
+    } else {
+        "Row ${row + 1}"
+    }
+    CrystalFloatingPopup(expanded = expanded, onDismissRequest = onDismiss) {
+        var insRows by remember(expanded, lastInsertRowCount) { mutableIntStateOf(lastInsertRowCount.coerceIn(1, 99)) }
+        var rowHVal by remember(expanded, row) { mutableIntStateOf(initialRowHeightDp.roundToInt()) }
+        Row(
+            modifier = Modifier
+                .width(248.dp)
+                .background(p.sheetsGreen.copy(alpha = if (p.isDark) 0.16f else 0.08f))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(headerLabel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
+            Text("${rowHVal} dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+        }
+        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+        Row(
+            modifier = Modifier.width(248.dp).padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onRowAction("COPY_ROW", row); onDismiss() }
+            if (hasClipboard) {
+                WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onRowAction("PASTE_ROW", row); onDismiss() }
+            }
+            WsContextMiniAction(Icons.Outlined.Add, "Below", p.sheetsGreen) { onRowAction("INSERT_BELOW", row); onDismiss() }
+            WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", p.textPrimary) {
+                onRowAction(if (isMulti) "CLEAR_RANGE" else "CLEAR", row)
+                onDismiss()
+            }
+            WsContextMiniAction(Icons.Outlined.DeleteOutline, "Del", Color(0xFFDC2626)) {
+                onRowAction(if (isMulti) "DELETE_RANGE" else "DELETE", row)
+                onDismiss()
+            }
+        }
+        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+        WsInlineStepperActionRow(
+            label = "Insert",
+            unit = "Row(s)",
+            value = insRows,
+            minVal = 1,
+            maxVal = 99,
+            accent = p.sheetsGreen,
+            onValueChange = { insRows = it },
+            onApply = {
+                if (onInsertRowsCount != null) onInsertRowsCount(row, insRows)
+                else repeat(insRows) { onRowAction("INSERT_ABOVE", row) }
+                onDismiss()
+            }
+        )
+        WsInlineStepperActionRow(
+            label = "Height",
+            unit = "dp",
+            value = rowHVal,
+            minVal = 16,
+            maxVal = 140,
+            accent = p.themeAccent,
+            onValueChange = { next ->
+                rowHVal = next
+                onSetRowHeight?.invoke(row, next.toFloat())
+            },
+            onApply = {
+                onSetRowHeight?.invoke(row, rowHVal.toFloat())
+                onDismiss()
+            }
+        )
+        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+        WsHybridMenuItem(
+            Icons.Outlined.PushPin,
+            if (isFrozenAtRow) "Unfreeze Rows" else "Freeze up to Row ${row + 1}",
+            if (isFrozenAtRow) Color(0xFF2563EB) else p.textPrimary
+        ) {
+            onRowAction(if (isFrozenAtRow) "UNFREEZE_ROWS" else "FREEZE_ROW", row)
+            onDismiss()
+        }
+        WsHybridMenuItem(
+            Icons.Outlined.VisibilityOff,
+            if (isMulti) "Hide $rangeCount Rows" else "Hide Row ${row + 1}",
+            p.textPrimary
+        ) {
+            onRowAction("HIDE_ROW", row)
+            onDismiss()
+        }
+        if (hasHiddenRows) {
+            WsHybridMenuItem(Icons.Outlined.Visibility, "Unhide All Rows", p.sheetsGreen) {
+                onRowAction("UNHIDE_ROWS", row)
+                onDismiss()
+            }
+        }
+        WsHybridMenuItem(
+            if (isRowGrouped) Icons.Outlined.UnfoldMore else Icons.Outlined.UnfoldLess,
+            if (isRowGrouped) "Ungroup Row(s)" else if (isMulti) "Group $rangeCount Rows" else "Group Row",
+            p.textPrimary
+        ) {
+            onRowAction(if (isRowGrouped) "UNGROUP_ROWS" else "GROUP_ROWS", row)
+            onDismiss()
+        }
+        WsHybridMenuItem(Icons.Outlined.Tune, "AutoFit Row", p.sheetsGreen) { onRowAction("AUTOFIT_ROW", row); onDismiss() }
+        WsHybridMenuItem(
+            Icons.Outlined.FormatClear,
+            if (isMulti) "Clear Format ($rangeCount Rows)" else "Clear Format Only",
+            p.textPrimary
+        ) {
+            onRowAction(if (isMulti) "CLEAR_FORMAT_RANGE" else "CLEAR_FORMAT", row)
+            onDismiss()
+        }
+        if (onClearSelection != null && (selectedRowRange != null || selectAll)) {
+            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+            WsHybridMenuItem(Icons.Outlined.Close, "Clear Selection", Color(0xFF2563EB)) { onClearSelection(); onDismiss() }
+        }
+    }
+}
+
+@Composable
 internal fun WsSheetsColContextMenu(
     col: Int,
     expanded: Boolean,
@@ -225,6 +369,9 @@ internal fun WsSheetsColContextMenu(
     lastInsertColCount: Int,
     hasClipboard: Boolean,
     showClearSelection: Boolean,
+    selectedColRange: IntRange? = null,
+    isFrozenAtCol: Boolean = false,
+    isFilteredOnCol: Boolean = false,
     onDismiss: () -> Unit,
     onColAction: (String, Int) -> Unit,
     onInsertColsCount: ((Int, Int) -> Unit)?,
@@ -232,23 +379,30 @@ internal fun WsSheetsColContextMenu(
     onClearSelection: (() -> Unit)?
 ) {
     val p = LocalWsPalette.current
+    val rangeCount = if (selectedColRange != null && col in selectedColRange) selectedColRange.count() else 1
+    val isMulti = rangeCount > 1
+    val headerLabel = if (isMulti && selectedColRange != null) {
+        "Cols ${wsColLetter(selectedColRange.first)}–${wsColLetter(selectedColRange.last)} ($rangeCount)"
+    } else {
+        "Column ${wsColLetter(col)}"
+    }
     CrystalFloatingPopup(expanded = expanded, onDismissRequest = onDismiss) {
         var insCols by remember(expanded, lastInsertColCount) { mutableIntStateOf(lastInsertColCount.coerceIn(1, 99)) }
         var colWVal by remember(expanded, col) { mutableIntStateOf(initialColWidthDp.roundToInt()) }
         Row(
             modifier = Modifier
-                .width(244.dp)
+                .width(248.dp)
                 .background(p.sheetsGreen.copy(alpha = if (p.isDark) 0.16f else 0.08f))
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Column ${wsColLetter(col)}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
+            Text(headerLabel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
             Text("${colWVal} dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
         }
         HorizontalDivider(color = p.divider, thickness = 0.6.dp)
         Row(
-            modifier = Modifier.width(244.dp).padding(horizontal = 6.dp, vertical = 4.dp),
+            modifier = Modifier.width(248.dp).padding(horizontal = 6.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -258,8 +412,14 @@ internal fun WsSheetsColContextMenu(
             }
             WsContextMiniAction(Icons.Outlined.SwapVert, "A→Z", p.textPrimary) { onColAction("SORT_ASC", col); onDismiss() }
             WsContextMiniAction(Icons.Outlined.SwapVert, "Z→A", p.textPrimary) { onColAction("SORT_DESC", col); onDismiss() }
-            WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", p.textPrimary) { onColAction("CLEAR", col); onDismiss() }
-            WsContextMiniAction(Icons.Outlined.DeleteOutline, "Del", Color(0xFFDC2626)) { onColAction("DELETE", col); onDismiss() }
+            WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", p.textPrimary) {
+                onColAction(if (isMulti) "CLEAR_RANGE" else "CLEAR", col)
+                onDismiss()
+            }
+            WsContextMiniAction(Icons.Outlined.DeleteOutline, "Del", Color(0xFFDC2626)) {
+                onColAction(if (isMulti) "DELETE_RANGE" else "DELETE", col)
+                onDismiss()
+            }
         }
         HorizontalDivider(color = p.divider, thickness = 0.6.dp)
         WsInlineStepperActionRow(
@@ -293,8 +453,32 @@ internal fun WsSheetsColContextMenu(
             }
         )
         HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+        WsHybridMenuItem(Icons.Outlined.Add, "Insert Column Right", p.sheetsGreen) { onColAction("INSERT_RIGHT", col); onDismiss() }
+        WsHybridMenuItem(
+            Icons.Outlined.PushPin,
+            if (isFrozenAtCol) "Unfreeze Columns" else "Freeze up to Col ${wsColLetter(col)}",
+            if (isFrozenAtCol) Color(0xFF2563EB) else p.textPrimary
+        ) {
+            onColAction(if (isFrozenAtCol) "UNFREEZE_COLS" else "FREEZE_COL", col)
+            onDismiss()
+        }
+        WsHybridMenuItem(
+            Icons.Outlined.FilterAlt,
+            if (isFilteredOnCol) "Clear Column Filter" else "AutoFilter ${wsColLetter(col)}",
+            if (isFilteredOnCol) Color(0xFF2563EB) else p.textPrimary
+        ) {
+            onColAction("TOGGLE_FILTER", col)
+            onDismiss()
+        }
         WsHybridMenuItem(Icons.Outlined.Tune, "AutoFit Column", p.sheetsGreen) { onColAction("AUTOFIT", col); onDismiss() }
-        WsHybridMenuItem(Icons.Outlined.FormatClear, "Clear Format Only", p.textPrimary) { onColAction("CLEAR_FORMAT", col); onDismiss() }
+        WsHybridMenuItem(
+            Icons.Outlined.FormatClear,
+            if (isMulti) "Clear Format ($rangeCount Cols)" else "Clear Format Only",
+            p.textPrimary
+        ) {
+            onColAction(if (isMulti) "CLEAR_FORMAT_RANGE" else "CLEAR_FORMAT", col)
+            onDismiss()
+        }
         if (onClearSelection != null && showClearSelection) {
             HorizontalDivider(color = p.divider, thickness = 0.6.dp)
             WsHybridMenuItem(Icons.Outlined.Close, "Clear Selection", Color(0xFF2563EB)) { onClearSelection(); onDismiss() }

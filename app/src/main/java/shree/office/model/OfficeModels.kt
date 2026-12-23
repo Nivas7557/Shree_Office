@@ -131,7 +131,8 @@ data class TextFormatStyle(
     val rightIndentDp: Float = 0f,
     val spaceBeforeDp: Float = 0f,
     val spaceAfterDp: Int = 6,
-    val indentLevel: Int = 0
+    val indentLevel: Int = 0,
+    val tabStopsDp: List<Float> = emptyList()
 )
 
 // Character-range inline rich text styling span within a DocBlock (desktop MS Word word-level formatting)
@@ -713,3 +714,16 @@ data class OpenTab(
     val undoStack: List<Any> = emptyList(),
     val redoStack: List<Any> = emptyList()
 )
+
+// Aggregated workspace document & cache disk usage breakdown for Tools storage manager
+data class StorageBreakdown(
+    val docsBytes: Long = 0L,
+    val sheetsBytes: Long = 0L,
+    val slidesBytes: Long = 0L,
+    val pdfsBytes: Long = 0L,
+    val cacheBytes: Long = 0L,
+    val totalFilesCount: Int = 0
+) {
+    val documentsTotalBytes: Long get() = docsBytes + sheetsBytes + slidesBytes + pdfsBytes
+    val grandTotalBytes: Long get() = documentsTotalBytes + cacheBytes
+}

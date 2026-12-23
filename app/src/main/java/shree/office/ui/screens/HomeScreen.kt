@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +22,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -36,8 +38,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -107,7 +111,11 @@ fun HomeScreen(
     onSavePdfToDevice: (FileEntry) -> Unit,
     onCloseOpenTab: ((String) -> Unit)? = null,
     onCloseAllTabs: (() -> Unit)? = null,
-    onPreviewPdf: ((FileEntry) -> Unit)? = null
+    onPreviewPdf: ((FileEntry) -> Unit)? = null,
+    onRemoveFromRecents: (FileEntry) -> Unit = {},
+    onClearAllRecents: () -> Unit = {},
+    onRestoreAllRecents: () -> Unit = {},
+    onSetMaxRecentFiles: (Int) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
@@ -245,20 +253,72 @@ fun HomeScreen(
                         onDelete = onDeleteFile
                     )
                 } else {
+                    val dotColor = crystal.hairlineBorder.copy(alpha = if (crystal.isDark) 0.55f else 0.75f)
                     LazyColumn(
                         state = recentListState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
-                        // Active tabs now launch from the bottom-left Opened Files overlay above Recent
+                        // Compact Recents header bar with Clear & Restore controls
+                        item(key = "recents_header_bar", contentType = "recents_header") {
+                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = hPad)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "RECENT (${filteredFiles.size}/${state.maxRecentFiles})",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.8.sp,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (state.hiddenRecentsCount > 0) {
+                                            Text(
+                                                text = "Restore (${state.hiddenRecentsCount})",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.primary,
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable { onRestoreAllRecents() }
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                                    .testTag("home_restore_recents_btn")
+                                            )
+                                        }
+                                        if (filteredFiles.isNotEmpty()) {
+                                            Text(
+                                                text = "Clear",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = OfficeTokens.DangerRed,
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable { onClearAllRecents() }
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                                    .testTag("home_clear_recents_btn")
+                                            )
+                                        }
+                                    }
+                                }
+                                HomeDottedDivider(color = dotColor)
+                            }
+                        }
 
                         // Global Full-Text Search Matches
                         if (compiledSearch != null && (state.globalSearchHits.isNotEmpty() || state.isGlobalSearching)) {
                             val compiled = compiledSearch
                             item(key = "global_hits_header", contentType = "header") {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = 4.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -285,7 +345,7 @@ fun HomeScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = hPad)
+                                        .padding(horizontal = hPad, vertical = 4.dp)
                                         .gpu120HzScrollLayer()
                                         .crystalSurface(shape = RoundedCornerShape(16.dp), accentTint = accent)
                                         .clickable { onOpenSearchHit(hit) }
@@ -312,41 +372,55 @@ fun HomeScreen(
                             }
                         }
 
-                        // Modern Elevated Document List
+                        // Sleek Compact Flat Document List separated by subtle dotted lines
                         if (filteredFiles.isEmpty()) {
                             item(key = "empty_state", contentType = "empty") {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = hPad, vertical = 28.dp)
-                                        .crystalSurface(shape = RoundedCornerShape(22.dp))
-                                        .padding(horizontal = 24.dp, vertical = 34.dp),
+                                        .padding(horizontal = 24.dp, vertical = 28.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(64.dp)
+                                            .size(58.dp)
                                             .clip(CircleShape)
                                             .background(colors.primary.copy(alpha = 0.12f)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Default.FolderOpen, contentDescription = null, tint = colors.primary, modifier = Modifier.size(32.dp))
+                                        Icon(Icons.Default.FolderOpen, contentDescription = null, tint = colors.primary, modifier = Modifier.size(28.dp))
                                     }
-                                    Text("No matching documents", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     Text(
-                                        "Tap + New below to create Docs, Sheets, Slides or adjust filters.",
+                                        text = if (state.hiddenRecentsCount > 0) "Recent list is cleared" else "No matching documents",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (state.hiddenRecentsCount > 0) {
+                                            "Files stay safely in Folders. Tap Restore above to bring them back."
+                                        } else {
+                                            "Tap + New below to create Docs, Sheets, Slides or adjust filters."
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.onSurfaceVariant
                                     )
+                                    if (state.hiddenRecentsCount > 0) {
+                                        TextButton(onClick = onRestoreAllRecents) {
+                                            Text("Restore Hidden Files (${state.hiddenRecentsCount})", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
                             }
                         } else {
-                            items(filteredFiles, key = { it.path }, contentType = { "file_row" }) { entry ->
-                                Box(
-                                    modifier = Modifier.padding(horizontal = hPad)
+                            itemsIndexed(filteredFiles, key = { _, e -> e.path }, contentType = { _, _ -> "file_row" }) { idx, entry ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad)
                                 ) {
-                                    OfficeFileRowCard(
+                                    HomeCompactRecentRow(
                                         entry = entry,
                                         onOpen = { onOpenFile(entry) },
                                         onTogglePin = { onTogglePin(entry) },
@@ -355,8 +429,15 @@ fun HomeScreen(
                                         onExportPdfShare = { onExportPdfShare(entry) },
                                         onSavePdfToDevice = { onSavePdfToDevice(entry) },
                                         onPreviewPdf = { onPreviewPdf?.invoke(entry) },
+                                        onRemoveFromRecents = { onRemoveFromRecents(entry) },
                                         onDelete = { onDeleteFile(entry) }
                                     )
+                                    if (idx < filteredFiles.lastIndex) {
+                                        HomeDottedDivider(
+                                            color = dotColor,
+                                            modifier = Modifier.padding(start = 42.dp, end = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -730,87 +811,88 @@ fun HomeScreen(
                             }
                         }
 
-                        HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder.copy(alpha = 0.5f))
+                        val overlayDotColor = crystal.hairlineBorder.copy(alpha = if (crystal.isDark) 0.55f else 0.72f)
+                        HomeDottedDivider(color = overlayDotColor)
 
-                        // Clean, non-overlapping list of open tabs with individual 'X' close buttons
+                        // Plain borderless list of open tabs separated by dotted lines
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 280.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
-                            items(state.openTabs, key = { it.tabId }) { tab ->
+                            itemsIndexed(state.openTabs, key = { _, t -> t.tabId }) { idx, tab ->
                                 val accent = suiteAccentColor(tab.type)
                                 val isActive = tab.tabId == state.activeTabId
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            if (isActive) accent.copy(alpha = if (crystal.isDark) 0.16f else 0.10f)
-                                            else crystal.cardBg
-                                        )
-                                        .border(
-                                            width = if (isActive) 1.2.dp else 0.55.dp,
-                                            color = if (isActive) accent else crystal.hairlineBorder,
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable {
-                                            showOpenTabsOverlay = false
-                                            onSelectOpenTab(tab.tabId)
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
                                         modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(accent.copy(alpha = 0.16f)),
-                                        contentAlignment = Alignment.Center
+                                            .fillMaxWidth()
+                                            .background(
+                                                if (isActive) accent.copy(alpha = if (crystal.isDark) 0.11f else 0.07f)
+                                                else Color.Transparent
+                                            )
+                                            .clickable {
+                                                showOpenTabsOverlay = false
+                                                onSelectOpenTab(tab.tabId)
+                                            }
+                                            .padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(2.5.dp)
+                                                .height(18.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isActive) accent else Color.Transparent)
+                                        )
                                         Icon(
                                             suiteIcon(tab.type),
-                                            contentDescription = null,
+                                            contentDescription = tab.type.displayName,
                                             tint = accent,
                                             modifier = Modifier.size(18.dp)
                                         )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = tab.fileEntry.title,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                                            color = colors.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = buildString {
-                                                append(tab.type.shortBadge)
-                                                if (tab.isSleeping) append(" • Sleeping")
-                                                else if (isActive) append(" • Active")
-                                                else append(" • Minimized")
-                                            },
-                                            fontSize = 10.5.sp,
-                                            color = if (tab.isSleeping) OfficeTokens.FolderAmber else colors.onSurfaceVariant
-                                        )
-                                    }
-                                    // Dedicated 'X' button to close this tab
-                                    IconButton(
-                                        onClick = {
-                                            onCloseOpenTab?.invoke(tab.tabId)
-                                            if (state.openTabs.size <= 1) {
-                                                showOpenTabsOverlay = false
-                                            }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = tab.fileEntry.title,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                                color = colors.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append(tab.type.shortBadge)
+                                                    if (tab.isSleeping) append(" • Sleeping")
+                                                    else if (isActive) append(" • Active")
+                                                    else append(" • Minimized")
+                                                },
+                                                fontSize = 10.5.sp,
+                                                color = if (tab.isSleeping) OfficeTokens.FolderAmber else colors.onSurfaceVariant
+                                            )
                                         }
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = "Close ${tab.fileEntry.title}",
-                                            tint = colors.onSurfaceVariant.copy(alpha = 0.75f),
-                                            modifier = Modifier.size(16.dp)
+                                        IconButton(
+                                            onClick = {
+                                                onCloseOpenTab?.invoke(tab.tabId)
+                                                if (state.openTabs.size <= 1) {
+                                                    showOpenTabsOverlay = false
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Close ${tab.fileEntry.title}",
+                                                tint = colors.onSurfaceVariant.copy(alpha = 0.75f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    if (idx < state.openTabs.lastIndex) {
+                                        HomeDottedDivider(
+                                            color = overlayDotColor,
+                                            modifier = Modifier.padding(start = 28.dp, end = 6.dp)
                                         )
                                     }
                                 }
@@ -1246,5 +1328,275 @@ private fun HomeEditorialFilterPill(
             softWrap = false,
             maxLines = 1
         )
+    }
+}
+
+@Composable
+private fun HomeDottedDivider(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(4f, 6f), 0f) }
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(1.dp)
+    ) {
+        val y = size.height / 2f
+        drawLine(
+            color = color,
+            start = Offset(0f, y),
+            end = Offset(size.width, y),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = dashEffect
+        )
+    }
+}
+
+// Compact borderless flat row for Home Recent files with dotted-line separation and Remove from Recents option
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeCompactRecentRow(
+    entry: FileEntry,
+    onOpen: () -> Unit,
+    onTogglePin: () -> Unit,
+    onRename: () -> Unit,
+    onDuplicate: () -> Unit,
+    onExportPdfShare: () -> Unit,
+    onSavePdfToDevice: () -> Unit,
+    onPreviewPdf: (() -> Unit)?,
+    onRemoveFromRecents: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val crystal = LocalCrystalTheme.current
+    val glassEnabled = LocalGlassPopupsEnabled.current
+    var menuOpen by remember { mutableStateOf(false) }
+    var quickGlanceOpen by remember { mutableStateOf(false) }
+
+    val dateStr = remember(entry.lastModified) {
+        SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(entry.lastModified))
+    }
+    val sizeStr = remember(entry.sizeBytes) {
+        if (entry.sizeBytes < 1024) "${entry.sizeBytes} B" else "${entry.sizeBytes / 1024} KB"
+    }
+    val accent = suiteAccentColor(entry.type ?: OfficeFileType.DOC)
+    val icon = suiteIcon(entry.type ?: OfficeFileType.DOC)
+    val metaLine = remember(entry.type, entry.relativeFolder, sizeStr, dateStr) {
+        listOfNotNull(
+            entry.type?.shortBadge,
+            entry.relativeFolder.takeIf { it.isNotBlank() },
+            sizeStr,
+            dateStr
+        ).joinToString(" • ")
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .combinedClickable(
+                onClick = onOpen,
+                onLongClick = { quickGlanceOpen = true }
+            )
+            .padding(start = 2.dp, end = 0.dp, top = 7.dp, bottom = 7.dp)
+            .testTag("recent_compact_row_${entry.title}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(accent.copy(alpha = if (crystal.isDark) 0.16f else 0.11f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = entry.title, tint = accent, modifier = Modifier.size(17.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    text = entry.title,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (entry.isPinned) {
+                    Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = colors.primary, modifier = Modifier.size(12.dp))
+                }
+            }
+            Text(
+                text = metaLine,
+                fontSize = 10.5.sp,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (entry.type == OfficeFileType.PDF && onPreviewPdf != null) {
+            IconButton(
+                onClick = onPreviewPdf,
+                modifier = Modifier.testTag("recent_quick_preview_${entry.title}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Visibility,
+                    contentDescription = "Quick Preview ${entry.title}",
+                    tint = OfficeTokens.DangerRed.copy(alpha = 0.85f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        } else if (entry.type != OfficeFileType.PDF) {
+            IconButton(
+                onClick = onExportPdfShare,
+                modifier = Modifier.testTag("recent_quick_pdf_${entry.title}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PictureAsPdf,
+                    contentDescription = "Convert ${entry.title} to PDF",
+                    tint = OfficeTokens.DangerRed.copy(alpha = 0.82f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(
+                    Icons.Default.MoreVert,
+                    contentDescription = "Options for ${entry.title}",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                if (entry.type == OfficeFileType.PDF && onPreviewPdf != null) {
+                    DropdownMenuItem(
+                        text = { Text("Quick Preview (Popup)", fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = { Icon(Icons.Default.Visibility, contentDescription = null, tint = OfficeTokens.DangerRed) },
+                        onClick = { menuOpen = false; onPreviewPdf() }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Save as PDF (.pdf)", fontWeight = FontWeight.SemiBold) },
+                    leadingIcon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = OfficeTokens.DangerRed) },
+                    onClick = { menuOpen = false; onSavePdfToDevice() }
+                )
+                DropdownMenuItem(
+                    text = { Text("Convert & Share PDF") },
+                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = OfficeTokens.DangerRed) },
+                    onClick = { menuOpen = false; onExportPdfShare() }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (entry.isPinned) "Unpin" else "Pin to Top") },
+                    leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null) },
+                    onClick = { menuOpen = false; onTogglePin() }
+                )
+                DropdownMenuItem(
+                    text = { Text("Rename") },
+                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                    onClick = { menuOpen = false; onRename() }
+                )
+                DropdownMenuItem(
+                    text = { Text("Duplicate") },
+                    leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                    onClick = { menuOpen = false; onDuplicate() }
+                )
+                DropdownMenuItem(
+                    text = { Text("Remove from Recents") },
+                    leadingIcon = { Icon(Icons.Default.HistoryToggleOff, contentDescription = null) },
+                    onClick = { menuOpen = false; onRemoveFromRecents() }
+                )
+                DropdownMenuItem(
+                    text = { Text("Delete File", color = OfficeTokens.DangerRed) },
+                    leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = OfficeTokens.DangerRed) },
+                    onClick = { menuOpen = false; onDelete() }
+                )
+            }
+        }
+    }
+
+    if (quickGlanceOpen) {
+        val cardShape = RoundedCornerShape(20.dp)
+        val popupFill = if (glassEnabled) crystal.glassPopoverBg else crystal.popoverBg
+        val rimBrush = if (glassEnabled) crystal.specularRim else SolidColor(crystal.hairlineBorder)
+        Dialog(onDismissRequest = { quickGlanceOpen = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(popupFill)
+                    .border(0.85.dp, rimBrush, cardShape)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(accent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = entry.title, tint = accent, modifier = Modifier.size(22.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = entry.title,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(metaLine, fontSize = 11.sp, color = colors.onSurfaceVariant)
+                    }
+                }
+                HorizontalDivider(thickness = 0.55.dp, color = crystal.hairlineBorder.copy(alpha = 0.5f))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickGlancePill(
+                        label = "Open",
+                        icon = Icons.AutoMirrored.Filled.OpenInNew,
+                        accent = accent,
+                        modifier = Modifier.weight(1f),
+                        onClick = { quickGlanceOpen = false; onOpen() }
+                    )
+                    QuickGlancePill(
+                        label = if (entry.isPinned) "Unpin" else "Pin",
+                        icon = Icons.Default.PushPin,
+                        accent = colors.primary,
+                        modifier = Modifier.weight(1f),
+                        onClick = { quickGlanceOpen = false; onTogglePin() }
+                    )
+                    QuickGlancePill(
+                        label = "Hide Recent",
+                        icon = Icons.Default.HistoryToggleOff,
+                        accent = colors.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        onClick = { quickGlanceOpen = false; onRemoveFromRecents() }
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickGlancePill(
+                        label = "Rename",
+                        icon = Icons.Default.Edit,
+                        accent = colors.onSurface,
+                        modifier = Modifier.weight(1f),
+                        onClick = { quickGlanceOpen = false; onRename() }
+                    )
+                    QuickGlancePill(
+                        label = "Delete",
+                        icon = Icons.Default.DeleteOutline,
+                        accent = OfficeTokens.DangerRed,
+                        modifier = Modifier.weight(1f),
+                        onClick = { quickGlanceOpen = false; onDelete() }
+                    )
+                }
+            }
+        }
     }
 }

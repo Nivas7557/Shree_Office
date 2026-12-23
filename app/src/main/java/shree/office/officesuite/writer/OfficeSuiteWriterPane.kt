@@ -517,6 +517,62 @@ internal class WsWriterHostBridge(
             d.copy(pageSetup = d.pageSetup.copy(customMarginLeftDp = nextM, customMarginRightDp = nextM))
         }
     }
+    private val cbSetLeftMarginDp: (Float) -> Unit = { ml ->
+        mutateDoc(coalesceKey = "ruler_margin_left") { d ->
+            d.copy(pageSetup = d.pageSetup.copy(customMarginLeftDp = ml.coerceIn(8f, 96f)))
+        }
+    }
+    private val cbSetRightMarginDp: (Float) -> Unit = { mr ->
+        mutateDoc(coalesceKey = "ruler_margin_right") { d ->
+            d.copy(pageSetup = d.pageSetup.copy(customMarginRightDp = mr.coerceIn(8f, 96f)))
+        }
+    }
+    private val cbSetTopMarginDp: (Float) -> Unit = { mt ->
+        mutateDoc(coalesceKey = "ruler_margin_top") { d ->
+            d.copy(pageSetup = d.pageSetup.copy(customMarginTopDp = mt.coerceIn(10f, 110f)))
+        }
+    }
+    private val cbSetBottomMarginDp: (Float) -> Unit = { mb ->
+        mutateDoc(coalesceKey = "ruler_margin_bottom") { d ->
+            d.copy(pageSetup = d.pageSetup.copy(customMarginBottomDp = mb.coerceIn(10f, 110f)))
+        }
+    }
+    private val cbSetParagraphIndents: (Float, Float, Int) -> Unit = { leftDp, rightDp, firstLineDp ->
+        val idx = safeBlockIndex
+        mutateDoc(coalesceKey = "ruler_para_indent_$idx") { d ->
+            val list = d.blocks.toMutableList()
+            if (list.isNotEmpty()) {
+                val cur = list[idx]
+                list[idx] = cur.copy(
+                    style = cur.style.copy(
+                        leftIndentDp = leftDp.coerceIn(0f, 140f),
+                        rightIndentDp = rightDp.coerceIn(0f, 120f),
+                        firstLineIndentDp = firstLineDp.coerceIn(-48, 64)
+                    )
+                )
+            }
+            d.copy(blocks = list)
+        }
+    }
+    private val cbToggleTabStopDp: (Float) -> Unit = { posDp ->
+        val idx = safeBlockIndex
+        val snapped = (posDp / 6f).roundToInt() * 6f
+        mutateDoc("Tab stop") { d ->
+            val list = d.blocks.toMutableList()
+            if (list.isNotEmpty()) {
+                val cur = list[idx]
+                val existing = cur.style.tabStopsDp
+                val near = existing.firstOrNull { kotlin.math.abs(it - snapped) <= 9f }
+                val nextStops = if (near != null) {
+                    existing.filterNot { kotlin.math.abs(it - snapped) <= 9f }
+                } else {
+                    (existing + snapped.coerceIn(12f, 360f)).distinct().sorted()
+                }
+                list[idx] = cur.copy(style = cur.style.copy(tabStopsDp = nextStops))
+            }
+            d.copy(blocks = list)
+        }
+    }
 
     // Derived canvas UiState omits scroll-driven currentPage/totalPages so page scrolling never invalidates pages or blocks
     val canvasUiState: DocsEditorUiState by derivedStateOf {
@@ -601,6 +657,12 @@ internal class WsWriterHostBridge(
             onAdjustPageHeightPt = cbAdjustPageHeightPt,
             onAdjustIndentDp = cbAdjustIndentDp,
             onAdjustMarginDp = cbAdjustMarginDp,
+            onSetLeftMarginDp = cbSetLeftMarginDp,
+            onSetRightMarginDp = cbSetRightMarginDp,
+            onSetTopMarginDp = cbSetTopMarginDp,
+            onSetBottomMarginDp = cbSetBottomMarginDp,
+            onSetParagraphIndents = cbSetParagraphIndents,
+            onToggleTabStopDp = cbToggleTabStopDp,
             onOpenMasterCommands = onOpenMasterCommands
         )
     }

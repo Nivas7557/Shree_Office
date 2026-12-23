@@ -95,8 +95,9 @@ fun WsPhysicalPaperPage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = layout.minPageHeightDp.dp)
-                        .padding(horizontal = layout.marginH.coerceAtLeast(10f).dp)
                         .padding(
+                            start = layout.marginLeft.coerceAtLeast(8f).dp,
+                            end = layout.marginRight.coerceAtLeast(8f).dp,
                             top = layout.marginTop.coerceAtLeast(10f).dp,
                             bottom = layout.marginBottom.coerceAtLeast(10f).dp
                         ),
@@ -140,14 +141,15 @@ fun WsPhysicalPaperPage(
                     // Cache dash PathEffect across frames instead of allocating FloatArray inside onDraw.
                     val pageBreakDash = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) }
                     Canvas(modifier = Modifier.matchParentSize()) {
-                        val mH = layout.marginH.coerceAtLeast(10f).dp.toPx()
+                        val mL = layout.marginLeft.coerceAtLeast(8f).dp.toPx()
+                        val mR = layout.marginRight.coerceAtLeast(8f).dp.toPx()
                         val mT = layout.marginTop.coerceAtLeast(10f).dp.toPx()
                         val mB = layout.marginBottom.coerceAtLeast(10f).dp.toPx()
-                        val innerW = (size.width - mH * 2f).coerceAtLeast(12f)
+                        val innerW = (size.width - mL - mR).coerceAtLeast(12f)
                         val innerH = (size.height - mT - mB).coerceAtLeast(12f)
                         drawRect(
                             color = pageBreakBlue.copy(alpha = 0.72f),
-                            topLeft = Offset(mH, mT),
+                            topLeft = Offset(mL, mT),
                             size = Size(innerW, innerH),
                             style = Stroke(width = 1.4.dp.toPx(), pathEffect = pageBreakDash)
                         )

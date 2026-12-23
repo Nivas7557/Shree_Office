@@ -19,6 +19,7 @@ import shree.office.data.OfficeRepository
 import shree.office.model.*
 import shree.office.ui.theme.AppThemeMode
 import shree.office.ui.theme.AppThemePalette
+import shree.office.ui.theme.CustomDiyTheme
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -60,6 +61,8 @@ data class OfficeUiState(
     val isDarkTheme: Boolean = true,
     val glossyPolymorphic: Boolean = true,
     val themePalette: AppThemePalette = AppThemePalette.AURORA_MIST,
+    val customDiyThemes: List<CustomDiyTheme> = emptyList(),
+    val activeDiyThemeId: String? = null,
     val ribbonLayoutMode: RibbonLayoutMode = RibbonLayoutMode.ESSENTIAL,
     val ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
     val maxOpenTabs: Int = 6,
@@ -78,8 +81,12 @@ data class OfficeUiState(
     val highContrastOverlayText: Boolean = true,
     val tapAgainContextMenuEnabled: Boolean = true,
     val excelDoubleTapToEditEnabled: Boolean = true,
-    val excelDoubleTapWindowMs: Int = 480,
-    val excelDelayedTapMs: Int = 420,
+    val excelDoubleTapWindowMs: Int = 500,
+    val excelDelayedTapMs: Int = 2000,
+    val maxRecentFiles: Int = 25,
+    val hiddenRecentsCount: Int = 0,
+    val storageBreakdown: StorageBreakdown = StorageBreakdown(),
+    val isOpeningExternal: Boolean = false,
     val selectedHomeTab: HomeNavTab = HomeNavTab.HOME,
     val homeSubView: HomeSubView = HomeSubView.RECENT,
     val isViewingEditor: Boolean = false,
@@ -101,6 +108,10 @@ data class OfficeUiState(
     val statusBanner: String? = null,
     val exportingLabel: String? = null
 ) {
+    // Returns the active DIY custom theme if one is selected
+    val activeDiyTheme: CustomDiyTheme?
+        get() = activeDiyThemeId?.let { id -> customDiyThemes.find { it.id == id } }
+
     // Returns the currently active OpenTab when in editor mode
     val activeTab: OpenTab?
         get() = openTabs.find { it.tabId == activeTabId }
@@ -152,6 +163,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val savedDark = repository.getIsDarkTheme()
         val savedGlossy = repository.getGlossyPolymorphic()
         val savedPalette = AppThemePalette.fromId(repository.getThemePaletteId())
+        val savedDiyThemes = repository.getCustomDiyThemes()
+        val savedActiveDiyId = repository.getActiveDiyThemeId()?.takeIf { id -> savedDiyThemes.any { it.id == id } }
         val savedLayout = RibbonLayoutMode.fromId(repository.getRibbonLayoutMode())
         val savedDockPos = repository.getRibbonDockPosition()
         val savedMaxTabs = repository.getMaxOpenTabs()
@@ -170,13 +183,18 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val savedTapAgainCtx = repository.getTapAgainContextMenuEnabled()
         val savedDoubleTapEdit = repository.getExcelDoubleTapToEditEnabled()
         val savedDoubleTapWindow = repository.getExcelDoubleTapWindowMs()
-        val savedDelayedTapMs = repository.getExcelDelayedTapMs()
+        val savedDelayedTapMs = repository.getExcelDelayedTapMs().let { d ->
+            if (savedDoubleTapEdit && d < savedDoubleTapWindow) savedDoubleTapWindow.coerceIn(500, 5000) else d
+        }
+        val savedMaxRecents = repository.getMaxRecentFiles()
         val savedShowAiBubble = repository.getShowAiFloatingBubble()
         _uiState.update {
             it.copy(
                 isDarkTheme = savedDark,
                 glossyPolymorphic = savedGlossy,
                 themePalette = savedPalette,
+                customDiyThemes = savedDiyThemes,
+                activeDiyThemeId = savedActiveDiyId,
                 ribbonLayoutMode = savedLayout,
                 ribbonDockPosition = savedDockPos,
                 maxOpenTabs = savedMaxTabs,
@@ -196,7 +214,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 tapAgainContextMenuEnabled = savedTapAgainCtx,
                 excelDoubleTapToEditEnabled = savedDoubleTapEdit,
                 excelDoubleTapWindowMs = savedDoubleTapWindow,
-                excelDelayedTapMs = savedDelayedTapMs
+                excelDelayedTapMs = savedDelayedTapMs,
+                maxRecentFiles = savedMaxRecents
             )
         }
 
@@ -216,14 +235,22 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun refreshFilesSync() {
         val folder = _uiState.value.currentFolder
-        val recents = repository.listAllRecentFiles()
+        val allFiles = repository.listAllRecentFiles()
+        val hiddenPaths = repository.getHiddenRecentPaths()
+        val maxRecents = repository.getMaxRecentFiles()
+        val visibleRecents = allFiles.filter { it.path !in hiddenPaths }.take(maxRecents)
+        val hiddenCount = allFiles.count { it.path in hiddenPaths }
         val entries = repository.listFolderContents(folder)
         val folders = repository.listAllFolders()
+        val breakdown = repository.computeStorageBreakdown(allFiles)
         _uiState.update {
             it.copy(
-                recentFiles = recents,
+                recentFiles = visibleRecents,
+                hiddenRecentsCount = hiddenCount,
+                maxRecentFiles = maxRecents,
                 folderEntries = entries,
-                allFolders = folders
+                allFolders = folders,
+                storageBreakdown = breakdown
             )
         }
     }
@@ -265,10 +292,55 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Selects one of the 4 Solid or 4 Gradient crystal theme palettes and persists preference
+    // Selects one of the Solid or Gradient crystal theme palettes and clears any active DIY override
     fun setThemePalette(palette: AppThemePalette) {
         repository.setThemePaletteId(palette.name)
-        _uiState.update { it.copy(themePalette = palette) }
+        repository.setActiveDiyThemeId(null)
+        _uiState.update { it.copy(themePalette = palette, activeDiyThemeId = null) }
+    }
+
+    // Activates a saved Custom DIY theme by ID
+    fun selectDiyTheme(themeId: String) {
+        val match = _uiState.value.customDiyThemes.find { it.id == themeId } ?: return
+        repository.setActiveDiyThemeId(match.id)
+        _uiState.update { it.copy(activeDiyThemeId = match.id) }
+    }
+
+    // Creates or updates a Custom DIY theme slot (max 6 slots) and optionally activates it
+    fun saveDiyTheme(theme: CustomDiyTheme, applyImmediately: Boolean = true) {
+        val current = _uiState.value.customDiyThemes
+        val existingIdx = current.indexOfFirst { it.id == theme.id }
+        val updated = when {
+            existingIdx >= 0 -> current.mapIndexed { idx, item -> if (idx == existingIdx) theme else item }
+            current.size < 6 -> current + theme
+            else -> current.dropLast(1) + theme
+        }
+        repository.saveCustomDiyThemes(updated)
+        val nextActiveId = if (applyImmediately) theme.id else _uiState.value.activeDiyThemeId
+        if (applyImmediately) repository.setActiveDiyThemeId(theme.id)
+        _uiState.update {
+            it.copy(
+                customDiyThemes = updated,
+                activeDiyThemeId = nextActiveId,
+                statusBanner = "Saved DIY theme: ${theme.name}"
+            )
+        }
+    }
+
+    // Deletes a Custom DIY theme slot and falls back cleanly if it was active
+    fun deleteDiyTheme(themeId: String) {
+        val updated = _uiState.value.customDiyThemes.filterNot { it.id == themeId }
+        val wasActive = _uiState.value.activeDiyThemeId == themeId
+        val nextActive = if (wasActive) null else _uiState.value.activeDiyThemeId
+        repository.saveCustomDiyThemes(updated)
+        if (wasActive) repository.setActiveDiyThemeId(null)
+        _uiState.update {
+            it.copy(
+                customDiyThemes = updated,
+                activeDiyThemeId = nextActive,
+                statusBanner = "Removed DIY theme"
+            )
+        }
     }
 
     // Switches unified Suite Profile across Essentials, Advanced, and Custom modes
@@ -550,24 +622,103 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(tapAgainContextMenuEnabled = enabled) }
     }
 
-    // Toggles double-tap to start inline cell editing in Excel/Sheets
+    // Toggles double-tap to start inline cell editing in Excel/Sheets (keeps delayed-tap non-overlapping)
     fun setExcelDoubleTapToEditEnabled(enabled: Boolean) {
         repository.setExcelDoubleTapToEditEnabled(enabled)
-        _uiState.update { it.copy(excelDoubleTapToEditEnabled = enabled) }
+        _uiState.update { st ->
+            val safeDelayed = if (enabled && st.excelDelayedTapMs < st.excelDoubleTapWindowMs) {
+                st.excelDoubleTapWindowMs.coerceIn(500, 5000)
+            } else st.excelDelayedTapMs
+            if (safeDelayed != st.excelDelayedTapMs) repository.setExcelDelayedTapMs(safeDelayed)
+            st.copy(excelDoubleTapToEditEnabled = enabled, excelDelayedTapMs = safeDelayed)
+        }
     }
 
-    // Sets double-tap recognition timeout window (ms) in Excel/Sheets
+    // Sets double-tap recognition timeout window (300..1000ms) and ensures delayed-tap starts at or after it
     fun setExcelDoubleTapWindowMs(ms: Int) {
-        val safe = ms.coerceIn(250, 800)
+        val safe = ms.coerceIn(300, 1000)
         repository.setExcelDoubleTapWindowMs(safe)
-        _uiState.update { it.copy(excelDoubleTapWindowMs = safe) }
+        _uiState.update { st ->
+            val safeDelayed = if (st.excelDoubleTapToEditEnabled && st.excelDelayedTapMs < safe) {
+                safe.coerceIn(500, 5000)
+            } else st.excelDelayedTapMs
+            if (safeDelayed != st.excelDelayedTapMs) repository.setExcelDelayedTapMs(safeDelayed)
+            st.copy(excelDoubleTapWindowMs = safe, excelDelayedTapMs = safeDelayed)
+        }
     }
 
-    // Sets delayed-tap pause (ms) before opening the tap-again quick menu in Excel/Sheets
+    // Sets delayed-tap window (500..5000ms) on the unified non-overlapping tap timeline
     fun setExcelDelayedTapMs(ms: Int) {
-        val safe = ms.coerceIn(0, 900)
+        val st = _uiState.value
+        val minBound = if (st.excelDoubleTapToEditEnabled) st.excelDoubleTapWindowMs.coerceAtLeast(500) else 500
+        val safe = ms.coerceIn(minBound, 5000)
         repository.setExcelDelayedTapMs(safe)
         _uiState.update { it.copy(excelDelayedTapMs = safe) }
+    }
+
+    // Removes a file from the Home Recents feed without deleting the underlying document from disk
+    fun removeFromRecents(entry: FileEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.hideFromRecents(entry.path)
+            refreshFilesSync()
+            _uiState.update { it.copy(statusBanner = "Removed ${entry.title} from Recents (file kept in Folders)") }
+        }
+    }
+
+    // Clears all items from the Home Recents list while keeping files untouched in Folders
+    fun clearAllRecents() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val allPaths = repository.listAllRecentFiles().map { it.path }
+            repository.clearAllRecents(allPaths)
+            refreshFilesSync()
+            _uiState.update { it.copy(statusBanner = "Cleared Recent list (files kept safely in Folders)") }
+        }
+    }
+
+    // Restores hidden files back into the Home Recents feed
+    fun restoreAllRecents() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.restoreAllRecents()
+            refreshFilesSync()
+            _uiState.update { it.copy(statusBanner = "Restored files to Recents") }
+        }
+    }
+
+    // Updates max recent files displayed on Home Recents (5, 10, 15, 25, 50)
+    fun setMaxRecentFiles(limit: Int) {
+        repository.setMaxRecentFiles(limit)
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshFilesSync()
+        }
+    }
+
+    // Refreshes overall workspace & cache disk usage breakdown
+    fun refreshStorageBreakdown() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val all = repository.listAllRecentFiles()
+            val breakdown = repository.computeStorageBreakdown(all)
+            _uiState.update { it.copy(storageBreakdown = breakdown) }
+        }
+    }
+
+    // Clears mmap binary snapshots, Room parse cache, and temporary export/media caches
+    fun clearAllCaches() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val freed = repository.clearAllCaches()
+            val all = repository.listAllRecentFiles()
+            val breakdown = repository.computeStorageBreakdown(all)
+            val label = when {
+                freed < 1024L -> "$freed B"
+                freed < 1024L * 1024L -> "${freed / 1024L} KB"
+                else -> String.format(java.util.Locale.US, "%.1f MB", freed / (1024f * 1024f))
+            }
+            _uiState.update {
+                it.copy(
+                    storageBreakdown = breakdown,
+                    statusBanner = "Cleared app cache ($label freed)"
+                )
+            }
+        }
     }
 
     // Switches the active bottom Home navigation tab (Home or Tools) and returns to the Home shell
@@ -756,28 +907,51 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // Marks an incoming Open With transition active immediately so cold start avoids Home flash
+    fun beginExternalOpen() {
+        _uiState.update { it.copy(isOpeningExternal = true) }
+    }
+
     // Imports an external file (.pdf, .docx, .xlsx, .pptx, .csv, .txt) via SAF URI or system Open With intent and opens it immediately
     fun importExternalFile(uri: Uri) {
         handleIncomingIntentUri(uri)
     }
 
-    // Handles an incoming ACTION_VIEW / ACTION_EDIT URI from Android Files, WhatsApp, Gmail, or Downloads
+    // Handles an incoming ACTION_VIEW / ACTION_EDIT URI from Android Files, WhatsApp, Gmail, or Downloads cleanly without Home flicker
     fun handleIncomingIntentUri(uri: Uri) {
+        _uiState.update { it.copy(isOpeningExternal = true) }
         viewModelScope.launch(Dispatchers.IO) {
             val imported = try {
                 repository.importFromUri(uri, _uiState.value.currentFolder)
             } catch (ce: CancellationException) {
+                _uiState.update { it.copy(isOpeningExternal = false) }
                 throw ce
             } catch (e: Exception) {
-                _uiState.update { it.copy(statusBanner = "Open failed: ${e.message ?: "Unsupported file"}") }
+                _uiState.update {
+                    it.copy(
+                        isOpeningExternal = false,
+                        statusBanner = "Open failed: ${e.message ?: "Unsupported file"}"
+                    )
+                }
                 return@launch
             }
-            refreshFilesSync()
             if (imported != null) {
-                openFileEntry(imported)
-                _uiState.update { it.copy(statusBanner = "Opened ${imported.title}") }
+                repository.unhideFromRecents(imported.path)
+                val opened = openFileEntrySync(imported)
+                _uiState.update {
+                    it.copy(
+                        isOpeningExternal = false,
+                        statusBanner = if (opened) "Opened ${imported.title}" else "Could not open ${imported.title}"
+                    )
+                }
+                refreshFilesSync()
             } else {
-                _uiState.update { it.copy(statusBanner = "Could not open selected file") }
+                _uiState.update {
+                    it.copy(
+                        isOpeningExternal = false,
+                        statusBanner = "Could not open selected file"
+                    )
+                }
             }
         }
     }
@@ -963,103 +1137,117 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         flushActiveTabSave()
         val existing = _uiState.value.openTabs.find { samePath(it.fileEntry.path, entry.path) }
         if (existing != null) {
+            viewModelScope.launch(Dispatchers.IO) { repository.unhideFromRecents(entry.path) }
             selectTab(existing.tabId)
             return
         }
-        val type = entry.type ?: return
+        if (entry.type == null) return
         viewModelScope.launch(Dispatchers.IO) {
-            val f = File(entry.path)
-            if (type == OfficeFileType.DOC && f.extension.equals("docx", ignoreCase = true)) {
-                var openedTabId: String? = null
-                repository.loadDocProgressive(f).collect { chunk ->
-                    if (openedTabId == null) {
-                        val newTab = OpenTab(fileEntry = entry, type = type, docDocument = chunk.document)
-                        openedTabId = newTab.tabId
-                        _uiState.update { state ->
-                            val dedup = state.openTabs.find { samePath(it.fileEntry.path, entry.path) }
-                            if (dedup != null) {
-                                openedTabId = dedup.tabId
-                                state.copy(
-                                    openTabs = state.openTabs.map {
-                                        if (it.tabId == dedup.tabId) it.copy(isSleeping = false, lastAccessedAt = System.currentTimeMillis()) else it
-                                    },
-                                    activeTabId = dedup.tabId,
-                                    isViewingEditor = true
-                                )
-                            } else {
-                                val now = System.currentTimeMillis()
-                                var nextTabs = state.openTabs + newTab.copy(lastAccessedAt = now)
-                                var notice: String? = null
-                                while (nextTabs.size > state.maxOpenTabs) {
-                                    val victim = nextTabs.filter { it.tabId != newTab.tabId }.minByOrNull { it.lastAccessedAt } ?: break
-                                    pendingSaveJobs.remove(victim.tabId)?.cancel()
-                                    persistTabSync(victim)
-                                    nextTabs = nextTabs.filterNot { it.tabId == victim.tabId }
-                                    notice = "Max tabs (${state.maxOpenTabs}) reached — saved & closed ${victim.fileEntry.title}"
-                                }
-                                state.copy(
-                                    openTabs = nextTabs,
-                                    activeTabId = newTab.tabId,
-                                    isViewingEditor = true,
-                                    statusBanner = notice ?: state.statusBanner
-                                )
-                            }
-                        }
-                        if (chunk.isComplete) enforceSleepPolicyAsync()
-                    } else {
-                        val targetId = openedTabId
-                        _uiState.update { state ->
-                            val existingTab = state.openTabs.find { it.tabId == targetId } ?: return@update state
-                            // Never clobber edits the user already started while background chunks streamed in
-                            if (existingTab.isDirty) return@update state
+            repository.unhideFromRecents(entry.path)
+            openFileEntrySync(entry)
+        }
+    }
+
+    // Suspends inside caller's IO coroutine until the tab is inserted and active, preventing UI flash on external intents
+    private suspend fun openFileEntrySync(entry: FileEntry): Boolean {
+        val type = entry.type ?: return false
+        val existing = _uiState.value.openTabs.find { samePath(it.fileEntry.path, entry.path) }
+        if (existing != null) {
+            selectTab(existing.tabId)
+            return true
+        }
+        val f = File(entry.path)
+        if (type == OfficeFileType.DOC && f.extension.equals("docx", ignoreCase = true)) {
+            var openedTabId: String? = null
+            repository.loadDocProgressive(f).collect { chunk ->
+                if (openedTabId == null) {
+                    val newTab = OpenTab(fileEntry = entry, type = type, docDocument = chunk.document)
+                    openedTabId = newTab.tabId
+                    _uiState.update { state ->
+                        val dedup = state.openTabs.find { samePath(it.fileEntry.path, entry.path) }
+                        if (dedup != null) {
+                            openedTabId = dedup.tabId
                             state.copy(
-                                openTabs = state.openTabs.map { t ->
-                                    if (t.tabId == targetId) t.copy(docDocument = chunk.document) else t
-                                }
+                                openTabs = state.openTabs.map {
+                                    if (it.tabId == dedup.tabId) it.copy(isSleeping = false, lastAccessedAt = System.currentTimeMillis()) else it
+                                },
+                                activeTabId = dedup.tabId,
+                                isViewingEditor = true
+                            )
+                        } else {
+                            val now = System.currentTimeMillis()
+                            var nextTabs = state.openTabs + newTab.copy(lastAccessedAt = now)
+                            var notice: String? = null
+                            while (nextTabs.size > state.maxOpenTabs) {
+                                val victim = nextTabs.filter { it.tabId != newTab.tabId }.minByOrNull { it.lastAccessedAt } ?: break
+                                pendingSaveJobs.remove(victim.tabId)?.cancel()
+                                persistTabSync(victim)
+                                nextTabs = nextTabs.filterNot { it.tabId == victim.tabId }
+                                notice = "Max tabs (${state.maxOpenTabs}) reached — saved & closed ${victim.fileEntry.title}"
+                            }
+                            state.copy(
+                                openTabs = nextTabs,
+                                activeTabId = newTab.tabId,
+                                isViewingEditor = true,
+                                statusBanner = notice ?: state.statusBanner
                             )
                         }
-                        if (chunk.isComplete) enforceSleepPolicyAsync()
                     }
-                }
-                return@launch
-            }
-            val newTab = when (type) {
-                OfficeFileType.DOC -> OpenTab(fileEntry = entry, type = type, docDocument = repository.loadDoc(f))
-                OfficeFileType.SHEET -> OpenTab(fileEntry = entry, type = type, sheetWorkbook = repository.loadSheet(f))
-                OfficeFileType.SLIDE -> OpenTab(fileEntry = entry, type = type, slideDeck = repository.loadSlideDeck(f))
-                OfficeFileType.PDF -> OpenTab(fileEntry = entry, type = type)
-            }
-            _uiState.update { state ->
-                val dedup = state.openTabs.find { samePath(it.fileEntry.path, entry.path) }
-                if (dedup != null) {
-                    state.copy(
-                        openTabs = state.openTabs.map {
-                            if (it.tabId == dedup.tabId) it.copy(isSleeping = false, lastAccessedAt = System.currentTimeMillis()) else it
-                        },
-                        activeTabId = dedup.tabId,
-                        isViewingEditor = true
-                    )
+                    if (chunk.isComplete) enforceSleepPolicyAsync()
                 } else {
-                    val now = System.currentTimeMillis()
-                    var nextTabs = state.openTabs + newTab.copy(lastAccessedAt = now)
-                    var notice: String? = null
-                    while (nextTabs.size > state.maxOpenTabs) {
-                        val victim = nextTabs.filter { it.tabId != newTab.tabId }.minByOrNull { it.lastAccessedAt } ?: break
-                        pendingSaveJobs.remove(victim.tabId)?.cancel()
-                        persistTabSync(victim)
-                        nextTabs = nextTabs.filterNot { it.tabId == victim.tabId }
-                        notice = "Max tabs (${state.maxOpenTabs}) reached — saved & closed ${victim.fileEntry.title}"
+                    val targetId = openedTabId
+                    _uiState.update { state ->
+                        val existingTab = state.openTabs.find { it.tabId == targetId } ?: return@update state
+                        // Never clobber edits the user already started while background chunks streamed in
+                        if (existingTab.isDirty) return@update state
+                        state.copy(
+                            openTabs = state.openTabs.map { t ->
+                                if (t.tabId == targetId) t.copy(docDocument = chunk.document) else t
+                            }
+                        )
                     }
-                    state.copy(
-                        openTabs = nextTabs,
-                        activeTabId = newTab.tabId,
-                        isViewingEditor = true,
-                        statusBanner = notice ?: state.statusBanner
-                    )
+                    if (chunk.isComplete) enforceSleepPolicyAsync()
                 }
             }
-            enforceSleepPolicyAsync()
+            return true
         }
+        val newTab = when (type) {
+            OfficeFileType.DOC -> OpenTab(fileEntry = entry, type = type, docDocument = repository.loadDoc(f))
+            OfficeFileType.SHEET -> OpenTab(fileEntry = entry, type = type, sheetWorkbook = repository.loadSheet(f))
+            OfficeFileType.SLIDE -> OpenTab(fileEntry = entry, type = type, slideDeck = repository.loadSlideDeck(f))
+            OfficeFileType.PDF -> OpenTab(fileEntry = entry, type = type)
+        }
+        _uiState.update { state ->
+            val dedup = state.openTabs.find { samePath(it.fileEntry.path, entry.path) }
+            if (dedup != null) {
+                state.copy(
+                    openTabs = state.openTabs.map {
+                        if (it.tabId == dedup.tabId) it.copy(isSleeping = false, lastAccessedAt = System.currentTimeMillis()) else it
+                    },
+                    activeTabId = dedup.tabId,
+                    isViewingEditor = true
+                )
+            } else {
+                val now = System.currentTimeMillis()
+                var nextTabs = state.openTabs + newTab.copy(lastAccessedAt = now)
+                var notice: String? = null
+                while (nextTabs.size > state.maxOpenTabs) {
+                    val victim = nextTabs.filter { it.tabId != newTab.tabId }.minByOrNull { it.lastAccessedAt } ?: break
+                    pendingSaveJobs.remove(victim.tabId)?.cancel()
+                    persistTabSync(victim)
+                    nextTabs = nextTabs.filterNot { it.tabId == victim.tabId }
+                    notice = "Max tabs (${state.maxOpenTabs}) reached — saved & closed ${victim.fileEntry.title}"
+                }
+                state.copy(
+                    openTabs = nextTabs,
+                    activeTabId = newTab.tabId,
+                    isViewingEditor = true,
+                    statusBanner = notice ?: state.statusBanner
+                )
+            }
+        }
+        enforceSleepPolicyAsync()
+        return true
     }
 
     // Activates a specific open tab and transparently wakes sleeping or deep-hibernated tabs from disk

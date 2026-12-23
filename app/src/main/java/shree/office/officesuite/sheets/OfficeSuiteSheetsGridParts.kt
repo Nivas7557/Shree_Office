@@ -426,7 +426,12 @@ private fun WsSheetsRowHeaderCell(
                                 onSelectRow(r)
                             }
                         },
-                        onLongClick = { onSelectRow(r); onSetContextRow(r) }
+                        onLongClick = {
+                            if (effectiveRowRange == null || r !in effectiveRowRange) {
+                                onSelectRow(r)
+                            }
+                            onSetContextRow(r)
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -567,73 +572,23 @@ private fun WsSheetsRowHeaderCell(
         }
 
         if (isContextOpen) {
-            CrystalFloatingPopup(expanded = true, onDismissRequest = { onSetContextRow(null) }) {
-                var insRows by remember(isContextOpen, lastInsertRowCount) { mutableIntStateOf(lastInsertRowCount.coerceIn(1, 99)) }
-                var rowHVal by remember(isContextOpen, r) { mutableIntStateOf((sheet.rowHeightsDp[r] ?: defaultRowH).roundToInt()) }
-                Row(
-                    modifier = Modifier
-                        .width(244.dp)
-                        .background(p.sheetsGreen.copy(alpha = if (p.isDark) 0.16f else 0.08f))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Row ${r + 1}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
-                    Text("${rowHVal} dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
-                }
-                HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                Row(
-                    modifier = Modifier.width(244.dp).padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onRowAction("COPY_ROW", r); onSetContextRow(null) }
-                    if (hasClipboard) {
-                        WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onRowAction("PASTE_ROW", r); onSetContextRow(null) }
-                    }
-                    WsContextMiniAction(Icons.Outlined.Add, "Below", p.sheetsGreen) { onRowAction("INSERT_BELOW", r); onSetContextRow(null) }
-                    WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", p.textPrimary) { onRowAction("CLEAR", r); onSetContextRow(null) }
-                    WsContextMiniAction(Icons.Outlined.DeleteOutline, "Del", Color(0xFFDC2626)) { onRowAction("DELETE", r); onSetContextRow(null) }
-                }
-                HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                WsInlineStepperActionRow(
-                    label = "Insert",
-                    unit = "Row(s)",
-                    value = insRows,
-                    minVal = 1,
-                    maxVal = 99,
-                    accent = p.sheetsGreen,
-                    onValueChange = { insRows = it },
-                    onApply = {
-                        if (onInsertRowsCount != null) onInsertRowsCount(r, insRows)
-                        else repeat(insRows) { onRowAction("INSERT_ABOVE", r) }
-                        onSetContextRow(null)
-                    }
-                )
-                WsInlineStepperActionRow(
-                    label = "Height",
-                    unit = "dp",
-                    value = rowHVal,
-                    minVal = 16,
-                    maxVal = 140,
-                    accent = p.themeAccent,
-                    onValueChange = { next ->
-                        rowHVal = next
-                        onSetRowHeight?.invoke(r, next.toFloat())
-                    },
-                    onApply = {
-                        onSetRowHeight?.invoke(r, rowHVal.toFloat())
-                        onSetContextRow(null)
-                    }
-                )
-                HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                WsHybridMenuItem(Icons.Outlined.Tune, "AutoFit Row", p.sheetsGreen) { onRowAction("AUTOFIT_ROW", r); onSetContextRow(null) }
-                WsHybridMenuItem(Icons.Outlined.FormatClear, "Clear Format Only", p.textPrimary) { onRowAction("CLEAR_FORMAT", r); onSetContextRow(null) }
-                if (onClearSelection != null && (effectiveRowRange != null || selectAll)) {
-                    HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                    WsHybridMenuItem(Icons.Outlined.Close, "Clear Selection", Color(0xFF2563EB)) { onClearSelection(); onSetContextRow(null) }
-                }
-            }
+            WsSheetsRowContextMenu(
+                row = r,
+                expanded = true,
+                initialRowHeightDp = sheet.rowHeightsDp[r] ?: defaultRowH,
+                lastInsertRowCount = lastInsertRowCount,
+                hasClipboard = hasClipboard,
+                selectedRowRange = effectiveRowRange,
+                selectAll = selectAll,
+                hasHiddenRows = sheet.hiddenRows.isNotEmpty(),
+                isFrozenAtRow = sheet.frozenRows > 0 && sheet.frozenRows >= r + 1,
+                isRowGrouped = r in sheet.groupedRows,
+                onDismiss = { onSetContextRow(null) },
+                onRowAction = onRowAction,
+                onInsertRowsCount = onInsertRowsCount,
+                onSetRowHeight = onSetRowHeight,
+                onClearSelection = onClearSelection
+            )
         }
     }
 }
@@ -1282,9 +1237,20 @@ private fun WsSheetsGridCellItem(
                             indication = null,
                             onClick = {
                                 val now = SystemClock.uptimeMillis()
-                                val isDoubleTap = doubleTapEnabled &&
-                                    tapTracker.lastCellKey == key &&
-                                    (now - tapTracker.lastUptimeMs) in 1L..doubleTapWindowMs.toLong()
+                                val sameCell = tapTracker.lastCellKey == key && tapTracker.lastUptimeMs > 0L
+                                val elapsed = if (sameCell) now - tapTracker.lastUptimeMs else Long.MAX_VALUE
+                                val doubleWindow = doubleTapWindowMs.coerceIn(300, 1000).toLong()
+                                val delayedStart = if (doubleTapEnabled) doubleWindow + 1L else 1L
+                                val delayedEnd = maxOf(delayedTapMs.toLong(), delayedStart)
+                                val isDoubleTap = doubleTapEnabled && sameCell && elapsed in 1L..doubleWindow
+                                val isDelayedTap = tapAgainEnabled &&
+                                    isSelected &&
+                                    !isInlineEditing &&
+                                    effectiveRowRange == null &&
+                                    effectiveColRange == null &&
+                                    !selectAll &&
+                                    sameCell &&
+                                    elapsed in delayedStart..delayedEnd
                                 val canInsertRef = onInsertFormulaCellRef != null &&
                                     !isSelected &&
                                     isInFormulaRefMode(liveFormulaText, isInlineEditing || isFormulaBarFocused, formulaCursorPos)
@@ -1292,6 +1258,7 @@ private fun WsSheetsGridCellItem(
                                     canInsertRef -> {
                                         tapTracker.delayedMenuJob?.cancel()
                                         tapTracker.lastCellKey = null
+                                        tapTracker.lastUptimeMs = 0L
                                         onInsertFormulaCellRef?.invoke(key)
                                         if (isInlineEditing) {
                                             runCatching { inlineFocus.requestFocus() }
@@ -1300,6 +1267,7 @@ private fun WsSheetsGridCellItem(
                                     isCheckbox -> {
                                         tapTracker.delayedMenuJob?.cancel()
                                         tapTracker.lastCellKey = null
+                                        tapTracker.lastUptimeMs = 0L
                                         val next = if (raw.equals("TRUE", true)) "FALSE" else "TRUE"
                                         onSetCellValueDirect(r, c, next)
                                     }
@@ -1313,38 +1281,33 @@ private fun WsSheetsGridCellItem(
                                     }
                                     isSelected && validation?.type == "LIST" && !sheet.isProtected -> {
                                         tapTracker.delayedMenuJob?.cancel()
+                                        tapTracker.lastCellKey = null
+                                        tapTracker.lastUptimeMs = 0L
                                         onSetOpenValidationKey(key)
                                     }
-                                    tapAgainEnabled && isSelected && !isInlineEditing && effectiveRowRange == null && effectiveColRange == null && !selectAll -> {
-                                        // Delay quick menu slightly when Double-Tap Edit is enabled so a 2nd tap cleanly enters edit mode
+                                    isDelayedTap -> {
+                                        // Delayed tap in (doubleWindow+1..delayedTapMs) opens quick context menu without timer overlap
                                         tapTracker.delayedMenuJob?.cancel()
-                                        tapTracker.lastCellKey = key
-                                        tapTracker.lastUptimeMs = now
-                                        val effectiveDelay = if (doubleTapEnabled) {
-                                            maxOf(delayedTapMs, doubleTapWindowMs + 30).toLong()
-                                        } else {
-                                            delayedTapMs.toLong()
-                                        }
-                                        if (effectiveDelay <= 0L) {
-                                            onSetContextCell(r to c)
-                                        } else {
-                                            tapTracker.delayedMenuJob = tapScope.launch {
-                                                delay(effectiveDelay)
-                                                onSetContextCell(r to c)
-                                            }
-                                        }
+                                        tapTracker.delayedMenuJob = null
+                                        tapTracker.lastCellKey = null
+                                        tapTracker.lastUptimeMs = 0L
+                                        onSetContextCell(r to c)
                                     }
                                     else -> {
                                         tapTracker.delayedMenuJob?.cancel()
                                         tapTracker.lastCellKey = key
                                         tapTracker.lastUptimeMs = now
+                                        onSetContextCell(null)
                                         onSelectCell(r, c)
                                     }
                                 }
                             },
                             onLongClick = {
+                                // Long press invalidates both double-tap and delayed-tap gestures on this cell
                                 tapTracker.delayedMenuJob?.cancel()
+                                tapTracker.delayedMenuJob = null
                                 tapTracker.lastCellKey = null
+                                tapTracker.lastUptimeMs = 0L
                                 onSelectCell(r, c)
                                 onSetContextCell(r to c)
                             }

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -103,6 +104,7 @@ import shree.office.ui.theme.OfficeTokens
 import shree.office.ui.theme.ShreeOfficeTheme
 import shree.office.ui.theme.crystalBackground
 import shree.office.ui.theme.glossyPill
+import shree.office.ui.theme.parseThemeHexColorOrNull
 import shree.office.viewmodel.HomeNavTab
 import shree.office.viewmodel.HomeSubView
 import shree.office.viewmodel.OfficeViewModel
@@ -177,8 +179,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(pendingOpenUri.value) {
-                val incoming = pendingOpenUri.value ?: return@LaunchedEffect
+            val rawPendingUri = pendingOpenUri.value
+            LaunchedEffect(rawPendingUri) {
+                val incoming = rawPendingUri ?: return@LaunchedEffect
+                vm.beginExternalOpen()
                 pendingOpenUri.value = null
                 vm.importExternalFile(incoming)
             }
@@ -238,6 +242,7 @@ class MainActivity : ComponentActivity() {
                 ShreeOfficeTheme(
                     darkTheme = state.isDarkTheme,
                     palette = state.themePalette,
+                    customDiyTheme = state.activeDiyTheme,
                     glossyPolymorphic = state.glossyPolymorphic
                 ) {
                 val navController = rememberNavController()
@@ -320,7 +325,11 @@ class MainActivity : ComponentActivity() {
                 )
                 val crystalChrome = LocalCrystalTheme.current
                 val fabAccent = MaterialTheme.colorScheme.primary
-                val showHomeChrome = !isEditorRoute && !state.isViewingEditor
+                val fabSecondaryStop = state.activeDiyTheme?.stopHexes?.lastOrNull()?.let(::parseThemeHexColorOrNull)
+                    ?: state.themePalette.swatchStops.lastOrNull()
+                    ?: fabAccent
+                val showExternalLoadingVeil = (rawPendingUri != null || state.isOpeningExternal) && !isEditorRoute && !state.isViewingEditor
+                val showHomeChrome = !isEditorRoute && !state.isViewingEditor && !showExternalLoadingVeil
 
                 // Full-bleed edge-to-edge host: bottom dock floats above content via GPU AnimatedVisibility so opening/closing Editor never triggers a 70dp layout jump
                 Box(modifier = Modifier.fillMaxSize().crystalBackground()) {
@@ -383,7 +392,11 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onCloseOpenTab = { vm.closeTab(it) },
                                     onCloseAllTabs = { vm.closeAllTabs() },
-                                    onPreviewPdf = { previewPdfEntry = it }
+                                    onPreviewPdf = { previewPdfEntry = it },
+                                    onRemoveFromRecents = { vm.removeFromRecents(it) },
+                                    onClearAllRecents = { vm.clearAllRecents() },
+                                    onRestoreAllRecents = { vm.restoreAllRecents() },
+                                    onSetMaxRecentFiles = { vm.setMaxRecentFiles(it) }
                                 )
                             }
 
@@ -417,7 +430,15 @@ class MainActivity : ComponentActivity() {
                                     onSetExcelDoubleTapEdit = { vm.setExcelDoubleTapToEditEnabled(it) },
                                     onSetExcelDoubleTapWindowMs = { vm.setExcelDoubleTapWindowMs(it) },
                                     onSetExcelDelayedTapMs = { vm.setExcelDelayedTapMs(it) },
-                                    onSetShowAiFloatingBubble = { vm.setShowAiFloatingBubble(it) }
+                                    onSetShowAiFloatingBubble = { vm.setShowAiFloatingBubble(it) },
+                                    onSelectDiyTheme = { vm.selectDiyTheme(it) },
+                                    onSaveDiyTheme = { vm.saveDiyTheme(it) },
+                                    onDeleteDiyTheme = { vm.deleteDiyTheme(it) },
+                                    onClearAllRecents = { vm.clearAllRecents() },
+                                    onRestoreAllRecents = { vm.restoreAllRecents() },
+                                    onSetMaxRecentFiles = { vm.setMaxRecentFiles(it) },
+                                    onRefreshStorageBreakdown = { vm.refreshStorageBreakdown() },
+                                    onClearAllCaches = { vm.clearAllCaches() }
                                 )
                             }
 
@@ -575,7 +596,7 @@ class MainActivity : ComponentActivity() {
                                             shape = RoundedCornerShape(25.dp),
                                             colors = listOf(
                                                 fabAccent,
-                                                state.themePalette.swatchStops.lastOrNull() ?: fabAccent
+                                                fabSecondaryStop
                                             ),
                                             borderColor = Color.White.copy(alpha = if (crystalChrome.isDark) 0.28f else 0.55f),
                                             borderWidth = 0.55.dp
@@ -618,6 +639,39 @@ class MainActivity : ComponentActivity() {
 
                     state.exportingLabel?.let { label ->
                         PdfExportStatusOverlay(message = label)
+                    }
+
+                    // Smooth full-bleed crystal loading veil for external Open With launches (prevents Home flash)
+                    if (showExternalLoadingVeil) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .crystalBackground()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
+                                .testTag("external_open_loading_veil"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = fabAccent,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Text(
+                                    text = "Opening document...",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
                     }
 
                     if (showLocalShareDialog) {

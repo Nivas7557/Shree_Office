@@ -98,6 +98,12 @@ data class DocsEditorUiState(
     val onAdjustPageHeightPt: (Float) -> Unit = {},
     val onAdjustIndentDp: ((Float) -> Unit)? = null,
     val onAdjustMarginDp: ((Float) -> Unit)? = null,
+    val onSetLeftMarginDp: (Float) -> Unit = {},
+    val onSetRightMarginDp: (Float) -> Unit = {},
+    val onSetTopMarginDp: (Float) -> Unit = {},
+    val onSetBottomMarginDp: (Float) -> Unit = {},
+    val onSetParagraphIndents: (leftDp: Float, rightDp: Float, firstLineDp: Int) -> Unit = { _, _, _ -> },
+    val onToggleTabStopDp: (Float) -> Unit = {},
     val onOpenMasterCommands: () -> Unit = {},
     val onCommandExecuted: () -> Unit = {}
 ) {
@@ -107,6 +113,25 @@ data class DocsEditorUiState(
     val activeBlock: DocBlock
         get() = doc.blocks.getOrElse(safeActiveBlockIndex) { DocBlock() }
 }
+
+enum class WsRulerHandle(val displayName: String) {
+    LEFT_MARGIN("Left Margin"),
+    RIGHT_MARGIN("Right Margin"),
+    TOP_MARGIN("Top Margin"),
+    BOTTOM_MARGIN("Bottom Margin"),
+    FIRST_LINE_INDENT("First Line Indent"),
+    HANGING_INDENT("Hanging Indent"),
+    LEFT_INDENT("Left Indent"),
+    RIGHT_INDENT("Right Indent")
+}
+
+@Immutable
+data class WsRulerGuideState(
+    val handle: WsRulerHandle,
+    val axisOffsetDp: Float,
+    val isVerticalAxis: Boolean,
+    val measurementLabel: String
+)
 
 @Immutable
 data class WsPaperPageLayoutMetrics(
@@ -118,5 +143,7 @@ data class WsPaperPageLayoutMetrics(
     val marginBottom: Float,
     val paperBg: Color,
     val paperInk: Color,
-    val paperMuted: Color
+    val paperMuted: Color,
+    val marginLeft: Float = marginH,
+    val marginRight: Float = marginH
 )

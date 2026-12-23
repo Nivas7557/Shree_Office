@@ -218,6 +218,7 @@ fun PdfViewerArea(
 
     val listState = rememberLazyListState()
     val thumbListState = rememberLazyListState()
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     // Keep thumbnail LRU compact while sizing main page cache to device heap ceiling.
     val bitmapCache = remember(file.absolutePath) {
@@ -232,35 +233,11 @@ fun PdfViewerArea(
     }
 
     DisposableEffect(file.absolutePath) {
-        var session: PdfSession? = null
-        var openedFd: ParcelFileDescriptor? = null
-        errorMessage = null
-        pageCount = 0
-        try {
-            if (!file.exists() || file.length() == 0L) {
-                errorMessage = "PDF file is empty or could not be found."
-            } else {
-                openedFd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                val renderer = PdfRenderer(openedFd)
-                session = PdfSession(openedFd, renderer, Mutex())
-                openedFd = null
-                rendererHolder = session
-                pageCount = renderer.pageCount
-                errorMessage = if (renderer.pageCount == 0) "This PDF has no pages." else null
-            }
-        } catch (_: SecurityException) {
-            runCatching { openedFd?.close() }
-            errorMessage = "This PDF is password-protected and cannot be opened here."
-        } catch (e: Exception) {
-            runCatching { openedFd?.close() }
-            errorMessage = "Unable to open PDF: ${e.message ?: "Unsupported format"}"
-        }
-
         onDispose {
+            val toClose = rendererHolder
             bitmapCache.evictAll()
             thumbCache.evictAll()
             rendererHolder = null
-            val toClose = session
             if (toClose != null) {
                 toClose.isClosed = true
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -271,6 +248,85 @@ fun PdfViewerArea(
                 }
             }
         }
+    }
+
+    LaunchedEffect(file.absolutePath) {
+        errorMessage = null
+        pageCount = 0
+        val prev = rendererHolder
+        rendererHolder = null
+        if (prev != null) {
+            prev.isClosed = true
+            withContext(Dispatchers.IO) {
+                prev.mutex.withLock {
+                    runCatching { prev.renderer.close() }
+                    runCatching { prev.descriptor.close() }
+                }
+            }
+        }
+
+        val bootWidthPx = rememberBootPageWidthPx(context)
+        val openResult = withContext(Dispatchers.IO) {
+            var openedFd: ParcelFileDescriptor? = null
+            try {
+                if (!file.exists() || file.length() == 0L) {
+                    Result.failure<Pair<PdfSession, Map<Int, PdfPageMetrics>>>(IllegalStateException("PDF file is empty or could not be found."))
+                } else {
+                    openedFd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                    val renderer = PdfRenderer(openedFd)
+                    val count = renderer.pageCount
+                    if (count == 0) {
+                        runCatching { renderer.close() }
+                        runCatching { openedFd.close() }
+                        Result.failure(IllegalStateException("This PDF has no pages."))
+                    } else {
+                        val session = PdfSession(openedFd, renderer, Mutex())
+                        openedFd = null
+                        val metrics = mutableMapOf<Int, PdfPageMetrics>()
+                        session.mutex.withLock {
+                            // Pre-measure first 8 pages and pre-render pages 0-1 before exposing the LazyColumn so zero blank white bounce occurs
+                            val measureLimit = minOf(count, 8)
+                            for (idx in 0 until measureLimit) {
+                                session.renderer.openPage(idx).use { page ->
+                                    metrics[idx] = PdfPageMetrics(page.width, page.height)
+                                    if (idx <= 1) {
+                                        val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
+                                        val w = bootWidthPx
+                                        val h = (w * aspect).toInt().coerceIn(200, 2800)
+                                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                        Canvas(bmp).drawColor(AndroidColor.WHITE)
+                                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                        bitmapCache.put("${idx}_$w", bmp)
+                                    }
+                                }
+                            }
+                        }
+                        Result.success(session to metrics)
+                    }
+                }
+            } catch (_: SecurityException) {
+                runCatching { openedFd?.close() }
+                Result.failure(SecurityException("This PDF is password-protected and cannot be opened here."))
+            } catch (ce: CancellationException) {
+                runCatching { openedFd?.close() }
+                throw ce
+            } catch (e: Exception) {
+                runCatching { openedFd?.close() }
+                Result.failure(IllegalStateException("Unable to open PDF: ${e.message ?: "Unsupported format"}"))
+            }
+        }
+
+        openResult.fold(
+            onSuccess = { (session, metrics) ->
+                pageMetricsMap.clear()
+                pageMetricsMap.putAll(metrics)
+                pageCount = session.renderer.pageCount
+                rendererHolder = session
+            },
+            onFailure = { err ->
+                errorMessage = err.message ?: "Unable to open PDF"
+            }
+        )
     }
 
     val currentPageIndex by remember {
@@ -412,9 +468,13 @@ fun PdfViewerArea(
                 val hScroll = rememberScrollState()
                 val pageWidthDp = contentWidthDp * animatedDoubleTapScale
                 val containerWidthDp = pageWidthDp + hPad * 2
-                // Cap default 100% page render width at 1360px to cut bitmap RAM ~50% on QHD/4K screens, scaling up to 1920px only when zoomed.
-                val maxRenderPx = if (zoomPercent <= 105) 1360 else 1920
-                val targetPageWidthPx = (viewportWidthPx * (zoomPercent / 100f)).toInt().coerceIn(480, maxRenderPx)
+                // Match pre-rendered bootWidthPx at 100% zoom to guarantee instant frame-1 cache hit with zero reload flicker
+                val targetPageWidthPx = if (zoomPercent == 100) {
+                    rememberBootPageWidthPx(context)
+                } else {
+                    val maxRenderPx = if (zoomPercent <= 105) 1360 else 1920
+                    (viewportWidthPx * (zoomPercent / 100f)).toInt().coerceIn(480, maxRenderPx)
+                }
 
                 // Full-bleed uninterrupted PDF canvas — horizontalScroll stays mounted permanently so pinch NEVER resets LazyColumn
                 Box(
@@ -480,7 +540,7 @@ fun PdfViewerArea(
                                 paperBg = paperBg,
                                 pageWidthDp = pageWidthDp,
                                 isDark = crystal.isDark,
-                                knownMetrics = pageMetricsMap[pageIndex],
+                                knownMetrics = pageMetricsMap[pageIndex] ?: pageMetricsMap[0],
                                 onMetricsMeasured = { m ->
                                     if (pageMetricsMap[pageIndex] == null) {
                                         pageMetricsMap[pageIndex] = m
@@ -1253,6 +1313,13 @@ private fun PdfThumbnailTile(
     }
 }
 
+// Computes deterministic initial page render width matching 100% zoom so pre-rendered page 0 hits LRU immediately
+private fun rememberBootPageWidthPx(context: android.content.Context): Int {
+    val metrics = context.resources.displayMetrics
+    val padPx = (metrics.density * 24f).toInt()
+    return (metrics.widthPixels - padPx).coerceIn(480, 1360)
+}
+
 @Composable
 private fun PdfPageCard(
     session: PdfSession,
@@ -1271,6 +1338,14 @@ private fun PdfPageCard(
     val cacheKey = "${pageIndex}_$targetWidthPx"
     var bitmap by remember(cacheKey) { mutableStateOf(cache.get(cacheKey)) }
     val colors = MaterialTheme.colorScheme
+    val bitmapAlpha by animateFloatAsState(
+        targetValue = if (bitmap != null) 1f else 0f,
+        animationSpec = tween(160),
+        label = "pdf_page_reveal"
+    )
+    val placeholderBg = remember(isDark) {
+        if (isDark) Color(0xFF1A2232) else Color(0xFFE9EFF6)
+    }
 
     LaunchedEffect(cacheKey, session) {
         if (bitmap != null || session.isClosed) return@LaunchedEffect
@@ -1323,7 +1398,7 @@ private fun PdfPageCard(
                     ambientColor = Color.Black.copy(alpha = if (isDark) 0.50f else 0.14f)
                 )
                 .clip(RoundedCornerShape(10.dp))
-                .background(paperBg)
+                .background(if (bitmap != null) paperBg else placeholderBg)
                 .graphicsLayer { rotationZ = rotationDegrees.toFloat() },
             contentAlignment = Alignment.Center
         ) {
@@ -1334,7 +1409,9 @@ private fun PdfPageCard(
                     contentDescription = "PDF Page ${pageIndex + 1}",
                     contentScale = ContentScale.FillWidth,
                     colorFilter = colorFilter,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { alpha = bitmapAlpha }
                 )
             } else {
                 Box(
@@ -1344,9 +1421,9 @@ private fun PdfPageCard(
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
-                        strokeWidth = 2.5.dp,
-                        color = OfficeTokens.DangerRed.copy(alpha = 0.75f)
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = OfficeTokens.DangerRed.copy(alpha = 0.65f)
                     )
                 }
             }

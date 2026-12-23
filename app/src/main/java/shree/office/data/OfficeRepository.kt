@@ -22,6 +22,7 @@ import shree.office.data.cache.ShreeCacheDatabase
 import shree.office.engine.DocxLoadChunk
 import shree.office.engine.OoxmlEngine
 import shree.office.model.*
+import shree.office.ui.theme.CustomDiyTheme
 import java.io.File
 
 // Local filesystem repository powering the Shree Office File Manager, Recents, Pinning, and Export/Import
@@ -130,6 +131,25 @@ class OfficeRepository(private val context: Context) {
     fun getThemePaletteId(): String = prefs.getString("theme_palette_id", "AURORA_MIST") ?: "AURORA_MIST"
     fun setThemePaletteId(id: String) { prefs.edit().putString("theme_palette_id", id).apply() }
 
+    // Persists up to 6 user-created DIY Solid/Gradient themes and active DIY theme ID
+    fun getCustomDiyThemes(): List<CustomDiyTheme> {
+        val raw = prefs.getString("custom_diy_themes_json", null) ?: return emptyList()
+        return runCatching {
+            json.decodeFromString<List<CustomDiyTheme>>(raw).take(6)
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomDiyThemes(themes: List<CustomDiyTheme>) {
+        val safe = themes.take(6)
+        prefs.edit().putString("custom_diy_themes_json", json.encodeToString(safe)).apply()
+    }
+
+    fun getActiveDiyThemeId(): String? = prefs.getString("active_diy_theme_id", null)?.takeIf { it.isNotBlank() }
+    fun setActiveDiyThemeId(id: String?) {
+        if (id.isNullOrBlank()) prefs.edit().remove("active_diy_theme_id").apply()
+        else prefs.edit().putString("active_diy_theme_id", id).apply()
+    }
+
     // Persists user choice across Essential, Advanced, and Custom suite modes
     fun getRibbonLayoutMode(): String = prefs.getString("ribbon_layout_mode", "ESSENTIAL") ?: "ESSENTIAL"
     fun setRibbonLayoutMode(mode: String) { prefs.edit().putString("ribbon_layout_mode", mode).apply() }
@@ -208,14 +228,14 @@ class OfficeRepository(private val context: Context) {
         prefs.edit().putBoolean("excel_double_tap_edit", enabled).apply()
     }
 
-    fun getExcelDoubleTapWindowMs(): Int = prefs.getInt("excel_double_tap_window_ms", 480).coerceIn(250, 800)
+    fun getExcelDoubleTapWindowMs(): Int = prefs.getInt("excel_double_tap_window_ms", 500).coerceIn(300, 1000)
     fun setExcelDoubleTapWindowMs(ms: Int) {
-        prefs.edit().putInt("excel_double_tap_window_ms", ms.coerceIn(250, 800)).apply()
+        prefs.edit().putInt("excel_double_tap_window_ms", ms.coerceIn(300, 1000)).apply()
     }
 
-    fun getExcelDelayedTapMs(): Int = prefs.getInt("excel_delayed_tap_ms", 420).coerceIn(0, 900)
+    fun getExcelDelayedTapMs(): Int = prefs.getInt("excel_delayed_tap_ms", 2000).coerceIn(500, 5000)
     fun setExcelDelayedTapMs(ms: Int) {
-        prefs.edit().putInt("excel_delayed_tap_ms", ms.coerceIn(0, 900)).apply()
+        prefs.edit().putInt("excel_delayed_tap_ms", ms.coerceIn(500, 5000)).apply()
     }
 
     // Persists overlay/popup background transparency (10%..90%) and high-contrast overlay text visuals
@@ -300,8 +320,49 @@ class OfficeRepository(private val context: Context) {
         return pinned
     }
 
+    // Persists user-configured max Recent Files display count (5, 10, 15, 25, 50)
+    fun getMaxRecentFiles(): Int = prefs.getInt("max_recent_files", 25).let {
+        if (it in listOf(5, 10, 15, 25, 50)) it else 25
+    }
+    fun setMaxRecentFiles(limit: Int) {
+        val safe = if (limit in listOf(5, 10, 15, 25, 50)) limit else 25
+        prefs.edit().putInt("max_recent_files", safe).apply()
+    }
+
+    // Paths removed from the Home Recents feed (files remain safely stored on disk in Folders)
+    fun getHiddenRecentPaths(): Set<String> =
+        prefs.getStringSet("hidden_recent_paths", emptySet()) ?: emptySet()
+
+    fun hideFromRecents(path: String) {
+        val next = getHiddenRecentPaths().toMutableSet()
+        if (next.add(path)) prefs.edit().putStringSet("hidden_recent_paths", next).apply()
+    }
+
+    fun unhideFromRecents(path: String) {
+        val cur = getHiddenRecentPaths()
+        if (path in cur) {
+            val next = cur.toMutableSet().apply { remove(path) }
+            prefs.edit().putStringSet("hidden_recent_paths", next).apply()
+        }
+    }
+
+    fun clearAllRecents(paths: Collection<String>) {
+        if (paths.isEmpty()) return
+        val next = getHiddenRecentPaths().toMutableSet().apply { addAll(paths) }
+        prefs.edit().putStringSet("hidden_recent_paths", next).apply()
+    }
+
+    fun restoreAllRecents() {
+        prefs.edit().remove("hidden_recent_paths").apply()
+    }
+
     private fun updatePinnedPathsOnMoveOrRename(oldFile: File, newFile: File) {
-        val current = getPinnedPaths()
+        updatePathPrefSetOnMoveOrRename("pinned_paths", oldFile, newFile)
+        updatePathPrefSetOnMoveOrRename("hidden_recent_paths", oldFile, newFile)
+    }
+
+    private fun updatePathPrefSetOnMoveOrRename(key: String, oldFile: File, newFile: File) {
+        val current = prefs.getStringSet(key, emptySet()) ?: emptySet()
         if (current.isEmpty()) return
         val oldPath = oldFile.absolutePath
         val newPath = newFile.absolutePath
@@ -314,18 +375,77 @@ class OfficeRepository(private val context: Context) {
                 else -> p
             }
         }
-        if (changed) prefs.edit().putStringSet("pinned_paths", updated).apply()
+        if (changed) prefs.edit().putStringSet(key, updated).apply()
     }
 
     private fun removePinnedPaths(targetFile: File) {
-        val current = getPinnedPaths()
+        removePathFromPrefSet("pinned_paths", targetFile)
+        removePathFromPrefSet("hidden_recent_paths", targetFile)
+    }
+
+    private fun removePathFromPrefSet(key: String, targetFile: File) {
+        val current = prefs.getStringSet(key, emptySet()) ?: emptySet()
         if (current.isEmpty()) return
         val targetPath = targetFile.absolutePath
         val prefix = targetPath + File.separator
         val updated = current.filterNotTo(LinkedHashSet()) { it == targetPath || it.startsWith(prefix) }
         if (updated.size != current.size) {
-            prefs.edit().putStringSet("pinned_paths", updated).apply()
+            prefs.edit().putStringSet(key, updated).apply()
         }
+    }
+
+    // Computes total app cache bytes on disk (mmap snapshots, media cache, export temp files, and Room parse cache)
+    fun computeCacheBytes(): Long {
+        fun dirSize(dir: File): Long {
+            if (!dir.exists()) return 0L
+            if (dir.isFile) return dir.length()
+            var sum = 0L
+            dir.listFiles()?.forEach { sum += dirSize(it) }
+            return sum
+        }
+        val fsCache = dirSize(context.cacheDir)
+        val roomCache = runCatching {
+            if (isOnMainThread()) 0L
+            else runBlocking(Dispatchers.IO) { (cacheRepository.getTotalCacheMb() * 1024f * 1024f).toLong() }
+        }.getOrDefault(0L)
+        return fsCache + roomCache
+    }
+
+    // Computes full StorageBreakdown from a list of all workspace FileEntry items
+    fun computeStorageBreakdown(allFiles: List<FileEntry>): StorageBreakdown {
+        var docs = 0L
+        var sheets = 0L
+        var slides = 0L
+        var pdfs = 0L
+        for (entry in allFiles) {
+            when (entry.type) {
+                OfficeFileType.DOC -> docs += entry.sizeBytes
+                OfficeFileType.SHEET -> sheets += entry.sizeBytes
+                OfficeFileType.SLIDE -> slides += entry.sizeBytes
+                OfficeFileType.PDF -> pdfs += entry.sizeBytes
+                null -> Unit
+            }
+        }
+        return StorageBreakdown(
+            docsBytes = docs,
+            sheetsBytes = sheets,
+            slidesBytes = slides,
+            pdfsBytes = pdfs,
+            cacheBytes = computeCacheBytes(),
+            totalFilesCount = allFiles.size
+        )
+    }
+
+    // Clears mmap snapshots, Room parse cache, DOCX media temp cache, and share export cache; returns freed bytes
+    fun clearAllCaches(): Long {
+        val before = computeCacheBytes()
+        runCatching { snapshotCache.clearAll() }
+        runCatching { runBlocking(Dispatchers.IO) { cacheRepository.clearAll() } }
+        listOf("docx_media", "exports", "pdf_cache").forEach { sub ->
+            runCatching { File(context.cacheDir, sub).deleteRecursively() }
+        }
+        val after = computeCacheBytes()
+        return (before - after).coerceAtLeast(0L)
     }
 
     // Lists all office files recursively across all folders sorted by most recently modified
