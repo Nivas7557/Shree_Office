@@ -596,6 +596,7 @@ private fun WsSheetsRowHeaderCell(
 @Composable
 internal fun WsSheetsCellsViewport(
     hScroll: ScrollState,
+    vScroll: ScrollState? = null,
     sheet: WsSheetData,
     evaluatedValues: Map<String, String>,
     pageSetup: WsPageSetup,
@@ -829,6 +830,8 @@ internal fun WsSheetsCellsViewport(
                 colLeftOffsetsDp = colLeftOffsetsDp,
                 rowTopOffsetsDp = rowTopOffsetsDp,
                 dashedEffect = dottedStroke,
+                hScroll = hScroll,
+                vScroll = vScroll,
                 canDragRange = onInsertFormulaCellRef != null &&
                     isInFormulaRefMode(liveFormulaText, isInlineEditing || isFormulaBarFocused, formulaCursorPos),
                 onResizeRange = { resizedRange ->
@@ -1110,6 +1113,7 @@ private fun WsSheetsGridCellItem(
     val isCheckbox = key in sheet.checkboxes
     val sparkData = sheet.sparklines[key]
     val validation = sheet.validations[key]
+    val keyboard = LocalSoftwareKeyboardController.current
 
     val effectiveRaw = if (isSelected) liveFormulaText else raw
     val evalVal = evaluatedValues[key]
@@ -1260,6 +1264,7 @@ private fun WsSheetsGridCellItem(
                                         tapTracker.lastCellKey = null
                                         tapTracker.lastUptimeMs = 0L
                                         onInsertFormulaCellRef?.invoke(key)
+                                        keyboard?.hide()
                                         if (isInlineEditing) {
                                             runCatching { inlineFocus.requestFocus() }
                                         }
@@ -1612,11 +1617,14 @@ private fun WsFormulaRefRangeOverlay(
     colLeftOffsetsDp: FloatArray,
     rowTopOffsetsDp: FloatArray,
     dashedEffect: PathEffect,
+    hScroll: ScrollState? = null,
+    vScroll: ScrollState? = null,
     canDragRange: Boolean,
     onResizeRange: (WsCellRange) -> Unit
 ) {
     if (visibleRows.isEmpty() || colLeftOffsetsDp.size < 2 || rowTopOffsetsDp.size < 2) return
     val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
     val maxRowIdx = visibleRowIndexMap.size - 1
     val safeCursor = formulaCursorPos.coerceIn(0, formulaText.length)
     val activeRef = remember(refs, safeCursor) {
@@ -1711,6 +1719,23 @@ private fun WsFormulaRefRangeOverlay(
                                 val top = rowTopOffsetsDp.getOrElse(vi) { 0f }
                                 val bot = rowTopOffsetsDp.getOrElse(vi + 1) { top }
                                 if (targetYDp >= (top + bot) / 2f) bestVisIdx = vi
+                            }
+                            // Smooth auto-scroll when drag handle approaches viewport horizontal edges
+                            if (hScroll != null) {
+                                val curScrollDp = with(density) { hScroll.value.toDp().value }
+                                if (targetXDp > curScrollDp + 260f) {
+                                    hScroll.dispatchRawDelta(28f)
+                                } else if (targetXDp < curScrollDp + 40f && hScroll.value > 0) {
+                                    hScroll.dispatchRawDelta(-28f)
+                                }
+                            }
+                            // Smooth auto-scroll when drag handle approaches visible row viewport bounds
+                            if (vScroll != null) {
+                                if (bestVisIdx >= visibleRows.size - 2) {
+                                    vScroll.dispatchRawDelta(32f)
+                                } else if (bestVisIdx <= 1 && vScroll.value > 0) {
+                                    vScroll.dispatchRawDelta(-32f)
+                                }
                             }
                             val bestRow = visibleRows.getOrElse(bestVisIdx) { latestAnchorRow }
                             val nextRange = WsCellRange(latestAnchorRow, latestAnchorCol, bestRow, bestCol).normalized()

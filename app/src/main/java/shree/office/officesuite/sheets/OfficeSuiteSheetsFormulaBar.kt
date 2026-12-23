@@ -269,6 +269,20 @@ fun WsFormulaBar(
             ) {
                 Icon(Icons.Outlined.Close, contentDescription = "Cancel", tint = p.textMuted, modifier = Modifier.size(15.dp))
             }
+            if (isRefModeActive) {
+                Box(
+                    Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp))
+                        .background(p.sheetsGreen.copy(alpha = 0.14f))
+                        .clickable {
+                            val newText = formulaText + ")"
+                            onFormulaChange(newText)
+                            onCursorPosChange?.invoke(newText.length)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(")", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
+                }
+            }
             Box(
                 Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCommit),
                 contentAlignment = Alignment.Center

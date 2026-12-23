@@ -257,6 +257,42 @@ enum class AppThemePalette(
         accentDark = Color(0xFFF472B6),
         accentLight = Color(0xFFBE185D),
         swatchStops = listOf(Color(0xFFFB7185), Color(0xFFD946EF), Color(0xFF6366F1))
+    ),
+    GOLDEN_EMBER(
+        label = "Golden Ember",
+        isGradient = true,
+        previewColorsDark = listOf(Color(0xFF281708), Color(0xFF331608), Color(0xFF1C0D26)),
+        previewColorsLight = listOf(Color(0xFFFFF3E0), Color(0xFFFFE7D6), Color(0xFFF6E8FF)),
+        accentDark = Color(0xFFF59E0B),
+        accentLight = Color(0xFFD97706),
+        swatchStops = listOf(Color(0xFFF59E0B), Color(0xFFEF4444), Color(0xFF8B5CF6))
+    ),
+    ELECTRIC_INDIGO(
+        label = "Electric Indigo",
+        isGradient = true,
+        previewColorsDark = listOf(Color(0xFF0F172A), Color(0xFF1E1B4B), Color(0xFF2E1065)),
+        previewColorsLight = listOf(Color(0xFFEEF2FF), Color(0xFFE0E7FF), Color(0xFFF3E8FF)),
+        accentDark = Color(0xFF818CF8),
+        accentLight = Color(0xFF4F46E5),
+        swatchStops = listOf(Color(0xFF6366F1), Color(0xFFA855F7), Color(0xFFEC4899))
+    ),
+    EMERALD_MATRIX(
+        label = "Emerald Matrix",
+        isGradient = true,
+        previewColorsDark = listOf(Color(0xFF062016), Color(0xFF062E25), Color(0xFF061E2E)),
+        previewColorsLight = listOf(Color(0xFFD1FAE5), Color(0xFFCCFBF1), Color(0xFFE0F2FE)),
+        accentDark = Color(0xFF34D399),
+        accentLight = Color(0xFF059669),
+        swatchStops = listOf(Color(0xFF10B981), Color(0xFF14B8A6), Color(0xFF0EA5E9))
+    ),
+    TITANIUM_SLATE(
+        label = "Titanium Slate",
+        isGradient = true,
+        previewColorsDark = listOf(Color(0xFF1E293B), Color(0xFF111827), Color(0xFF1E1E2F)),
+        previewColorsLight = listOf(Color(0xFFF1F5F9), Color(0xFFE2E8F0), Color(0xFFECEEF8)),
+        accentDark = Color(0xFF94A3B8),
+        accentLight = Color(0xFF475569),
+        swatchStops = listOf(Color(0xFF64748B), Color(0xFF475569), Color(0xFF334155))
     );
 
     companion object {

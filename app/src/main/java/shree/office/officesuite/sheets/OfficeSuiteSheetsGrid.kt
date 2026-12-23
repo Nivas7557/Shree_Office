@@ -1035,6 +1035,7 @@ fun WsSheetsGrid(
                         }
                         WsSheetsCellsViewport(
                             hScroll = hScroll,
+                            vScroll = vScroll,
                             sheet = sheet,
                             evaluatedValues = evaluatedValues,
                             pageSetup = pageSetup,

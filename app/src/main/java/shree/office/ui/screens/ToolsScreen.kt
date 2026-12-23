@@ -1897,7 +1897,7 @@ private fun ToolsPalettesAndDiySection(
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                listOf(false to "Solid (6)", true to "Gradient (8)").forEach { (isGrad, label) ->
+                listOf(false to "Solid (6)", true to "Gradient (12)").forEach { (isGrad, label) ->
                     val active = paletteCategoryGradient == isGrad
                     Text(
                         text = label,

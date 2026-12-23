@@ -77,6 +77,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -85,6 +87,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.zIndex
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -210,6 +220,12 @@ fun PdfViewerArea(
     var showActionsMenu by remember { mutableStateOf(false) }
     var showJumpDialog by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var isSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchMatches by remember { mutableStateOf<List<PdfSearchHit>>(emptyList()) }
+    var activeMatchIndex by remember { mutableIntStateOf(0) }
+    var isSearching by remember { mutableStateOf(false) }
+    var extractedPageTexts by remember(file.absolutePath) { mutableStateOf<List<String>>(emptyList()) }
 
     var pageCount by remember { mutableIntStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -403,6 +419,51 @@ fun PdfViewerArea(
         livePinchScale = 1f
     }
 
+    LaunchedEffect(file.absolutePath, pageCount) {
+        if (pageCount > 0) {
+            withContext(Dispatchers.IO) {
+                extractedPageTexts = PdfTextSearchEngine.extractPageTexts(file, pageCount)
+            }
+        }
+    }
+
+    LaunchedEffect(searchQuery, extractedPageTexts) {
+        val q = searchQuery.trim()
+        if (q.isBlank() || extractedPageTexts.isEmpty()) {
+            searchMatches = emptyList()
+            activeMatchIndex = 0
+            isSearching = false
+            return@LaunchedEffect
+        }
+        isSearching = true
+        kotlinx.coroutines.delay(200)
+        val hits = withContext(Dispatchers.IO) {
+            val qLower = q.lowercase()
+            val list = mutableListOf<PdfSearchHit>()
+            extractedPageTexts.forEachIndexed { pageIdx, txt ->
+                if (txt.contains(qLower, ignoreCase = true)) {
+                    val idx = txt.indexOf(qLower, ignoreCase = true)
+                    val s = (idx - 15).coerceAtLeast(0)
+                    val e = (idx + qLower.length + 20).coerceAtMost(txt.length)
+                    list.add(PdfSearchHit(pageIndex = pageIdx, snippet = txt.substring(s, e)))
+                }
+            }
+            if (list.isEmpty() && q.all { it.isDigit() }) {
+                val p = q.toIntOrNull()
+                if (p != null && p in 1..pageCount) {
+                    list.add(PdfSearchHit(pageIndex = p - 1, snippet = "Page $p"))
+                }
+            }
+            list
+        }
+        searchMatches = hits
+        activeMatchIndex = 0
+        isSearching = false
+        if (hits.isNotEmpty()) {
+            jumpToPage(hits[0].pageIndex + 1)
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -529,24 +590,134 @@ fun PdfViewerArea(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         items(count = pageCount, key = { it }) { pageIndex ->
-                            PdfPageCard(
-                                session = activeSession,
-                                pageIndex = pageIndex,
-                                totalPages = pageCount,
-                                targetWidthPx = targetPageWidthPx,
-                                rotationDegrees = rotationDegrees,
-                                cache = bitmapCache,
-                                colorFilter = activeColorFilter,
-                                paperBg = paperBg,
-                                pageWidthDp = pageWidthDp,
-                                isDark = crystal.isDark,
-                                knownMetrics = pageMetricsMap[pageIndex] ?: pageMetricsMap[0],
-                                onMetricsMeasured = { m ->
-                                    if (pageMetricsMap[pageIndex] == null) {
-                                        pageMetricsMap[pageIndex] = m
+                            val matchOnPage = searchMatches.filter { it.pageIndex == pageIndex }
+                            Box(contentAlignment = Alignment.TopCenter) {
+                                PdfPageCard(
+                                    session = activeSession,
+                                    pageIndex = pageIndex,
+                                    totalPages = pageCount,
+                                    targetWidthPx = targetPageWidthPx,
+                                    rotationDegrees = rotationDegrees,
+                                    cache = bitmapCache,
+                                    colorFilter = activeColorFilter,
+                                    paperBg = paperBg,
+                                    pageWidthDp = pageWidthDp,
+                                    isDark = crystal.isDark,
+                                    knownMetrics = pageMetricsMap[pageIndex] ?: pageMetricsMap[0],
+                                    onMetricsMeasured = { m ->
+                                        if (pageMetricsMap[pageIndex] == null) {
+                                            pageMetricsMap[pageIndex] = m
+                                        }
+                                    }
+                                )
+                                if (matchOnPage.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = crystal.popoverBg,
+                                        border = BorderStroke(1.dp, crystal.accent.copy(alpha = 0.8f)),
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier.padding(top = 8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Default.Search, contentDescription = null, tint = crystal.accent, modifier = Modifier.size(13.dp))
+                                            Text(
+                                                text = "${matchOnPage.size} match(es)",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = crystal.accent
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // Floating Frosted Crystal Document Search Bar
+                AnimatedVisibility(
+                    visible = isSearchOpen,
+                    enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp, start = 12.dp, end = 12.dp).zIndex(25f)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = crystal.popoverBg,
+                        shadowElevation = 14.dp,
+                        border = BorderStroke(1.dp, crystal.hairlineBorder),
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = "Search", tint = crystal.accent, modifier = Modifier.size(20.dp))
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(fontSize = 14.sp, color = colors.onSurface, fontWeight = FontWeight.Medium),
+                                cursorBrush = SolidColor(crystal.accent),
+                                modifier = Modifier.weight(1f),
+                                decorationBox = { innerTextField ->
+                                    if (searchQuery.isEmpty()) {
+                                        Text("Find in document…", fontSize = 14.sp, color = colors.onSurfaceVariant.copy(alpha = 0.7f))
+                                    }
+                                    innerTextField()
+                                }
                             )
+                            if (searchQuery.isNotEmpty()) {
+                                if (isSearching) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp), color = crystal.accent)
+                                } else if (searchMatches.isNotEmpty()) {
+                                    Text(
+                                        text = "${activeMatchIndex + 1}/${searchMatches.size}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = crystal.accent
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            if (searchMatches.isNotEmpty()) {
+                                                activeMatchIndex = if (activeMatchIndex > 0) activeMatchIndex - 1 else searchMatches.size - 1
+                                                jumpToPage(searchMatches[activeMatchIndex].pageIndex + 1)
+                                            }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous match", tint = colors.onSurface)
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (searchMatches.isNotEmpty()) {
+                                                activeMatchIndex = (activeMatchIndex + 1) % searchMatches.size
+                                                jumpToPage(searchMatches[activeMatchIndex].pageIndex + 1)
+                                            }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next match", tint = colors.onSurface)
+                                    }
+                                } else {
+                                    Text("0 matches", fontSize = 11.5.sp, color = colors.onSurfaceVariant)
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    isSearchOpen = false
+                                    searchQuery = ""
+                                    searchMatches = emptyList()
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close search", tint = colors.onSurfaceVariant)
+                            }
                         }
                     }
                 }
@@ -650,7 +821,16 @@ fun PdfViewerArea(
                             ) {
                                 PdfMenuRow(
                                     icon = Icons.Default.Search,
-                                    label = "Find / Go to Page",
+                                    label = "Find in Document",
+                                    tint = colors.onSurface,
+                                    tag = "pdf_menu_search_btn"
+                                ) {
+                                    showActionsMenu = false
+                                    isSearchOpen = true
+                                }
+                                PdfMenuRow(
+                                    icon = Icons.AutoMirrored.Filled.MenuBook,
+                                    label = "Go to Page",
                                     tint = colors.onSurface,
                                     tag = "pdf_menu_jump_btn"
                                 ) {
@@ -891,25 +1071,55 @@ fun PdfViewerArea(
         }
     }
 
-    // Jump to Page modal with live slider
+    // Theme-based Frosted Crystal Jump to Page dialog
     if (showJumpDialog && pageCount > 0) {
         var sliderVal by remember(showJumpDialog) { mutableFloatStateOf(currentPageIndex.toFloat()) }
-        AlertDialog(
-            onDismissRequest = { showJumpDialog = false },
-            title = { Text("Go to Page", fontWeight = FontWeight.Bold) },
-            text = {
+        Dialog(onDismissRequest = { showJumpDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = crystal.popoverBg,
+                shadowElevation = 18.dp,
+                border = BorderStroke(1.dp, crystal.hairlineBorder),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 380.dp)
+            ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Text(
-                        text = "Page ${sliderVal.roundToInt()} of $pageCount",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = JetBrainsMonoFamily,
-                        color = OfficeTokens.DangerRed
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(crystal.accent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.MenuBook,
+                                contentDescription = null,
+                                tint = crystal.accent,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Go to Page",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "Page ${sliderVal.roundToInt()} of $pageCount",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = JetBrainsMonoFamily,
+                                color = crystal.accent
+                            )
+                        }
+                    }
                     if (pageCount > 1) {
                         Slider(
                             value = sliderVal,
@@ -917,28 +1127,41 @@ fun PdfViewerArea(
                             valueRange = 1f..pageCount.toFloat(),
                             steps = (pageCount - 2).coerceAtLeast(0),
                             colors = SliderDefaults.colors(
-                                thumbColor = OfficeTokens.DangerRed,
-                                activeTrackColor = OfficeTokens.DangerRed
+                                thumbColor = crystal.accent,
+                                activeTrackColor = crystal.accent
                             )
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { showJumpDialog = false },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text("Cancel", color = colors.onSurfaceVariant, fontWeight = FontWeight.Medium)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                jumpToPage(sliderVal.roundToInt())
+                                showJumpDialog = false
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = crystal.accent, contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text("Go", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    jumpToPage(sliderVal.roundToInt())
-                    showJumpDialog = false
-                }) {
-                    Text("Go", fontWeight = FontWeight.Bold, color = OfficeTokens.DangerRed)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showJumpDialog = false }) { Text("Cancel") }
             }
-        )
+        }
     }
 
-    // PDF Document Info dialog
+    // Theme-based Frosted Crystal Document Info dialog
     if (showInfoDialog) {
         val firstPage = pageMetricsMap[0]
         val dimText = if (firstPage != null) {
@@ -946,38 +1169,68 @@ fun PdfViewerArea(
             val hMm = (firstPage.heightPt * 25.4 / 72.0).roundToInt()
             "${firstPage.widthPt} × ${firstPage.heightPt} pt ($wMm × $hMm mm)"
         } else "Standard PDF"
-        AlertDialog(
-            onDismissRequest = { showInfoDialog = false },
-            icon = {
-                Icon(
-                    Icons.Default.PictureAsPdf,
-                    contentDescription = null,
-                    tint = OfficeTokens.DangerRed
-                )
-            },
-            title = {
-                Text(
-                    text = title,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PdfInfoRow("Format", "PDF Document (.pdf)")
-                    PdfInfoRow("Pages", pageCount.toString())
-                    PdfInfoRow("File Size", fileSizeLabel)
-                    PdfInfoRow("Page Size", dimText)
-                    PdfInfoRow("Reading Mode", readMode.label)
-                    PdfInfoRow("Zoom", "$effectiveZoomPct%")
-                    PdfInfoRow("Rotation", "$rotationDegrees°")
+        Dialog(onDismissRequest = { showInfoDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = crystal.popoverBg,
+                shadowElevation = 18.dp,
+                border = BorderStroke(1.dp, crystal.hairlineBorder),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 400.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(crystal.accent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.PictureAsPdf,
+                                contentDescription = null,
+                                tint = crystal.accent,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Text(
+                            text = title,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = colors.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PdfInfoRow("Format", "PDF Document (.pdf)")
+                        PdfInfoRow("Pages", pageCount.toString())
+                        PdfInfoRow("File Size", fileSizeLabel)
+                        PdfInfoRow("Page Size", dimText)
+                        PdfInfoRow("Reading Mode", readMode.label)
+                        PdfInfoRow("Zoom", "$effectiveZoomPct%")
+                        PdfInfoRow("Rotation", "$rotationDegrees°")
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Button(
+                            onClick = { showInfoDialog = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = crystal.accent, contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text("Done", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showInfoDialog = false }) { Text("Done") }
             }
-        )
+        }
     }
 }
 
@@ -1436,5 +1689,90 @@ private fun PdfPageCard(
                 color = colors.onSurfaceVariant.copy(alpha = 0.58f)
             )
         }
+    }
+}
+
+internal data class PdfSearchHit(
+    val pageIndex: Int,
+    val snippet: String
+)
+
+internal object PdfTextSearchEngine {
+    fun extractPageTexts(file: java.io.File, maxPages: Int): List<String> {
+        val results = mutableListOf<String>()
+        try {
+            if (!file.exists()) return emptyList()
+            val bytes = file.readBytes()
+            var searchPos = 0
+            val extracted = mutableListOf<String>()
+            while (searchPos < bytes.size - 10 && extracted.size < maxPages * 3) {
+                val sIdx = findBytes(bytes, "stream".toByteArray(), searchPos)
+                if (sIdx == -1) break
+                val eIdx = findBytes(bytes, "endstream".toByteArray(), sIdx + 6)
+                if (eIdx == -1) break
+                val headStart = (sIdx - 120).coerceAtLeast(0)
+                val headStr = String(bytes, headStart, sIdx - headStart, Charsets.ISO_8859_1)
+                val isFlate = headStr.contains("/FlateDecode")
+                var cStart = sIdx + 6
+                if (cStart < bytes.size && bytes[cStart] == '\r'.code.toByte()) cStart++
+                if (cStart < bytes.size && bytes[cStart] == '\n'.code.toByte()) cStart++
+                val len = eIdx - cStart
+                if (len > 0 && cStart + len <= bytes.size) {
+                    val rawStr = if (isFlate) {
+                        try {
+                            val inf = java.util.zip.Inflater()
+                            inf.setInput(bytes, cStart, len)
+                            val buf = ByteArray(4096)
+                            val out = java.io.ByteArrayOutputStream()
+                            while (!inf.finished()) {
+                                val c = inf.inflate(buf)
+                                if (c == 0 && inf.needsInput()) break
+                                out.write(buf, 0, c)
+                            }
+                            inf.end()
+                            String(out.toByteArray(), Charsets.UTF_8)
+                        } catch (_: Exception) {
+                            String(bytes, cStart, len, Charsets.ISO_8859_1)
+                        }
+                    } else {
+                        String(bytes, cStart, len, Charsets.ISO_8859_1)
+                    }
+                    val pageTxt = extractStringsFromPdf(rawStr)
+                    if (pageTxt.isNotBlank()) extracted.add(pageTxt)
+                }
+                searchPos = eIdx + 9
+            }
+            val count = maxPages.coerceAtLeast(1)
+            for (i in 0 until count) {
+                results.add(if (extracted.isNotEmpty()) extracted[i % extracted.size] else "")
+            }
+        } catch (_: Exception) {}
+        while (results.size < maxPages) results.add("")
+        return results
+    }
+
+    private fun findBytes(src: ByteArray, tgt: ByteArray, start: Int): Int {
+        if (tgt.isEmpty() || start < 0) return -1
+        for (i in start..(src.size - tgt.size)) {
+            var m = true
+            for (j in tgt.indices) {
+                if (src[i + j] != tgt[j]) { m = false; break }
+            }
+            if (m) return i
+        }
+        return -1
+    }
+
+    private fun extractStringsFromPdf(content: String): String {
+        val sb = StringBuilder()
+        val tj = Regex("""\((.*?)\)\s*Tj""")
+        tj.findAll(content).forEach { sb.append(it.groupValues[1]).append(" ") }
+        val tjArr = Regex("""\[(.*?)\]\s*TJ""")
+        tjArr.findAll(content).forEach { m ->
+            val inner = m.groupValues[1]
+            Regex("""\((.*?)\)""").findAll(inner).forEach { sb.append(it.groupValues[1]) }
+            sb.append(" ")
+        }
+        return sb.toString()
     }
 }

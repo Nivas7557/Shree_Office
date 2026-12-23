@@ -283,7 +283,11 @@ private fun WsSheetsGridSection(
     val refModeActive = remember(bridge.formulaText, bridge.isInlineEditing, bridge.isFormulaBarFocused, bridge.formulaCursorPos) {
         isInFormulaRefMode(bridge.formulaText, bridge.isInlineEditing || bridge.isFormulaBarFocused, bridge.formulaCursorPos)
     }
-    val activeAddress = bridge.selectedCellRange?.takeUnless { it.isSingleCell }?.formatRef() ?: selectedKey
+    val activeAddress = if (bridge.isInlineEditing || bridge.isFormulaBarFocused) {
+        bridge.editingTargetKey
+    } else {
+        bridge.selectedCellRange?.takeUnless { it.isSingleCell }?.formatRef() ?: selectedKey
+    }
 
     Column(modifier = modifier) {
         WsFormulaBar(
@@ -336,6 +340,8 @@ private fun WsSheetsGridSection(
             onStartInlineEdit = { r, c ->
                 if (bridge.onGuardEditable()) {
                     bridge.onSelectCell(r, c)
+                    bridge.editingTargetRow = r
+                    bridge.editingTargetCol = c
                     bridge.onSetIsFormulaBarFocused(false)
                     bridge.onSetIsInlineEditing(true)
                 } else {
@@ -344,9 +350,11 @@ private fun WsSheetsGridSection(
             },
             onInlineTextChange = bridge.onSetFormulaText,
             onCommitInlineEdit = {
+                val tR = bridge.editingTargetRow
+                val tC = bridge.editingTargetCol
                 bridge.onCommitPendingCell()
                 val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
-                bridge.onSelectCell((bridge.selectedRow + 1).coerceAtMost(maxR), bridge.selectedCol)
+                bridge.onSelectCell((tR + 1).coerceAtMost(maxR), tC)
             },
             onSetCellValueDirect = { r, c, v ->
                 if (!bridge.onGuardEditable()) return@WsSheetsGrid
