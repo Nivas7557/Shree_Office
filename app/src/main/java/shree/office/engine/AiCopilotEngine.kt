@@ -278,10 +278,12 @@ object AiCopilotEngine {
             val sysPrompt = "You are Shree Office Writer Copilot. Respond cleanly with ready-to-insert document text matching the user's language (English, Telugu, or Tanglish). ${styleInstruction(cfg)}"
             val fullPrompt = if (documentText.isBlank()) prompt else "$prompt\n\nDocument:\n${documentText.take(6500)}"
             val remote = callOpenAiCompatibleApi(cfg, sysPrompt, fullPrompt, temperature = resolveTemperature(cfg))
+            val directDocAction = detectDirectDocAction(prompt)
             if (remote.isSuccess) {
                 return AiReply(
                     text = remote.getOrThrow(),
-                    sourceTierLabel = "✨ Cloud (${cfg.preset.displayName} • ${cfg.modelId})"
+                    sourceTierLabel = "✨ Cloud (${cfg.preset.displayName} • ${cfg.modelId})",
+                    suggestedDocAction = directDocAction
                 )
             } else {
                 val reason = remote.exceptionOrNull()?.message ?: "Connection failed"
@@ -572,6 +574,36 @@ object AiCopilotEngine {
         // 7. Direct Intent: Clear Format
         if (anyKeyword(q, "clear format", "clear formatting", "ఫార్మాట్ క్లియర్", "ఫార్మాటింగ్ క్లియర్", "format remove")) {
             return AiSheetAction.ClearFormat("Clear Formatting")
+        }
+
+        return null
+    }
+
+    // Direct Intent detector for Word documents (Insert Table, Page Break, Clear Formatting)
+    fun detectDirectDocAction(prompt: String): AiDocAction? {
+        val q = prompt.lowercase(Locale.US).trim()
+        if (q.isEmpty()) return null
+
+        // 1. Table Intent (e.g., "insert 3x4 table", "table pettu", "టేబుల్ యాడ్ చెయ్యి")
+        if (anyKeyword(q, "table", "టేబుల్", "tabular", "గ్రిడ్")) {
+            val dimensions = Regex("""(\d+)\s*(?:x|by|\*|×|కాలమ్స్?|రోస్?)\s*(\d+)""").find(q)
+            val rows = dimensions?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 20)
+                ?: Regex("""(\d+)\s*(?:rows?|రో|రోలు)""").find(q)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 20)
+                ?: 3
+            val cols = dimensions?.groupValues?.get(2)?.toIntOrNull()?.coerceIn(1, 10)
+                ?: Regex("""(\d+)\s*(?:cols?|columns?|కాలమ్|కాలమ్స్)""").find(q)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 10)
+                ?: 3
+            return AiDocAction.InsertTable(rows, cols, "Insert ${rows}×${cols} Table")
+        }
+
+        // 2. Page Break Intent
+        if (anyKeyword(q, "page break", "పేజ్ బ్రేక్", "పేజీ విభజన", "break", "new page", "కొత్త పేజీ")) {
+            return AiDocAction.InsertPageBreak("Insert Page Break")
+        }
+
+        // 3. Clear Formatting Intent
+        if (anyKeyword(q, "clear format", "clear formatting", "ఫార్మాట్ క్లియర్", "ఫార్మాటింగ్ క్లియర్", "format remove", "remove styling")) {
+            return AiDocAction.ClearFormatting("Clear Formatting")
         }
 
         return null

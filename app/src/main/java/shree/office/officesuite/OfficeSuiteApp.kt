@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -524,51 +525,9 @@ fun OfficeSuiteEditorHost(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(palette.chromeBrush)
+                    .statusBarsPadding()
                     .imePadding()
             ) {
-                WsOpenTabsBar(
-                    openTabs = openTabs,
-                    activeTabId = activeTab.tabId,
-                    onHomeClick = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onHomeClick() },
-                    onSelectTab = { targetId -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSelectTab(targetId) },
-                    onCloseTab = onCloseTab,
-                    onCreateNew = { type -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onCreateNew(type) }
-                )
-
-                if (activeSuite != WsSuiteApp.PDF) {
-                    WsQuickAccessBar(
-                        autoSave = autoSave,
-                        canUndo = activeTab.undoStack.isNotEmpty(),
-                        canRedo = activeTab.redoStack.isNotEmpty(),
-                        isDark = isDark,
-                        onToggleAutoSave = { onToggleAutoSave(); toast(if (!autoSave) "AutoSave On" else "AutoSave Off") },
-                        onUndo = { onUndo(); if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.customStatusMsg = "Undone" },
-                        onRedo = { onRedo(); if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.customStatusMsg = "Redone" },
-                        onSave = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
-                        onPrint = { showPrintPreview = true },
-                        onComments = {
-                            when (activeSuite) {
-                                WsSuiteApp.SHEETS -> { commentTargetKey = sheetsBridge.selectedKey; showCommentDialog = true }
-                                WsSuiteApp.WRITER -> { writerBridge.writerDialog = "ADD_COMMENT" }
-                                WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
-                                WsSuiteApp.PDF -> Unit
-                            }
-                        },
-                        onToggleDark = onToggleDark,
-                        onShare = onShare,
-                        onShareFile = onShareFile,
-                        onOpenExportOptions = if (activeSuite == WsSuiteApp.WRITER) ({ showDocExportDialog = true }) else null,
-                        onSearch = {
-                            when (activeSuite) {
-                                WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
-                                WsSuiteApp.WRITER -> { writerBridge.writerDialog = "FIND" }
-                                WsSuiteApp.SLIDES -> showSlideSearchDialog = true
-                                WsSuiteApp.PDF -> Unit
-                            }
-                        }
-                    )
-                }
-
                 // Keep the live workspace mounted even when the left-side File overlay drawer opens
                 AnimatedContent(
                     targetState = activeTab.tabId,
@@ -614,6 +573,49 @@ fun OfficeSuiteEditorHost(
                         }
                     }
                 }
+
+                // Compact Quick Access Toolbar (AutoSave, Undo, Redo, Save, Print, Comments, Theme, Search)
+                // Positioned right above the bottom tabs bar
+                if (activeSuite != WsSuiteApp.PDF) {
+                    WsQuickAccessBar(
+                        autoSave = autoSave,
+                        canUndo = activeTab.undoStack.isNotEmpty(),
+                        canRedo = activeTab.redoStack.isNotEmpty(),
+                        isDark = isDark,
+                        onToggleAutoSave = { onToggleAutoSave(); toast(if (!autoSave) "AutoSave On" else "AutoSave Off") },
+                        onUndo = { onUndo(); if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.customStatusMsg = "Undone" },
+                        onRedo = { onRedo(); if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.customStatusMsg = "Redone" },
+                        onSave = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
+                        onPrint = { showPrintPreview = true },
+                        onComments = {
+                            when (activeSuite) {
+                                WsSuiteApp.SHEETS -> { commentTargetKey = sheetsBridge.selectedKey; showCommentDialog = true }
+                                WsSuiteApp.WRITER -> { writerBridge.writerDialog = "ADD_COMMENT" }
+                                WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
+                                WsSuiteApp.PDF -> Unit
+                            }
+                        },
+                        onToggleDark = onToggleDark,
+                        onSearch = {
+                            when (activeSuite) {
+                                WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
+                                WsSuiteApp.WRITER -> { writerBridge.writerDialog = "FIND" }
+                                WsSuiteApp.SLIDES -> showSlideSearchDialog = true
+                                WsSuiteApp.PDF -> Unit
+                            }
+                        }
+                    )
+                }
+
+                // Bottom-most Open Tabs Bar (Home button, Open Tab pills with suite badges, `+` new tab)
+                WsOpenTabsBar(
+                    openTabs = openTabs,
+                    activeTabId = activeTab.tabId,
+                    onHomeClick = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onHomeClick() },
+                    onSelectTab = { targetId -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSelectTab(targetId) },
+                    onCloseTab = onCloseTab,
+                    onCreateNew = { type -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onCreateNew(type) }
+                )
             }
 
             // Dimmed scrim over live editor + slide-in left-side File overlay drawer
@@ -1263,6 +1265,7 @@ fun OfficeSuiteEditorHost(
                             if (sheetsBridge.guardEditable()) {
                                 sheetsBridge.formulaText = formula
                                 sheetsBridge.commitPendingCell()
+                                showAiCopilot = false
                                 toast("Inserted $formula")
                             }
                         },
@@ -1273,6 +1276,7 @@ fun OfficeSuiteEditorHost(
                                         sheetsBridge.mutateSheet {
                                             it.copy(hasFilter = true, filterHeaderRow = action.headerRow)
                                         }
+                                        showAiCopilot = false
                                         toast("Applied AutoFilter at Row ${action.headerRow + 1} ⚡")
                                     }
                                     is AiSheetAction.StyleRow -> {
@@ -1293,30 +1297,35 @@ fun OfficeSuiteEditorHost(
                                             }
                                             s.copy(styles = updatedStyles)
                                         }
+                                        showAiCopilot = false
                                         toast("Styled Row ${action.rowIndex + 1} ⚡")
                                     }
                                     is AiSheetAction.InsertRows -> {
                                         sheetsBridge.mutateSheet {
                                             it.insertRowsAt(action.atRow, action.count)
                                         }
+                                        showAiCopilot = false
                                         toast("Inserted ${action.count} rows at Row ${action.atRow + 1} ⚡")
                                     }
                                     is AiSheetAction.InsertCols -> {
                                         sheetsBridge.mutateSheet {
                                             it.insertColsAt(action.atCol, action.count)
                                         }
+                                        showAiCopilot = false
                                         toast("Inserted ${action.count} columns ⚡")
                                     }
                                     is AiSheetAction.DeleteRows -> {
                                         sheetsBridge.mutateSheet {
                                             it.deleteRowRange(action.range)
                                         }
+                                        showAiCopilot = false
                                         toast("Deleted rows ⚡")
                                     }
                                     is AiSheetAction.DeleteCols -> {
                                         sheetsBridge.mutateSheet {
                                             it.deleteColRange(action.range)
                                         }
+                                        showAiCopilot = false
                                         toast("Deleted columns ⚡")
                                     }
                                     is AiSheetAction.SortColumn -> {
@@ -1324,18 +1333,21 @@ fun OfficeSuiteEditorHost(
                                         sheetsBridge.mutateSheet {
                                             it.sortByColumn(action.colIndex, action.ascending)
                                         }
+                                        showAiCopilot = false
                                         toast("Sorted column $colName ⚡")
                                     }
                                     is AiSheetAction.AutoFit -> {
                                         sheetsBridge.mutateSheet {
                                             if (action.isCol) it.autoFitCol(action.index) else it.autoFitRow(action.index)
                                         }
+                                        showAiCopilot = false
                                         toast("AutoFit applied ⚡")
                                     }
                                     is AiSheetAction.ClearFormat -> {
                                         sheetsBridge.mutateSheet {
                                             it.copy(styles = emptyMap())
                                         }
+                                        showAiCopilot = false
                                         toast("Cleared formatting ⚡")
                                     }
                                 }
@@ -1350,53 +1362,69 @@ fun OfficeSuiteEditorHost(
 
                 WsSuiteApp.WRITER -> {
                     val copilotDoc = writerBridge.doc
-                    val copilotIdx = writerBridge.safeBlockIndex
                     val plainText = remember(copilotDoc.blocks) {
                         copilotDoc.blocks.joinToString("\n") { it.text }
                     }
                     DocsAiCopilotDialog(
                         documentText = plainText,
                         onInsertText = { generated ->
+                            val currentIdx = writerBridge.safeBlockIndex
+                            val parsedBlocks = parseAiGeneratedTextToBlocks(generated)
                             writerBridge.mutateDoc("Inserted AI content") { d ->
                                 val list = d.blocks.toMutableList()
-                                list.add((copilotIdx + 1).coerceIn(0, list.size), DocBlock(text = generated))
+                                val insertAt = (currentIdx + 1).coerceIn(0, list.size)
+                                list.addAll(insertAt, parsedBlocks)
                                 d.copy(blocks = list)
                             }
-                            writerBridge.activeBlockIndex = copilotIdx + 1
-                            toast("Inserted AI text")
+                            writerBridge.activeBlockIndex = (currentIdx + parsedBlocks.size).coerceAtLeast(0)
+                            showAiCopilot = false
+                            toast("Inserted ${parsedBlocks.size} paragraphs ⚡")
                         },
                         onReplaceBlock = { generated ->
+                            val currentIdx = writerBridge.safeBlockIndex
+                            val parsedBlocks = parseAiGeneratedTextToBlocks(generated)
                             writerBridge.mutateDoc("Replaced block with AI text") { d ->
                                 val list = d.blocks.toMutableList()
-                                if (list.isNotEmpty()) list[copilotIdx] = list[copilotIdx].copy(text = generated)
+                                if (list.isNotEmpty() && currentIdx in list.indices) {
+                                    list.removeAt(currentIdx)
+                                    list.addAll(currentIdx, parsedBlocks)
+                                } else {
+                                    list.addAll(parsedBlocks)
+                                }
                                 d.copy(blocks = list)
                             }
-                            toast("Updated paragraph")
+                            writerBridge.activeBlockIndex = currentIdx
+                            showAiCopilot = false
+                            toast("Updated paragraph ⚡")
                         },
                         onGenerateSlidesDeck = {
                             val deck = AiCopilotEngine.convertDocBlocksToSlideDeck(activeTab.fileEntry.title, copilotDoc.blocks)
                             onCreateSlidesDeck("${activeTab.fileEntry.title} Deck", deck)
+                            showAiCopilot = false
                             toast("Generated Slides deck")
                         },
                         onExecuteDocAction = { docAction ->
+                            val currentIdx = writerBridge.safeBlockIndex
                             when (docAction) {
                                 is AiDocAction.InsertTable -> {
                                     writerBridge.mutateDoc("Inserted ${docAction.rows}×${docAction.cols} table") { d ->
                                         val list = d.blocks.toMutableList()
                                         val emptyTable = List(docAction.rows) { List(docAction.cols) { "" } }
-                                        list.add((copilotIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.TABLE, tableRows = emptyTable))
+                                        list.add((currentIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.TABLE, tableRows = emptyTable))
                                         d.copy(blocks = list)
                                     }
-                                    writerBridge.activeBlockIndex = copilotIdx + 1
+                                    writerBridge.activeBlockIndex = currentIdx + 1
+                                    showAiCopilot = false
                                     toast("Inserted ${docAction.rows}×${docAction.cols} Table ⚡")
                                 }
                                 is AiDocAction.InsertPageBreak -> {
                                     writerBridge.mutateDoc("Inserted page break") { d ->
                                         val list = d.blocks.toMutableList()
-                                        list.add((copilotIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.PAGE_BREAK))
+                                        list.add((currentIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.PAGE_BREAK))
                                         d.copy(blocks = list)
                                     }
-                                    writerBridge.activeBlockIndex = copilotIdx + 1
+                                    writerBridge.activeBlockIndex = currentIdx + 1
+                                    showAiCopilot = false
                                     toast("Inserted Page Break ⚡")
                                 }
                                 is AiDocAction.ClearFormatting -> {
@@ -1404,6 +1432,7 @@ fun OfficeSuiteEditorHost(
                                         val list = d.blocks.map { it.copy(style = TextFormatStyle(), inlineSpans = emptyList()) }
                                         d.copy(blocks = list)
                                     }
+                                    showAiCopilot = false
                                     toast("Cleared formatting ⚡")
                                 }
                             }
@@ -1468,6 +1497,31 @@ fun OfficeSuiteEditorHost(
         // Unified AI Engine Studio modal with explicit Done button and zero ghost-dialog freeze
         if (showAiEngineModal) {
             AiEngineSettingsDialog(onDismiss = { showAiEngineModal = false })
+        }
+    }
+}
+
+// Parses multi-paragraph AI generated text (markdown headers, bullets, numbers) into structured DocBlocks
+private fun parseAiGeneratedTextToBlocks(raw: String): List<DocBlock> {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return emptyList()
+    val lines = clean.split("\n\n", "\n")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    if (lines.isEmpty()) return listOf(DocBlock(text = clean, type = DocBlockType.PARAGRAPH))
+
+    return lines.map { line ->
+        when {
+            line.startsWith("### ") -> DocBlock(text = line.removePrefix("### ").trim(), type = DocBlockType.HEADING_2)
+            line.startsWith("## ") -> DocBlock(text = line.removePrefix("## ").trim(), type = DocBlockType.HEADING_1)
+            line.startsWith("# ") -> DocBlock(text = line.removePrefix("# ").trim(), type = DocBlockType.TITLE)
+            line.startsWith("• ") || line.startsWith("- ") || line.startsWith("* ") ->
+                DocBlock(text = line.drop(2).trim(), type = DocBlockType.BULLET)
+            Regex("""^\d+\.\s+""").containsMatchIn(line) -> {
+                val text = line.replaceFirst(Regex("""^\d+\.\s+"""), "").trim()
+                DocBlock(text = text, type = DocBlockType.NUMBERED)
+            }
+            else -> DocBlock(text = line, type = DocBlockType.PARAGRAPH)
         }
     }
 }

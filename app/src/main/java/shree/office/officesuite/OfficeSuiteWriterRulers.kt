@@ -606,13 +606,12 @@ fun WsWriterStatusBar(
     val normalizedZoom = if (zoomPercent <= 0) 100 else zoomPercent
     val isOutOfResetRange = normalizedZoom != 100
 
-    HorizontalDivider(thickness = 0.55.dp, color = p.divider)
+    HorizontalDivider(thickness = 0.5.dp, color = p.divider)
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .background(p.statusBarBg)
-            .navigationBarsPadding()
-            .height(38.dp)
+            .height(26.dp)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {

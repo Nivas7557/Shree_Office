@@ -2468,13 +2468,12 @@ fun WsStatusBar(
     val isOutOfResetRange = zoomPercent != 100
     val accent = if (slidesViewMode != null) p.slidesOrange else p.themeAccent
 
-    HorizontalDivider(thickness = 0.55.dp, color = p.divider)
+    HorizontalDivider(thickness = 0.5.dp, color = p.divider)
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .background(p.chromeBrush)
-            .navigationBarsPadding()
-            .height(38.dp)
+            .height(26.dp)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {

@@ -10,10 +10,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -68,7 +70,7 @@ import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
 import shree.office.ui.components.springPressScale
 
-// Row 1: Home button + Live Opened Document Tabs strip + Quick `+` New Tab menu (glossy theme-synced!)
+// Row: Home button + Live Opened Document Tabs strip + Quick `+` New Tab menu (thumb-zone bottom dock!)
 @Composable
 fun WsOpenTabsBar(
     openTabs: List<OpenTab>,
@@ -81,36 +83,37 @@ fun WsOpenTabsBar(
     val p = LocalWsPalette.current
     var showNewMenu by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(p.chromeBrush)
-            .statusBarsPadding()
-            .height(44.dp)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Home button -> returns smoothly to Shree Office HomeScreen
-        Box(
+    Column(modifier = Modifier.fillMaxWidth().background(p.chromeBrush)) {
+        HorizontalDivider(thickness = 0.55.dp, color = p.divider)
+        Row(
             modifier = Modifier
-                .size(34.dp)
-                .springPressScale(pressedScale = 0.90f)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onHomeClick
-                )
-                .testTag("ws_home_btn"),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(40.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Home,
-                contentDescription = "Home",
-                tint = p.iconTint,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+            // Home button -> returns smoothly to Shree Office HomeScreen
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .springPressScale(pressedScale = 0.90f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onHomeClick
+                    )
+                    .testTag("ws_home_btn"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Home,
+                    contentDescription = "Home",
+                    tint = p.iconTint,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
         Spacer(Modifier.width(6.dp))
 
         // Live horizontally scrollable Opened Document Tabs
@@ -251,12 +254,12 @@ fun WsOpenTabsBar(
                 WsMenuItem("Excel Workbook", { showNewMenu = false; onCreateNew(OfficeFileType.SHEET) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SHEETS, 16.dp) })
                 WsMenuItem("PowerPoint Presentation", { showNewMenu = false; onCreateNew(OfficeFileType.SLIDE) }, leading = { WsSuiteBadgeIcon(WsSuiteApp.SLIDES, 16.dp) })
             }
+            }
         }
     }
-    HorizontalDivider(thickness = 0.65.dp, color = p.divider)
 }
 
-// Row 2: Glossy theme-synced Quick Access Toolbar
+// Quick Access Toolbar positioned right above the bottom tabs bar (AutoSave, Undo, Redo, Save, Print, Comments, Theme, Search)
 @Composable
 fun WsQuickAccessBar(
     autoSave: Boolean,
@@ -270,106 +273,65 @@ fun WsQuickAccessBar(
     onPrint: () -> Unit,
     onComments: () -> Unit,
     onToggleDark: () -> Unit,
-    onShare: () -> Unit,
-    onShareFile: () -> Unit = onShare,
+    onShare: () -> Unit = {},
+    onShareFile: () -> Unit = {},
     onOpenExportOptions: (() -> Unit)? = null,
     onSearch: () -> Unit
 ) {
     val p = LocalWsPalette.current
-    var showShareMenu by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(p.chromeBrush)
-            .height(34.dp)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "AutoSave",
-            fontSize = 11.5.sp,
-            color = p.textSecondary,
-            fontWeight = FontWeight.Normal
-        )
-        Spacer(Modifier.width(6.dp))
-        Box(
+    Column(modifier = Modifier.fillMaxWidth().background(p.chromeBrush)) {
+        HorizontalDivider(thickness = 0.5.dp, color = p.divider)
+        Row(
             modifier = Modifier
-                .width(30.dp)
-                .height(17.dp)
-                .clip(CircleShape)
-                .background(if (autoSave) p.sheetsGreen else p.gridHeaderBg)
-                .border(0.9.dp, if (autoSave) p.sheetsGreen else p.strongDivider, CircleShape)
-                .clickable(onClick = onToggleAutoSave)
-                .padding(2.dp)
-                .testTag("ws_autosave_toggle"),
-            contentAlignment = if (autoSave) Alignment.CenterEnd else Alignment.CenterStart
+                .fillMaxWidth()
+                .height(33.dp)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Text(
+                text = "AutoSave",
+                fontSize = 11.5.sp,
+                color = p.textSecondary,
+                fontWeight = FontWeight.Normal
+            )
+            Spacer(Modifier.width(6.dp))
             Box(
                 modifier = Modifier
-                    .size(12.dp)
+                    .width(30.dp)
+                    .height(17.dp)
                     .clip(CircleShape)
-                    .background(if (autoSave) Color.White else p.textMuted)
+                    .background(if (autoSave) p.sheetsGreen else p.gridHeaderBg)
+                    .border(0.9.dp, if (autoSave) p.sheetsGreen else p.strongDivider, CircleShape)
+                    .clickable(onClick = onToggleAutoSave)
+                    .padding(2.dp)
+                    .testTag("ws_autosave_toggle"),
+                contentAlignment = if (autoSave) Alignment.CenterEnd else Alignment.CenterStart
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(if (autoSave) Color.White else p.textMuted)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            WsQatIconBtn(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo)
+            WsQatIconBtn(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo)
+            WsQatIconBtn(Icons.Outlined.Save, "Save", onClick = onSave)
+            WsQatIconBtn(Icons.Outlined.Print, "Print", onClick = onPrint)
+            WsQatIconBtn(Icons.Outlined.ChatBubbleOutline, "Comments", onClick = onComments)
+
+            Spacer(Modifier.weight(1f))
+
+            WsQatIconBtn(
+                icon = if (isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                desc = "Toggle Theme",
+                onClick = onToggleDark
             )
+            Spacer(Modifier.width(4.dp))
+            WsQatIconBtn(Icons.Outlined.Search, "Search commands", onClick = onSearch)
         }
-        Spacer(Modifier.width(8.dp))
-        WsQatIconBtn(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo)
-        WsQatIconBtn(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo)
-        WsQatIconBtn(Icons.Outlined.Save, "Save", onClick = onSave)
-        WsQatIconBtn(Icons.Outlined.Print, "Print", onClick = onPrint)
-        WsQatIconBtn(Icons.Outlined.ChatBubbleOutline, "Comments", onClick = onComments)
-
-        Spacer(Modifier.weight(1f))
-
-        WsQatIconBtn(
-            icon = if (isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-            desc = "Toggle Theme",
-            onClick = onToggleDark
-        )
-        Spacer(Modifier.width(2.dp))
-        Box {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { showShareMenu = true }
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                    .testTag("ws_qat_share_btn"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Icon(Icons.Outlined.IosShare, contentDescription = "Share", tint = p.iconTint, modifier = Modifier.size(15.dp))
-                Text("Share", fontSize = 11.5.sp, color = p.textPrimary, fontWeight = FontWeight.Medium)
-                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(13.dp))
-            }
-            DropdownMenu(
-                expanded = showShareMenu,
-                onDismissRequest = { showShareMenu = false },
-                containerColor = p.elevatedBg
-            ) {
-                WsMenuItem(
-                    text = "Share as File",
-                    onClick = { showShareMenu = false; onShareFile() },
-                    leading = { Icon(Icons.Outlined.Description, null, tint = p.iconTint, modifier = Modifier.size(17.dp)) },
-                    subtitle = "Send native editable document"
-                )
-                WsMenuItem(
-                    text = "Share as PDF",
-                    onClick = { showShareMenu = false; onShare() },
-                    leading = { Icon(Icons.Outlined.PictureAsPdf, null, tint = Color(0xFFDC2626), modifier = Modifier.size(17.dp)) },
-                    subtitle = "Export & share PDF copy"
-                )
-                if (onOpenExportOptions != null) {
-                    WsMenuItem(
-                        text = "Export Options...",
-                        onClick = { showShareMenu = false; onOpenExportOptions() },
-                        leading = { Icon(Icons.Outlined.IosShare, null, tint = p.writerBlue, modifier = Modifier.size(17.dp)) },
-                        subtitle = "PDF, DOCX, HTML, Markdown, TXT"
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.width(2.dp))
-        WsQatIconBtn(Icons.Outlined.Search, "Search commands", onClick = onSearch)
     }
 }
 

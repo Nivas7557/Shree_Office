@@ -87,6 +87,7 @@ fun resolveChatEngineRoute(
         config.activeTier == AiTier.CUSTOM_API && hasCustomRemote -> AiRouteTarget.CUSTOM_PRIVATE_API
         config.activeTier == AiTier.GEMINI_CLOUD -> AiRouteTarget.BUILTIN_GEMINI
         hasCustomRemote && config.executionMode == AiExecutionMode.CLOUD_FIRST -> AiRouteTarget.CUSTOM_PRIVATE_API
+        hasCustomRemote && config.executionMode == AiExecutionMode.HYBRID_AUTO -> AiRouteTarget.CUSTOM_PRIVATE_API
         else -> AiRouteTarget.BUILTIN_GEMINI
     }
 }
