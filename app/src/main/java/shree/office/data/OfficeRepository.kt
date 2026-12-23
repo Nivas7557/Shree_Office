@@ -244,6 +244,12 @@ class OfficeRepository(private val context: Context) {
         prefs.edit().putInt("overlay_transparency_pct", pct.coerceIn(10, 90)).apply()
     }
 
+    // Persists Excel/Sheets row, column & range selection tint opacity (1%..30%, default 7%)
+    fun getSelectionTintOpacityPct(): Int = prefs.getInt("selection_tint_opacity_pct", 7).coerceIn(1, 30)
+    fun setSelectionTintOpacityPct(pct: Int) {
+        prefs.edit().putInt("selection_tint_opacity_pct", pct.coerceIn(1, 30)).apply()
+    }
+
     fun getHighContrastOverlayText(): Boolean = prefs.getBoolean("high_contrast_overlay_text", true)
     fun setHighContrastOverlayText(enabled: Boolean) {
         prefs.edit().putBoolean("high_contrast_overlay_text", enabled).apply()
@@ -669,6 +675,23 @@ class OfficeRepository(private val context: Context) {
             removePinnedPaths(f)
         }
         return deleted
+    }
+
+    // Permanently deletes all user files and subfolders inside workspaceRoot while keeping workspaceRoot intact
+    fun deleteAllWorkspaceFiles(): Int {
+        var count = 0
+        fun countFiles(f: File): Int {
+            if (!f.exists()) return 0
+            if (!f.isDirectory) return 1
+            return f.listFiles()?.sumOf { countFiles(it) } ?: 0
+        }
+        workspaceRoot.listFiles()?.forEach { child ->
+            val filesHere = countFiles(child)
+            val removed = if (child.isDirectory) child.deleteRecursively() else child.delete()
+            if (removed) count += filesHere.coerceAtLeast(1)
+        }
+        prefs.edit().remove("pinned_paths").remove("hidden_recent_paths").apply()
+        return count
     }
 
     // Lists all available folders (relative paths) for the Move-to-Folder dialog

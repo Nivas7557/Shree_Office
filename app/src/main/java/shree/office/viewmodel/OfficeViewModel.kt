@@ -83,6 +83,7 @@ data class OfficeUiState(
     val excelDoubleTapToEditEnabled: Boolean = true,
     val excelDoubleTapWindowMs: Int = 500,
     val excelDelayedTapMs: Int = 2000,
+    val selectionTintOpacityPct: Int = 7,
     val maxRecentFiles: Int = 25,
     val hiddenRecentsCount: Int = 0,
     val storageBreakdown: StorageBreakdown = StorageBreakdown(),
@@ -186,6 +187,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val savedDelayedTapMs = repository.getExcelDelayedTapMs().let { d ->
             if (savedDoubleTapEdit && d < savedDoubleTapWindow) savedDoubleTapWindow.coerceIn(500, 5000) else d
         }
+        val savedSelectionTintPct = repository.getSelectionTintOpacityPct()
         val savedMaxRecents = repository.getMaxRecentFiles()
         val savedShowAiBubble = repository.getShowAiFloatingBubble()
         _uiState.update {
@@ -215,6 +217,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 excelDoubleTapToEditEnabled = savedDoubleTapEdit,
                 excelDoubleTapWindowMs = savedDoubleTapWindow,
                 excelDelayedTapMs = savedDelayedTapMs,
+                selectionTintOpacityPct = savedSelectionTintPct,
                 maxRecentFiles = savedMaxRecents
             )
         }
@@ -656,6 +659,13 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(excelDelayedTapMs = safe) }
     }
 
+    // Sets Sheets row/column/range selection tint opacity percentage (1%..30%, default 7%)
+    fun setSelectionTintOpacityPct(pct: Int) {
+        val clamped = pct.coerceIn(1, 30)
+        repository.setSelectionTintOpacityPct(clamped)
+        _uiState.update { it.copy(selectionTintOpacityPct = clamped) }
+    }
+
     // Removes a file from the Home Recents feed without deleting the underlying document from disk
     fun removeFromRecents(entry: FileEntry) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -665,13 +675,31 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Clears all items from the Home Recents list while keeping files untouched in Folders
-    fun clearAllRecents() {
+    // Clears all items from Home Recents; optionally permanently deletes all workspace files from storage
+    fun clearAllRecents(deleteFromStorage: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
-            val allPaths = repository.listAllRecentFiles().map { it.path }
-            repository.clearAllRecents(allPaths)
-            refreshFilesSync()
-            _uiState.update { it.copy(statusBanner = "Cleared Recent list (files kept safely in Folders)") }
+            if (deleteFromStorage) {
+                _uiState.value.openTabs.forEach { tab ->
+                    pendingSaveJobs.remove(tab.tabId)?.cancel()
+                }
+                _uiState.update {
+                    it.copy(
+                        openTabs = emptyList(),
+                        activeTabId = null,
+                        isViewingEditor = false
+                    )
+                }
+                val deletedCount = repository.deleteAllWorkspaceFiles()
+                refreshFilesSync()
+                _uiState.update {
+                    it.copy(statusBanner = "Deleted $deletedCount file(s) permanently from storage")
+                }
+            } else {
+                val allPaths = repository.listAllRecentFiles().map { it.path }
+                repository.clearAllRecents(allPaths)
+                refreshFilesSync()
+                _uiState.update { it.copy(statusBanner = "Cleared Recent list (files kept safely in Folders)") }
+            }
         }
     }
 

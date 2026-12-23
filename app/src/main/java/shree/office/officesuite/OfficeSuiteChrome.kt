@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -410,7 +411,8 @@ fun WsRibbonTabStrip(
     isOverlayOpen: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
     onToggleDock: (() -> Unit)? = null,
-    isBottomDocked: Boolean = false
+    isBottomDocked: Boolean = false,
+    tabKeyTips: List<String> = emptyList()
 ) {
     val p = LocalWsPalette.current
     val tabScrollState = rememberScrollState()
@@ -436,6 +438,7 @@ fun WsRibbonTabStrip(
                 val isFile = idx == 0
                 val active = idx == selectedIndex && !isFile && (isPinned || isOverlayOpen)
                 val tabInteraction = remember { MutableInteractionSource() }
+                val keyTip = tabKeyTips.getOrNull(idx).orEmpty()
                 Box(
                     modifier = Modifier
                         .height(27.dp)
@@ -465,13 +468,36 @@ fun WsRibbonTabStrip(
                         .testTag("ws_tab_${label.lowercase().replace(" ", "_")}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = label,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (active) p.textPrimary else p.textSecondary,
-                        maxLines = 1
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) p.textPrimary else p.textSecondary,
+                            maxLines = 1
+                        )
+                        if (keyTip.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (p.isDark) Color(0xFF0F172A) else Color(0xFF1E293B))
+                                    .border(0.75.dp, p.themeAccent, RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = keyTip,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    lineHeight = 10.sp
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

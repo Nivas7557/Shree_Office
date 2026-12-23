@@ -47,6 +47,7 @@ val LocalExcelDoubleTapEnabled = compositionLocalOf { true }
 val LocalExcelDoubleTapWindowMs = compositionLocalOf { 480 }
 val LocalExcelDelayedTapMs = compositionLocalOf { 420 }
 val LocalOverlayTransparencyPct = compositionLocalOf { 22 }
+val LocalSelectionTintOpacityPct = compositionLocalOf { 7 }
 val LocalHighContrastOverlayText = compositionLocalOf { true }
 
 // Converts 10%..90% user transparency setting into surface alpha (0.90f down to 0.10f)

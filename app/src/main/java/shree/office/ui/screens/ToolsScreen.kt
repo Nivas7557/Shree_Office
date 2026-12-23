@@ -133,11 +133,12 @@ fun ToolsScreen(
     onSetExcelDoubleTapEdit: (Boolean) -> Unit = {},
     onSetExcelDoubleTapWindowMs: (Int) -> Unit = {},
     onSetExcelDelayedTapMs: (Int) -> Unit = {},
+    onSetSelectionTintOpacityPct: (Int) -> Unit = {},
     onSetShowAiFloatingBubble: (Boolean) -> Unit = {},
     onSelectDiyTheme: (String) -> Unit = {},
     onSaveDiyTheme: (CustomDiyTheme) -> Unit = {},
     onDeleteDiyTheme: (String) -> Unit = {},
-    onClearAllRecents: () -> Unit = {},
+    onClearAllRecents: (Boolean) -> Unit = {},
     onRestoreAllRecents: () -> Unit = {},
     onSetMaxRecentFiles: (Int) -> Unit = {},
     onRefreshStorageBreakdown: () -> Unit = {},
@@ -646,7 +647,7 @@ fun ToolsScreen(
 
                                 item(key = "div_excel_interaction") { HairlineSectionRule(hPad) }
 
-                                // 5) Unified Non-Overlapping Excel / Sheets Cell Gesture Sliders + Timeline
+                                // 5) Unified Non-Overlapping Excel / Sheets Cell Gesture Sliders + Selection Tint Opacity
                                 item(key = "settings_excel_interaction") {
                                     ToolsExcelGesturesSection(
                                         hPad = hPad,
@@ -654,10 +655,12 @@ fun ToolsScreen(
                                         doubleTapWindowMs = state.excelDoubleTapWindowMs,
                                         delayedTapEnabled = state.tapAgainContextMenuEnabled,
                                         delayedTapMs = state.excelDelayedTapMs,
+                                        selectionTintOpacityPct = state.selectionTintOpacityPct,
                                         onToggleDoubleTap = { onSetExcelDoubleTapEdit(!state.excelDoubleTapToEditEnabled) },
                                         onChangeDoubleTapMs = onSetExcelDoubleTapWindowMs,
                                         onToggleDelayedTap = { onSetTapAgainContext(!state.tapAgainContextMenuEnabled) },
-                                        onChangeDelayedTapMs = onSetExcelDelayedTapMs
+                                        onChangeDelayedTapMs = onSetExcelDelayedTapMs,
+                                        onChangeSelectionTintPct = onSetSelectionTintOpacityPct
                                     )
                                 }
 
@@ -1522,10 +1525,12 @@ private fun ToolsExcelGesturesSection(
     doubleTapWindowMs: Int,
     delayedTapEnabled: Boolean,
     delayedTapMs: Int,
+    selectionTintOpacityPct: Int,
     onToggleDoubleTap: () -> Unit,
     onChangeDoubleTapMs: (Int) -> Unit,
     onToggleDelayedTap: () -> Unit,
-    onChangeDelayedTapMs: (Int) -> Unit
+    onChangeDelayedTapMs: (Int) -> Unit,
+    onChangeSelectionTintPct: (Int) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
@@ -1688,6 +1693,118 @@ private fun ToolsExcelGesturesSection(
                 modifier = Modifier.fillMaxWidth().testTag("settings_excel_delayed_tap_slider")
             )
         }
+
+        HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder.copy(alpha = 0.6f))
+
+        // Excel / Sheets Airflow Selection Tint Opacity % (1%..30%, default 7%)
+        val clampedTintPct = selectionTintOpacityPct.coerceIn(1, 30)
+        val tintAlpha = clampedTintPct / 100f
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text("Selection Tint Opacity", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                Text(
+                    "Row, column & range highlight translucency (1%–30%)",
+                    fontSize = 11.sp,
+                    color = colors.onSurfaceVariant
+                )
+            }
+            Text(
+                text = "${clampedTintPct}%${if (clampedTintPct == 7) " • Default" else ""}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = JetBrainsMonoFamily,
+                color = colors.primary
+            )
+        }
+
+        // Crisp mini spreadsheet strip preview showing live tint opacity & bright all-round edge
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White)
+                .border(0.6.dp, crystal.hairlineBorder, RoundedCornerShape(10.dp)),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(34.dp)
+                    .fillMaxHeight()
+                    .background(colors.primary.copy(alpha = (tintAlpha * 1.15f).coerceIn(0.02f, 0.34f)))
+                    .border(1.2.dp, colors.primary),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("A1", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1E293B))
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(colors.primary.copy(alpha = tintAlpha))
+                    .border(1.8.dp, colors.primary),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = "Airflow selection preview (${clampedTintPct}%)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF0F172A),
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Slider(
+            value = clampedTintPct.toFloat(),
+            onValueChange = { raw ->
+                onChangeSelectionTintPct(raw.roundToInt().coerceIn(1, 30))
+            },
+            valueRange = 1f..30f,
+            steps = 28,
+            colors = SliderDefaults.colors(
+                thumbColor = colors.primary,
+                activeTrackColor = colors.primary,
+                inactiveTrackColor = crystal.hairlineBorder
+            ),
+            modifier = Modifier.fillMaxWidth().testTag("settings_selection_tint_slider")
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(4 to "4% Subtle", 7 to "7% Default", 15 to "15% Mid", 25 to "25% Rich").forEach { (presetPct, label) ->
+                val active = clampedTintPct == presetPct
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(if (active) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
+                        .border(0.65.dp, if (active) colors.primary else crystal.hairlineBorder, CircleShape)
+                        .clickable { onChangeSelectionTintPct(presetPct) }
+                        .padding(horizontal = 4.dp, vertical = 5.dp)
+                        .testTag("settings_selection_tint_preset_$presetPct"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) colors.primary else colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1700,13 +1817,15 @@ private fun ToolsRecentsStorageSection(
     hiddenRecentsCount: Int,
     storageBreakdown: StorageBreakdown,
     onSetMaxRecentFiles: (Int) -> Unit,
-    onClearAllRecents: () -> Unit,
+    onClearAllRecents: (Boolean) -> Unit,
     onRestoreAllRecents: () -> Unit,
     onClearAllCaches: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val crystal = LocalCrystalTheme.current
     val grand = storageBreakdown.grandTotalBytes.coerceAtLeast(1L).toFloat()
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var deleteFilesFromStorageAlso by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -1827,7 +1946,10 @@ private fun ToolsRecentsStorageSection(
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .background(OfficeTokens.DangerRed.copy(alpha = 0.11f))
-                    .clickable(onClick = onClearAllRecents)
+                    .clickable {
+                        deleteFilesFromStorageAlso = false
+                        showClearConfirm = true
+                    }
                     .padding(horizontal = 12.dp, vertical = 6.dp)
                     .testTag("settings_clear_recents_btn")
             )
@@ -1847,6 +1969,116 @@ private fun ToolsRecentsStorageSection(
                 )
             }
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = crystal.popoverBg,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurface,
+            icon = {
+                Icon(
+                    imageVector = if (deleteFilesFromStorageAlso) Icons.Default.WarningAmber else Icons.Default.ClearAll,
+                    contentDescription = null,
+                    tint = if (deleteFilesFromStorageAlso) OfficeTokens.DangerRed else colors.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = if (deleteFilesFromStorageAlso) "Delete All Files from Storage?" else "Clear Recent Files?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (deleteFilesFromStorageAlso) OfficeTokens.DangerRed.copy(alpha = 0.08f)
+                                else colors.surfaceVariant.copy(alpha = 0.45f)
+                            )
+                            .clickable { deleteFilesFromStorageAlso = !deleteFilesFromStorageAlso }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("settings_clear_delete_storage_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Checkbox(
+                            checked = deleteFilesFromStorageAlso,
+                            onCheckedChange = { deleteFilesFromStorageAlso = it },
+                            colors = CheckboxDefaults.colors(checkedColor = OfficeTokens.DangerRed),
+                            modifier = Modifier.testTag("settings_clear_delete_storage_checkbox")
+                        )
+                        Text(
+                            text = "Delete files from storage also",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (deleteFilesFromStorageAlso) OfficeTokens.DangerRed else colors.onSurface
+                        )
+                    }
+                    if (deleteFilesFromStorageAlso) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(OfficeTokens.DangerRed.copy(alpha = 0.11f))
+                                .border(0.7.dp, OfficeTokens.DangerRed.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = OfficeTokens.DangerRed,
+                                modifier = Modifier.size(16.dp).padding(top = 1.dp)
+                            )
+                            Text(
+                                text = "Warning Disclaimer: Permanently deletes all ${storageBreakdown.totalFilesCount} workspace file(s) and folders from app storage and closes any open tabs. Deleted files cannot be recovered.",
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                color = OfficeTokens.DangerRed
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Clears Recents only. Your files remain safely stored in Folders and can be restored anytime.",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearAllRecents(deleteFilesFromStorageAlso)
+                        showClearConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (deleteFilesFromStorageAlso) OfficeTokens.DangerRed else colors.primary,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("settings_confirm_clear_recents_btn")
+                ) {
+                    Text(
+                        text = if (deleteFilesFromStorageAlso) "Delete All Permanently" else "Clear Recents",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

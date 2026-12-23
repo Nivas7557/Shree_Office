@@ -50,6 +50,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import shree.office.ui.components.LocalSelectionTintOpacityPct
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -84,6 +85,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -359,7 +361,7 @@ private fun WsSheetsRowHeaderCell(
     val isInCellRangeRow = normCellRange != null && r in normCellRange.startRow..normCellRange.endRow
     val isSelectedRow = r == selectedRow || isInCellRangeRow || isInBlueRowRange || selectAll
     val isFullBlueRow = isInBlueRowRange || selectAll
-    val showRowResizeGrip = (r == selectedRow || (effectiveRowRange != null && r == effectiveRowRange.last))
+    val showRowResizeGrip = if (effectiveRowRange != null) r == effectiveRowRange.last else r == selectedRow
     val isGrouped = r in sheet.groupedRows
     val showCollapseBadge = !sheet.groupCollapsed && isGrouped && r == minGroupedRow
     val showExpandBadge = sheet.groupCollapsed && r == expandRowTarget
@@ -368,6 +370,7 @@ private fun WsSheetsRowHeaderCell(
     var rowDragAccumPx by remember(r) { mutableFloatStateOf(0f) }
     val latestRawRowH by rememberUpdatedState(rawRowH)
     val blueTint = Color(0xFF2563EB)
+    val headerTintAlpha = LocalSelectionTintOpacityPct.current.coerceIn(1, 30) / 100f
 
     Box(
         contentAlignment = Alignment.CenterEnd,
@@ -379,7 +382,7 @@ private fun WsSheetsRowHeaderCell(
                     .fillMaxSize()
                     .background(
                         when {
-                            isFullBlueRow -> blueTint.copy(alpha = if (p.isDark) 0.085f else 0.06f)
+                            isFullBlueRow -> blueTint.copy(alpha = headerTintAlpha)
                             isSelectedRow -> p.gridHeaderSelectedBg
                             else -> p.gridHeaderBg
                         }
@@ -501,26 +504,24 @@ private fun WsSheetsRowHeaderCell(
                     contentAlignment = Alignment.BottomCenter
                 ) {
                     val arrowTint = if (isFullBlueRow) blueTint else p.sheetsGreen
-                    Box(
-                        modifier = Modifier
-                            .width(26.dp)
-                            .height(10.dp)
-                            .shadow(1.5.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                            .border(1.1.dp, arrowTint, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Canvas(modifier = Modifier.width(12.dp).height(8.dp)) {
-                            val cx = size.width / 2f
-                            drawLine(arrowTint, Offset(cx, 1.2f), Offset(cx, size.height - 1.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                            // Top arrow head
-                            drawLine(arrowTint, Offset(cx - 2.4f, 3.3f), Offset(cx, 1.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                            drawLine(arrowTint, Offset(cx + 2.4f, 3.3f), Offset(cx, 1.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                            // Bottom arrow head
-                            drawLine(arrowTint, Offset(cx - 2.4f, size.height - 3.3f), Offset(cx, size.height - 1.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                            drawLine(arrowTint, Offset(cx + 2.4f, size.height - 3.3f), Offset(cx, size.height - 1.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                        }
+                    val rowHalo = if (p.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.92f)
+                    Canvas(modifier = Modifier.width(12.dp).height(12.dp)) {
+                        val cx = size.width / 2f
+                        val y0 = 1.2f
+                        val y1 = size.height - 1.2f
+                        val head = 3.2f
+                        // Contrasting halo for crisp visibility without oval pill clutter
+                        drawLine(rowHalo, Offset(cx, y0), Offset(cx, y1), strokeWidth = 3.6f, cap = StrokeCap.Round)
+                        drawLine(rowHalo, Offset(cx - head, y0 + head), Offset(cx, y0), strokeWidth = 3.6f, cap = StrokeCap.Round)
+                        drawLine(rowHalo, Offset(cx + head, y0 + head), Offset(cx, y0), strokeWidth = 3.6f, cap = StrokeCap.Round)
+                        drawLine(rowHalo, Offset(cx - head, y1 - head), Offset(cx, y1), strokeWidth = 3.6f, cap = StrokeCap.Round)
+                        drawLine(rowHalo, Offset(cx + head, y1 - head), Offset(cx, y1), strokeWidth = 3.6f, cap = StrokeCap.Round)
+                        // Pure directional double arrow
+                        drawLine(arrowTint, Offset(cx, y0), Offset(cx, y1), strokeWidth = 1.85f, cap = StrokeCap.Round)
+                        drawLine(arrowTint, Offset(cx - head, y0 + head), Offset(cx, y0), strokeWidth = 1.85f, cap = StrokeCap.Round)
+                        drawLine(arrowTint, Offset(cx + head, y0 + head), Offset(cx, y0), strokeWidth = 1.85f, cap = StrokeCap.Round)
+                        drawLine(arrowTint, Offset(cx - head, y1 - head), Offset(cx, y1), strokeWidth = 1.85f, cap = StrokeCap.Round)
+                        drawLine(arrowTint, Offset(cx + head, y1 - head), Offset(cx, y1), strokeWidth = 1.85f, cap = StrokeCap.Round)
                     }
                 }
             }
@@ -1569,6 +1570,20 @@ private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
                             when (ev.key) {
                                 Key.Escape -> { onEscKey?.invoke(); true }
                                 Key.Tab -> { onTabKey?.invoke(); true }
+                                Key.Enter, Key.NumPadEnter -> {
+                                    if (ev.isAltPressed) {
+                                        val curText = inlineFieldValue.text
+                                        val pos = inlineFieldValue.selection.end.coerceIn(0, curText.length)
+                                        val nextText = curText.substring(0, pos) + "\n" + curText.substring(pos)
+                                        inlineFieldValue = TextFieldValue(nextText, TextRange(pos + 1))
+                                        onFormulaCursorPosChange?.invoke(pos + 1)
+                                        onInlineTextChange(nextText)
+                                        true
+                                    } else {
+                                        onCommitInlineEdit()
+                                        true
+                                    }
+                                }
                                 else -> false
                             }
                         } else false

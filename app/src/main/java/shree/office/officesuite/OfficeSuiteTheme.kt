@@ -106,13 +106,18 @@ val DarkWsPalette = WsPalette(
 )
 
 // Builds a OfficeSuite palette seamlessly synced with Shree Office's Light / Dark / Glossy Polymorphic settings
-fun wsPaletteFromCrystal(crystal: CrystalPaletteTokens): WsPalette {
+fun wsPaletteFromCrystal(
+    crystal: CrystalPaletteTokens,
+    selectionTintPct: Int = 7
+): WsPalette {
     val isDark = crystal.isDark
     val glossy = crystal.glossyPolymorphic
     val accent = crystal.accent
     val stops = crystal.palette.swatchStops
     val startTint = stops.firstOrNull() ?: accent
     val endTint = stops.lastOrNull() ?: accent
+    val tintAlpha = selectionTintPct.coerceIn(1, 30) / 100f
+    val headerSelectedAlpha = (tintAlpha * 1.15f).coerceIn(0.02f, 0.34f)
 
     if (!glossy) {
         return if (isDark) DarkWsPalette.copy(
@@ -125,12 +130,16 @@ fun wsPaletteFromCrystal(crystal: CrystalPaletteTokens): WsPalette {
             elevatedBg = lerp(DarkWsPalette.elevatedBg, startTint, 0.12f),
             glassPopoverBg = crystal.glassPopoverBg,
             glassRimColor = crystal.glassRimColor,
+            gridHeaderSelectedBg = accent.copy(alpha = headerSelectedAlpha),
+            selectionTint = accent.copy(alpha = tintAlpha),
             statusBarBg = lerp(DarkWsPalette.statusBarBg, endTint, 0.10f)
         )
         else LightWsPalette.copy(
             themeAccent = accent,
             glassPopoverBg = crystal.glassPopoverBg,
-            glassRimColor = crystal.glassRimColor
+            glassRimColor = crystal.glassRimColor,
+            gridHeaderSelectedBg = accent.copy(alpha = headerSelectedAlpha),
+            selectionTint = accent.copy(alpha = tintAlpha)
         )
     }
 
@@ -157,11 +166,11 @@ fun wsPaletteFromCrystal(crystal: CrystalPaletteTokens): WsPalette {
             strongDivider = Color.White.copy(alpha = 0.20f),
             gridBg = Color(0xFFFFFFFF),
             gridHeaderBg = lerp(Color(0xFFF1F5F9), startTint, 0.05f),
-            gridHeaderSelectedBg = accent.copy(alpha = 0.08f),
+            gridHeaderSelectedBg = accent.copy(alpha = headerSelectedAlpha),
             gridLine = Color(0xFFE2E8F0),
             gridTextPrimary = Color(0xFF111827),
             gridTextSecondary = Color(0xFF475569),
-            selectionTint = accent.copy(alpha = 0.07f),
+            selectionTint = accent.copy(alpha = tintAlpha),
             inputBg = lerp(Color(0xFF101827), startTint, 0.18f).copy(alpha = 0.88f),
             inputBorder = Color.White.copy(alpha = 0.16f),
             statusBarBg = chromeBot
@@ -189,9 +198,9 @@ fun wsPaletteFromCrystal(crystal: CrystalPaletteTokens): WsPalette {
             strongDivider = lerp(Color(0xFFCBD5E1), accent, 0.18f),
             gridBg = Color(0xFFFFFFFF),
             gridHeaderBg = lerp(Color(0xFFF8FAFC), startTint, 0.06f),
-            gridHeaderSelectedBg = accent.copy(alpha = 0.075f),
+            gridHeaderSelectedBg = accent.copy(alpha = headerSelectedAlpha),
             gridLine = Color(0xFFE5E7EB),
-            selectionTint = accent.copy(alpha = 0.06f),
+            selectionTint = accent.copy(alpha = tintAlpha),
             inputBg = Color.White.copy(alpha = 0.92f),
             inputBorder = lerp(Color(0xFFD1D5DB), accent, 0.22f),
             statusBarBg = chromeBot

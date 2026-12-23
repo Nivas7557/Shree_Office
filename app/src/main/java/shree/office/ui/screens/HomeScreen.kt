@@ -113,7 +113,7 @@ fun HomeScreen(
     onCloseAllTabs: (() -> Unit)? = null,
     onPreviewPdf: ((FileEntry) -> Unit)? = null,
     onRemoveFromRecents: (FileEntry) -> Unit = {},
-    onClearAllRecents: () -> Unit = {},
+    onClearAllRecents: (Boolean) -> Unit = {},
     onRestoreAllRecents: () -> Unit = {},
     onSetMaxRecentFiles: (Int) -> Unit = {}
 ) {
@@ -121,6 +121,10 @@ fun HomeScreen(
     val crystal = LocalCrystalTheme.current
     var renameTarget by remember { mutableStateOf<FileEntry?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var pendingRemovalEntry by remember { mutableStateOf<FileEntry?>(null) }
+    var pendingRemovalDeleteStorage by remember { mutableStateOf(false) }
+    var showClearRecentsConfirm by remember { mutableStateOf(false) }
+    var clearRecentsDeleteStorage by remember { mutableStateOf(false) }
     var showOpenTabsOverlay by remember { mutableStateOf(false) }
     val recentListState = rememberLazyListState()
     val filesListState = rememberLazyListState()
@@ -302,7 +306,10 @@ fun HomeScreen(
                                                 color = OfficeTokens.DangerRed,
                                                 modifier = Modifier
                                                     .minimumInteractiveComponentSize()
-                                                    .clickable { onClearAllRecents() }
+                                                    .clickable {
+                                                        clearRecentsDeleteStorage = false
+                                                        showClearRecentsConfirm = true
+                                                    }
                                                     .padding(horizontal = 6.dp, vertical = 4.dp)
                                                     .testTag("home_clear_recents_btn")
                                             )
@@ -429,8 +436,14 @@ fun HomeScreen(
                                         onExportPdfShare = { onExportPdfShare(entry) },
                                         onSavePdfToDevice = { onSavePdfToDevice(entry) },
                                         onPreviewPdf = { onPreviewPdf?.invoke(entry) },
-                                        onRemoveFromRecents = { onRemoveFromRecents(entry) },
-                                        onDelete = { onDeleteFile(entry) }
+                                        onRemoveFromRecents = {
+                                            pendingRemovalEntry = entry
+                                            pendingRemovalDeleteStorage = false
+                                        },
+                                        onDelete = {
+                                            pendingRemovalEntry = entry
+                                            pendingRemovalDeleteStorage = true
+                                        }
                                     )
                                     if (idx < filteredFiles.lastIndex) {
                                         HomeDottedDivider(
@@ -927,6 +940,242 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Confirmation Dialog for Remove from Recents / Delete File with "Delete file from storage also" toggle & Warning Disclaimer
+    val removalEntry = pendingRemovalEntry
+    if (removalEntry != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRemovalEntry = null },
+            containerColor = crystal.popoverBg,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurface,
+            icon = {
+                Icon(
+                    imageVector = if (pendingRemovalDeleteStorage) Icons.Default.WarningAmber else Icons.Default.HistoryToggleOff,
+                    contentDescription = null,
+                    tint = if (pendingRemovalDeleteStorage) OfficeTokens.DangerRed else colors.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = if (pendingRemovalDeleteStorage) "Delete File from Storage?" else "Remove from Recents?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "\"${removalEntry.title}\" (${removalEntry.relativeFolder.ifBlank { "My Files" }})",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (pendingRemovalDeleteStorage) OfficeTokens.DangerRed.copy(alpha = 0.08f)
+                                else colors.surfaceVariant.copy(alpha = 0.45f)
+                            )
+                            .clickable { pendingRemovalDeleteStorage = !pendingRemovalDeleteStorage }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("home_delete_storage_checkbox_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Checkbox(
+                            checked = pendingRemovalDeleteStorage,
+                            onCheckedChange = { pendingRemovalDeleteStorage = it },
+                            colors = CheckboxDefaults.colors(checkedColor = OfficeTokens.DangerRed),
+                            modifier = Modifier.testTag("home_delete_storage_checkbox")
+                        )
+                        Text(
+                            text = "Delete file from storage also",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (pendingRemovalDeleteStorage) OfficeTokens.DangerRed else colors.onSurface
+                        )
+                    }
+                    if (pendingRemovalDeleteStorage) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(OfficeTokens.DangerRed.copy(alpha = 0.11f))
+                                .border(0.7.dp, OfficeTokens.DangerRed.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = OfficeTokens.DangerRed,
+                                modifier = Modifier.size(16.dp).padding(top = 1.dp)
+                            )
+                            Text(
+                                text = "Warning Disclaimer: Permanently deletes this file from app/device storage and removes it from Folders and open tabs. This cannot be undone or recovered.",
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                color = OfficeTokens.DangerRed
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Removes only from Recents. Your file remains safe in Folders and can be restored from Settings.",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (pendingRemovalDeleteStorage) {
+                            onDeleteFile(removalEntry)
+                        } else {
+                            onRemoveFromRecents(removalEntry)
+                        }
+                        pendingRemovalEntry = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (pendingRemovalDeleteStorage) OfficeTokens.DangerRed else colors.primary,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("home_confirm_remove_delete_btn")
+                ) {
+                    Text(
+                        text = if (pendingRemovalDeleteStorage) "Delete Permanently" else "Remove",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingRemovalEntry = null },
+                    modifier = Modifier.testTag("home_cancel_remove_delete_btn")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Confirmation Dialog for Clear All Recents with optional "Delete files from storage also" & Warning Disclaimer
+    if (showClearRecentsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearRecentsConfirm = false },
+            containerColor = crystal.popoverBg,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurface,
+            icon = {
+                Icon(
+                    imageVector = if (clearRecentsDeleteStorage) Icons.Default.WarningAmber else Icons.Default.ClearAll,
+                    contentDescription = null,
+                    tint = if (clearRecentsDeleteStorage) OfficeTokens.DangerRed else colors.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = if (clearRecentsDeleteStorage) "Delete All Files from Storage?" else "Clear Recent Files List?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (clearRecentsDeleteStorage) OfficeTokens.DangerRed.copy(alpha = 0.08f)
+                                else colors.surfaceVariant.copy(alpha = 0.45f)
+                            )
+                            .clickable { clearRecentsDeleteStorage = !clearRecentsDeleteStorage }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("home_clear_delete_storage_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Checkbox(
+                            checked = clearRecentsDeleteStorage,
+                            onCheckedChange = { clearRecentsDeleteStorage = it },
+                            colors = CheckboxDefaults.colors(checkedColor = OfficeTokens.DangerRed),
+                            modifier = Modifier.testTag("home_clear_delete_storage_checkbox")
+                        )
+                        Text(
+                            text = "Delete files from storage also",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (clearRecentsDeleteStorage) OfficeTokens.DangerRed else colors.onSurface
+                        )
+                    }
+                    if (clearRecentsDeleteStorage) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(OfficeTokens.DangerRed.copy(alpha = 0.11f))
+                                .border(0.7.dp, OfficeTokens.DangerRed.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = OfficeTokens.DangerRed,
+                                modifier = Modifier.size(16.dp).padding(top = 1.dp)
+                            )
+                            Text(
+                                text = "Warning Disclaimer: Permanently deletes ALL documents, spreadsheets, slides, and folders from app storage and closes any open tabs. Deleted files cannot be recovered!",
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                color = OfficeTokens.DangerRed
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Clears entries from Recents only. Files stay safely stored in Folders and can be restored from Settings.",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearAllRecents(clearRecentsDeleteStorage)
+                        showClearRecentsConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (clearRecentsDeleteStorage) OfficeTokens.DangerRed else colors.primary,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("home_confirm_clear_recents_btn")
+                ) {
+                    Text(
+                        text = if (clearRecentsDeleteStorage) "Delete All Permanently" else "Clear Recents",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearRecentsConfirm = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }

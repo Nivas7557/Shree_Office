@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import shree.office.ui.components.LocalSelectionTintOpacityPct
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -644,10 +645,11 @@ fun WsSheetsGrid(
                                     val isSelectedCol = c == selectedCol || isInCellRangeCol || isInBlueColRange || selectAll
                                     val isFullBlueCol = isInBlueColRange || selectAll
                                     val blueColTint = Color(0xFF2563EB)
+                                    val headerTintAlpha = LocalSelectionTintOpacityPct.current.coerceIn(1, 30) / 100f
                                     val isColGrouped = c in sheet.groupedCols
                                     val showColCollapseBadge = isColGrouped && !sheet.colGroupCollapsed && c == minVisGroupedCol
                                     val showColExpandBadge = sheet.colGroupCollapsed && c == colExpandAnchor
-                                    val showColResizeGrip = (c == selectedCol || (effectiveColRange != null && c == effectiveColRange.last))
+                                    val showColResizeGrip = if (effectiveColRange != null) c == effectiveColRange.last else c == selectedCol
                                     val isColBreakEdge = viewMode == WsSheetViewMode.PAGE_BREAK &&
                                         (c in breakPlan.manualColBreakAfter || c in breakPlan.autoColBreakAfter || c in breakPlan.paperEdgeCols)
                                     var colDragAccumPx by remember(c) { mutableFloatStateOf(0f) }
@@ -662,7 +664,7 @@ fun WsSheetsGrid(
                                                     .fillMaxSize()
                                                     .background(
                                                         when {
-                                                            isFullBlueCol -> blueColTint.copy(alpha = if (p.isDark) 0.085f else 0.06f)
+                                                            isFullBlueCol -> blueColTint.copy(alpha = headerTintAlpha)
                                                             isSelectedCol -> p.gridHeaderSelectedBg
                                                             else -> p.gridHeaderBg
                                                         }
@@ -783,26 +785,24 @@ fun WsSheetsGrid(
                                                     contentAlignment = Alignment.CenterEnd
                                                 ) {
                                                     val colArrowTint = if (isFullBlueCol) blueColTint else p.sheetsGreen
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .width(10.dp)
-                                                            .height(24.dp)
-                                                            .shadow(1.5.dp, CircleShape)
-                                                            .clip(CircleShape)
-                                                            .background(Color.White)
-                                                            .border(1.1.dp, colArrowTint, CircleShape),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Canvas(modifier = Modifier.width(8.dp).height(12.dp)) {
-                                                            val cy = size.height / 2f
-                                                            drawLine(colArrowTint, Offset(1.2f, cy), Offset(size.width - 1.2f, cy), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                                                            // Left arrow head
-                                                            drawLine(colArrowTint, Offset(3.3f, cy - 2.4f), Offset(1.2f, cy), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                                                            drawLine(colArrowTint, Offset(3.3f, cy + 2.4f), Offset(1.2f, cy), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                                                            // Right arrow head
-                                                            drawLine(colArrowTint, Offset(size.width - 3.3f, cy - 2.4f), Offset(size.width - 1.2f, cy), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                                                            drawLine(colArrowTint, Offset(size.width - 3.3f, cy + 2.4f), Offset(size.width - 1.2f, cy), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                                                        }
+                                                    val colHalo = if (p.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.92f)
+                                                    Canvas(modifier = Modifier.width(12.dp).height(12.dp)) {
+                                                        val cy = size.height / 2f
+                                                        val x0 = 1.2f
+                                                        val x1 = size.width - 1.2f
+                                                        val head = 3.2f
+                                                        // Contrasting halo for crisp visibility without oval pill clutter
+                                                        drawLine(colHalo, Offset(x0, cy), Offset(x1, cy), strokeWidth = 3.6f, cap = StrokeCap.Round)
+                                                        drawLine(colHalo, Offset(x0 + head, cy - head), Offset(x0, cy), strokeWidth = 3.6f, cap = StrokeCap.Round)
+                                                        drawLine(colHalo, Offset(x0 + head, cy + head), Offset(x0, cy), strokeWidth = 3.6f, cap = StrokeCap.Round)
+                                                        drawLine(colHalo, Offset(x1 - head, cy - head), Offset(x1, cy), strokeWidth = 3.6f, cap = StrokeCap.Round)
+                                                        drawLine(colHalo, Offset(x1 - head, cy + head), Offset(x1, cy), strokeWidth = 3.6f, cap = StrokeCap.Round)
+                                                        // Pure directional double arrow
+                                                        drawLine(colArrowTint, Offset(x0, cy), Offset(x1, cy), strokeWidth = 1.85f, cap = StrokeCap.Round)
+                                                        drawLine(colArrowTint, Offset(x0 + head, cy - head), Offset(x0, cy), strokeWidth = 1.85f, cap = StrokeCap.Round)
+                                                        drawLine(colArrowTint, Offset(x0 + head, cy + head), Offset(x0, cy), strokeWidth = 1.85f, cap = StrokeCap.Round)
+                                                        drawLine(colArrowTint, Offset(x1 - head, cy - head), Offset(x1, cy), strokeWidth = 1.85f, cap = StrokeCap.Round)
+                                                        drawLine(colArrowTint, Offset(x1 - head, cy + head), Offset(x1, cy), strokeWidth = 1.85f, cap = StrokeCap.Round)
                                                     }
                                                 }
                                             }

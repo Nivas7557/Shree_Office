@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
@@ -61,6 +62,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import shree.office.engine.FormulaEngine
@@ -87,7 +97,77 @@ internal fun WsSheetsWorkspacePane(
     }
     val isBottomDocked = bridge.ribbonDockPosition == RibbonDockPosition.BOTTOM
 
-    Column(modifier = modifier) {
+    Column(
+        modifier = modifier.onPreviewKeyEvent { ev ->
+            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val editingText = bridge.isInlineEditing || bridge.isFormulaBarFocused
+            val ch = wsKeyToShortcutChar(ev.key)
+
+            when (ev.key) {
+                Key.Escape -> {
+                    bridge.onPerformEscKey()
+                    true
+                }
+                Key.Tab -> {
+                    if (ev.isShiftPressed || bridge.stickyShift) bridge.performShiftTabKey()
+                    else bridge.performTabKey()
+                    true
+                }
+                else -> when {
+                    ev.isCtrlPressed && ch != null -> {
+                        bridge.executeCtrlShortcut(ch)
+                    }
+                    ev.isAltPressed && !ev.isCtrlPressed && ch != null -> {
+                        bridge.executeAltKeyTip(ch)
+                    }
+                    bridge.stickyCtrl && ch != null -> {
+                        val ok = bridge.executeCtrlShortcut(ch)
+                        bridge.stickyCtrl = false
+                        ok
+                    }
+                    bridge.stickyAlt && ch != null -> {
+                        val ok = bridge.executeAltKeyTip(ch)
+                        if (!ok) {
+                            bridge.stickyAlt = false
+                            bridge.altKeyTipTab = null
+                        }
+                        ok
+                    }
+                    !editingText -> when (ev.key) {
+                        Key.DirectionUp -> { bridge.moveSelectionByArrow(-1, 0, ev.isShiftPressed || bridge.stickyShift); true }
+                        Key.DirectionDown -> { bridge.moveSelectionByArrow(1, 0, ev.isShiftPressed || bridge.stickyShift); true }
+                        Key.DirectionLeft -> { bridge.moveSelectionByArrow(0, -1, ev.isShiftPressed || bridge.stickyShift); true }
+                        Key.DirectionRight -> { bridge.moveSelectionByArrow(0, 1, ev.isShiftPressed || bridge.stickyShift); true }
+                        Key.Enter, Key.NumPadEnter -> { bridge.onPerformEnterKey(); true }
+                        Key.F2 -> {
+                            if (bridge.onGuardEditable()) {
+                                bridge.editingTargetRow = bridge.selectedRow
+                                bridge.editingTargetCol = bridge.selectedCol
+                                bridge.onSetIsFormulaBarFocused(false)
+                                bridge.onSetIsInlineEditing(true)
+                                bridge.keyboard?.show()
+                            }
+                            true
+                        }
+                        Key.Delete, Key.Backspace -> {
+                            if (bridge.onGuardEditable()) {
+                                val rng = bridge.selectedCellRange
+                                if (rng != null) {
+                                    bridge.mutateSheet { it.clearCellRange(rng) }
+                                } else {
+                                    bridge.mutateSheet { it.copy(cells = it.cells - bridge.selectedKey) }
+                                }
+                                bridge.onSetFormulaText("")
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                    else -> false
+                }
+            }
+        }
+    ) {
         // Unified pinch-zoom region scaling ribbon & grid together while keeping tabs/QAT/status bar fixed
         Column(
             modifier = Modifier
@@ -217,6 +297,11 @@ private fun WsSheetsRibbonChrome(
         if (isBottomDocked && bridge.ribbonPinned) {
             WsSheetsRibbonSection(bridge = bridge)
         }
+        val altTabKeyTips = remember(bridge.stickyAlt, bridge.altKeyTipTab, sheetsTabsWithFile) {
+            if (bridge.stickyAlt && bridge.altKeyTipTab == null) {
+                sheetsTabsWithFile.map { wsSheetsTabKeyTip(it) }
+            } else emptyList()
+        }
         WsRibbonTabStrip(
             tabs = sheetsTabsWithFile.map { it.label },
             selectedIndex = sheetsTabsWithFile.indexOf(bridge.sheetsTab).coerceAtLeast(0),
@@ -228,6 +313,7 @@ private fun WsSheetsRibbonChrome(
             },
             onToggleDock = bridge.onToggleRibbonDock,
             isBottomDocked = isBottomDocked,
+            tabKeyTips = altTabKeyTips,
             onFileClick = {
                 bridge.onSetTransientRibbonOpen(false)
                 bridge.onCommitPendingCell()
@@ -289,35 +375,22 @@ private fun WsSheetsGridSection(
         bridge.selectedCellRange?.takeUnless { it.isSingleCell }?.formatRef() ?: selectedKey
     }
 
-    Column(modifier = modifier) {
-        WsFormulaBar(
-            cellAddress = activeAddress,
-            formulaText = bridge.formulaText,
-            onFormulaChange = bridge.onSetFormulaText,
-            onCommit = { bridge.onCommitPendingCell(); bridge.focusManager.clearFocus(); bridge.keyboard?.hide() },
-            onCancel = bridge.onPerformEscKey,
-            onInsertFx = bridge.onOpenFunctionPicker,
-            onJumpToCell = { addr -> wsParseCellKey(addr)?.let { (r, c) -> bridge.onSelectCell(r, c) } },
-            onFocusChanged = bridge.onSetIsFormulaBarFocused,
-            onEscKey = bridge.onPerformEscKey,
-            onTabKey = bridge.onPerformTabKey,
-            showFormulaKeyboardBtn = bridge.excelRibbonConfig.showFormulaKeyboardBtn,
-            cursorPos = bridge.formulaCursorPos,
-            onCursorPosChange = bridge.onSetFormulaCursorPos,
-            onApplySuggestion = bridge.onApplyFormulaSuggestion,
-            isOffscreenEditing = bridge.isEditingCellOffscreen,
-            isRefModeActive = refModeActive,
-            livePreviewValue = livePreviewValue,
-            onScrollToActiveCell = { bridge.scrollToSelectedSignal++ },
-            showQuickKeys = showQuickFormulaKeys,
-            onToggleQuickKeys = { showQuickFormulaKeys = !showQuickFormulaKeys }
-        )
+    var isFormulaExpanded by remember { mutableStateOf(false) }
+    var collapsedFormulaBarHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val gridTopPadDp = with(density) { collapsedFormulaBarHeightPx.toDp() }
+    val isFormulaDirty = bridge.formulaText != currentSheet.cells[bridge.editingTargetKey].orEmpty()
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                WsSheetsSlicerAndObjectsStrip(bridge = bridge)
+    Box(modifier = modifier) {
+        // Keep grid anchored at collapsed Formula Bar height so 3-line expansion floats cleanly without shifting canvas
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = gridTopPadDp)
+        ) {
+            WsSheetsSlicerAndObjectsStrip(bridge = bridge)
 
-                WsSheetsGrid(
+            WsSheetsGrid(
             sheet = currentSheet,
             evaluatedValues = evaluatedValues,
             pageSetup = bridge.pageSetup,
@@ -858,7 +931,45 @@ private fun WsSheetsGridSection(
             onMutatePageSetup = { transform -> bridge.mutatePageSetup(transform) },
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
-            }
+        }
+
+        // Top floating overlay stack: compact/3-line Formula Bar + live syntax & autocomplete overlay
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .zIndex(25f)
+        ) {
+            WsFormulaBar(
+                cellAddress = activeAddress,
+                formulaText = bridge.formulaText,
+                onFormulaChange = bridge.onSetFormulaText,
+                onCommit = { bridge.onCommitPendingCell(); bridge.focusManager.clearFocus(); bridge.keyboard?.hide() },
+                onCancel = bridge.onPerformEscKey,
+                onInsertFx = bridge.onOpenFunctionPicker,
+                onJumpToCell = { addr -> wsParseCellKey(addr)?.let { (r, c) -> bridge.onSelectCell(r, c) } },
+                onFocusChanged = bridge.onSetIsFormulaBarFocused,
+                onEscKey = bridge.onPerformEscKey,
+                onTabKey = bridge.onPerformTabKey,
+                showFormulaKeyboardBtn = bridge.excelRibbonConfig.showFormulaKeyboardBtn,
+                cursorPos = bridge.formulaCursorPos,
+                onCursorPosChange = bridge.onSetFormulaCursorPos,
+                onApplySuggestion = bridge.onApplyFormulaSuggestion,
+                isActivelyEditing = bridge.isInlineEditing || bridge.isFormulaBarFocused,
+                isDirty = isFormulaDirty,
+                isOffscreenEditing = bridge.isEditingCellOffscreen,
+                isRefModeActive = refModeActive,
+                livePreviewValue = livePreviewValue,
+                onScrollToActiveCell = { bridge.scrollToSelectedSignal++ },
+                showQuickKeys = showQuickFormulaKeys,
+                onToggleQuickKeys = { showQuickFormulaKeys = !showQuickFormulaKeys },
+                onExpandedChange = { isFormulaExpanded = it },
+                modifier = Modifier.onSizeChanged { sz ->
+                    if (!isFormulaExpanded && sz.height > 0) {
+                        collapsedFormulaBarHeightPx = sz.height
+                    }
+                }
+            )
 
             WsFormulaFloatingOverlay(
                 cellAddress = activeAddress,
@@ -871,7 +982,7 @@ private fun WsSheetsGridSection(
                 showQuickKeys = bridge.excelRibbonConfig.showFormulaKeyboardBtn && showQuickFormulaKeys,
                 onApplySuggestion = bridge.onApplyFormulaSuggestion,
                 onScrollToActiveCell = { bridge.scrollToSelectedSignal++ },
-                modifier = Modifier.align(Alignment.TopStart).zIndex(20f)
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -1331,6 +1442,15 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
         )
     }
 
+    val showDesktopShortcutStrip = bridge.stickyCtrl || bridge.stickyAlt || bridge.stickyShift
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showDesktopShortcutStrip,
+        enter = androidx.compose.animation.expandVertically(tween(150)) + fadeIn(tween(120)),
+        exit = androidx.compose.animation.shrinkVertically(tween(130)) + fadeOut(tween(100))
+    ) {
+        WsDesktopShortcutStrip(bridge = bridge)
+    }
+
     // Isolate edit-key visibility and status text checks via derivedStateOf so sheet tabs don't recompose on every cell tap
     val sheetsShowEditKeys by remember(bridge) {
         derivedStateOf {
@@ -1343,7 +1463,10 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
                 bridge.selectedCellRange != null ||
                 bridge.selectAll ||
                 bridge.sheetFormatPainterStyle != null ||
-                bridge.isSheetContextMenuOpen
+                bridge.isSheetContextMenuOpen ||
+                bridge.stickyCtrl ||
+                bridge.stickyAlt ||
+                bridge.stickyShift
         }
     }
     val liveStatus by remember(bridge) { derivedStateOf { bridge.liveSelectionStatus } }
@@ -1366,7 +1489,13 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
         showEditKeys = sheetsShowEditKeys,
         onEscKey = bridge.onPerformEscKey,
         onTabKey = bridge.onPerformTabKey,
-        onEnterKey = bridge.onPerformEnterKey,
+        showModifierKeys = true,
+        ctrlActive = bridge.stickyCtrl,
+        altActive = bridge.stickyAlt,
+        shiftActive = bridge.stickyShift,
+        onToggleCtrl = bridge.onToggleStickyCtrl,
+        onToggleAlt = bridge.onToggleStickyAlt,
+        onToggleShift = bridge.onToggleStickyShift,
         showImeActions = bridge.isImeOpen,
         canUndo = bridge.canUndo,
         canRedo = bridge.canRedo,
@@ -1392,4 +1521,177 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
             }
         }
     )
+}
+
+// Translucent desktop Ctrl / Alt KeyTips & Shift chord bar above WsStatusBar
+@Composable
+private fun WsDesktopShortcutStrip(bridge: WsSheetsHostBridge) {
+    val p = bridge.palette
+    val items: List<Pair<Char, String>> = when {
+        bridge.stickyCtrl -> listOf(
+            'X' to "Cut",
+            'C' to "Copy",
+            'V' to "Paste",
+            'Z' to "Undo",
+            'Y' to "Redo",
+            'B' to "Bold",
+            'I' to "Italic",
+            'U' to "Undl",
+            'F' to "Find",
+            'H' to "Repl",
+            'G' to "GoTo",
+            'D' to "Fill↓",
+            'R' to "Fill→",
+            'A' to "All",
+            'P' to "Print",
+            'S' to "Save"
+        )
+        bridge.stickyAlt && bridge.altKeyTipTab == null -> listOf(
+            'F' to "File",
+            'H' to "Home",
+            'N' to "Insert",
+            'D' to "Draw",
+            'P' to "Layout",
+            'M' to "Formulas",
+            'A' to "Data",
+            'R' to "Review",
+            'W' to "View",
+            '=' to "AutoSum"
+        )
+        bridge.stickyAlt -> when (bridge.altKeyTipTab) {
+            WsSheetsRibbonTab.HOME -> listOf(
+                'X' to "Cut", 'C' to "Copy", 'V' to "Paste", 'B' to "Bold", 'I' to "Italic",
+                'U' to "Undl", 'S' to "Strike", 'W' to "Wrap", 'M' to "Merge", 'A' to "AutoSum", 'G' to "Borders"
+            )
+            WsSheetsRibbonTab.INSERT -> listOf(
+                'P' to "Picture", 'L' to "Link", 'K' to "Comment", 'T' to "Text Box", 'F' to "fx"
+            )
+            WsSheetsRibbonTab.PAGE_LAYOUT -> listOf(
+                'O' to "Orient", 'B' to "Break", 'S' to "Setup", 'P' to "Print"
+            )
+            WsSheetsRibbonTab.FORMULAS -> listOf(
+                'U' to "AutoSum", 'F' to "fx", 'S' to "Formulas", 'N' to "Names"
+            )
+            WsSheetsRibbonTab.DATA -> listOf(
+                'A' to "Sort A–Z", 'Z' to "Sort Z–A", 'F' to "Filter", 'V' to "Valid"
+            )
+            WsSheetsRibbonTab.REVIEW -> listOf(
+                'C' to "Comment", 'P' to "Protect"
+            )
+            WsSheetsRibbonTab.VIEW -> listOf(
+                'N' to "Normal", 'I' to "PgBreak", 'F' to "Freeze", 'G' to "Grid", 'H' to "Heads"
+            )
+            else -> emptyList()
+        }
+        else -> emptyList()
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(p.surfaceBg.copy(alpha = 0.94f))
+            .border(0.5.dp, p.divider)
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+            .testTag("ws_desktop_shortcut_strip"),
+        horizontalArrangement = Arrangement.spacedBy((-4).dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val headerLabel = when {
+            bridge.stickyCtrl -> "Ctrl +"
+            bridge.stickyAlt && bridge.altKeyTipTab != null -> "Alt → ${bridge.altKeyTipTab?.label}"
+            bridge.stickyAlt -> "Alt KeyTips"
+            else -> "Shift active"
+        }
+        Text(
+            text = headerLabel,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = p.themeAccent,
+            maxLines = 1,
+            modifier = Modifier.padding(end = 6.dp)
+        )
+        if (bridge.stickyAlt && bridge.altKeyTipTab != null) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(p.inputBg)
+                    .border(0.6.dp, p.inputBorder, RoundedCornerShape(6.dp))
+                    .clickable { bridge.altKeyTipTab = null }
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "← Tabs",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.textSecondary
+                )
+            }
+        }
+        if (bridge.stickyShift && !bridge.stickyCtrl && !bridge.stickyAlt) {
+            Text(
+                text = "Tap any cell to select range • Tap ⇧Tab to go left",
+                fontSize = 10.sp,
+                color = p.textSecondary,
+                maxLines = 1
+            )
+        } else {
+            items.forEach { (keyChar, label) ->
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(p.inputBg)
+                        .border(0.65.dp, p.inputBorder, RoundedCornerShape(7.dp))
+                        .clickable {
+                            if (bridge.stickyCtrl) {
+                                bridge.executeCtrlShortcut(keyChar)
+                                bridge.stickyCtrl = false
+                            } else if (bridge.stickyAlt) {
+                                bridge.executeAltKeyTip(keyChar)
+                            }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                        .testTag("ws_shortcut_chip_$keyChar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(p.themeAccent.copy(alpha = 0.18f))
+                            .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = keyChar.toString(),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = p.themeAccent,
+                            maxLines = 1
+                        )
+                    }
+                    Text(
+                        text = label,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = p.textPrimary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun wsKeyToShortcutChar(key: Key): Char? = when (key) {
+    Key.A -> 'A'; Key.B -> 'B'; Key.C -> 'C'; Key.D -> 'D'; Key.E -> 'E'
+    Key.F -> 'F'; Key.G -> 'G'; Key.H -> 'H'; Key.I -> 'I'; Key.J -> 'J'
+    Key.K -> 'K'; Key.L -> 'L'; Key.M -> 'M'; Key.N -> 'N'; Key.O -> 'O'
+    Key.P -> 'P'; Key.Q -> 'Q'; Key.R -> 'R'; Key.S -> 'S'; Key.T -> 'T'
+    Key.U -> 'U'; Key.V -> 'V'; Key.W -> 'W'; Key.X -> 'X'; Key.Y -> 'Y'
+    Key.Z -> 'Z'; Key.Equals -> '='
+    else -> null
 }

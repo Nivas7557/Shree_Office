@@ -1002,7 +1002,7 @@ internal fun WsSheetsCellRangeOverlay(
     val headerBorderColor = if (p.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
     val brightRangeColor = lerp(p.sheetsGreen, Color.White, if (p.isDark) 0.24f else 0.16f)
 
-    // Bright crisp all-round border + glossy airflow sheen for Row, Column, or Select-All ranges
+    // Bright crisp all-round border for Row, Column, or Select-All ranges (tint opacity controlled by p.selectionTint on cells)
     if (colLeftOffsetsDp.size > 1 && rowTopOffsetsDp.size > 1 && visibleRows.isNotEmpty() && numCols > 0) {
         if (selectAll) {
             Box(
@@ -1010,7 +1010,6 @@ internal fun WsSheetsCellRangeOverlay(
                     .offset(x = colLeftOffsetsDp.first().dp, y = rowTopOffsetsDp.first().dp)
                     .width((colLeftOffsetsDp.last() - colLeftOffsetsDp.first()).coerceAtLeast(16f).dp)
                     .height((rowTopOffsetsDp.last() - rowTopOffsetsDp.first()).coerceAtLeast(12f).dp)
-                    .background(headerBorderColor.copy(alpha = 0.03f))
                     .border(2.2.dp, headerBorderColor)
             )
         } else if (effectiveRowRange != null) {
@@ -1025,7 +1024,6 @@ internal fun WsSheetsCellRangeOverlay(
                     .offset(x = leftDp, y = topDp)
                     .width((rightDp - leftDp).coerceAtLeast(16.dp))
                     .height((botDp - topDp).coerceAtLeast(12.dp))
-                    .background(headerBorderColor.copy(alpha = 0.035f))
                     .border(2.2.dp, headerBorderColor)
             )
         } else if (effectiveColRange != null) {
@@ -1040,7 +1038,6 @@ internal fun WsSheetsCellRangeOverlay(
                     .offset(x = leftDp, y = topDp)
                     .width((rightDp - leftDp).coerceAtLeast(16.dp))
                     .height((botDp - topDp).coerceAtLeast(12.dp))
-                    .background(headerBorderColor.copy(alpha = 0.035f))
                     .border(2.2.dp, headerBorderColor)
             )
         }
@@ -1070,7 +1067,6 @@ internal fun WsSheetsCellRangeOverlay(
                         .offset(x = selLeftDp, y = selTopDp)
                         .width((selRightDp - selLeftDp).coerceAtLeast(16.dp))
                         .height((selBotDp - selTopDp).coerceAtLeast(12.dp))
-                        .background(brightRangeColor.copy(alpha = 0.04f))
                         .border(2.2.dp, brightRangeColor)
                 )
             }
@@ -1726,15 +1722,23 @@ internal fun WsSheetsPageBreakOverlay(
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .width(8.dp)
-                .height(26.dp)
-                .shadow(3.dp, CircleShape)
-                .clip(CircleShape)
-                .background(Color.White)
-                .border(2.dp, pbBlue, CircleShape)
-        )
+        val arrowHalo = Color.White.copy(alpha = 0.92f)
+        Canvas(modifier = Modifier.width(14.dp).height(14.dp)) {
+            val cy = size.height / 2f
+            val x0 = 1.5f
+            val x1 = size.width - 1.5f
+            val head = 3.4f
+            drawLine(arrowHalo, Offset(x0, cy), Offset(x1, cy), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(x0 + head, cy - head), Offset(x0, cy), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(x0 + head, cy + head), Offset(x0, cy), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(x1 - head, cy - head), Offset(x1, cy), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(x1 - head, cy + head), Offset(x1, cy), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(x0, cy), Offset(x1, cy), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(x0 + head, cy - head), Offset(x0, cy), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(x0 + head, cy + head), Offset(x0, cy), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(x1 - head, cy - head), Offset(x1, cy), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(x1 - head, cy + head), Offset(x1, cy), strokeWidth = 2.0f, cap = StrokeCap.Round)
+        }
     }
 
     // 4) Bottom Edge Center Horizontal Capsule Handle (48dp touch target)
@@ -1774,15 +1778,23 @@ internal fun WsSheetsPageBreakOverlay(
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .width(26.dp)
-                .height(8.dp)
-                .shadow(3.dp, CircleShape)
-                .clip(CircleShape)
-                .background(Color.White)
-                .border(2.dp, pbBlue, CircleShape)
-        )
+        val arrowHalo = Color.White.copy(alpha = 0.92f)
+        Canvas(modifier = Modifier.width(14.dp).height(14.dp)) {
+            val cx = size.width / 2f
+            val y0 = 1.5f
+            val y1 = size.height - 1.5f
+            val head = 3.4f
+            drawLine(arrowHalo, Offset(cx, y0), Offset(cx, y1), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(cx - head, y0 + head), Offset(cx, y0), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(cx + head, y0 + head), Offset(cx, y0), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(cx - head, y1 - head), Offset(cx, y1), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(cx + head, y1 - head), Offset(cx, y1), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(cx, y0), Offset(cx, y1), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(cx - head, y0 + head), Offset(cx, y0), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(cx + head, y0 + head), Offset(cx, y0), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(cx - head, y1 - head), Offset(cx, y1), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(cx + head, y1 - head), Offset(cx, y1), strokeWidth = 2.0f, cap = StrokeCap.Round)
+        }
     }
 
     // 5) Bottom-Right Corner Circular Handle with Diagonal Resize Arrow (48dp touch target)
@@ -1834,21 +1846,21 @@ internal fun WsSheetsPageBreakOverlay(
             },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(
-            modifier = Modifier
-                .size(20.dp)
-                .shadow(4.dp, CircleShape)
-                .clip(CircleShape)
-                .background(pbBlue)
-                .border(1.5.dp, Color.White, CircleShape)
-        ) {
-            val pad = size.width * 0.28f
-            val end = size.width - pad
-            drawLine(Color.White, Offset(pad, pad), Offset(end, end), strokeWidth = 1.8f, cap = StrokeCap.Round)
-            drawLine(Color.White, Offset(pad, pad), Offset(pad + 4.5f, pad), strokeWidth = 1.6f, cap = StrokeCap.Round)
-            drawLine(Color.White, Offset(pad, pad), Offset(pad, pad + 4.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-            drawLine(Color.White, Offset(end, end), Offset(end - 4.5f, end), strokeWidth = 1.6f, cap = StrokeCap.Round)
-            drawLine(Color.White, Offset(end, end), Offset(end, end - 4.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+        val arrowHalo = Color.White.copy(alpha = 0.94f)
+        Canvas(modifier = Modifier.size(16.dp)) {
+            val pad = 2.2f
+            val end = size.width - 2.2f
+            val head = 4.2f
+            drawLine(arrowHalo, Offset(pad, pad), Offset(end, end), strokeWidth = 4.2f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(pad, pad), Offset(pad + head, pad), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(pad, pad), Offset(pad, pad + head), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(end, end), Offset(end - head, end), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(arrowHalo, Offset(end, end), Offset(end, end - head), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(pad, pad), Offset(end, end), strokeWidth = 2.1f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(pad, pad), Offset(pad + head, pad), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(pad, pad), Offset(pad, pad + head), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(end, end), Offset(end - head, end), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(pbBlue, Offset(end, end), Offset(end, end - head), strokeWidth = 2.0f, cap = StrokeCap.Round)
         }
     }
 
@@ -1893,7 +1905,7 @@ internal fun WsHeaderRangeEdgeHandlesOverlay(
     val density = LocalDensity.current
     val blueHandle = Color(0xFF2563EB)
 
-    // Centered horizontal Top/Bottom capsule handles for active row selection
+    // Centered horizontal Top/Bottom pure vector arrows for active row selection
     if (effectiveRowRange != null && onSelectRowRange != null && visibleRows.isNotEmpty() && rowTopOffsetsDp.size > 1) {
         val startVisIdx = (visibleRowIndexMap[effectiveRowRange.first] ?: 0).coerceIn(0, visibleRows.lastIndex)
         val endVisIdx = (visibleRowIndexMap[effectiveRowRange.last] ?: startVisIdx).coerceIn(startVisIdx, visibleRows.lastIndex)
@@ -1904,7 +1916,10 @@ internal fun WsHeaderRangeEdgeHandlesOverlay(
         val latestTopAnchor by rememberUpdatedState(effectiveRowRange.first)
         val latestBotAnchor by rememberUpdatedState(effectiveRowRange.last)
 
-        listOf(true, false).forEach { isTopEdge ->
+        val rowEdges = remember(effectiveRowRange.first) {
+            if (effectiveRowRange.first > 0) listOf(true, false) else listOf(false)
+        }
+        rowEdges.forEach { isTopEdge ->
             val edgeY = if (isTopEdge) topRelY else botRelY
             var dragDeltaPx by remember(isTopEdge) { mutableFloatStateOf(0f) }
             var startDocYDp by remember(isTopEdge) { mutableFloatStateOf(0f) }
@@ -1938,30 +1953,28 @@ internal fun WsHeaderRangeEdgeHandlesOverlay(
                     .testTag(if (isTopEdge) "ws_row_top_edge_handle" else "ws_row_bot_edge_handle"),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(36.dp)
-                        .height(13.dp)
-                        .shadow(4.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .border(1.8.dp, blueHandle, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(modifier = Modifier.width(14.dp).height(10.dp)) {
-                        val cx = size.width / 2f
-                        drawLine(blueHandle, Offset(cx, 1.5f), Offset(cx, size.height - 1.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                        drawLine(blueHandle, Offset(cx - 2.6f, 3.8f), Offset(cx, 1.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                        drawLine(blueHandle, Offset(cx + 2.6f, 3.8f), Offset(cx, 1.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                        drawLine(blueHandle, Offset(cx - 2.6f, size.height - 3.8f), Offset(cx, size.height - 1.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                        drawLine(blueHandle, Offset(cx + 2.6f, size.height - 3.8f), Offset(cx, size.height - 1.5f), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                    }
+                val arrowHalo = Color.White.copy(alpha = 0.92f)
+                Canvas(modifier = Modifier.width(14.dp).height(14.dp)) {
+                    val cx = size.width / 2f
+                    val y0 = 1.5f
+                    val y1 = size.height - 1.5f
+                    val head = 3.6f
+                    drawLine(arrowHalo, Offset(cx, y0), Offset(cx, y1), strokeWidth = 4.2f, cap = StrokeCap.Round)
+                    drawLine(arrowHalo, Offset(cx - head, y0 + head), Offset(cx, y0), strokeWidth = 4.2f, cap = StrokeCap.Round)
+                    drawLine(arrowHalo, Offset(cx + head, y0 + head), Offset(cx, y0), strokeWidth = 4.2f, cap = StrokeCap.Round)
+                    drawLine(arrowHalo, Offset(cx - head, y1 - head), Offset(cx, y1), strokeWidth = 4.2f, cap = StrokeCap.Round)
+                    drawLine(arrowHalo, Offset(cx + head, y1 - head), Offset(cx, y1), strokeWidth = 4.2f, cap = StrokeCap.Round)
+                    drawLine(blueHandle, Offset(cx, y0), Offset(cx, y1), strokeWidth = 2.1f, cap = StrokeCap.Round)
+                    drawLine(blueHandle, Offset(cx - head, y0 + head), Offset(cx, y0), strokeWidth = 2.1f, cap = StrokeCap.Round)
+                    drawLine(blueHandle, Offset(cx + head, y0 + head), Offset(cx, y0), strokeWidth = 2.1f, cap = StrokeCap.Round)
+                    drawLine(blueHandle, Offset(cx - head, y1 - head), Offset(cx, y1), strokeWidth = 2.1f, cap = StrokeCap.Round)
+                    drawLine(blueHandle, Offset(cx + head, y1 - head), Offset(cx, y1), strokeWidth = 2.1f, cap = StrokeCap.Round)
                 }
             }
         }
     }
 
-    // Centered vertical Left/Right capsule handles for active column selection
+    // Centered vertical Left/Right pure vector arrows for active column selection
     if (effectiveColRange != null && onSelectColRange != null && colLeftOffsetsDp.size > 1) {
         val cFirst = effectiveColRange.first.coerceIn(0, (numCols - 1).coerceAtLeast(0))
         val cLast = effectiveColRange.last.coerceIn(cFirst, (numCols - 1).coerceAtLeast(0))
@@ -1973,7 +1986,10 @@ internal fun WsHeaderRangeEdgeHandlesOverlay(
         val latestLeftAnchor by rememberUpdatedState(cFirst)
         val latestRightAnchor by rememberUpdatedState(cLast)
 
-        listOf(true, false).forEach { isLeftEdge ->
+        val colEdges = remember(cFirst) {
+            if (cFirst > 0) listOf(true, false) else listOf(false)
+        }
+        colEdges.forEach { isLeftEdge ->
             val edgeX = if (isLeftEdge) leftRelX else rightRelX
             var dragDeltaPx by remember(isLeftEdge) { mutableFloatStateOf(0f) }
             var startDocXDp by remember(isLeftEdge) { mutableFloatStateOf(0f) }
@@ -2009,24 +2025,22 @@ internal fun WsHeaderRangeEdgeHandlesOverlay(
                     .testTag(if (isLeftEdge) "ws_col_left_edge_handle" else "ws_col_right_edge_handle"),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(13.dp)
-                        .height(36.dp)
-                        .shadow(4.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .border(1.8.dp, blueHandle, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(modifier = Modifier.width(10.dp).height(14.dp)) {
-                        val cy = size.height / 2f
-                        drawLine(blueHandle, Offset(1.5f, cy), Offset(size.width - 1.5f, cy), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                        drawLine(blueHandle, Offset(3.8f, cy - 2.6f), Offset(1.5f, cy), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                        drawLine(blueHandle, Offset(3.8f, cy + 2.6f), Offset(1.5f, cy), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                        drawLine(blueHandle, Offset(size.width - 3.8f, cy - 2.6f), Offset(size.width - 1.5f, cy), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                        drawLine(blueHandle, Offset(size.width - 3.8f, cy + 2.6f), Offset(size.width - 1.5f, cy), strokeWidth = 1.6f, cap = StrokeCap.Round)
-                    }
+                val arrowHalo = Color.White.copy(alpha = 0.92f)
+                Canvas(modifier = Modifier.width(14.dp).height(14.dp)) {
+                    val cy = size.height / 2f
+                    val x0 = 1.5f
+                    val x1 = size.width - 1.5f
+                    val head = 3.6f
+                    drawLine(arrowHalo, Offset(x0, cy), Offset(x1, cy), strokeWidth = 4.2f, cap = StrokeCap.Round)
+                    drawLine(arrowHalo, Offset(x0 + head, cy - head), Offset(x0, cy), strokeWidth = 4.2f, cap = StrokeCap.Round)
+                    drawLine(arrowHalo, Offset(x0 + head, cy + head), Offset(x0, cy), strokeWidth = 4.2f, cap = StrokeCap.Round)
+                    drawLine(arrowHalo, Offset(x1 - head, cy - head), Offset(x1, cy), strokeWidth = 4.2f, cap = StrokeCap.Round)
+                    drawLine(arrowHalo, Offset(x1 - head, cy + head), Offset(x1, cy), strokeWidth = 4.2f, cap = StrokeCap.Round)
+                    drawLine(blueHandle, Offset(x0, cy), Offset(x1, cy), strokeWidth = 2.1f, cap = StrokeCap.Round)
+                    drawLine(blueHandle, Offset(x0 + head, cy - head), Offset(x0, cy), strokeWidth = 2.1f, cap = StrokeCap.Round)
+                    drawLine(blueHandle, Offset(x0 + head, cy + head), Offset(x0, cy), strokeWidth = 2.1f, cap = StrokeCap.Round)
+                    drawLine(blueHandle, Offset(x1 - head, cy - head), Offset(x1, cy), strokeWidth = 2.1f, cap = StrokeCap.Round)
+                    drawLine(blueHandle, Offset(x1 - head, cy + head), Offset(x1, cy), strokeWidth = 2.1f, cap = StrokeCap.Round)
                 }
             }
         }

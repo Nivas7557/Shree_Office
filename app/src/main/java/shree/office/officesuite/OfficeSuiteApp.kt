@@ -73,6 +73,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import shree.office.ui.components.LocalSelectionTintOpacityPct
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -179,7 +180,8 @@ fun OfficeSuiteEditorHost(
     val focusManager = LocalFocusManager.current
     val isImeOpen = WindowInsets.isImeVisible
     val crystal = LocalCrystalTheme.current
-    val palette = remember(crystal) { wsPaletteFromCrystal(crystal) }
+    val selectionTintPct = LocalSelectionTintOpacityPct.current
+    val palette = remember(crystal, selectionTintPct) { wsPaletteFromCrystal(crystal, selectionTintPct) }
     val saveableStateHolder = rememberSaveableStateHolder()
 
     // Evict closed tab scroll/saveable state snapshots so closed documents leak zero state

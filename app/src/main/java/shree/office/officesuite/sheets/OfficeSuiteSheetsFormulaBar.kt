@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -154,6 +155,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
@@ -197,15 +199,21 @@ fun WsFormulaBar(
     cursorPos: Int = formulaText.length,
     onCursorPosChange: ((Int) -> Unit)? = null,
     onApplySuggestion: ((String, Int) -> Unit)? = null,
+    isActivelyEditing: Boolean = false,
+    isDirty: Boolean = false,
     isOffscreenEditing: Boolean = false,
     isRefModeActive: Boolean = false,
     livePreviewValue: String? = null,
     onScrollToActiveCell: (() -> Unit)? = null,
     showQuickKeys: Boolean = false,
-    onToggleQuickKeys: (() -> Unit)? = null
+    onToggleQuickKeys: (() -> Unit)? = null,
+    onExpandedChange: ((Boolean) -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
     val p = LocalWsPalette.current
     var showJumpDialog by remember { mutableStateOf(false) }
+    var isInputFocused by remember { mutableStateOf(false) }
+    var visualLineCount by remember { mutableIntStateOf(1) }
     val safeCursor = cursorPos.coerceIn(0, formulaText.length)
     var fieldValue by remember {
         mutableStateOf(TextFieldValue(text = formulaText, selection = TextRange(safeCursor)))
@@ -219,24 +227,37 @@ fun WsFormulaBar(
         }
     }
 
-    val elevated = isOffscreenEditing || isRefModeActive
+    val showEditControls = isActivelyEditing || isInputFocused || isDirty || isRefModeActive
+    val isExpandedBox = (isInputFocused || isActivelyEditing) &&
+        (formulaText.contains('\n') || formulaText.length > 26 || visualLineCount > 1)
+    LaunchedEffect(isExpandedBox) {
+        onExpandedChange?.invoke(isExpandedBox)
+    }
+
+    val expandScrollState = rememberScrollState()
+    LaunchedEffect(formulaText, isExpandedBox) {
+        if (isExpandedBox && expandScrollState.maxValue > 0) {
+            expandScrollState.scrollTo(expandScrollState.maxValue)
+        }
+    }
+
+    val elevated = isOffscreenEditing || isRefModeActive || isExpandedBox
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .then(if (elevated) Modifier.shadow(4.dp) else Modifier)
+            .then(if (elevated) Modifier.shadow(if (isExpandedBox) 8.dp else 4.dp) else Modifier)
             .background(p.surfaceBg)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 5.dp, vertical = 0.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 modifier = Modifier
-                    .width(74.dp)
-                    .height(30.dp)
+                    .width(56.dp)
+                    .height(28.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (isOffscreenEditing) Color(0xFF2563EB).copy(alpha = 0.12f) else p.inputBg)
                     .border(
@@ -248,67 +269,80 @@ fun WsFormulaBar(
                         if (isOffscreenEditing && onScrollToActiveCell != null) onScrollToActiveCell()
                         else if (onJumpToCell != null) showJumpDialog = true
                     }
-                    .padding(horizontal = 8.dp)
+                    .padding(horizontal = 6.dp)
                     .testTag("ws_name_box"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     cellAddress,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     color = if (isOffscreenEditing) Color(0xFF2563EB) else p.textPrimary,
                     fontWeight = if (isOffscreenEditing) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
-                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(14.dp))
+                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(13.dp))
             }
 
-            Box(
-                Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCancel),
-                contentAlignment = Alignment.Center
+            // Tightly packed action icon cluster while preserving 48.dp interactive touch bounds
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy((-18).dp),
+                modifier = Modifier.padding(start = 1.dp, end = 2.dp)
             ) {
-                Icon(Icons.Outlined.Close, contentDescription = "Cancel", tint = p.textMuted, modifier = Modifier.size(15.dp))
-            }
-            if (isRefModeActive) {
+                if (showEditControls) {
+                    Box(
+                        Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCancel),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Cancel", tint = p.textMuted, modifier = Modifier.size(15.dp))
+                    }
+                    if (isRefModeActive) {
+                        Box(
+                            Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp))
+                                .background(p.sheetsGreen.copy(alpha = 0.14f))
+                                .clickable {
+                                    val newText = formulaText + ")"
+                                    onFormulaChange(newText)
+                                    onCursorPosChange?.invoke(newText.length)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(")", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
+                        }
+                    }
+                    Box(
+                        Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCommit),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Check, contentDescription = "Commit", tint = p.sheetsGreen, modifier = Modifier.size(15.dp))
+                    }
+                }
                 Box(
-                    Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp))
-                        .background(p.sheetsGreen.copy(alpha = 0.14f))
-                        .clickable {
-                            val newText = formulaText + ")"
-                            onFormulaChange(newText)
-                            onCursorPosChange?.invoke(newText.length)
-                        },
+                    Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onInsertFx),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(")", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
+                    Text("fx", fontSize = 13.sp, fontStyle = FontStyle.Italic, fontFamily = FontFamily.Serif, color = p.textSecondary)
                 }
-            }
-            Box(
-                Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCommit),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Outlined.Check, contentDescription = "Enter", tint = p.sheetsGreen, modifier = Modifier.size(15.dp))
-            }
-            Box(
-                Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onInsertFx),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("fx", fontSize = 13.sp, fontStyle = FontStyle.Italic, fontFamily = FontFamily.Serif, color = p.textSecondary)
             }
 
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(30.dp)
+                    .padding(vertical = if (isExpandedBox) 3.dp else 1.dp)
+                    .heightIn(min = 28.dp, max = if (isExpandedBox) 68.dp else 30.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(p.inputBg)
                     .border(
-                        width = if (isRefModeActive) 1.2.dp else 0.8.dp,
-                        color = if (isRefModeActive) p.sheetsGreen else p.inputBorder,
+                        width = if (isRefModeActive || isExpandedBox) 1.2.dp else 0.8.dp,
+                        color = if (isRefModeActive || isExpandedBox) p.sheetsGreen else p.inputBorder,
                         shape = RoundedCornerShape(6.dp)
                     )
-                    .padding(horizontal = 9.dp),
-                contentAlignment = Alignment.CenterStart
+                    .then(if (isExpandedBox) Modifier.verticalScroll(expandScrollState) else Modifier)
+                    .padding(horizontal = 8.dp, vertical = if (isExpandedBox) 5.dp else 4.dp),
+                contentAlignment = if (isExpandedBox) Alignment.TopStart else Alignment.CenterStart
             ) {
                 val refHighlights = remember(formulaText) { extractFormulaRefHighlights(formulaText) }
                 val formulaColorTransform = remember(refHighlights, p.textPrimary) {
@@ -332,20 +366,39 @@ fun WsFormulaBar(
                             onFormulaChange(nextTv.text)
                         }
                     },
-                    singleLine = true,
+                    singleLine = !isExpandedBox,
+                    maxLines = if (isExpandedBox) Int.MAX_VALUE else 1,
+                    onTextLayout = { layout -> visualLineCount = layout.lineCount },
                     visualTransformation = formulaColorTransform,
-                    textStyle = TextStyle(fontSize = 12.5.sp, color = p.textPrimary),
+                    textStyle = TextStyle(fontSize = 12.5.sp, lineHeight = 16.5.sp, color = p.textPrimary),
                     cursorBrush = SolidColor(p.sheetsGreen),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { onCommit() }),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { onFocusChanged(it.isFocused) }
+                        .onFocusChanged {
+                            isInputFocused = it.isFocused
+                            onFocusChanged(it.isFocused)
+                        }
                         .onPreviewKeyEvent { ev ->
                             if (ev.type == KeyEventType.KeyDown) {
                                 when (ev.key) {
                                     Key.Escape -> { onEscKey(); true }
                                     Key.Tab -> { onTabKey(); true }
+                                    Key.Enter, Key.NumPadEnter -> {
+                                        if (ev.isAltPressed) {
+                                            val curText = fieldValue.text
+                                            val pos = fieldValue.selection.end.coerceIn(0, curText.length)
+                                            val nextText = curText.substring(0, pos) + "\n" + curText.substring(pos)
+                                            fieldValue = TextFieldValue(nextText, TextRange(pos + 1))
+                                            onCursorPosChange?.invoke(pos + 1)
+                                            onFormulaChange(nextText)
+                                            true
+                                        } else {
+                                            onCommit()
+                                            true
+                                        }
+                                    }
                                     else -> false
                                 }
                             } else false
@@ -354,8 +407,8 @@ fun WsFormulaBar(
                 )
             }
 
-            // Optional quick formula symbol keypad toggle configured in Ribbon Settings
-            if (showFormulaKeyboardBtn && onToggleQuickKeys != null) {
+            // Optional quick formula symbol keypad toggle shown while editing or active
+            if (showFormulaKeyboardBtn && onToggleQuickKeys != null && (showEditControls || showQuickKeys)) {
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -376,7 +429,10 @@ fun WsFormulaBar(
                 }
             }
         }
-        HorizontalDivider(thickness = if (elevated) 1.dp else 0.75.dp, color = if (elevated) p.sheetsGreen.copy(alpha = 0.45f) else p.divider)
+        HorizontalDivider(
+            thickness = if (elevated) 1.dp else 0.75.dp,
+            color = if (elevated) p.sheetsGreen.copy(alpha = 0.55f) else p.divider
+        )
     }
 
     if (showJumpDialog && onJumpToCell != null) {

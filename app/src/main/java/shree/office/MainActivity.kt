@@ -90,6 +90,7 @@ import shree.office.ui.components.LocalSpringMotionEnabled
 import shree.office.ui.components.LocalExcelDelayedTapMs
 import shree.office.ui.components.LocalExcelDoubleTapEnabled
 import shree.office.ui.components.LocalExcelDoubleTapWindowMs
+import shree.office.ui.components.LocalSelectionTintOpacityPct
 import shree.office.ui.components.LocalTapAgainContextEnabled
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.PdfExportStatusOverlay
@@ -234,6 +235,7 @@ class MainActivity : ComponentActivity() {
                 LocalSpringMotionEnabled provides state.springAnimationsEnabled,
                 LocalGlassPopupsEnabled provides state.glassPopupsEnabled,
                 LocalOverlayTransparencyPct provides state.overlayTransparencyPct,
+                LocalSelectionTintOpacityPct provides state.selectionTintOpacityPct,
                 LocalHighContrastOverlayText provides state.highContrastOverlayText,
                 LocalTapAgainContextEnabled provides state.tapAgainContextMenuEnabled,
                 LocalExcelDoubleTapEnabled provides state.excelDoubleTapToEditEnabled,
@@ -398,7 +400,7 @@ class MainActivity : ComponentActivity() {
                                     onCloseAllTabs = { vm.closeAllTabs() },
                                     onPreviewPdf = { previewPdfEntry = it },
                                     onRemoveFromRecents = { vm.removeFromRecents(it) },
-                                    onClearAllRecents = { vm.clearAllRecents() },
+                                    onClearAllRecents = { deleteFromStorage -> vm.clearAllRecents(deleteFromStorage) },
                                     onRestoreAllRecents = { vm.restoreAllRecents() },
                                     onSetMaxRecentFiles = { vm.setMaxRecentFiles(it) }
                                 )
@@ -434,11 +436,12 @@ class MainActivity : ComponentActivity() {
                                     onSetExcelDoubleTapEdit = { vm.setExcelDoubleTapToEditEnabled(it) },
                                     onSetExcelDoubleTapWindowMs = { vm.setExcelDoubleTapWindowMs(it) },
                                     onSetExcelDelayedTapMs = { vm.setExcelDelayedTapMs(it) },
+                                    onSetSelectionTintOpacityPct = { vm.setSelectionTintOpacityPct(it) },
                                     onSetShowAiFloatingBubble = { vm.setShowAiFloatingBubble(it) },
                                     onSelectDiyTheme = { vm.selectDiyTheme(it) },
                                     onSaveDiyTheme = { vm.saveDiyTheme(it) },
                                     onDeleteDiyTheme = { vm.deleteDiyTheme(it) },
-                                    onClearAllRecents = { vm.clearAllRecents() },
+                                    onClearAllRecents = { deleteFromStorage -> vm.clearAllRecents(deleteFromStorage) },
                                     onRestoreAllRecents = { vm.restoreAllRecents() },
                                     onSetMaxRecentFiles = { vm.setMaxRecentFiles(it) },
                                     onRefreshStorageBreakdown = { vm.refreshStorageBreakdown() },

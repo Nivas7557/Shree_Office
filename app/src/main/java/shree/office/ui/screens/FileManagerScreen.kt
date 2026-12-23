@@ -59,6 +59,7 @@ fun FileManagerScreen(
     var renameTarget by remember { mutableStateOf<FileEntry?>(null) }
     var renameValue by remember { mutableStateOf("") }
     var moveTarget by remember { mutableStateOf<FileEntry?>(null) }
+    var deleteTarget by remember { mutableStateOf<FileEntry?>(null) }
 
     val breadcrumbs = remember(state.currentFolder) {
         if (state.currentFolder.isBlank()) listOf("My Files" to "")
@@ -229,7 +230,7 @@ fun FileManagerScreen(
                             onExportPdfShare = { onExportPdfShare(entry) },
                             onSavePdfToDevice = { onSavePdfToDevice(entry) },
                             onPreviewPdf = onPreviewPdf?.let { cb -> { cb(entry) } },
-                            onDelete = { onDelete(entry) }
+                            onDelete = { deleteTarget = entry }
                         )
                     }
                 }
@@ -322,6 +323,91 @@ fun FileManagerScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { moveTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    // Permanent Storage Delete Confirmation Dialog with Warning Disclaimer
+    val pendingDelete = deleteTarget
+    if (pendingDelete != null) {
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = crystal.popoverBg,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurface,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = "Warning",
+                    tint = shree.office.ui.theme.OfficeTokens.DangerRed,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = if (pendingDelete.isFolder) "Delete Folder Permanently?" else "Delete File from Storage?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "\"${pendingDelete.title}\"${if (pendingDelete.isFolder) " (${pendingDelete.childCount} item(s))" else ""}",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(shree.office.ui.theme.OfficeTokens.DangerRed.copy(alpha = 0.11f))
+                            .border(0.7.dp, shree.office.ui.theme.OfficeTokens.DangerRed.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = shree.office.ui.theme.OfficeTokens.DangerRed,
+                            modifier = Modifier.size(16.dp).padding(top = 1.dp)
+                        )
+                        Text(
+                            text = if (pendingDelete.isFolder) {
+                                "Warning Disclaimer: Permanently deletes this folder and ALL files inside it from app/device storage. Any open tabs for these files will close. This cannot be undone."
+                            } else {
+                                "Warning Disclaimer: Permanently deletes this file from app/device storage and removes it from Recents and open tabs. This action cannot be undone or recovered."
+                            },
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = shree.office.ui.theme.OfficeTokens.DangerRed
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDelete(pendingDelete)
+                        deleteTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = shree.office.ui.theme.OfficeTokens.DangerRed,
+                        contentColor = androidx.compose.ui.graphics.Color.White
+                    ),
+                    modifier = Modifier.testTag("fm_confirm_delete_btn")
+                ) {
+                    Text("Delete Permanently", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deleteTarget = null },
+                    modifier = Modifier.testTag("fm_cancel_delete_btn")
+                ) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }

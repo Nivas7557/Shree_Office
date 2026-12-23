@@ -532,6 +532,13 @@ fun WsStatusBar(
     onEscKey: () -> Unit = {},
     onTabKey: () -> Unit = {},
     onEnterKey: () -> Unit = {},
+    showModifierKeys: Boolean = false,
+    ctrlActive: Boolean = false,
+    altActive: Boolean = false,
+    shiftActive: Boolean = false,
+    onToggleCtrl: () -> Unit = {},
+    onToggleAlt: () -> Unit = {},
+    onToggleShift: () -> Unit = {},
     showImeActions: Boolean = false,
     canUndo: Boolean = false,
     canRedo: Boolean = false,
@@ -555,7 +562,13 @@ fun WsStatusBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(p.chromeBrush)
-            .height(if (showImeActions) 36.dp else 26.dp)
+            .height(
+                when {
+                    showImeActions -> 38.dp
+                    showEditKeys || showKeyboardToggle -> 35.dp
+                    else -> 27.dp
+                }
+            )
             .then(
                 if (isBottomChromeHidden && onRevealBottomChrome != null) {
                     Modifier.clickable(
@@ -565,12 +578,12 @@ fun WsStatusBar(
                     )
                 } else Modifier
             )
-            .padding(horizontal = if (showImeActions) 5.dp else 8.dp),
+            .padding(horizontal = if (showImeActions || showEditKeys) 5.dp else 8.dp),
         contentAlignment = Alignment.Center
     ) {
         val availWidth = maxWidth
-        val compactImeLayout = showImeActions && availWidth < 430.dp
-        val ultraCompact = showImeActions && availWidth < 360.dp
+        val compactImeLayout = (showImeActions || showEditKeys) && availWidth < 430.dp
+        val ultraCompact = (showImeActions || showEditKeys) && availWidth < 360.dp
         val iconBtnSize = if (ultraCompact) 24.dp else 26.dp
         val keyPadH = if (ultraCompact) 4.5.dp else if (compactImeLayout) 5.5.dp else 7.dp
         val keyGap = if (ultraCompact) 2.5.dp else 3.dp
@@ -657,19 +670,49 @@ fun WsStatusBar(
                                 .testTag("status_tab_btn"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(if (compactImeLayout) "Tab" else "Tab ⇥", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+                            Text(
+                                text = when {
+                                    shiftActive -> "⇧Tab"
+                                    compactImeLayout -> "Tab"
+                                    else -> "Tab ⇥"
+                                },
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = accent,
+                                maxLines = 1
+                            )
                         }
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(p.sheetsGreen)
-                                .clickable(onClick = onEnterKey)
-                                .padding(horizontal = keyPadH, vertical = 3.5.dp)
-                                .testTag("status_enter_btn"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(if (ultraCompact) "↵" else if (compactImeLayout) "Enter" else "Enter ↵", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                        if (showModifierKeys) {
+                            listOf(
+                                Triple("Ctrl", ctrlActive, "status_ctrl_btn") to onToggleCtrl,
+                                Triple("Alt", altActive, "status_alt_btn") to onToggleAlt,
+                                Triple("Shift", shiftActive, "status_shift_btn") to onToggleShift
+                            ).forEach { (meta, onToggle) ->
+                                val (lbl, active, tag) = meta
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (active) accent else p.inputBg)
+                                        .border(
+                                            width = if (active) 1.dp else 0.6.dp,
+                                            color = if (active) accent else p.strongDivider,
+                                            shape = RoundedCornerShape(6.dp)
+                                        )
+                                        .clickable(onClick = onToggle)
+                                        .padding(horizontal = keyPadH, vertical = 3.5.dp)
+                                        .testTag(tag),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (ultraCompact && lbl == "Shift") "Shft" else lbl,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (active) Color.White else p.textPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                         if (showImeActions) {
                             Box(
@@ -794,18 +837,18 @@ fun WsStatusBar(
                     )
                     val glowAccent = crystal.accent
                     val glowSecondary = crystal.glowStops.lastOrNull() ?: glowAccent
-                    val kbW = if (ultraCompact) 32.dp else 36.dp
-                    val kbH = if (ultraCompact) 26.dp else 28.dp
-                    val kbShape = RoundedCornerShape(8.dp)
-                    val glowAlpha = if (isKeyboardOpen) 0.28f else 0.14f + 0.12f * kbPulse
-                    val borderAlpha = if (isKeyboardOpen) 0.90f else 0.50f + 0.38f * kbPulse
+                    val kbW = if (ultraCompact) 42.dp else 48.dp
+                    val kbH = if (ultraCompact) 28.dp else 32.dp
+                    val kbShape = RoundedCornerShape(9.dp)
+                    val glowAlpha = if (isKeyboardOpen) 0.30f else 0.16f + 0.14f * kbPulse
+                    val borderAlpha = if (isKeyboardOpen) 0.92f else 0.55f + 0.38f * kbPulse
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .width(kbW)
                             .height(kbH)
                             .shadow(
-                                elevation = if (isKeyboardOpen) 7.dp else (3f + 4f * kbPulse).dp,
+                                elevation = if (isKeyboardOpen) 8.dp else (4f + 4.5f * kbPulse).dp,
                                 shape = kbShape,
                                 ambientColor = glowAccent,
                                 spotColor = glowAccent
@@ -820,7 +863,7 @@ fun WsStatusBar(
                                 )
                             )
                             .border(
-                                width = 1.2.dp,
+                                width = 1.35.dp,
                                 color = glowAccent.copy(alpha = borderAlpha),
                                 shape = kbShape
                             )
@@ -832,7 +875,7 @@ fun WsStatusBar(
                             imageVector = if (isKeyboardOpen) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard,
                             contentDescription = if (isKeyboardOpen) "Hide keyboard" else "Open cell keyboard",
                             tint = if (p.isDark) Color.White else glowAccent,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(23.dp)
                         )
                     }
                     Spacer(Modifier.width(5.dp))

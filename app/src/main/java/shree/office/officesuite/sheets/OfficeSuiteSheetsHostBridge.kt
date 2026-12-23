@@ -203,6 +203,13 @@ internal class WsSheetsHostBridge(
     var escDismissSignal by mutableIntStateOf(0)
     var customStatusMsg by mutableStateOf<String?>(null)
 
+    // Desktop sticky modifier & Alt KeyTip state (supports hardware + mobile touch chord flows)
+    var stickyCtrl by mutableStateOf(false)
+    var stickyAlt by mutableStateOf(false)
+    var stickyShift by mutableStateOf(false)
+    var shiftRangeAnchor by mutableStateOf<Pair<Int, Int>?>(null)
+    var altKeyTipTab by mutableStateOf<WsSheetsRibbonTab?>(null)
+
     init {
         // Evaluate initial workbook formulas once without triggering extra passes
         recomputeEvaluated(workbook)
@@ -329,8 +336,27 @@ internal class WsSheetsHostBridge(
         smartAutofillSuggestion = null
     }
 
-    // Updates formula text from user typing and clears last tapped-ref replacement span
+    // Updates formula text from user typing, intercepting sticky Ctrl/Alt chords typed via soft keyboard
     fun updateFormulaText(next: String) {
+        if ((stickyCtrl || stickyAlt) && next.length == formulaText.length + 1) {
+            var diffIdx = 0
+            while (diffIdx < formulaText.length && formulaText[diffIdx] == next[diffIdx]) diffIdx++
+            val typedChar = next[diffIdx]
+            if (!typedChar.isWhitespace()) {
+                if (stickyCtrl) {
+                    val handled = executeCtrlShortcut(typedChar)
+                    stickyCtrl = false
+                    if (handled) return
+                } else if (stickyAlt) {
+                    val handled = executeAltKeyTip(typedChar)
+                    if (!handled) {
+                        stickyAlt = false
+                        altKeyTipTab = null
+                    }
+                    if (handled) return
+                }
+            }
+        }
         if (!isInlineEditing && !isFormulaBarFocused) {
             editingTargetRow = selectedRow
             editingTargetCol = selectedCol
@@ -392,18 +418,40 @@ internal class WsSheetsHostBridge(
         isFormulaBarFocused = false
     }
 
-    // Selects target cell immediately with pending edit commit to locked target cell & optional Format Painter apply
+    // Selects target cell immediately with Shift+Tap range extension, pending edit commit & Format Painter apply
     fun selectCell(r: Int, c: Int) {
-        if (isInlineEditing || isFormulaBarFocused) {
-            commitPendingCell(editingTargetRow, editingTargetCol)
-        } else if (r != selectedRow || c != selectedCol) {
-            commitPendingCell(selectedRow, selectedCol)
-        }
         val latest = currentSheet
         val maxR = (latest.effectiveRowCount() - 1).coerceAtLeast(0)
         val maxC = (latest.effectiveColCount() - 1).coerceAtLeast(0)
         val nextR = r.coerceIn(0, maxR)
         val nextC = c.coerceIn(0, maxC)
+
+        // Sticky Shift + Tap extends rectangular cell selection just like desktop Shift+Click
+        if (stickyShift && !isInlineEditing && !isFormulaBarFocused && sheetFormatPainterStyle == null) {
+            val anchor = shiftRangeAnchor ?: (selectedRow to selectedCol)
+            shiftRangeAnchor = anchor
+            selectedRow = nextR
+            selectedCol = nextC
+            selectedRowRange = null
+            selectedColRange = null
+            selectAll = false
+            selectedCellRange = if (anchor.first == nextR && anchor.second == nextC) {
+                null
+            } else {
+                WsCellRange(anchor.first, anchor.second, nextR, nextC).normalized()
+            }
+            customStatusMsg = null
+            formulaText = currentSheet.cells[wsCellKey(nextR, nextC)].orEmpty()
+            formulaCursorPos = formulaText.length
+            return
+        }
+
+        if (isInlineEditing || isFormulaBarFocused) {
+            commitPendingCell(editingTargetRow, editingTargetCol)
+        } else if (r != selectedRow || c != selectedCol) {
+            commitPendingCell(selectedRow, selectedCol)
+        }
+        val postLatest = currentSheet
         selectedRow = nextR
         selectedCol = nextC
         editingTargetRow = nextR
@@ -418,7 +466,7 @@ internal class WsSheetsHostBridge(
         }
         val targetKey = wsCellKey(nextR, nextC)
         val paintStyle = sheetFormatPainterStyle
-        if (paintStyle != null && !latest.isProtected) {
+        if (paintStyle != null && !postLatest.isProtected) {
             mutateSheet { s -> s.copy(styles = s.styles + (targetKey to paintStyle)) }
             sheetFormatPainterStyle = null
             onToast("Applied format to $targetKey")
@@ -428,9 +476,14 @@ internal class WsSheetsHostBridge(
         lastInsertedRefSpan = null
     }
 
-    // Reverts active edit, dismisses contextual menus, and clears selections
+    // Reverts active edit, dismisses contextual menus, disarms sticky modifiers, and clears selections
     fun performEscKey() {
         escDismissSignal++
+        stickyCtrl = false
+        stickyAlt = false
+        stickyShift = false
+        shiftRangeAnchor = null
+        altKeyTipTab = null
         val targetKey = wsCellKey(editingTargetRow, editingTargetCol)
         if (isInlineEditing || isFormulaBarFocused || formulaText != currentSheet.cells[targetKey].orEmpty()) {
             formulaText = currentSheet.cells[targetKey].orEmpty()
@@ -587,6 +640,368 @@ internal class WsSheetsHostBridge(
         }
     }
 
+    // Moves selection left (Shift+Tab) with pending commit
+    fun performShiftTabKey() {
+        val targetR = editingTargetRow
+        val targetC = editingTargetCol
+        val keepInlineEdit = isInlineEditing
+        escDismissSignal++
+        commitPendingCell(targetR, targetC)
+        val maxC = (currentSheet.effectiveColCount() - 1).coerceAtLeast(0)
+        val (nextR, nextC) = if (targetC > 0) {
+            targetR to (targetC - 1)
+        } else if (targetR > 0) {
+            (targetR - 1) to maxC.coerceAtMost(25)
+        } else {
+            0 to 0
+        }
+        val wasShift = stickyShift
+        stickyShift = false
+        shiftRangeAnchor = null
+        selectCell(nextR, nextC)
+        if (keepInlineEdit && !currentSheet.isProtected) {
+            editingTargetRow = nextR
+            editingTargetCol = nextC
+            isInlineEditing = true
+        }
+        if (wasShift) stickyShift = false
+    }
+
+    // Navigates or extends cell range by arrow deltas
+    fun moveSelectionByArrow(dRow: Int, dCol: Int, extend: Boolean) {
+        val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
+        val maxC = (currentSheet.effectiveColCount() - 1).coerceAtLeast(0)
+        if (extend) {
+            val anchor = shiftRangeAnchor ?: (selectedRow to selectedCol)
+            shiftRangeAnchor = anchor
+            val nextR = (selectedRow + dRow).coerceIn(0, maxR)
+            val nextC = (selectedCol + dCol).coerceIn(0, maxC)
+            selectedRow = nextR
+            selectedCol = nextC
+            selectedRowRange = null
+            selectedColRange = null
+            selectAll = false
+            selectedCellRange = if (anchor.first == nextR && anchor.second == nextC) null
+            else WsCellRange(anchor.first, anchor.second, nextR, nextC).normalized()
+            formulaText = currentSheet.cells[wsCellKey(nextR, nextC)].orEmpty()
+            formulaCursorPos = formulaText.length
+        } else {
+            shiftRangeAnchor = null
+            selectCell((selectedRow + dRow).coerceIn(0, maxR), (selectedCol + dCol).coerceIn(0, maxC))
+        }
+    }
+
+    // Applies style toggle/update across active cell, rectangular range, row range, or col range
+    fun applyStyleToSelection(transform: (WsCellStyle) -> WsCellStyle) {
+        if (!guardEditable()) return
+        val rng = selectedCellRange
+        val rRng = selectedRowRange
+        val cRng = selectedColRange
+        mutateSheet { s ->
+            val keys = when {
+                rng != null -> rng.cellKeys()
+                rRng != null -> rRng.flatMap { rr -> (0 until s.effectiveColCount().coerceAtMost(26)).map { cc -> wsCellKey(rr, cc) } }
+                cRng != null -> cRng.flatMap { cc -> (0 until s.effectiveRowCount().coerceAtMost(100)).map { rr -> wsCellKey(rr, cc) } }
+                else -> listOf(selectedKey)
+            }
+            val ns = s.styles.toMutableMap()
+            keys.forEach { k -> ns[k] = transform(ns[k] ?: WsCellStyle()) }
+            s.copy(styles = ns)
+        }
+    }
+
+    // Executes standard Excel/Desktop Ctrl+<Key> shortcuts
+    fun executeCtrlShortcut(rawChar: Char): Boolean {
+        val ch = rawChar.uppercaseChar()
+        return when (ch) {
+            'C' -> {
+                val rng = selectedCellRange
+                val rRng = selectedRowRange
+                val cRng = selectedColRange
+                when {
+                    rng != null -> copyCellRangeToClipboard(rng)
+                    rRng != null -> copyRowToClipboard(rRng.first)
+                    cRng != null -> copyColToClipboard(cRng.first)
+                    else -> {
+                        val raw = currentSheet.cells[selectedKey].orEmpty()
+                        val comp = evaluatedValues[selectedKey] ?: raw
+                        clipboardVal = raw
+                        clipboardComputed = comp
+                        clipboardStyle = currentSheet.styles[selectedKey]
+                        clipboardManager.setText(AnnotatedString(comp))
+                        onToast("Copied $selectedKey")
+                    }
+                }
+                true
+            }
+            'X' -> {
+                if (!guardEditable()) return true
+                val rng = selectedCellRange
+                if (rng != null) {
+                    copyCellRangeToClipboard(rng)
+                    mutateSheet { it.clearCellRange(rng) }
+                    formulaText = ""
+                    onToast("Cut ${rng.formatRef()}")
+                } else {
+                    val raw = currentSheet.cells[selectedKey].orEmpty()
+                    val comp = evaluatedValues[selectedKey] ?: raw
+                    clipboardVal = raw
+                    clipboardComputed = comp
+                    clipboardStyle = currentSheet.styles[selectedKey]
+                    clipboardManager.setText(AnnotatedString(comp))
+                    mutateSheet { it.copy(cells = it.cells - selectedKey) }
+                    formulaText = ""
+                    onToast("Cut $selectedKey")
+                }
+                true
+            }
+            'V' -> {
+                if (!guardEditable()) return true
+                val clipTsv = clipboardManager.getText()?.text.orEmpty()
+                if (clipboardVal.isEmpty() && clipboardStyle == null && clipTsv.isEmpty()) {
+                    onToast("Clipboard is empty")
+                    return true
+                }
+                val rng = selectedCellRange
+                if (rng != null) {
+                    mutateSheet { s ->
+                        val nc = s.cells.toMutableMap()
+                        val ns = s.styles.toMutableMap()
+                        val fillVal = clipboardVal.ifEmpty { clipTsv }
+                        rng.cellKeys().forEach { k ->
+                            if (fillVal.isNotEmpty()) nc[k] = fillVal
+                            clipboardStyle?.let { ns[k] = it }
+                        }
+                        s.copy(cells = nc, styles = ns)
+                    }
+                    onToast("Pasted into ${rng.formatRef()}")
+                } else if (clipTsv.contains('\t') || clipTsv.contains('\n')) {
+                    mutateSheet { s ->
+                        val nc = s.cells.toMutableMap()
+                        clipTsv.split('\n').forEachIndexed { dr, line ->
+                            line.split('\t').forEachIndexed { dc, v ->
+                                val tk = wsCellKey(selectedRow + dr, selectedCol + dc)
+                                if (v.isEmpty()) nc.remove(tk) else nc[tk] = v
+                            }
+                        }
+                        s.copy(cells = nc)
+                    }
+                    formulaText = currentSheet.cells[selectedKey].orEmpty()
+                    onToast("Pasted range at $selectedKey")
+                } else {
+                    val fillVal = clipboardVal.ifEmpty { clipTsv }
+                    mutateSheet { s ->
+                        val nc = s.cells.toMutableMap().apply { if (fillVal.isEmpty()) remove(selectedKey) else put(selectedKey, fillVal) }
+                        val ns = s.styles.toMutableMap().apply { clipboardStyle?.let { put(selectedKey, it) } }
+                        s.copy(cells = nc, styles = ns)
+                    }
+                    formulaText = fillVal
+                    onToast("Pasted into $selectedKey")
+                }
+                true
+            }
+            'Z' -> { onUndoAction(); true }
+            'Y' -> { onRedoAction(); true }
+            'B' -> {
+                val targetBold = !(selectedStyle.bold)
+                applyStyleToSelection { it.copy(bold = targetBold) }
+                onToast(if (targetBold) "Bold on" else "Bold off")
+                true
+            }
+            'I' -> {
+                val targetItalic = !(selectedStyle.italic)
+                applyStyleToSelection { it.copy(italic = targetItalic) }
+                onToast(if (targetItalic) "Italic on" else "Italic off")
+                true
+            }
+            'U' -> {
+                val targetUnderline = !(selectedStyle.underline)
+                applyStyleToSelection { it.copy(underline = targetUnderline) }
+                onToast(if (targetUnderline) "Underline on" else "Underline off")
+                true
+            }
+            'A' -> {
+                commitPendingCell()
+                selectAll = true
+                selectedCellRange = null
+                selectedRowRange = null
+                selectedColRange = null
+                onToast("Selected all cells")
+                true
+            }
+            'F' -> { onOpenFindDialog(false); true }
+            'H' -> { onOpenFindDialog(true); true }
+            'G' -> { onOpenGoToDialog(); true }
+            'P' -> { onOpenPrintPreview(); true }
+            'S' -> {
+                commitPendingCell()
+                pushWorkbook()
+                onToast("Saved workbook")
+                true
+            }
+            'D' -> {
+                if (!guardEditable()) return true
+                val r = selectedRow
+                val c = selectedCol
+                val rng = selectedCellRange?.normalized()
+                if (rng != null && rng.rowCount > 1) {
+                    mutateSheet { s ->
+                        val nc = s.cells.toMutableMap()
+                        for (cc in rng.startCol..rng.endCol) {
+                            val topVal = s.cells[wsCellKey(rng.startRow, cc)].orEmpty()
+                            for (rr in (rng.startRow + 1)..rng.endRow) {
+                                val tk = wsCellKey(rr, cc)
+                                if (topVal.isEmpty()) nc.remove(tk) else nc[tk] = topVal
+                            }
+                        }
+                        s.copy(cells = nc)
+                    }
+                    onToast("Filled down ${rng.formatRef()}")
+                } else if (r > 0) {
+                    val aboveVal = currentSheet.cells[wsCellKey(r - 1, c)].orEmpty()
+                    mutateSheet { s ->
+                        val nc = s.cells.toMutableMap().apply { if (aboveVal.isEmpty()) remove(selectedKey) else put(selectedKey, aboveVal) }
+                        s.copy(cells = nc)
+                    }
+                    formulaText = aboveVal
+                    onToast("Filled down into $selectedKey")
+                }
+                true
+            }
+            'R' -> {
+                if (!guardEditable()) return true
+                val r = selectedRow
+                val c = selectedCol
+                val rng = selectedCellRange?.normalized()
+                if (rng != null && rng.colCount > 1) {
+                    mutateSheet { s ->
+                        val nc = s.cells.toMutableMap()
+                        for (rr in rng.startRow..rng.endRow) {
+                            val leftVal = s.cells[wsCellKey(rr, rng.startCol)].orEmpty()
+                            for (cc in (rng.startCol + 1)..rng.endCol) {
+                                val tk = wsCellKey(rr, cc)
+                                if (leftVal.isEmpty()) nc.remove(tk) else nc[tk] = leftVal
+                            }
+                        }
+                        s.copy(cells = nc)
+                    }
+                    onToast("Filled right ${rng.formatRef()}")
+                } else if (c > 0) {
+                    val leftVal = currentSheet.cells[wsCellKey(r, c - 1)].orEmpty()
+                    mutateSheet { s ->
+                        val nc = s.cells.toMutableMap().apply { if (leftVal.isEmpty()) remove(selectedKey) else put(selectedKey, leftVal) }
+                        s.copy(cells = nc)
+                    }
+                    formulaText = leftVal
+                    onToast("Filled right into $selectedKey")
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    // Executes Excel Desktop two-stage Alt letter KeyTips (Stage 1: Tab letter, Stage 2: Tab action letter)
+    fun executeAltKeyTip(rawChar: Char): Boolean {
+        val ch = rawChar.uppercaseChar()
+        val stageTab = altKeyTipTab
+        if (stageTab == null) {
+            return when (ch) {
+                'F' -> { stickyAlt = false; altKeyTipTab = null; commitPendingCell(); onOpenBackstageRecent(); true }
+                'H' -> { sheetsTab = WsSheetsRibbonTab.HOME; altKeyTipTab = WsSheetsRibbonTab.HOME; if (!ribbonPinned) transientRibbonOpen = true; true }
+                'N' -> { sheetsTab = WsSheetsRibbonTab.INSERT; altKeyTipTab = WsSheetsRibbonTab.INSERT; if (!ribbonPinned) transientRibbonOpen = true; true }
+                'D' -> { sheetsTab = WsSheetsRibbonTab.DRAW; altKeyTipTab = WsSheetsRibbonTab.DRAW; if (!ribbonPinned) transientRibbonOpen = true; true }
+                'P' -> { sheetsTab = WsSheetsRibbonTab.PAGE_LAYOUT; altKeyTipTab = WsSheetsRibbonTab.PAGE_LAYOUT; if (!ribbonPinned) transientRibbonOpen = true; true }
+                'M' -> { sheetsTab = WsSheetsRibbonTab.FORMULAS; altKeyTipTab = WsSheetsRibbonTab.FORMULAS; if (!ribbonPinned) transientRibbonOpen = true; true }
+                'A' -> { sheetsTab = WsSheetsRibbonTab.DATA; altKeyTipTab = WsSheetsRibbonTab.DATA; if (!ribbonPinned) transientRibbonOpen = true; true }
+                'R' -> { sheetsTab = WsSheetsRibbonTab.REVIEW; altKeyTipTab = WsSheetsRibbonTab.REVIEW; if (!ribbonPinned) transientRibbonOpen = true; true }
+                'W' -> { sheetsTab = WsSheetsRibbonTab.VIEW; altKeyTipTab = WsSheetsRibbonTab.VIEW; if (!ribbonPinned) transientRibbonOpen = true; true }
+                '=' -> { stickyAlt = false; altKeyTipTab = null; insertFormulaHelper("AUTO_SUM"); true }
+                else -> false
+            }
+        }
+        var handled = true
+        when (stageTab) {
+            WsSheetsRibbonTab.HOME -> when (ch) {
+                'X' -> executeCtrlShortcut('X')
+                'C' -> executeCtrlShortcut('C')
+                'V' -> executeCtrlShortcut('V')
+                'B' -> executeCtrlShortcut('B')
+                'I' -> executeCtrlShortcut('I')
+                'U' -> executeCtrlShortcut('U')
+                'S' -> applyStyleToSelection { it.copy(strikethrough = !it.strikethrough) }
+                'W' -> applyStyleToSelection { it.copy(wrapText = !it.wrapText) }
+                'M' -> {
+                    val rng = selectedCellRange?.normalized()
+                    if (rng != null && !rng.isSingleCell && guardEditable()) {
+                        mutateSheet { it.mergeCellRange(rng, centerAlign = true) }
+                        onToast("Merged ${rng.formatRef()}")
+                    } else {
+                        onToast("Select 2+ cells to merge")
+                    }
+                }
+                'A' -> insertFormulaHelper("AUTO_SUM")
+                'G' -> applyStyleToSelection {
+                    val next = !it.borderAll
+                    it.copy(borderAll = next, borderMode = if (next) WsBorderMode.ALL else WsBorderMode.NONE)
+                }
+                else -> handled = false
+            }
+            WsSheetsRibbonTab.INSERT -> when (ch) {
+                'P' -> onPickPicture()
+                'L' -> onOpenLinkDialog(selectedKey)
+                'K' -> onOpenCommentDialog(selectedKey)
+                'T' -> onOpenTextBoxDialog()
+                'F' -> onOpenFunctionPicker()
+                else -> handled = false
+            }
+            WsSheetsRibbonTab.PAGE_LAYOUT -> when (ch) {
+                'O' -> if (guardEditable()) mutatePageSetup {
+                    val nextOrient = if (it.orientation == "Landscape") "Portrait" else "Landscape"
+                    onToast("Orientation: $nextOrient")
+                    it.copy(orientation = nextOrient)
+                }
+                'B' -> if (guardEditable()) mutatePageSetup { it.copy(pageBreaks = if (selectedRow in it.pageBreaks) it.pageBreaks - selectedRow else it.pageBreaks + selectedRow) }
+                'S' -> onOpenPageSetupDialog()
+                'P' -> onOpenPrintPreview()
+                else -> handled = false
+            }
+            WsSheetsRibbonTab.FORMULAS -> when (ch) {
+                'U' -> insertFormulaHelper("AUTO_SUM")
+                'F' -> onOpenFunctionPicker()
+                'S' -> showFormulas = !showFormulas
+                'N' -> onOpenNameManager()
+                else -> handled = false
+            }
+            WsSheetsRibbonTab.DATA -> when (ch) {
+                'A' -> if (guardEditable()) { mutateSheet { it.sortByColumn(selectedCol, true) }; onToast("Sorted A–Z") }
+                'Z' -> if (guardEditable()) { mutateSheet { it.sortByColumn(selectedCol, false) }; onToast("Sorted Z–A") }
+                'F' -> if (guardEditable()) mutateSheet { it.copy(hasFilter = !it.hasFilter) }
+                'V' -> onOpenValidationDialog()
+                else -> handled = false
+            }
+            WsSheetsRibbonTab.REVIEW -> when (ch) {
+                'C' -> onOpenCommentDialog(selectedKey)
+                'P' -> mutateSheet { it.copy(isProtected = !it.isProtected) }
+                else -> handled = false
+            }
+            WsSheetsRibbonTab.VIEW -> when (ch) {
+                'N' -> onSetViewMode(WsSheetViewMode.NORMAL)
+                'I' -> onSetViewMode(WsSheetViewMode.PAGE_BREAK)
+                'F' -> if (guardEditable()) mutateSheet { it.copy(frozenRows = if (it.frozenRows > 0) 0 else (selectedRow + 1).coerceAtMost(10)) }
+                'G' -> if (guardEditable()) mutateSheet { it.copy(showGridlines = !it.showGridlines) }
+                'H' -> if (guardEditable()) mutateSheet { it.copy(showHeadings = !it.showHeadings) }
+                else -> handled = false
+            }
+            else -> handled = false
+        }
+        if (handled) {
+            stickyAlt = false
+            altKeyTipTab = null
+        }
+        return handled
+    }
+
     // Setter helpers preserving clean sub-pane call sites
     val onSetRibbonPinned: (Boolean) -> Unit = { ribbonPinned = it }
     val onSetTransientRibbonOpen: (Boolean) -> Unit = { transientRibbonOpen = it }
@@ -639,11 +1054,41 @@ internal class WsSheetsHostBridge(
     val onCommitPendingCell: () -> Unit = { commitPendingCell() }
     val onSelectCell: (Int, Int) -> Unit = ::selectCell
     val onPerformEscKey: () -> Unit = ::performEscKey
-    val onPerformTabKey: () -> Unit = ::performTabKey
+    val onPerformTabKey: () -> Unit = {
+        if (stickyShift) performShiftTabKey() else performTabKey()
+    }
     val onPerformEnterKey: () -> Unit = ::performEnterKey
+    val onToggleStickyCtrl: () -> Unit = {
+        val next = !stickyCtrl
+        stickyCtrl = next
+        if (next) { stickyAlt = false; altKeyTipTab = null }
+    }
+    val onToggleStickyAlt: () -> Unit = {
+        val next = !stickyAlt
+        stickyAlt = next
+        altKeyTipTab = null
+        if (next) stickyCtrl = false
+    }
+    val onToggleStickyShift: () -> Unit = {
+        val next = !stickyShift
+        stickyShift = next
+        shiftRangeAnchor = if (next) (selectedRow to selectedCol) else null
+    }
     val onCopyCellRangeToClipboard: (WsCellRange) -> Unit = ::copyCellRangeToClipboard
     val onCopyRowToClipboard: (Int) -> Unit = ::copyRowToClipboard
     val onCopyColToClipboard: (Int) -> Unit = ::copyColToClipboard
     val onInsertFormulaHelper: (String) -> Unit = ::insertFormulaHelper
+}
+
+internal fun wsSheetsTabKeyTip(tab: WsSheetsRibbonTab): String = when (tab) {
+    WsSheetsRibbonTab.FILE -> "F"
+    WsSheetsRibbonTab.HOME -> "H"
+    WsSheetsRibbonTab.INSERT -> "N"
+    WsSheetsRibbonTab.DRAW -> "D"
+    WsSheetsRibbonTab.PAGE_LAYOUT -> "P"
+    WsSheetsRibbonTab.FORMULAS -> "M"
+    WsSheetsRibbonTab.DATA -> "A"
+    WsSheetsRibbonTab.REVIEW -> "R"
+    WsSheetsRibbonTab.VIEW -> "W"
 }
 
