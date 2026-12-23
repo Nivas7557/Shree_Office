@@ -56,6 +56,8 @@ fun RibbonSettingsModal(
     onToggleExcelKeyboardBtn: () -> Unit = {},
     ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
     onSetRibbonDockPosition: (RibbonDockPosition) -> Unit = {},
+    showAiFloatingBubble: Boolean = true,
+    onToggleAiFloatingBubble: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -227,6 +229,51 @@ fun RibbonSettingsModal(
                             }
                         }
                     }
+                }
+
+                // Floating AI shortcut bubble visibility toggle
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (showAiFloatingBubble) suiteAccent.copy(alpha = if (crystal.isDark) 0.14f else 0.08f)
+                            else if (crystal.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFF0F172A).copy(alpha = 0.04f)
+                        )
+                        .border(
+                            0.8.dp,
+                            if (showAiFloatingBubble) suiteAccent.copy(alpha = 0.45f) else crystal.hairlineBorder,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onToggleAiFloatingBubble() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("ribbon_modal_ai_bubble_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (showAiFloatingBubble) suiteInk else colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Floating AI Bubble",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = "Quick AI shortcut overlay in editor canvas",
+                            fontSize = 10.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = showAiFloatingBubble,
+                        onCheckedChange = { onToggleAiFloatingBubble() }
+                    )
                 }
 
                 // Independent Suite Switcher: Word (#185ABD) | Excel (#107C41)

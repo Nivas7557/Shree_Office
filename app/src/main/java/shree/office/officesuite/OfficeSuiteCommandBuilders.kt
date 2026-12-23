@@ -402,8 +402,12 @@ fun buildSheetsMasterCommands(
         // REVIEW
         WsCommandNode("s_review", "Review", "Proofing & Protection", "Protect Sheet & Audit Errors", icon = Icons.Outlined.Lock, subOptions = listOf(
             WsSubCommandOption("Errors...") { onOpenDialog("ERRORS") },
-            WsSubCommandOption("Protect") { onToast("Sheet protection toggled") },
-            WsSubCommandOption("Lock Formulas", showFormulas) { onToggleShowFormulas() }
+            WsSubCommandOption("Protect", currentSheet.isProtected) {
+                val nextProtected = !currentSheet.isProtected
+                onMutateSheet { it.copy(isProtected = nextProtected) }
+                onToast(if (nextProtected) "Sheet protected (read-only)" else "Sheet unprotected")
+            },
+            WsSubCommandOption("Show Formulas", showFormulas) { onToggleShowFormulas() }
         )),
 
         // VIEW

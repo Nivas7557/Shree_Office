@@ -164,7 +164,7 @@ private fun WsRichMergedTableBlock(
 ) {
     val p = LocalWsPalette.current
     val isSelected = blockIndex == uiState.safeActiveBlockIndex
-    val isReadOnly = uiState.doc.isReadOnly
+    val isReadOnly = uiState.doc.isReadOnly || uiState.doc.hasLoadError
     val scale = layout.scale
     val rows = block.tableCells
     val rowCount = rows.size
@@ -461,7 +461,7 @@ private fun WsPlainTableBlock(
                 row.forEachIndexed { cIdx, cellVal ->
                     BasicTextField(
                         value = cellVal,
-                        readOnly = uiState.doc.isReadOnly,
+                        readOnly = uiState.doc.isReadOnly || uiState.doc.hasLoadError,
                         onValueChange = { uiState.onUpdateTableCell(blockIndex, rIdx, cIdx, it) },
                         textStyle = TextStyle(
                             fontFamily = fontFam,

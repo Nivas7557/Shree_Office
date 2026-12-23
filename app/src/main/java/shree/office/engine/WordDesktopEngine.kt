@@ -1475,6 +1475,16 @@ object WordDesktopEngine {
             DocBlockType.QUOTE -> "<blockquote$tabAttr style=\"$pCss border-left:3px solid #3B82F6;padding-left:10pt;opacity:0.9;\">$richHtml</blockquote>"
             DocBlockType.CALLOUT -> "<div style=\"$pCss padding:8pt 10pt;border-radius:6pt;background:${if (dark) "#1E293B" else "#EFF6FF"};border-left:3px solid #2563EB;\">$richHtml</div>"
             DocBlockType.CODE_BLOCK -> "<pre style=\"padding:8pt;border-radius:6pt;background:${if (dark) "#0B1120" else "#F1F5F9"};font-family:'Consolas',monospace;font-size:10pt;overflow-x:auto;\">$richHtml</pre>"
+            DocBlockType.TEXT_BOX -> "<div$tabAttr class=\"doc-txbx\" style=\"$pCss\">${richHtml.ifEmpty { "&nbsp;" }}</div>"
+            DocBlockType.IMAGE -> {
+                val imgUri = b.imageUri?.takeIf { it.isNotBlank() }
+                val imgTag = if (imgUri != null) {
+                    "<img src=\"${esc(imgUri)}\" alt=\"${esc(b.text.ifBlank { "Embedded image" })}\" style=\"max-width:100%;height:auto;border-radius:4pt;display:block;margin:0 auto 4pt auto;\"/>"
+                } else ""
+                val captionHtml = if (b.text.isNotBlank()) "<div style=\"$pCss font-size:9.5pt;color:${if (dark) "#94A3B8" else "#64748B"};\">$richHtml</div>" else ""
+                "<div style=\"margin:6pt 0;text-align:center;\">$imgTag$captionHtml</div>"
+            }
+            DocBlockType.SIGNATURE -> "<div$tabAttr style=\"$pCss border-top:1px solid ${if (dark) "#94A3B8" else "#475569"};padding-top:4pt;display:inline-block;min-width:180pt;\">${richHtml.ifEmpty { "Signature" }}</div>"
             else -> "<p$tabAttr style=\"$pCss\">${richHtml.ifEmpty { "&nbsp;" }}</p>"
         }
     }

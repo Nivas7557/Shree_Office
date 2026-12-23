@@ -278,18 +278,11 @@ object LocalCopilotChatRepository : AiChatRepository {
                     },
                     onFailure = { err ->
                         val reason = err.localizedMessage ?: "Connection failed"
-                        if (route == AiRouteTarget.CUSTOM_PRIVATE_API) {
-                            AiCopilotEngine.generateZeroRamSlidesReply(prompt, deck, safeIdx).copy(
-                                sourceTierLabel = "⚡ Local (Offline Fallback)",
-                                errorNotice = "Cloud API failed ($reason). Showing offline AI result."
-                            )
-                        } else {
-                            AiReply(
-                                text = reason,
-                                sourceTierLabel = "Gemini Cloud • Error",
-                                errorNotice = "Gemini API error: $reason"
-                            )
-                        }
+                        val providerLabel = if (route == AiRouteTarget.CUSTOM_PRIVATE_API) "Cloud API" else "Gemini API"
+                        AiCopilotEngine.generateZeroRamSlidesReply(prompt, deck, safeIdx).copy(
+                            sourceTierLabel = "⚡ Local (Offline Fallback)",
+                            errorNotice = "$providerLabel failed ($reason). Showing offline AI result."
+                        )
                     }
                 )
             }

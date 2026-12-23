@@ -992,66 +992,205 @@ object OoxmlEngine {
             writeZipEntry(zos, "ppt/presentation.xml", presentationXml)
             writeZipEntry(zos, "ppt/_rels/presentation.xml.rels", presentationRels)
 
+            fun cleanHex6(raw: String?, fallback: String): String {
+                val h = raw?.trim()?.removePrefix("#").orEmpty()
+                return if (h.length == 6 && h.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) h.uppercase()
+                else if (h.length == 8 && h.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) h.substring(2).uppercase()
+                else fallback
+            }
+
             deck.slides.forEachIndexed { idx, slide ->
+                val bgHex = cleanHex6(slide.backgroundHex, "0F172A")
                 val shapes = StringBuilder()
                 slide.elements.forEachIndexed { eIdx, el ->
-                    val xEmu = (el.x * 12192000).toLong()
-                    val yEmu = (el.y * 6858000).toLong()
+                    val xEmu = (el.x * 12192000).toLong().coerceAtLeast(0)
+                    val yEmu = (el.y * 6858000).toLong().coerceAtLeast(0)
                     val cxEmu = (el.width * 12192000).toLong().coerceAtLeast(500000)
                     val cyEmu = (el.height * 6858000).toLong().coerceAtLeast(300000)
                     val fontSz = (el.fontSizeSp * 100).toInt().coerceIn(800, 7200)
+                    val fgHex = cleanHex6(el.textColorHex, "F8FAFC")
+                    val shapeFillXml = if (el.fillColorHex.isNotBlank()) {
+                        """<a:solidFill><a:srgbClr val="${cleanHex6(el.fillColorHex, "3B82F6")}"/></a:solidFill>"""
+                    } else {
+                        "<a:noFill/>"
+                    }
+                    val rawText = if (el.kind == SlideElementKind.TABLE && el.tableRows.isNotEmpty()) {
+                        el.tableRows.joinToString("\n") { row -> row.joinToString(" | ") }
+                    } else {
+                        el.text
+                    }
+                    val parasXml = rawText.split("\n").joinToString("") { line ->
+                        """<a:p><a:r><a:rPr sz="$fontSz" b="${if (el.bold) 1 else 0}" i="${if (el.italic) 1 else 0}"><a:solidFill><a:srgbClr val="$fgHex"/></a:solidFill></a:rPr><a:t>${xmlEscape(line)}</a:t></a:r></a:p>"""
+                    }
                     shapes.append(
-                        """<p:sp><p:nvSpPr><p:cNvPr id="${eIdx + 2}" name="El${eIdx + 1}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-                        <p:spPr><a:xfrm><a:off x="$xEmu" y="$yEmu"/><a:ext cx="$cxEmu" cy="$cyEmu"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-                        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="$fontSz" b="${if (el.bold) 1 else 0}"/><a:t>${xmlEscape(el.text)}</a:t></a:r></a:p></p:txBody></p:sp>"""
+                        """<p:sp><p:nvSpPr><p:cNvPr id="${eIdx + 2}" name="${el.kind.name}_${eIdx + 1}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                        <p:spPr><a:xfrm><a:off x="$xEmu" y="$yEmu"/><a:ext cx="$cxEmu" cy="$cyEmu"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>$shapeFillXml</p:spPr>
+                        <p:txBody><a:bodyPr/><a:lstStyle/>$parasXml</p:txBody></p:sp>"""
                     )
                 }
+                val bgXml = """<p:bg><p:bgPr><a:solidFill><a:srgbClr val="$bgHex"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>"""
                 val slideXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
-  <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>$shapes</p:spTree></p:cSld>
+  <p:cSld>$bgXml<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>$shapes</p:spTree></p:cSld>
 </p:sld>"""
                 writeZipEntry(zos, "ppt/slides/slide${idx + 1}.xml", slideXml)
             }
         }
     }
 
-    // Imports an external .pptx ZIP archive by parsing text elements from ppt/slides/slide*.xml
+    // Imports a .pptx ZIP archive preserving numeric slide order, background colors, geometry, shapes, and styles
     fun importPptx(input: InputStream): SlideDeck {
-        val slideEntries = mutableMapOf<String, ByteArray>()
+        val slideNumRegex = Regex("""slide(\d+)\.xml$""", RegexOption.IGNORE_CASE)
+        val slideEntries = mutableListOf<Pair<Int, ByteArray>>()
         ZipInputStream(input).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
-                if (entry.name.startsWith("ppt/slides/slide") && entry.name.endsWith(".xml")) {
-                    slideEntries[entry.name] = zis.readBytes()
+                if (!entry.isDirectory && entry.name.startsWith("ppt/slides/slide", ignoreCase = true) && entry.name.endsWith(".xml", ignoreCase = true)) {
+                    val slideNum = slideNumRegex.find(entry.name)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    if (slideNum != null) {
+                        slideEntries.add(slideNum to zis.readBytes())
+                    }
                 }
                 entry = zis.nextEntry
             }
         }
-        val slides = slideEntries.toSortedMap().values.map { bytes ->
-            val texts = mutableListOf<String>()
-            val p = XmlPullParserFactory.newInstance().newPullParser().apply { setInput(ByteArrayInputStream(bytes), "UTF-8") }
-            var ev = p.eventType
-            while (ev != XmlPullParser.END_DOCUMENT) {
-                if (ev == XmlPullParser.START_TAG && p.name.substringAfter(':') == "t") {
-                    val t = p.nextText().trim()
-                    if (t.isNotEmpty()) texts.add(t)
+
+        fun isDarkBg(hex: String): Boolean {
+            val clean = hex.removePrefix("#")
+            if (clean.length != 6) return true
+            val r = clean.substring(0, 2).toIntOrNull(16) ?: return true
+            val g = clean.substring(2, 4).toIntOrNull(16) ?: return true
+            val b = clean.substring(4, 6).toIntOrNull(16) ?: return true
+            return (0.299 * r + 0.587 * g + 0.114 * b) < 135.0
+        }
+
+        val saxFactory = javax.xml.parsers.SAXParserFactory.newInstance().apply {
+            isNamespaceAware = true
+        }
+
+        val slides = slideEntries.sortedBy { it.first }.map { (_, bytes) ->
+            var slideBgHex = "#0F172A"
+            val parsedElements = mutableListOf<SlideElement>()
+
+            val handler = object : org.xml.sax.helpers.DefaultHandler() {
+                var inBg = false
+                var inSp = false
+                var inSpPr = false
+                var inTxBody = false
+                var inRPr = false
+                var inText = false
+                var spName = ""
+                var xFrac: Float? = null
+                var yFrac: Float? = null
+                var wFrac: Float? = null
+                var hFrac: Float? = null
+                var spFillHex: String? = null
+                var spTextColorHex: String? = null
+                var spFontSizeSp: Float? = null
+                var spBold = false
+                var spItalic = false
+                val paragraphs = mutableListOf<String>()
+                val curPara = StringBuilder()
+
+                override fun startElement(uri: String?, localName: String?, qName: String?, attrs: org.xml.sax.Attributes?) {
+                    val tag = localName?.takeIf { it.isNotEmpty() } ?: qName?.substringAfter(':').orEmpty()
+                    when (tag) {
+                        "bg" -> inBg = true
+                        "sp" -> {
+                            inSp = true
+                            spName = ""
+                            xFrac = null; yFrac = null; wFrac = null; hFrac = null
+                            spFillHex = null; spTextColorHex = null; spFontSizeSp = null
+                            spBold = false; spItalic = false
+                            paragraphs.clear(); curPara.clear()
+                        }
+                        "spPr" -> if (inSp) inSpPr = true
+                        "txBody" -> if (inSp) inTxBody = true
+                        "cNvPr" -> if (inSp && attrs != null) spName = attrs.getValue("name").orEmpty()
+                        "off" -> if (inSpPr && attrs != null) {
+                            attrs.getValue("x")?.toDoubleOrNull()?.let { xFrac = (it / 12192000.0).toFloat().coerceIn(0f, 0.95f) }
+                            attrs.getValue("y")?.toDoubleOrNull()?.let { yFrac = (it / 6858000.0).toFloat().coerceIn(0f, 0.95f) }
+                        }
+                        "ext" -> if (inSpPr && attrs != null) {
+                            attrs.getValue("cx")?.toDoubleOrNull()?.let { wFrac = (it / 12192000.0).toFloat().coerceIn(0.05f, 1f) }
+                            attrs.getValue("cy")?.toDoubleOrNull()?.let { hFrac = (it / 6858000.0).toFloat().coerceIn(0.05f, 1f) }
+                        }
+                        "p" -> if (inTxBody) curPara.clear()
+                        "rPr" -> if (inTxBody) {
+                            inRPr = true
+                            attrs?.getValue("sz")?.toFloatOrNull()?.let { spFontSizeSp = (it / 100f).coerceIn(8f, 72f) }
+                            attrs?.getValue("b")?.let { spBold = it == "1" || it.equals("true", true) }
+                            attrs?.getValue("i")?.let { spItalic = it == "1" || it.equals("true", true) }
+                        }
+                        "srgbClr" -> {
+                            val rawHex = attrs?.getValue("val")?.trim().orEmpty()
+                            if (rawHex.length == 6) {
+                                when {
+                                    inBg -> slideBgHex = "#${rawHex.uppercase()}"
+                                    inRPr -> spTextColorHex = "#${rawHex.uppercase()}"
+                                    inSpPr -> spFillHex = "#${rawHex.uppercase()}"
+                                }
+                            }
+                        }
+                        "t" -> if (inTxBody) inText = true
+                    }
                 }
-                ev = p.next()
+
+                override fun characters(ch: CharArray, start: Int, length: Int) {
+                    if (inText) curPara.appendRange(ch, start, start + length)
+                }
+
+                override fun endElement(uri: String?, localName: String?, qName: String?) {
+                    val tag = localName?.takeIf { it.isNotEmpty() } ?: qName?.substringAfter(':').orEmpty()
+                    when (tag) {
+                        "bg" -> inBg = false
+                        "spPr" -> inSpPr = false
+                        "rPr" -> inRPr = false
+                        "t" -> inText = false
+                        "p" -> if (inTxBody) paragraphs.add(curPara.toString())
+                        "txBody" -> inTxBody = false
+                        "sp" -> if (inSp) {
+                            val txt = paragraphs.joinToString("\n").trim()
+                            val isShape = spName.startsWith("SHAPE", ignoreCase = true) || (spFillHex != null && txt.isEmpty())
+                            if (txt.isNotEmpty() || spFillHex != null) {
+                                val elIdx = parsedElements.size
+                                val defaultFg = if (isDarkBg(slideBgHex)) "#F8FAFC" else "#111827"
+                                val kind = when {
+                                    spName.startsWith("TABLE", ignoreCase = true) -> SlideElementKind.TABLE
+                                    isShape -> SlideElementKind.SHAPE
+                                    else -> SlideElementKind.TEXT
+                                }
+                                val tableRows = if (kind == SlideElementKind.TABLE && txt.isNotEmpty()) {
+                                    txt.lines().map { row -> row.split("|").map { it.trim() } }
+                                } else emptyList()
+                                parsedElements.add(
+                                    SlideElement(
+                                        kind = kind,
+                                        x = xFrac ?: 0.08f,
+                                        y = yFrac ?: (0.10f + elIdx * 0.14f).coerceAtMost(0.80f),
+                                        width = wFrac ?: 0.84f,
+                                        height = hFrac ?: 0.13f,
+                                        text = if (kind == SlideElementKind.TABLE) "" else txt,
+                                        fontSizeSp = spFontSizeSp ?: if (elIdx == 0) 24f else 14f,
+                                        bold = spBold || (spFontSizeSp == null && elIdx == 0),
+                                        italic = spItalic,
+                                        textColorHex = spTextColorHex ?: defaultFg,
+                                        fillColorHex = spFillHex.orEmpty(),
+                                        tableRows = tableRows
+                                    )
+                                )
+                            }
+                            inSp = false
+                        }
+                    }
+                }
             }
-            val elements = texts.take(6).mapIndexed { idx, txt ->
-                SlideElement(
-                    kind = SlideElementKind.TEXT,
-                    x = 0.08f,
-                    y = (0.10f + idx * 0.14f).coerceAtMost(0.80f),
-                    width = 0.84f,
-                    height = 0.13f,
-                    text = txt,
-                    fontSizeSp = if (idx == 0) 24f else 14f,
-                    bold = idx == 0,
-                    textColorHex = "#F8FAFC"
-                )
-            }
-            SlidePage(layout = SlideLayout.TITLE_CONTENT, elements = elements)
+            saxFactory.newSAXParser().parse(ByteArrayInputStream(bytes), handler)
+            SlidePage(
+                layout = SlideLayout.TITLE_CONTENT,
+                backgroundHex = slideBgHex,
+                elements = parsedElements
+            )
         }
         return SlideDeck(slides = if (slides.isEmpty()) listOf(SlidePage()) else slides)
     }
@@ -1220,7 +1359,7 @@ object OoxmlEngine {
 
                 // Word-wrap respecting explicit newlines
                 val wrappedLines = mutableListOf<String>()
-                val innerPad = if (blk.type in listOf(DocBlockType.CALLOUT, DocBlockType.CODE_BLOCK, DocBlockType.EQUATION, DocBlockType.QUOTE) || blk.style.paragraphBorder) 10f else 0f
+                val innerPad = if (blk.type in listOf(DocBlockType.CALLOUT, DocBlockType.CODE_BLOCK, DocBlockType.EQUATION, DocBlockType.QUOTE, DocBlockType.TEXT_BOX) || blk.style.paragraphBorder) 10f else 0f
                 val availW = (blockW - innerPad * 2f).coerceAtLeast(80f)
                 for (paraLine in rawText.split("\n")) {
                     val words = paraLine.split(" ")
@@ -1241,14 +1380,16 @@ object OoxmlEngine {
                 val totalBlockH = wrappedLines.size * lineStep + if (innerPad > 0f) 12f else 0f
                 if (y + totalBlockH > pageHeight - 48f && totalBlockH < pageHeight - 120f) nextPage()
 
-                // Optional shaded container for Callout, Code Block, Equation, Quote, Highlight, or Paragraph Border
+                // Optional shaded container for Callout, Code Block, Equation, Quote, Text Box, Highlight, Shading, or Paragraph Border
                 val topBoxY = y - paint.textSize + 2f
                 val bgPaintColor = when {
                     blk.style.highlightColorHex.isNotBlank() -> parseCanvasColor(blk.style.highlightColorHex, Color.rgb(254, 249, 195))
+                    blk.style.paragraphShadingHex.isNotBlank() -> parseCanvasColor(blk.style.paragraphShadingHex, Color.rgb(241, 245, 249))
                     blk.type == DocBlockType.CALLOUT -> Color.rgb(239, 246, 255)
                     blk.type == DocBlockType.CODE_BLOCK -> Color.rgb(241, 245, 249)
                     blk.type == DocBlockType.EQUATION -> Color.rgb(248, 250, 252)
                     blk.type == DocBlockType.TOC -> Color.rgb(248, 250, 252)
+                    blk.type == DocBlockType.TEXT_BOX -> Color.rgb(248, 250, 252)
                     else -> null
                 }
                 if (bgPaintColor != null) {
@@ -1259,7 +1400,7 @@ object OoxmlEngine {
                     val barP = Paint().apply { color = Color.rgb(37, 99, 235) }
                     page.canvas.drawRect(blockLeft, topBoxY, blockLeft + 3.5f, topBoxY + totalBlockH, barP)
                 }
-                if (blk.style.paragraphBorder || blk.type == DocBlockType.EQUATION) {
+                if (blk.style.paragraphBorder || blk.type == DocBlockType.EQUATION || blk.type == DocBlockType.TEXT_BOX) {
                     val bdr = Paint().apply { color = Color.rgb(148, 163, 184); style = Paint.Style.STROKE; strokeWidth = 0.8f }
                     page.canvas.drawRoundRect(RectF(blockLeft, topBoxY, blockLeft + blockW, topBoxY + totalBlockH), 6f, 6f, bdr)
                 }

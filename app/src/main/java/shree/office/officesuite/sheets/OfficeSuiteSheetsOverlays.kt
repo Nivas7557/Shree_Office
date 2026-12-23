@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -61,6 +62,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +73,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -937,9 +940,19 @@ internal fun WsSheetsPageBreakOverlay(
     val previewMaxRowActual = visibleRows[previewMaxVisR]
 
     val boxLeftDp = colLeftOffsetsDp[minC].dp
-    val boxRightDp = colLeftOffsetsDp[previewMaxC + 1].dp
+    val liveRightDp = if (dragAxis == "RIGHT" || dragAxis == "CORNER") {
+        (colLeftOffsetsDp[baseMaxC + 1] + dragDxDp).coerceAtLeast(colLeftOffsetsDp[minC + 1]).dp
+    } else {
+        colLeftOffsetsDp[previewMaxC + 1].dp
+    }
     val boxTopDp = rowTopOffsetsDp[minVisR].dp
-    val boxBottomDp = rowTopOffsetsDp[previewMaxVisR + 1].dp
+    val liveBottomDp = if (dragAxis == "BOTTOM" || dragAxis == "CORNER") {
+        (rowTopOffsetsDp[baseMaxVisR + 1] + dragDyDp).coerceAtLeast(rowTopOffsetsDp[minVisR + 1]).dp
+    } else {
+        rowTopOffsetsDp[previewMaxVisR + 1].dp
+    }
+    val boxRightDp = liveRightDp
+    val boxBottomDp = liveBottomDp
     val boxWidthDp = (boxRightDp - boxLeftDp).coerceAtLeast(48.dp)
     val boxHeightDp = (boxBottomDp - boxTopDp).coerceAtLeast(36.dp)
     val pbBlue = Color(0xFF2563EB)
@@ -1009,159 +1022,235 @@ internal fun WsSheetsPageBreakOverlay(
         }
     }
 
-    // 2b) Directly Draggable Internal Column & Row Break Strips on the Grid Canvas
+    // 2b) Directly Draggable Internal Column & Row Break Strips with live GPU preview & exact offset snapping
     if (dragAxis == null && onUpdatePageBreak != null) {
+        val latestOnUpdateBreak by rememberUpdatedState(onUpdatePageBreak)
+        val latestColOffsets by rememberUpdatedState(colLeftOffsetsDp)
+        val latestRowOffsets by rememberUpdatedState(rowTopOffsetsDp)
+        val latestVisRows by rememberUpdatedState(visibleRows)
+        val latestMinC by rememberUpdatedState(minC)
+        val latestMinVisR by rememberUpdatedState(minVisR)
+        val latestPrintMinRow by rememberUpdatedState(breakPlan.printMinRow)
+
         breakPlan.colChunks.dropLast(1).forEach { cChunk ->
             val cEdge = cChunk.last
-            val breakXDp = colLeftOffsetsDp[(cEdge + 1).coerceIn(1, numCols)].dp
+            val baseBreakXDp = colLeftOffsetsDp[(cEdge + 1).coerceIn(1, numCols)]
+            val latestBaseX by rememberUpdatedState(baseBreakXDp)
             var colBreakDragPx by remember(cEdge) { mutableFloatStateOf(0f) }
+            var isDraggingColBreak by remember(cEdge) { mutableStateOf(false) }
+            val dragDeltaDp = with(density) { colBreakDragPx.toDp().value }
+            val snappedTargetCol = remember(isDraggingColBreak, dragDeltaDp, baseBreakXDp, colLeftOffsetsDp) {
+                if (!isDraggingColBreak) cEdge
+                else {
+                    val targetX = (baseBreakXDp + dragDeltaDp).coerceAtLeast(colLeftOffsetsDp[minC + 1])
+                    var best = minC
+                    for (cc in minC until numCols) {
+                        val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
+                        if (targetX >= mid) best = cc
+                    }
+                    best.coerceIn(minC, numCols - 1)
+                }
+            }
             Box(
                 modifier = Modifier
-                    .offset(x = (breakXDp - 12.dp).coerceAtLeast(boxLeftDp), y = boxTopDp)
-                    .width(24.dp)
+                    .zIndex(if (isDraggingColBreak) 8f else 2f)
+                    .offset(x = (baseBreakXDp.dp - 16.dp).coerceAtLeast(boxLeftDp), y = boxTopDp)
+                    .width(32.dp)
                     .height(boxHeightDp)
-                    .pointerInput(cEdge, numCols, scale) {
+                    .graphicsLayer { translationX = if (isDraggingColBreak) colBreakDragPx else 0f }
+                    .pointerInput(cEdge, numCols) {
+                        var totalDrag = 0f
                         detectHorizontalDragGestures(
-                            onDragStart = { colBreakDragPx = 0f },
+                            onDragStart = {
+                                totalDrag = 0f
+                                isDraggingColBreak = true
+                                colBreakDragPx = 0f
+                            },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
-                                colBreakDragPx += dragAmount
+                                totalDrag += dragAmount
+                                colBreakDragPx = totalDrag
                             },
                             onDragEnd = {
-                                val stepPx = with(density) { ((sheet.colWidthsDp[cEdge] ?: defaultColW) * scale).dp.toPx() }.coerceAtLeast(24f)
-                                val deltaCols = (colBreakDragPx / stepPx).roundToInt()
-                                if (deltaCols != 0) {
-                                    onUpdatePageBreak(false, cEdge, (cEdge + deltaCols).coerceIn(minC, numCols - 1))
+                                val offsets = latestColOffsets
+                                val minColIdx = latestMinC
+                                val dropDp = latestBaseX + (totalDrag / density.density)
+                                var best = minColIdx
+                                for (cc in minColIdx until numCols) {
+                                    if (cc + 1 < offsets.size) {
+                                        val mid = (offsets[cc] + offsets[cc + 1]) / 2f
+                                        if (dropDp >= mid) best = cc
+                                    }
                                 }
+                                val target = best.coerceIn(minColIdx, numCols - 1)
+                                if (target != cEdge) {
+                                    latestOnUpdateBreak?.invoke(false, cEdge, target)
+                                }
+                                totalDrag = 0f
+                                isDraggingColBreak = false
+                                colBreakDragPx = 0f
+                            },
+                            onDragCancel = {
+                                totalDrag = 0f
+                                isDraggingColBreak = false
                                 colBreakDragPx = 0f
                             }
                         )
-                    }
-            )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (isDraggingColBreak) {
+                    Box(Modifier.width(3.dp).fillMaxHeight().background(pbBlue))
+                    Text(
+                        text = "Break → ${wsColLetter(snappedTargetCol)}",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = 8.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(pbBlue)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
         }
         breakPlan.rowChunks.dropLast(1).forEach { rChunk ->
             val rEdge = rChunk.last
             val visEnd = (visibleRowIndexMap[rEdge] ?: baseMaxVisR) + 1
-            val breakYDp = rowTopOffsetsDp[visEnd.coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
+            val baseBreakYDp = rowTopOffsetsDp[visEnd.coerceAtMost(rowTopOffsetsDp.lastIndex)]
+            val latestBaseY by rememberUpdatedState(baseBreakYDp)
             var rowBreakDragPx by remember(rEdge) { mutableFloatStateOf(0f) }
+            var isDraggingRowBreak by remember(rEdge) { mutableStateOf(false) }
+            val dragDeltaDp = with(density) { rowBreakDragPx.toDp().value }
+            val snappedTargetRow = remember(isDraggingRowBreak, dragDeltaDp, baseBreakYDp, rowTopOffsetsDp, visibleRows) {
+                if (!isDraggingRowBreak) rEdge
+                else {
+                    val targetY = (baseBreakYDp + dragDeltaDp).coerceAtLeast(rowTopOffsetsDp[minVisR + 1])
+                    var bestVis = minVisR
+                    for (vi in minVisR until visibleRows.size) {
+                        val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
+                        if (targetY >= mid) bestVis = vi
+                    }
+                    visibleRows[bestVis.coerceIn(minVisR, visibleRows.lastIndex)]
+                }
+            }
             Box(
                 modifier = Modifier
-                    .offset(x = boxLeftDp, y = (breakYDp - 12.dp).coerceAtLeast(boxTopDp))
+                    .zIndex(if (isDraggingRowBreak) 8f else 2f)
+                    .offset(x = boxLeftDp, y = (baseBreakYDp.dp - 16.dp).coerceAtLeast(boxTopDp))
                     .width(boxWidthDp)
-                    .height(24.dp)
-                    .pointerInput(rEdge, numRows, scale) {
+                    .height(32.dp)
+                    .graphicsLayer { translationY = if (isDraggingRowBreak) rowBreakDragPx else 0f }
+                    .pointerInput(rEdge, numRows) {
+                        var totalDrag = 0f
                         detectVerticalDragGestures(
-                            onDragStart = { rowBreakDragPx = 0f },
+                            onDragStart = {
+                                totalDrag = 0f
+                                isDraggingRowBreak = true
+                                rowBreakDragPx = 0f
+                            },
                             onVerticalDrag = { change, dragAmount ->
                                 change.consume()
-                                rowBreakDragPx += dragAmount
+                                totalDrag += dragAmount
+                                rowBreakDragPx = totalDrag
                             },
                             onDragEnd = {
-                                val stepPx = with(density) { ((sheet.rowHeightsDp[rEdge] ?: defaultRowH) * scale).dp.toPx() }.coerceAtLeast(18f)
-                                val deltaRows = (rowBreakDragPx / stepPx).roundToInt()
-                                if (deltaRows != 0) {
-                                    onUpdatePageBreak(true, rEdge, (rEdge + deltaRows).coerceIn(breakPlan.printMinRow, numRows - 1))
+                                val offsets = latestRowOffsets
+                                val vRows = latestVisRows
+                                val minV = latestMinVisR.coerceIn(0, (vRows.size - 1).coerceAtLeast(0))
+                                val dropDp = latestBaseY + (totalDrag / density.density)
+                                var bestVis = minV
+                                for (vi in minV until vRows.size) {
+                                    if (vi + 1 < offsets.size) {
+                                        val mid = (offsets[vi] + offsets[vi + 1]) / 2f
+                                        if (dropDp >= mid) bestVis = vi
+                                    }
                                 }
+                                val target = vRows[bestVis.coerceIn(minV, vRows.lastIndex)]
+                                    .coerceIn(latestPrintMinRow, (numRows - 1).coerceAtLeast(0))
+                                if (target != rEdge) {
+                                    latestOnUpdateBreak?.invoke(true, rEdge, target)
+                                }
+                                totalDrag = 0f
+                                isDraggingRowBreak = false
+                                rowBreakDragPx = 0f
+                            },
+                            onDragCancel = {
+                                totalDrag = 0f
+                                isDraggingRowBreak = false
                                 rowBreakDragPx = 0f
                             }
                         )
-                    }
-            )
-        }
-    }
-
-    // 3) Top-Right Floating Page Info Pill (⚙ A4P • 1pg) + Inline Quick Layout Menu
-    Box(
-        modifier = Modifier
-            .offset(
-                x = (boxRightDp - 96.dp).coerceAtLeast(boxLeftDp + 6.dp),
-                y = boxTopDp + 6.dp
-            )
-    ) {
-        Row(
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xE80F172A))
-                .border(0.9.dp, pbBlue.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
-                .clickable { onSetShowQuickPageLayoutMenu(!showQuickPageLayoutMenu) }
-                .padding(horizontal = 9.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(Icons.Outlined.Tune, contentDescription = "Page Layout Menu", tint = Color(0xFF93C5FD), modifier = Modifier.size(12.dp))
-            Text(
-                text = "${breakPlan.paperShortLabel} • ${breakPlan.totalPages}pg",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 1
-            )
-        }
-        CrystalFloatingPopup(
-            expanded = showQuickPageLayoutMenu,
-            onDismissRequest = { onSetShowQuickPageLayoutMenu(false) }
-        ) {
-            WsHybridMenuItem(
-                if (pageSetup.orientation.equals("Landscape", true)) Icons.Outlined.StayCurrentLandscape else Icons.Outlined.StayCurrentPortrait,
-                "Orientation: ${pageSetup.orientation}",
-                pbBlue
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                onToggleOrientation?.invoke()
-                onSetShowQuickPageLayoutMenu(false)
-            }
-            WsHybridMenuItem(Icons.Outlined.Description, "Paper: ${pageSetup.paperSize}", p.textPrimary) {
-                onCyclePaperSize?.invoke()
-            }
-            WsHybridMenuItem(Icons.Outlined.Margin, "Margins: ${pageSetup.marginPreset}", p.textPrimary) {
-                onCycleMarginPreset?.invoke()
-            }
-            WsHybridMenuItem(
-                Icons.Outlined.Tune,
-                if (pageSetup.fitToOnePage) "Fit to 1 Page ✓" else "Fit to 1 Page",
-                if (pageSetup.fitToOnePage) p.sheetsGreen else p.textPrimary
-            ) {
-                onToggleFitToOnePage?.invoke()
-                onSetShowQuickPageLayoutMenu(false)
-            }
-            if (onSetPrintAreaToSelection != null) {
-                WsHybridMenuItem(Icons.Outlined.GridOn, "Set Print Area to Selection", p.sheetsGreen) {
-                    onSetPrintAreaToSelection()
-                    onSetShowQuickPageLayoutMenu(false)
+                if (isDraggingRowBreak) {
+                    Box(Modifier.fillMaxWidth().height(3.dp).background(pbBlue))
+                    Text(
+                        text = "Break → Row ${snappedTargetRow + 1}",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .offset(x = 8.dp, y = (-12).dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(pbBlue)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
-            }
-            if (onResetPageBreaks != null) {
-                WsHybridMenuItem(Icons.Outlined.RestartAlt, "Reset Breaks & Area", Color(0xFFDC2626)) {
-                    onResetPageBreaks()
-                    onSetShowQuickPageLayoutMenu(false)
-                }
-            }
-            HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-            WsHybridMenuItem(Icons.Outlined.Settings, "Full Page Setup...", pbBlue) {
-                onSetShowQuickPageLayoutMenu(false)
-                onOpenPageSetup()
             }
         }
     }
 
-    // 4) Right Edge Center Vertical Capsule Handle (48dp touch target)
+    // Shared latest state holders so outer print-area drag handles never commit stale bounds
+    val latestOnUpdatePrintArea by rememberUpdatedState(onUpdatePrintAreaBounds)
+    val latestColOffsOuter by rememberUpdatedState(colLeftOffsetsDp)
+    val latestRowOffsOuter by rememberUpdatedState(rowTopOffsetsDp)
+    val latestVisRowsOuter by rememberUpdatedState(visibleRows)
+    val latestMinCOuter by rememberUpdatedState(minC)
+    val latestBaseMaxCOuter by rememberUpdatedState(baseMaxC)
+    val latestMinVisROuter by rememberUpdatedState(minVisR)
+    val latestBaseMaxVisROuter by rememberUpdatedState(baseMaxVisR)
+    val latestPrintMinRowOuter by rememberUpdatedState(breakPlan.printMinRow)
+
+    // 3) Right Edge Center Vertical Capsule Handle (48dp touch target)
     Box(
         modifier = Modifier
+            .zIndex(if (dragAxis == "RIGHT") 10f else 4f)
             .offset(x = boxRightDp - 24.dp, y = boxTopDp + boxHeightDp / 2 - 24.dp)
             .size(48.dp)
-            .pointerInput(minC, baseMaxC, numCols) {
+            .pointerInput(numCols) {
+                var totalX = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { dragAxis = "RIGHT"; dragDeltaPx = Offset.Zero },
+                    onDragStart = { totalX = 0f; dragAxis = "RIGHT"; dragDeltaPx = Offset.Zero },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
-                        dragDeltaPx += Offset(dragAmount, 0f)
+                        totalX += dragAmount
+                        dragDeltaPx = Offset(totalX, 0f)
                     },
                     onDragEnd = {
-                        onUpdatePrintAreaBounds?.invoke(breakPlan.printMinRow, previewMaxRowActual, minC, previewMaxC)
+                        val cOffs = latestColOffsOuter
+                        val minColIdx = latestMinCOuter
+                        val maxColIdx = latestBaseMaxCOuter
+                        val dropRight = (cOffs[(maxColIdx + 1).coerceAtMost(cOffs.lastIndex)] + totalX / density.density)
+                            .coerceAtLeast(cOffs[(minColIdx + 1).coerceAtMost(cOffs.lastIndex)])
+                        var bestC = minColIdx
+                        for (cc in minColIdx until numCols) {
+                            if (cc + 1 < cOffs.size && dropRight >= (cOffs[cc] + cOffs[cc + 1]) / 2f) bestC = cc
+                        }
+                        val vRows = latestVisRowsOuter
+                        val curMaxRow = vRows.getOrElse(latestBaseMaxVisROuter.coerceIn(0, vRows.lastIndex)) { latestPrintMinRowOuter }
+                        latestOnUpdatePrintArea?.invoke(latestPrintMinRowOuter, curMaxRow, minColIdx, bestC.coerceIn(minColIdx, numCols - 1))
+                        totalX = 0f
                         dragAxis = null
                         dragDeltaPx = Offset.Zero
                     },
-                    onDragCancel = { dragAxis = null; dragDeltaPx = Offset.Zero }
+                    onDragCancel = { totalX = 0f; dragAxis = null; dragDeltaPx = Offset.Zero }
                 )
             },
         contentAlignment = Alignment.Center
@@ -1177,24 +1266,39 @@ internal fun WsSheetsPageBreakOverlay(
         )
     }
 
-    // 5) Bottom Edge Center Horizontal Capsule Handle (48dp touch target)
+    // 4) Bottom Edge Center Horizontal Capsule Handle (48dp touch target)
     Box(
         modifier = Modifier
+            .zIndex(if (dragAxis == "BOTTOM") 10f else 4f)
             .offset(x = boxLeftDp + boxWidthDp / 2 - 24.dp, y = boxBottomDp - 24.dp)
             .size(48.dp)
-            .pointerInput(minVisR, baseMaxVisR, visibleRows.size) {
+            .pointerInput(numRows) {
+                var totalY = 0f
                 detectVerticalDragGestures(
-                    onDragStart = { dragAxis = "BOTTOM"; dragDeltaPx = Offset.Zero },
+                    onDragStart = { totalY = 0f; dragAxis = "BOTTOM"; dragDeltaPx = Offset.Zero },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
-                        dragDeltaPx += Offset(0f, dragAmount)
+                        totalY += dragAmount
+                        dragDeltaPx = Offset(0f, totalY)
                     },
                     onDragEnd = {
-                        onUpdatePrintAreaBounds?.invoke(breakPlan.printMinRow, previewMaxRowActual, minC, previewMaxC)
+                        val rOffs = latestRowOffsOuter
+                        val vRows = latestVisRowsOuter
+                        val minV = latestMinVisROuter.coerceIn(0, (vRows.size - 1).coerceAtLeast(0))
+                        val baseMaxV = latestBaseMaxVisROuter.coerceIn(minV, (vRows.size - 1).coerceAtLeast(minV))
+                        val dropBottom = (rOffs[(baseMaxV + 1).coerceAtMost(rOffs.lastIndex)] + totalY / density.density)
+                            .coerceAtLeast(rOffs[(minV + 1).coerceAtMost(rOffs.lastIndex)])
+                        var bestV = minV
+                        for (vi in minV until vRows.size) {
+                            if (vi + 1 < rOffs.size && dropBottom >= (rOffs[vi] + rOffs[vi + 1]) / 2f) bestV = vi
+                        }
+                        val targetMaxRow = vRows.getOrElse(bestV.coerceIn(minV, vRows.lastIndex)) { latestPrintMinRowOuter }
+                        latestOnUpdatePrintArea?.invoke(latestPrintMinRowOuter, targetMaxRow, latestMinCOuter, latestBaseMaxCOuter)
+                        totalY = 0f
                         dragAxis = null
                         dragDeltaPx = Offset.Zero
                     },
-                    onDragCancel = { dragAxis = null; dragDeltaPx = Offset.Zero }
+                    onDragCancel = { totalY = 0f; dragAxis = null; dragDeltaPx = Offset.Zero }
                 )
             },
         contentAlignment = Alignment.Center
@@ -1210,24 +1314,51 @@ internal fun WsSheetsPageBreakOverlay(
         )
     }
 
-    // 6) Bottom-Right Corner Circular Handle with ⤡ Diagonal Resize Arrow (48dp touch target)
+    // 5) Bottom-Right Corner Circular Handle with Diagonal Resize Arrow (48dp touch target)
     Box(
         modifier = Modifier
+            .zIndex(if (dragAxis == "CORNER") 10f else 5f)
             .offset(x = boxRightDp - 24.dp, y = boxBottomDp - 24.dp)
             .size(48.dp)
-            .pointerInput(minC, baseMaxC, minVisR, baseMaxVisR) {
+            .pointerInput(numCols, numRows) {
+                var totalX = 0f
+                var totalY = 0f
                 detectDragGestures(
-                    onDragStart = { dragAxis = "CORNER"; dragDeltaPx = Offset.Zero },
+                    onDragStart = { totalX = 0f; totalY = 0f; dragAxis = "CORNER"; dragDeltaPx = Offset.Zero },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        dragDeltaPx += dragAmount
+                        totalX += dragAmount.x
+                        totalY += dragAmount.y
+                        dragDeltaPx = Offset(totalX, totalY)
                     },
                     onDragEnd = {
-                        onUpdatePrintAreaBounds?.invoke(breakPlan.printMinRow, previewMaxRowActual, minC, previewMaxC)
+                        val cOffs = latestColOffsOuter
+                        val rOffs = latestRowOffsOuter
+                        val vRows = latestVisRowsOuter
+                        val minColIdx = latestMinCOuter
+                        val maxColIdx = latestBaseMaxCOuter
+                        val dropRight = (cOffs[(maxColIdx + 1).coerceAtMost(cOffs.lastIndex)] + totalX / density.density)
+                            .coerceAtLeast(cOffs[(minColIdx + 1).coerceAtMost(cOffs.lastIndex)])
+                        var bestC = minColIdx
+                        for (cc in minColIdx until numCols) {
+                            if (cc + 1 < cOffs.size && dropRight >= (cOffs[cc] + cOffs[cc + 1]) / 2f) bestC = cc
+                        }
+                        val minV = latestMinVisROuter.coerceIn(0, (vRows.size - 1).coerceAtLeast(0))
+                        val baseMaxV = latestBaseMaxVisROuter.coerceIn(minV, (vRows.size - 1).coerceAtLeast(minV))
+                        val dropBottom = (rOffs[(baseMaxV + 1).coerceAtMost(rOffs.lastIndex)] + totalY / density.density)
+                            .coerceAtLeast(rOffs[(minV + 1).coerceAtMost(rOffs.lastIndex)])
+                        var bestV = minV
+                        for (vi in minV until vRows.size) {
+                            if (vi + 1 < rOffs.size && dropBottom >= (rOffs[vi] + rOffs[vi + 1]) / 2f) bestV = vi
+                        }
+                        val targetMaxRow = vRows.getOrElse(bestV.coerceIn(minV, vRows.lastIndex)) { latestPrintMinRowOuter }
+                        latestOnUpdatePrintArea?.invoke(latestPrintMinRowOuter, targetMaxRow, minColIdx, bestC.coerceIn(minColIdx, numCols - 1))
+                        totalX = 0f
+                        totalY = 0f
                         dragAxis = null
                         dragDeltaPx = Offset.Zero
                     },
-                    onDragCancel = { dragAxis = null; dragDeltaPx = Offset.Zero }
+                    onDragCancel = { totalX = 0f; totalY = 0f; dragAxis = null; dragDeltaPx = Offset.Zero }
                 )
             },
         contentAlignment = Alignment.Center
@@ -1258,6 +1389,7 @@ internal fun WsSheetsPageBreakOverlay(
             fontWeight = FontWeight.Bold,
             color = Color.White,
             modifier = Modifier
+                .zIndex(12f)
                 .offset(x = (boxRightDp - 118.dp).coerceAtLeast(boxLeftDp + 4.dp), y = (boxBottomDp - 36.dp).coerceAtLeast(boxTopDp + 4.dp))
                 .clip(RoundedCornerShape(6.dp))
                 .background(pbBlue)

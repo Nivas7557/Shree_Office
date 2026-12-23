@@ -158,6 +158,9 @@ class OfficeRepository(private val context: Context) {
     fun getAutoSaveEnabled(): Boolean = prefs.getBoolean("auto_save_enabled", true)
     fun setAutoSaveEnabled(enabled: Boolean) { prefs.edit().putBoolean("auto_save_enabled", enabled).apply() }
 
+    fun getShowAiFloatingBubble(): Boolean = prefs.getBoolean("show_ai_floating_bubble", true)
+    fun setShowAiFloatingBubble(enabled: Boolean) { prefs.edit().putBoolean("show_ai_floating_bubble", enabled).apply() }
+
     fun getAutoSaveIntervalSec(): Int = prefs.getInt("auto_save_interval_sec", 1).let {
         if (it in listOf(1, 5, 15, 30)) it else 1
     }
@@ -702,6 +705,13 @@ class OfficeRepository(private val context: Context) {
 
     fun loadSlideDeck(file: File): SlideDeck {
         if (!file.exists()) return OfficeTemplates.createSlideDeck("ppt_blank")
+        if (file.extension.equals("pptx", ignoreCase = true)) {
+            return try {
+                file.inputStream().use { OoxmlEngine.importPptx(it) }
+            } catch (_: Exception) {
+                OfficeTemplates.createSlideDeck("ppt_blank")
+            }
+        }
         return try {
             json.decodeFromString<SlideDeck>(file.readText())
         } catch (_: Exception) {

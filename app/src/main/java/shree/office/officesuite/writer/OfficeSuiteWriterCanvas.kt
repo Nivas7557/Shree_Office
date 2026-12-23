@@ -216,13 +216,15 @@ fun DocsEditorScreen(
                     uiState = scopedUiState,
                     modifier = Modifier.fillMaxSize()
                 )
-                WsAiFloatingFab(
-                    accent = p.themeAccent,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 14.dp, bottom = 14.dp),
-                    onClick = uiState.onOpenAiStudio
-                )
+                if (uiState.showAiFloatingBubble) {
+                    WsAiFloatingFab(
+                        accent = p.themeAccent,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 14.dp),
+                        onClick = uiState.onOpenAiStudio
+                    )
+                }
                 if (!ribbonPinned && transientRibbonOpen) {
                     Box(
                         modifier = Modifier

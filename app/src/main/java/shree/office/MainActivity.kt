@@ -407,7 +407,8 @@ class MainActivity : ComponentActivity() {
                                     onSetGlassPopups = { vm.setGlassPopupsEnabled(it) },
                                     onSetOverlayTransparencyPct = { vm.setOverlayTransparencyPct(it) },
                                     onSetHighContrastOverlayText = { vm.setHighContrastOverlayText(it) },
-                                    onSetTapAgainContext = { vm.setTapAgainContextMenuEnabled(it) }
+                                    onSetTapAgainContext = { vm.setTapAgainContextMenuEnabled(it) },
+                                    onSetShowAiFloatingBubble = { vm.setShowAiFloatingBubble(it) }
                                 )
                             }
 
@@ -432,11 +433,14 @@ class MainActivity : ComponentActivity() {
                                         excelRibbonConfig = state.excelRibbonConfig,
                                         wordRibbonConfig = state.wordRibbonConfig,
                                         ribbonDockPosition = state.ribbonDockPosition,
+                                        maxOpenTabs = state.maxOpenTabs,
+                                        showAiFloatingBubble = state.showAiFloatingBubble,
                                         onToggleRibbonDock = { vm.toggleRibbonDockPosition() },
                                         onHomeClick = { vm.showDashboard() },
                                         onSelectTab = { vm.selectTab(it) },
                                         onOpenFileEntry = { vm.openFileEntry(it) },
                                         onCloseTab = { vm.closeTab(it) },
+                                        onCloseAllTabs = { vm.closeAllTabs() },
                                         onCreateNew = { quickCreateAndOpen(it) },
                                         onCreateFromTemplate = { type, tplId ->
                                             vm.createAndOpenFile("", type, tplId, inCurrentFolder = false)
@@ -633,6 +637,8 @@ class MainActivity : ComponentActivity() {
                             onToggleExcelKeyboardBtn = { vm.toggleExcelFormulaKeyboardBtn() },
                             ribbonDockPosition = state.ribbonDockPosition,
                             onSetRibbonDockPosition = { vm.setRibbonDockPosition(it) },
+                            showAiFloatingBubble = state.showAiFloatingBubble,
+                            onToggleAiFloatingBubble = { vm.toggleAiFloatingBubble() },
                             onDismiss = { showRibbonSettings = false }
                         )
                     }

@@ -210,3 +210,184 @@ internal fun shiftFormulaReferences(formula: String, dRow: Int, dCol: Int): Stri
         "$colAbs$newColLetters$rowAbs$newRowNum"
     }
 }
+
+// Returns true when tapping another cell should insert/replace a cell reference instead of committing and closing edit mode
+internal fun isInFormulaRefMode(
+    formulaText: String,
+    isActivelyEditing: Boolean,
+    cursorPos: Int = formulaText.length
+): Boolean {
+    if (!isActivelyEditing) return false
+    val trimmed = formulaText.trimStart()
+    if (!trimmed.startsWith("=")) return false
+    val safeCursor = cursorPos.coerceIn(0, formulaText.length)
+    val before = formulaText.substring(0, safeCursor)
+    // Do not hijack taps when cursor is inside a quoted string literal
+    if (before.count { it == '"' } % 2 != 0) return false
+    val tail = before.trimEnd()
+    if (tail.isEmpty()) return false
+    val last = tail.last()
+    return last in charArrayOf('=', '(', ',', ';', ':', '+', '-', '*', '/', '^', '&', '<', '>') ||
+        // Also allow replacing a just-inserted reference token immediately before the cursor
+        TRAILING_CELL_REF_REGEX.containsMatchIn(tail)
+}
+
+private val TRAILING_CELL_REF_REGEX = Regex("""(\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?)$""")
+
+internal data class FormulaRefInsertResult(
+    val text: String,
+    val cursorPos: Int,
+    val insertedSpan: IntRange
+)
+
+// Inserts or replaces a cell/range reference at cursorPos inside a formula while keeping editing active
+internal fun insertOrReplaceFormulaRef(
+    formulaText: String,
+    cursorPos: Int,
+    ref: String,
+    lastInsertedSpan: IntRange? = null
+): FormulaRefInsertResult {
+    val safeCursor = cursorPos.coerceIn(0, formulaText.length)
+    val cleanRef = ref.trim().uppercase(Locale.US)
+    val replaceSpan: IntRange = when {
+        lastInsertedSpan != null &&
+            lastInsertedSpan.first >= 0 &&
+            lastInsertedSpan.last < formulaText.length &&
+            safeCursor in lastInsertedSpan.first..(lastInsertedSpan.last + 1) -> lastInsertedSpan
+        else -> {
+            // If cursor is immediately right after a cell ref preceded by a range operator ':' keep ':' and append/replace right side
+            val before = formulaText.substring(0, safeCursor)
+            if (before.endsWith(":")) {
+                safeCursor until safeCursor
+            } else {
+                val match = TRAILING_CELL_REF_REGEX.find(before)
+                if (match != null && match.range.last == safeCursor - 1) {
+                    val startCharBefore = if (match.range.first > 0) before[match.range.first - 1] else ' '
+                    if (startCharBefore in charArrayOf('=', '(', ',', ';', ':', '+', '-', '*', '/', '^', '&', '<', '>', ' ')) {
+                        match.range
+                    } else {
+                        safeCursor until safeCursor
+                    }
+                } else {
+                    safeCursor until safeCursor
+                }
+            }
+        }
+    }
+
+    val startIdx = replaceSpan.first.coerceIn(0, formulaText.length)
+    val endIdx = if (replaceSpan.isEmpty()) startIdx else (replaceSpan.last + 1).coerceIn(startIdx, formulaText.length)
+    val nextText = formulaText.substring(0, startIdx) + cleanRef + formulaText.substring(endIdx)
+    val newCursor = startIdx + cleanRef.length
+    val span = startIdx until newCursor
+    return FormulaRefInsertResult(text = nextText, cursorPos = newCursor, insertedSpan = span)
+}
+
+// Formats a function syntax string with the currently active argument highlighted in bold accent color (Google Sheets style)
+internal fun buildFormulaSyntaxAnnotatedString(
+    call: shree.office.engine.FormulaCatalog.ActiveFunctionCall,
+    baseColor: Color,
+    activeColor: Color,
+    activeBgColor: Color
+): AnnotatedString {
+    val fnName = call.info.name
+    val args = call.argLabels
+    if (args.isEmpty()) {
+        return buildAnnotatedString {
+            append(call.info.syntax)
+            addStyle(SpanStyle(color = activeColor, fontWeight = FontWeight.Bold), 0, fnName.length.coerceAtMost(call.info.syntax.length))
+        }
+    }
+    val highlightIdx = call.activeArgIndex.coerceIn(0, args.lastIndex)
+    return buildAnnotatedString {
+        pushStyle(SpanStyle(color = activeColor, fontWeight = FontWeight.Bold))
+        append(fnName)
+        pop()
+        pushStyle(SpanStyle(color = baseColor, fontWeight = FontWeight.SemiBold))
+        append("(")
+        pop()
+        args.forEachIndexed { idx, label ->
+            if (idx > 0) {
+                pushStyle(SpanStyle(color = baseColor))
+                append(", ")
+                pop()
+            }
+            if (idx == highlightIdx) {
+                pushStyle(SpanStyle(color = activeColor, fontWeight = FontWeight.ExtraBold, background = activeBgColor))
+                append(label)
+                pop()
+            } else {
+                pushStyle(SpanStyle(color = baseColor))
+                append(label)
+                pop()
+            }
+        }
+        pushStyle(SpanStyle(color = baseColor, fontWeight = FontWeight.SemiBold))
+        append(")")
+        pop()
+    }
+}
+
+internal data class SmartAutofillSuggestion(
+    val sourceRow: Int,
+    val targetCol: Int,
+    val targetEndRow: Int,
+    val formula: String
+) {
+    val rowCount: Int get() = (targetEndRow - sourceRow).coerceAtLeast(0)
+    val startKey: String get() = SpreadsheetUtils.toCellKey(sourceRow + 1, targetCol)
+    val endKey: String get() = SpreadsheetUtils.toCellKey(targetEndRow, targetCol)
+}
+
+// Detects Google Sheets-style one-tap Autofill down when a formula is entered beside contiguous populated rows
+internal fun computeSmartFormulaAutofillSuggestion(
+    cells: Map<String, String>,
+    editedRow: Int,
+    editedCol: Int,
+    maxRows: Int = 500
+): SmartAutofillSuggestion? {
+    val formula = cells[SpreadsheetUtils.toCellKey(editedRow, editedCol)]?.trim().orEmpty()
+    if (!formula.startsWith("=") || editedRow >= maxRows - 1) return null
+
+    // Skip if the cell directly below already contains data/formula
+    if (!cells[SpreadsheetUtils.toCellKey(editedRow + 1, editedCol)].isNullOrBlank()) return null
+
+    // Prefer left adjacent column first, then right adjacent column
+    val candidateAdjCols = listOfNotNull(
+        (editedCol - 1).takeIf { it >= 0 },
+        editedCol + 1
+    )
+    var bestEndRow = editedRow
+    for (adjCol in candidateAdjCols) {
+        if (cells[SpreadsheetUtils.toCellKey(editedRow, adjCol)].isNullOrBlank()) continue
+        var r = editedRow + 1
+        while (r < maxRows) {
+            val adjVal = cells[SpreadsheetUtils.toCellKey(r, adjCol)]
+            val targetVal = cells[SpreadsheetUtils.toCellKey(r, editedCol)]
+            if (adjVal.isNullOrBlank() || !targetVal.isNullOrBlank()) break
+            r++
+        }
+        val endRow = r - 1
+        if (endRow > bestEndRow) bestEndRow = endRow
+    }
+
+    if (bestEndRow <= editedRow) return null
+    return SmartAutofillSuggestion(
+        sourceRow = editedRow,
+        targetCol = editedCol,
+        targetEndRow = bestEndRow,
+        formula = formula
+    )
+}
+
+// Generates shifted formulas for all target rows in a smart autofill suggestion (ready for single batched sheet mutation)
+internal fun buildSmartFormulaAutofillUpdates(suggestion: SmartAutofillSuggestion): Map<String, String> {
+    if (suggestion.targetEndRow <= suggestion.sourceRow) return emptyMap()
+    val out = LinkedHashMap<String, String>(suggestion.rowCount)
+    for (r in (suggestion.sourceRow + 1)..suggestion.targetEndRow) {
+        val dRow = r - suggestion.sourceRow
+        val key = SpreadsheetUtils.toCellKey(r, suggestion.targetCol)
+        out[key] = shiftFormulaReferences(suggestion.formula, dRow = dRow, dCol = 0)
+    }
+    return out
+}

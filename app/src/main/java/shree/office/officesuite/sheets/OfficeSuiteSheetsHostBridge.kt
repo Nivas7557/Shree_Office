@@ -1,0 +1,577 @@
+package shree.office.officesuite
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import shree.office.engine.FormulaCatalog
+import shree.office.engine.FormulaEngine
+import shree.office.model.RibbonDockPosition
+import shree.office.model.SheetWorkbook
+import shree.office.model.SuiteRibbonConfig
+import shree.office.engine.PrintEngine
+import shree.office.ui.components.WsAiFloatingFab
+import shree.office.ui.components.twoFingerPinchZoom
+import kotlin.math.roundToInt
+
+
+// Stable state-holder bridge isolating Sheets workspace composables from OfficeSuiteApp.kt so cell taps recompose only affected grid/bar subtrees.
+@Stable
+internal class WsSheetsHostBridge(
+    val context: Context,
+    val clipboardManager: ClipboardManager,
+    initialKeyboard: SoftwareKeyboardController?,
+    initialFocusManager: FocusManager,
+    initialPalette: WsPalette,
+    initialExcelRibbonConfig: SuiteRibbonConfig,
+    initialRibbonDockPosition: RibbonDockPosition,
+    initialVisibleSheetsTabs: List<WsSheetsRibbonTab>,
+    initialWorkbook: SheetWorkbook,
+    val onUpdateWorkbookAction: (SheetWorkbook) -> Unit,
+    val onToggleRibbonDock: () -> Unit,
+    val onOpenBackstageRecent: () -> Unit,
+    val onOpenPrintPreview: () -> Unit,
+    val onOpenLinkDialog: (String?) -> Unit,
+    val onOpenCommentDialog: (String) -> Unit,
+    val onOpenTextBoxDialog: () -> Unit,
+    val onOpenHeaderFooterDialog: () -> Unit,
+    val onOpenPageSetupDialog: () -> Unit,
+    val onOpenFunctionPicker: () -> Unit,
+    val onOpenNameManager: () -> Unit,
+    val onOpenErrorCheckDialog: () -> Unit,
+    val onOpenEvaluateDialog: () -> Unit,
+    val onOpenFindDialog: (Boolean) -> Unit,
+    val onOpenGoToDialog: () -> Unit,
+    val onOpenAdvFilterDialog: () -> Unit,
+    val onOpenTextToColsDialog: () -> Unit,
+    val onOpenValidationDialog: () -> Unit,
+    val onOpenGoalSeekDialog: () -> Unit,
+    val onOpenRowHeightDialog: () -> Unit,
+    val onOpenColWidthDialog: () -> Unit,
+    val onOpenRenameSheetDialog: (Int) -> Unit,
+    val onOpenFormatCellsDialog: (Int, Int) -> Unit,
+    val onOpenAiCopilot: () -> Unit,
+    val onPickPicture: () -> Unit,
+    val onImportFile: () -> Unit,
+    val onShare: () -> Unit,
+    val onToast: (String) -> Unit
+) {
+    // Host-synchronized UI services & theme props
+    var keyboard by mutableStateOf(initialKeyboard)
+    var focusManager by mutableStateOf(initialFocusManager)
+    var palette by mutableStateOf(initialPalette)
+    var excelRibbonConfig by mutableStateOf(initialExcelRibbonConfig)
+    var ribbonDockPosition by mutableStateOf(initialRibbonDockPosition)
+    var visibleSheetsTabs by mutableStateOf(initialVisibleSheetsTabs)
+    var isImeOpen by mutableStateOf(false)
+    var canUndo by mutableStateOf(false)
+    var canRedo by mutableStateOf(false)
+    var showAiFloatingBubble by mutableStateOf(true)
+    var openTabsCount by mutableIntStateOf(1)
+    var onUndoAction: () -> Unit = {}
+    var onRedoAction: () -> Unit = {}
+    var onSearchAction: () -> Unit = {}
+    var onOpenTabsDrawer: () -> Unit = {}
+
+    // Ribbon chrome & toolbar state
+    var ribbonPinned by mutableStateOf(true)
+    var transientRibbonOpen by mutableStateOf(false)
+    var sheetsTab by mutableStateOf(WsSheetsRibbonTab.HOME)
+
+    // Workbook & active sheet data state
+    var workbook by mutableStateOf(initialWorkbook)
+    var lastPushedWorkbook: SheetWorkbook? = null
+    val sheets: SnapshotStateList<WsSheetData> = mutableStateListOf<WsSheetData>().apply {
+        addAll(initialWorkbook.sheets.map { it.toWsSheetData(initialWorkbook.namedRanges) }.ifEmpty { listOf(WsSheetData("s1", "Sheet1")) })
+    }
+    var activeSheetIndex by mutableIntStateOf(
+        initialWorkbook.activeSheetIndex.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
+    )
+    val currentSheet: WsSheetData
+        get() = sheets.getOrElse(activeSheetIndex) { sheets.first() }
+
+    // Active cell & range selection state
+    var selectedRow by mutableIntStateOf(0)
+    var selectedCol by mutableIntStateOf(0)
+    val selectedKey: String
+        get() = wsCellKey(selectedRow, selectedCol)
+    val selectedStyle: WsCellStyle
+        get() = currentSheet.styles[selectedKey] ?: WsCellStyle()
+    val selectedFullRow: Int?
+        get() = selectedRowRange?.first
+    val selectedFullCol: Int?
+        get() = selectedColRange?.first
+    var selectedRowRange by mutableStateOf<IntRange?>(null)
+    var selectedColRange by mutableStateOf<IntRange?>(null)
+    var selectedCellRange by mutableStateOf<WsCellRange?>(null)
+    var selectAll by mutableStateOf(false)
+    var isInlineEditing by mutableStateOf(false)
+    var isFormulaBarFocused by mutableStateOf(false)
+    var isSheetContextMenuOpen by mutableStateOf(false)
+    var formulaText by mutableStateOf(currentSheet.cells[selectedKey].orEmpty())
+    var formulaCursorPos by mutableIntStateOf(formulaText.length)
+    var lastInsertedRefSpan by mutableStateOf<IntRange?>(null)
+    var isEditingCellOffscreen by mutableStateOf(false)
+    var scrollToSelectedSignal by mutableIntStateOf(0)
+    var smartAutofillSuggestion by mutableStateOf<SmartAutofillSuggestion?>(null)
+    var bottomChromeVisible by mutableStateOf(true)
+
+    // Incremental DAG formula evaluation state updated strictly on sheet content changes
+    val incrementalEvaluator = WsIncrementalFormulaEvaluator()
+    var evaluatedValues by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    // Internal clipboard & format painter state
+    var clipboardVal by mutableStateOf("")
+    var clipboardComputed by mutableStateOf("")
+    var clipboardStyle by mutableStateOf<WsCellStyle?>(null)
+    var sheetFormatPainterStyle by mutableStateOf<WsCellStyle?>(null)
+    val lastInsertRowCounts: SnapshotStateMap<String, Int> = mutableStateMapOf()
+    val lastInsertColCounts: SnapshotStateMap<String, Int> = mutableStateMapOf()
+
+    // Grid view, draw & audit overlay state
+    var activeDrawTool by mutableStateOf(WsDrawTool.SELECT)
+    var viewMode by mutableStateOf(WsSheetViewMode.NORMAL)
+    var zoomPercent by mutableIntStateOf(100)
+    var showFormulas by mutableStateOf(false)
+    val pageSetup: WsPageSetup
+        get() = currentSheet.pageSetup
+    var tracePrecedents by mutableStateOf<Set<String>>(emptySet())
+    var traceDependents by mutableStateOf<Set<String>>(emptySet())
+    var escDismissSignal by mutableIntStateOf(0)
+    var customStatusMsg by mutableStateOf<String?>(null)
+
+    init {
+        // Evaluate initial workbook formulas once without triggering extra passes
+        recomputeEvaluated(workbook)
+    }
+
+    // Computes live selection math summary dynamically for the bottom status bar
+    val liveSelectionStatus: String
+        get() = customStatusMsg ?: currentSheet.computeSelectionStatus(
+            selectedRow = selectedRow,
+            selectedCol = selectedCol,
+            selectedFullRow = selectedFullRow,
+            selectedFullCol = selectedFullCol,
+            selectAll = selectAll,
+            evaluated = evaluatedValues,
+            selectedRowRange = selectedRowRange,
+            selectedColRange = selectedColRange,
+            selectedCellRange = selectedCellRange
+        )
+
+    // Re-evaluates active sheet formulas only when workbook data or active sheet changes
+    fun recomputeEvaluated(sourceWb: SheetWorkbook = workbook.updateFromWsSheets(sheets.toList(), activeSheetIndex)) {
+        val active = currentSheet
+        evaluatedValues = incrementalEvaluator.evaluate(
+            workbook = sourceWb,
+            sheetIndex = activeSheetIndex,
+            cells = active.cells,
+            namedRanges = active.namedRanges
+        )
+    }
+
+    // Applies external workbook updates (such as Undo/Redo) while skipping self-pushed echoes
+    fun syncFromExternalWorkbook(nextWb: SheetWorkbook) {
+        workbook = nextWb
+        if (nextWb === lastPushedWorkbook) return
+        val mapped = nextWb.sheets.map { it.toWsSheetData(nextWb.namedRanges) }
+        if (mapped.isNotEmpty() && mapped != sheets.toList()) {
+            sheets.clear()
+            sheets.addAll(mapped)
+            activeSheetIndex = nextWb.activeSheetIndex.coerceIn(0, sheets.lastIndex)
+            formulaText = sheets[activeSheetIndex].cells[wsCellKey(selectedRow, selectedCol)].orEmpty()
+            isInlineEditing = false
+            selectedCellRange = null
+            recomputeEvaluated(nextWb)
+        }
+    }
+
+    // Mutates workbook state, refreshes evaluated values, and notifies persistent tab storage
+    fun pushWorkbook() {
+        val nextWb = workbook.updateFromWsSheets(sheets.toList(), activeSheetIndex)
+        lastPushedWorkbook = nextWb
+        workbook = nextWb
+        recomputeEvaluated(nextWb)
+        onUpdateWorkbookAction(nextWb)
+    }
+
+    // Applies an immutable transform to the active worksheet and commits to workbook history
+    fun mutateSheet(transform: (WsSheetData) -> WsSheetData) {
+        val next = transform(sheets[activeSheetIndex])
+        sheets[activeSheetIndex] = next
+        pushWorkbook()
+    }
+
+    // Applies a page setup mutation cleanly to the active worksheet
+    fun mutatePageSetup(transform: (WsPageSetup) -> WsPageSetup) {
+        mutateSheet { s -> s.copy(pageSetup = transform(s.pageSetup)) }
+    }
+
+    // Blocks cell/structure edits when active worksheet protection is enabled
+    fun guardEditable(): Boolean {
+        if (currentSheet.isProtected) {
+            onToast("Sheet is protected — unprotect in Review tab to edit")
+            return false
+        }
+        return true
+    }
+
+    // Inserts or replaces a tapped cell reference into the active formula without committing or closing the keyboard
+    fun insertFormulaCellRef(ref: String) {
+        val result = insertOrReplaceFormulaRef(
+            formulaText = formulaText,
+            cursorPos = formulaCursorPos,
+            ref = ref,
+            lastInsertedSpan = lastInsertedRefSpan
+        )
+        formulaText = result.text
+        formulaCursorPos = result.cursorPos
+        lastInsertedRefSpan = result.insertedSpan
+    }
+
+    // Applies the pending Google Sheets-style one-tap Autofill suggestion in a single batched sheet mutation
+    fun applySmartAutofill() {
+        val suggestion = smartAutofillSuggestion ?: return
+        if (!guardEditable()) return
+        val updates = buildSmartFormulaAutofillUpdates(suggestion)
+        if (updates.isNotEmpty()) {
+            mutateSheet { s -> s.copy(cells = s.cells + updates) }
+            onToast("Autofilled ${updates.size} row(s) (${suggestion.startKey}:${suggestion.endKey})")
+        }
+        smartAutofillSuggestion = null
+    }
+
+    // Updates formula text from user typing and clears last tapped-ref replacement span
+    fun updateFormulaText(next: String) {
+        formulaText = next
+        lastInsertedRefSpan = null
+    }
+
+    // Commits pending formula/inline edit into the worksheet if valid and changed
+    fun commitPendingCell(row: Int = selectedRow, col: Int = selectedCol) {
+        val key = wsCellKey(row, col)
+        val latest = currentSheet
+        val existing = latest.cells[key].orEmpty()
+        if (formulaText != existing && latest.isProtected) {
+            formulaText = existing
+            formulaCursorPos = existing.length
+            lastInsertedRefSpan = null
+            isInlineEditing = false
+            onToast("Sheet is protected — unprotect in Review tab to edit")
+            return
+        }
+        val rule = latest.validations[key]
+        if (rule?.type == "NUMBER" && formulaText.isNotBlank()) {
+            val v = formulaText.toDoubleOrNull()
+            if (v == null || (rule.minVal != null && v < rule.minVal) || (rule.maxVal != null && v > rule.maxVal)) {
+                onToast("Invalid value (allowed ${rule.minVal ?: "-∞"}..${rule.maxVal ?: "∞"})")
+                return
+            }
+        }
+        if (formulaText != existing) {
+            val committedVal = formulaText
+            val updatedCells = latest.cells.toMutableMap().apply {
+                if (committedVal.isEmpty()) remove(key) else put(key, committedVal)
+            }
+            mutateSheet { s -> s.copy(cells = updatedCells) }
+            smartAutofillSuggestion = if (committedVal.trimStart().startsWith("=")) {
+                computeSmartFormulaAutofillSuggestion(
+                    cells = updatedCells,
+                    editedRow = row,
+                    editedCol = col,
+                    maxRows = latest.effectiveRowCount().coerceAtLeast(100)
+                )
+            } else {
+                null
+            }
+        }
+        lastInsertedRefSpan = null
+        isInlineEditing = false
+    }
+
+    // Selects target cell immediately with pending edit commit & optional Format Painter apply
+    fun selectCell(r: Int, c: Int) {
+        if (r != selectedRow || c != selectedCol) {
+            commitPendingCell(selectedRow, selectedCol)
+        }
+        val latest = currentSheet
+        val maxR = (latest.effectiveRowCount() - 1).coerceAtLeast(0)
+        val maxC = (latest.effectiveColCount() - 1).coerceAtLeast(0)
+        val nextR = r.coerceIn(0, maxR)
+        val nextC = c.coerceIn(0, maxC)
+        selectedRow = nextR
+        selectedCol = nextC
+        selectedRowRange = null
+        selectedColRange = null
+        selectedCellRange = null
+        selectAll = false
+        customStatusMsg = null
+        if (!isInlineEditing && !isFormulaBarFocused && viewMode == WsSheetViewMode.NORMAL) {
+            bottomChromeVisible = true
+        }
+        val targetKey = wsCellKey(nextR, nextC)
+        val paintStyle = sheetFormatPainterStyle
+        if (paintStyle != null && !latest.isProtected) {
+            mutateSheet { s -> s.copy(styles = s.styles + (targetKey to paintStyle)) }
+            sheetFormatPainterStyle = null
+            onToast("Applied format to $targetKey")
+        }
+        formulaText = currentSheet.cells[targetKey].orEmpty()
+        formulaCursorPos = formulaText.length
+        lastInsertedRefSpan = null
+    }
+
+    // Reverts active edit, dismisses contextual menus, and clears selections
+    fun performEscKey() {
+        escDismissSignal++
+        if (isInlineEditing || isFormulaBarFocused || formulaText != currentSheet.cells[selectedKey].orEmpty()) {
+            formulaText = currentSheet.cells[selectedKey].orEmpty()
+            isInlineEditing = false
+        }
+        selectedRowRange = null
+        selectedColRange = null
+        selectedCellRange = null
+        selectAll = false
+        sheetFormatPainterStyle = null
+        isFormulaBarFocused = false
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+    }
+
+    // Accepts top formula autocomplete suggestion on Tab; otherwise commits cell and moves right
+    fun performTabKey() {
+        val editingFormula = (isInlineEditing || isFormulaBarFocused) && formulaText.trimStart().startsWith("=")
+        if (editingFormula) {
+            val safeCursor = formulaCursorPos.coerceIn(0, formulaText.length)
+            val autocomplete = FormulaCatalog.suggestFunctions(formulaText, safeCursor)
+            val topSuggestion = autocomplete?.suggestions?.firstOrNull()
+            if (autocomplete != null && topSuggestion != null) {
+                val insertion = "${topSuggestion.name}("
+                val before = formulaText.substring(0, autocomplete.tokenStart)
+                val after = formulaText.substring(autocomplete.tokenEnd)
+                formulaText = before + insertion + after
+                formulaCursorPos = before.length + insertion.length
+                lastInsertedRefSpan = null
+                return
+            }
+        }
+        val keepInlineEdit = isInlineEditing
+        escDismissSignal++
+        commitPendingCell()
+        val maxC = (currentSheet.effectiveColCount() - 1).coerceAtLeast(0)
+        val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
+        val (nextR, nextC) = if (selectedCol < maxC) {
+            selectedRow to (selectedCol + 1)
+        } else {
+            (selectedRow + 1).coerceAtMost(maxR) to 0
+        }
+        selectCell(nextR, nextC)
+        if (keepInlineEdit && !currentSheet.isProtected) {
+            isInlineEditing = true
+        }
+    }
+
+    // Commits pending cell input and advances selection down one row
+    fun performEnterKey() {
+        val keepInlineEdit = isInlineEditing
+        escDismissSignal++
+        commitPendingCell()
+        val maxR = (currentSheet.effectiveRowCount() - 1).coerceAtLeast(0)
+        val nextR = (selectedRow + 1).coerceAtMost(maxR)
+        selectCell(nextR, selectedCol)
+        if (keepInlineEdit && !currentSheet.isProtected) {
+            isInlineEditing = true
+        }
+    }
+
+    // Copies rectangular range values to internal & Android clipboards
+    fun copyCellRangeToClipboard(rng: WsCellRange) {
+        val n = rng.normalized()
+        val originKey = wsCellKey(n.startRow, n.startCol)
+        clipboardVal = currentSheet.cells[originKey].orEmpty()
+        clipboardComputed = evaluatedValues[originKey] ?: clipboardVal
+        clipboardStyle = currentSheet.styles[originKey]
+        val tsv = buildString {
+            for (r in n.startRow..n.endRow) {
+                if (r > n.startRow) append('\n')
+                for (c in n.startCol..n.endCol) {
+                    if (c > n.startCol) append('\t')
+                    val k = wsCellKey(r, c)
+                    append(evaluatedValues[k] ?: currentSheet.cells[k].orEmpty())
+                }
+            }
+        }
+        clipboardManager.setText(AnnotatedString(tsv))
+        onToast("Copied ${n.formatRef()}")
+    }
+
+    // Copies populated cells from a full row into internal & Android clipboards
+    fun copyRowToClipboard(rowIdx: Int) {
+        val maxCol = (currentSheet.cells.keys.mapNotNull { wsParseCellKey(it) }
+            .filter { it.first == rowIdx }.maxOfOrNull { it.second } ?: 0).coerceAtMost(25)
+        val firstPopCol = (0..maxCol).firstOrNull { !currentSheet.cells[wsCellKey(rowIdx, it)].isNullOrBlank() } ?: 0
+        val seedKey = wsCellKey(rowIdx, firstPopCol)
+        clipboardVal = currentSheet.cells[seedKey].orEmpty()
+        clipboardComputed = evaluatedValues[seedKey] ?: clipboardVal
+        clipboardStyle = currentSheet.styles[seedKey]
+        val tsv = (0..maxCol).joinToString("\t") { cc ->
+            val k = wsCellKey(rowIdx, cc)
+            evaluatedValues[k] ?: currentSheet.cells[k].orEmpty()
+        }
+        clipboardManager.setText(AnnotatedString(tsv))
+        onToast("Copied Row ${rowIdx + 1}")
+    }
+
+    // Copies populated cells from a full column into internal & Android clipboards
+    fun copyColToClipboard(colIdx: Int) {
+        val maxRow = (currentSheet.cells.keys.mapNotNull { wsParseCellKey(it) }
+            .filter { it.second == colIdx }.maxOfOrNull { it.first } ?: 0).coerceAtMost(60)
+        val firstPopRow = (0..maxRow).firstOrNull { !currentSheet.cells[wsCellKey(it, colIdx)].isNullOrBlank() } ?: 0
+        val seedKey = wsCellKey(firstPopRow, colIdx)
+        clipboardVal = currentSheet.cells[seedKey].orEmpty()
+        clipboardComputed = evaluatedValues[seedKey] ?: clipboardVal
+        clipboardStyle = currentSheet.styles[seedKey]
+        val tsv = (0..maxRow).joinToString("\n") { rr ->
+            val k = wsCellKey(rr, colIdx)
+            evaluatedValues[k] ?: currentSheet.cells[k].orEmpty()
+        }
+        clipboardManager.setText(AnnotatedString(tsv))
+        onToast("Copied Column ${wsColLetter(colIdx)}")
+    }
+
+    // Inserts auto-detected formula helper expression into selected cell
+    fun insertFormulaHelper(rawFn: String) {
+        val isAuto = rawFn.startsWith("AUTO_")
+        val fn = rawFn.removePrefix("AUTO_")
+        val expr = if (isAuto) {
+            val range = currentSheet.autoDetectRange(selectedRow, selectedCol, evaluatedValues)
+            "=$fn($range)"
+        } else {
+            when (fn) {
+                "SUM", "AVERAGE", "COUNT", "MIN", "MAX", "MEDIAN", "STDEV", "UNIQUE" -> {
+                    val range = currentSheet.autoDetectRange(selectedRow, selectedCol, evaluatedValues)
+                    "=$fn($range)"
+                }
+                "IF" -> "=IF(A1>0, \"Yes\", \"No\")"
+                "PMT" -> "=PMT(0.08/12, 12, -10000)"
+                "TODAY" -> "=TODAY()"
+                "NOW" -> "=NOW()"
+                else -> "=$fn()"
+            }
+        }
+        formulaText = expr
+        if (isAuto || fn in setOf("TODAY", "NOW", "SUM", "AVERAGE", "COUNT", "MIN", "MAX")) {
+            commitPendingCell()
+            onToast("Applied $expr")
+        } else {
+            isInlineEditing = true
+        }
+    }
+
+    // Setter helpers preserving clean sub-pane call sites
+    val onSetRibbonPinned: (Boolean) -> Unit = { ribbonPinned = it }
+    val onSetTransientRibbonOpen: (Boolean) -> Unit = { transientRibbonOpen = it }
+    val onSetSheetsTab: (WsSheetsRibbonTab) -> Unit = { sheetsTab = it }
+    val onSetActiveSheetIndex: (Int) -> Unit = { activeSheetIndex = it }
+    val onSetSelectedRow: (Int) -> Unit = { selectedRow = it }
+    val onSetSelectedCol: (Int) -> Unit = { selectedCol = it }
+    val onSetSelectedRowRange: (IntRange?) -> Unit = { selectedRowRange = it }
+    val onSetSelectedColRange: (IntRange?) -> Unit = { selectedColRange = it }
+    val onSetSelectedCellRange: (WsCellRange?) -> Unit = { selectedCellRange = it }
+    val onSetSelectAll: (Boolean) -> Unit = { selectAll = it }
+    val onSetIsInlineEditing: (Boolean) -> Unit = { isInlineEditing = it }
+    val onSetIsFormulaBarFocused: (Boolean) -> Unit = { isFormulaBarFocused = it }
+    val onSetIsSheetContextMenuOpen: (Boolean) -> Unit = { isSheetContextMenuOpen = it }
+    val onSetFormulaText: (String) -> Unit = ::updateFormulaText
+    val onSetFormulaCursorPos: (Int) -> Unit = { formulaCursorPos = it }
+    val onApplyFormulaSuggestion: (String, Int) -> Unit = { text, cursor ->
+        formulaText = text
+        formulaCursorPos = cursor
+        lastInsertedRefSpan = null
+    }
+    val onInsertFormulaCellRef: (String) -> Unit = ::insertFormulaCellRef
+    val onSetClipboard: (String, String, WsCellStyle?) -> Unit = { valStr, computedStr, st ->
+        clipboardVal = valStr
+        clipboardComputed = computedStr
+        clipboardStyle = st
+    }
+    val onSetSheetFormatPainterStyle: (WsCellStyle?) -> Unit = { sheetFormatPainterStyle = it }
+    val onSetActiveDrawTool: (WsDrawTool) -> Unit = { activeDrawTool = it }
+    val onSetViewMode: (WsSheetViewMode) -> Unit = { viewMode = it; if (it != WsSheetViewMode.NORMAL) bottomChromeVisible = true }
+    val onSetZoomPercent: (Int) -> Unit = { zoomPercent = it }
+    val onSetShowFormulas: (Boolean) -> Unit = { showFormulas = it }
+    val onSetTracePrecedents: (Set<String>) -> Unit = { tracePrecedents = it }
+    val onSetTraceDependents: (Set<String>) -> Unit = { traceDependents = it }
+    val onSetCustomStatusMsg: (String?) -> Unit = { customStatusMsg = it }
+    val onPushWorkbook: () -> Unit = ::pushWorkbook
+    val onGuardEditable: () -> Boolean = ::guardEditable
+    val onCommitPendingCell: () -> Unit = { commitPendingCell() }
+    val onSelectCell: (Int, Int) -> Unit = ::selectCell
+    val onPerformEscKey: () -> Unit = ::performEscKey
+    val onPerformTabKey: () -> Unit = ::performTabKey
+    val onPerformEnterKey: () -> Unit = ::performEnterKey
+    val onCopyCellRangeToClipboard: (WsCellRange) -> Unit = ::copyCellRangeToClipboard
+    val onCopyRowToClipboard: (Int) -> Unit = ::copyRowToClipboard
+    val onCopyColToClipboard: (Int) -> Unit = ::copyColToClipboard
+    val onInsertFormulaHelper: (String) -> Unit = ::insertFormulaHelper
+}
+

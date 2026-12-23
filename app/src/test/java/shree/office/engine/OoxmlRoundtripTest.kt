@@ -105,12 +105,47 @@ class OoxmlRoundtripTest {
             pageSetup = PageSetup(showPageBorder = true),
             blocks = listOf(
                 DocBlock(type = DocBlockType.TEXT_BOX, text = "MS WORD\u00C2\u00A0BOX"),
+                DocBlock(type = DocBlockType.IMAGE, text = "Chart Caption", imageUri = "content://media/chart_1.png"),
                 DocBlock(type = DocBlockType.PARAGRAPH, text = "Bullet \uF0B7 Item")
             )
         )
         val rendered = WordDesktopEngine.renderModel(doc, darkPaper = false, singlePage = false)
         assertTrue(rendered.html.contains("MS WORD"))
+        assertTrue(rendered.html.contains("doc-txbx"))
+        assertTrue(rendered.html.contains("<img src=\"content://media/chart_1.png\""))
         assertTrue(!rendered.html.contains("\u00C2"))
         assertTrue(rendered.html.contains("Bullet • Item"))
+    }
+
+    @Test
+    fun pptxRoundtripPreservesNumericOrderBackgroundAndColors() {
+        val slides = (1..11).map { num ->
+            shree.office.model.SlidePage(
+                backgroundHex = if (num == 10) "#FFFFFF" else "#1E293B",
+                elements = listOf(
+                    shree.office.model.SlideElement(
+                        kind = shree.office.model.SlideElementKind.TEXT,
+                        text = "Slide $num Title",
+                        textColorHex = if (num == 10) "#111827" else "#F8FAFC",
+                        bold = true,
+                        fontSizeSp = 24f
+                    )
+                )
+            )
+        }
+        val deck = shree.office.model.SlideDeck(slides = slides)
+        val tmp = File.createTempFile("shree_pptx_roundtrip_", ".pptx")
+        try {
+            OoxmlEngine.exportPptx(deck, tmp)
+            val reimported = tmp.inputStream().use { OoxmlEngine.importPptx(it) }
+            org.junit.Assert.assertEquals(11, reimported.slides.size)
+            org.junit.Assert.assertEquals("Slide 2 Title", reimported.slides[1].elements.first().text)
+            org.junit.Assert.assertEquals("Slide 10 Title", reimported.slides[9].elements.first().text)
+            org.junit.Assert.assertEquals("#FFFFFF", reimported.slides[9].backgroundHex)
+            org.junit.Assert.assertEquals("#111827", reimported.slides[9].elements.first().textColorHex)
+            org.junit.Assert.assertEquals("#1E293B", reimported.slides[0].backgroundHex)
+        } finally {
+            tmp.delete()
+        }
     }
 }

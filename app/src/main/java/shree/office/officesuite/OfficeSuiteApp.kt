@@ -11,8 +11,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -138,11 +140,14 @@ fun OfficeSuiteEditorHost(
     excelRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO),
     wordRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO),
     ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
+    maxOpenTabs: Int = 6,
+    showAiFloatingBubble: Boolean = true,
     onToggleRibbonDock: () -> Unit = {},
     onHomeClick: () -> Unit,
     onSelectTab: (String) -> Unit,
     onOpenFileEntry: (FileEntry) -> Unit = {},
     onCloseTab: (String) -> Unit,
+    onCloseAllTabs: (() -> Unit)? = null,
     onCreateNew: (OfficeFileType) -> Unit,
     onCreateFromTemplate: (OfficeFileType, String) -> Unit,
     onImportFile: () -> Unit,
@@ -193,6 +198,7 @@ fun OfficeSuiteEditorHost(
     }
 
     var showBackstage by remember { mutableStateOf(false) }
+    var showOpenTabsDrawer by remember { mutableStateOf(false) }
     var backstageSection by remember { mutableStateOf(WsBackstageSection.RECENT) }
     val visibleSheetsTabs = remember(excelRibbonConfig) { wsSheetsVisibleTabs(excelRibbonConfig) }
 
@@ -275,14 +281,15 @@ fun OfficeSuiteEditorHost(
             val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
                 val targetIdx = writerBridgeRef.safeBlockIndex
-                writerBridgeRef.mutateDoc("Voice dictation") { d ->
+                if (writerBridgeRef.mutateDoc("Voice dictation") { d ->
                     val list = d.blocks.toMutableList()
                     val cur = list.getOrElse(targetIdx) { DocBlock() }
                     val merged = if (cur.text.isBlank()) spoken else "${cur.text} $spoken"
                     if (list.isEmpty()) list.add(cur.copy(text = merged)) else list[targetIdx] = cur.copy(text = merged)
                     d.copy(blocks = list)
+                }) {
+                    Toast.makeText(context, "Dictated: $spoken", Toast.LENGTH_SHORT).show()
                 }
-                Toast.makeText(context, "Dictated: $spoken", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -389,14 +396,20 @@ fun OfficeSuiteEditorHost(
             onOpenMasterCommands = { showMasterCommands = true },
             onPickPicture = { photoPickerLaunch() },
             onStartVoiceDictationAction = {
-                try {
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to dictate into document...")
+                if (writerBridgeRef.doc.hasLoadError) {
+                    toast("Recovery mode is read-only")
+                } else if (writerBridgeRef.doc.isReadOnly) {
+                    toast("Document is read-only")
+                } else {
+                    try {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to dictate into document...")
+                        }
+                        speechLauncher.launch(intent)
+                    } catch (_: Exception) {
+                        toast("Speech recognition unavailable on device")
                     }
-                    speechLauncher.launch(intent)
-                } catch (_: Exception) {
-                    toast("Speech recognition unavailable on device")
                 }
             },
             onReadAloudAction = { txt ->
@@ -439,13 +452,28 @@ fun OfficeSuiteEditorHost(
         sheetsBridge.ribbonDockPosition = ribbonDockPosition
         sheetsBridge.visibleSheetsTabs = visibleSheetsTabs
         sheetsBridge.isImeOpen = isImeOpen
+        sheetsBridge.canUndo = activeTab.undoStack.isNotEmpty()
+        sheetsBridge.canRedo = activeTab.redoStack.isNotEmpty()
+        sheetsBridge.showAiFloatingBubble = showAiFloatingBubble
+        sheetsBridge.openTabsCount = openTabs.size
+        sheetsBridge.onUndoAction = { onUndo(); sheetsBridge.customStatusMsg = "Undone" }
+        sheetsBridge.onRedoAction = { onRedo(); sheetsBridge.customStatusMsg = "Redone" }
+        sheetsBridge.onSearchAction = { findStartReplace = false; showFindDialog = true }
+        sheetsBridge.onOpenTabsDrawer = {
+            sheetsBridge.commitPendingCell()
+            keyboard?.hide()
+            showBackstage = false
+            showOpenTabsDrawer = true
+        }
         slidesBridge.palette = palette
         slidesBridge.ribbonDockPosition = ribbonDockPosition
+        slidesBridge.showAiFloatingBubble = showAiFloatingBubble
         writerBridge.documentTitle = activeTab.fileEntry.title
         writerBridge.canUndo = activeTab.undoStack.isNotEmpty()
         writerBridge.canRedo = activeTab.redoStack.isNotEmpty()
         writerBridge.wordRibbonConfig = wordRibbonConfig
         writerBridge.ribbonDockPosition = ribbonDockPosition
+        writerBridge.showAiFloatingBubble = showAiFloatingBubble
     }
 
     LaunchedEffect(visibleSheetsTabs) {
@@ -470,19 +498,22 @@ fun OfficeSuiteEditorHost(
         if (uri != null) {
             when (activeSuite) {
                 WsSuiteApp.SHEETS -> {
-                    sheetsBridge.mutateSheet { it.copy(pictureUris = it.pictureUris + uri.toString(), textBoxes = it.textBoxes + "📷 Image attached (${uri.lastPathSegment?.takeLast(12) ?: "Photo"})") }
-                    toast("Image added to sheet")
+                    if (sheetsBridge.guardEditable()) {
+                        sheetsBridge.mutateSheet { it.copy(pictureUris = it.pictureUris + uri.toString(), textBoxes = it.textBoxes + "📷 Image attached (${uri.lastPathSegment?.takeLast(12) ?: "Photo"})") }
+                        toast("Image added to sheet")
+                    }
                 }
                 WsSuiteApp.WRITER -> {
                     val idx = writerBridge.safeBlockIndex
-                    writerBridge.mutateDoc("Inserted image") { d ->
+                    if (writerBridge.mutateDoc("Inserted image") { d ->
                         val next = d.blocks.toMutableList()
                         val ins = (idx + 1).coerceIn(0, next.size)
                         next.add(ins, DocBlock(type = DocBlockType.IMAGE, text = uri.lastPathSegment ?: "Inserted Photo", imageUri = uri.toString()))
                         d.copy(blocks = next)
+                    }) {
+                        writerBridge.activeBlockIndex = idx + 1
+                        toast("Image inserted")
                     }
-                    writerBridge.activeBlockIndex = idx + 1
-                    toast("Image inserted")
                 }
                 WsSuiteApp.SLIDES -> {
                     val idx = slidesBridge.activeSlideIndex.coerceIn(0, slidesBridge.slideItems.lastIndex)
@@ -514,6 +545,7 @@ fun OfficeSuiteEditorHost(
             showCommentDialog -> showCommentDialog = false
             showLinkDialog -> showLinkDialog = false
             showBackstage -> showBackstage = false
+            showOpenTabsDrawer -> showOpenTabsDrawer = false
             sheetsBridge.isInlineEditing -> { sheetsBridge.commitPendingCell(); keyboard?.hide() }
             else -> { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onHomeClick() }
         }
@@ -574,9 +606,17 @@ fun OfficeSuiteEditorHost(
                     }
                 }
 
-                // Compact Quick Access Toolbar (AutoSave, Undo, Redo, Save, Print, Comments, Theme, Search)
-                // Positioned right above the bottom tabs bar
-                if (activeSuite != WsSuiteApp.PDF) {
+                val bottomTabsVisible = activeSuite != WsSuiteApp.SHEETS ||
+                    sheetsBridge.viewMode != WsSheetViewMode.NORMAL ||
+                    sheetsBridge.bottomChromeVisible
+
+                // Hide AutoSave Quick Access bar when keyboard is open (Undo/Redo/Search move next to Esc/Tab/Enter)
+                // and auto-hide smoothly on downward scroll in normal view
+                AnimatedVisibility(
+                    visible = activeSuite != WsSuiteApp.PDF && !isImeOpen && bottomTabsVisible,
+                    enter = expandVertically(tween(190, easing = MotionTokens.FluidDecelEasing)) + fadeIn(tween(160)),
+                    exit = shrinkVertically(tween(165, easing = MotionTokens.FluidExitEasing)) + fadeOut(tween(130))
+                ) {
                     WsQuickAccessBar(
                         autoSave = autoSave,
                         canUndo = activeTab.undoStack.isNotEmpty(),
@@ -596,6 +636,9 @@ fun OfficeSuiteEditorHost(
                             }
                         },
                         onToggleDark = onToggleDark,
+                        onShare = onShare,
+                        onShareFile = onShareFile,
+                        onOpenExportOptions = if (activeSuite == WsSuiteApp.WRITER) ({ showDocExportDialog = true }) else null,
                         onSearch = {
                             when (activeSuite) {
                                 WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
@@ -607,15 +650,21 @@ fun OfficeSuiteEditorHost(
                     )
                 }
 
-                // Bottom-most Open Tabs Bar (Home button, Open Tab pills with suite badges, `+` new tab)
-                WsOpenTabsBar(
-                    openTabs = openTabs,
-                    activeTabId = activeTab.tabId,
-                    onHomeClick = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onHomeClick() },
-                    onSelectTab = { targetId -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSelectTab(targetId) },
-                    onCloseTab = onCloseTab,
-                    onCreateNew = { type -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onCreateNew(type) }
-                )
+                // Bottom-most Open Tabs Bar (auto-hides on downward scroll in normal view and restores on scroll up)
+                AnimatedVisibility(
+                    visible = !isImeOpen && bottomTabsVisible,
+                    enter = expandVertically(tween(190, easing = MotionTokens.FluidDecelEasing)) + fadeIn(tween(160)),
+                    exit = shrinkVertically(tween(165, easing = MotionTokens.FluidExitEasing)) + fadeOut(tween(130))
+                ) {
+                    WsOpenTabsBar(
+                        openTabs = openTabs,
+                        activeTabId = activeTab.tabId,
+                        onHomeClick = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onHomeClick() },
+                        onSelectTab = { targetId -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSelectTab(targetId) },
+                        onCloseTab = onCloseTab,
+                        onCreateNew = { type -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onCreateNew(type) }
+                    )
+                }
             }
 
             // Dimmed scrim over live editor + slide-in left-side File overlay drawer
@@ -781,6 +830,58 @@ fun OfficeSuiteEditorHost(
                     )
                 }
             }
+
+            // Compact translucent left-side Open Tabs overlay drawer
+            AnimatedVisibility(
+                visible = showOpenTabsDrawer,
+                enter = fadeIn(tween(180, easing = MotionTokens.FluidDecelEasing)),
+                exit = fadeOut(tween(145, easing = MotionTokens.FluidExitEasing))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.36f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showOpenTabsDrawer = false }
+                        )
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showOpenTabsDrawer,
+                enter = slideInHorizontally(
+                    initialOffsetX = { -it },
+                    animationSpec = MotionTokens.ScreenSlideSpring
+                ) + fadeIn(tween(165, easing = MotionTokens.FluidDecelEasing)),
+                exit = slideOutHorizontally(
+                    targetOffsetX = { -it },
+                    animationSpec = tween(175, easing = MotionTokens.FluidExitEasing)
+                ) + fadeOut(tween(135, easing = MotionTokens.FluidExitEasing)),
+                modifier = Modifier.align(Alignment.CenterStart).gpuAcceleratedLayer()
+            ) {
+                WsOpenTabsOverlayDrawer(
+                    openTabs = openTabs,
+                    activeTabId = activeTab.tabId,
+                    maxOpenTabs = maxOpenTabs,
+                    onSelectTab = { targetId ->
+                        if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell()
+                        onSelectTab(targetId)
+                    },
+                    onCloseTab = onCloseTab,
+                    onCloseAllTabs = onCloseAllTabs,
+                    onCreateNew = { type ->
+                        if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell()
+                        onCreateNew(type)
+                    },
+                    onGoHome = {
+                        if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell()
+                        onHomeClick()
+                    },
+                    onDismiss = { showOpenTabsDrawer = false }
+                )
+            }
         }
 
         // ---------- All Interactive Desktop Office Dialogs ----------
@@ -807,23 +908,27 @@ fun OfficeSuiteEditorHost(
                 onDismiss = { showFindDialog = false },
                 onJumpToMatch = { r, c -> sheetsBridge.selectCell(r, c) },
                 onReplaceOne = { key, find, repl ->
-                    sheetsBridge.mutateSheet { s ->
-                        val replaced = s.cells[key].orEmpty().replace(find, repl, ignoreCase = true)
-                        val next = if (replaced.isEmpty()) s.cells - key else s.cells + (key to replaced)
-                        s.copy(cells = next)
+                    if (sheetsBridge.guardEditable()) {
+                        sheetsBridge.mutateSheet { s ->
+                            val replaced = s.cells[key].orEmpty().replace(find, repl, ignoreCase = true)
+                            val next = if (replaced.isEmpty()) s.cells - key else s.cells + (key to replaced)
+                            s.copy(cells = next)
+                        }
+                        sheetsBridge.formulaText = sheetsBridge.currentSheet.cells[sheetsBridge.selectedKey].orEmpty()
                     }
-                    sheetsBridge.formulaText = sheetsBridge.currentSheet.cells[sheetsBridge.selectedKey].orEmpty()
                 },
                 onReplaceAll = { find, repl ->
-                    var count = 0
-                    sheetsBridge.mutateSheet { s ->
-                        val next = s.cells.mapValues { (_, v) ->
-                            if (v.contains(find, ignoreCase = true)) { count++; v.replace(find, repl, ignoreCase = true) } else v
-                        }.filterValues { it.isNotEmpty() }
-                        s.copy(cells = next)
+                    if (sheetsBridge.guardEditable()) {
+                        var count = 0
+                        sheetsBridge.mutateSheet { s ->
+                            val next = s.cells.mapValues { (_, v) ->
+                                if (v.contains(find, ignoreCase = true)) { count++; v.replace(find, repl, ignoreCase = true) } else v
+                            }.filterValues { it.isNotEmpty() }
+                            s.copy(cells = next)
+                        }
+                        sheetsBridge.formulaText = sheetsBridge.currentSheet.cells[sheetsBridge.selectedKey].orEmpty()
+                        toast("Replaced $count occurrence(s)")
                     }
-                    sheetsBridge.formulaText = sheetsBridge.currentSheet.cells[sheetsBridge.selectedKey].orEmpty()
-                    toast("Replaced $count occurrence(s)")
                 }
             )
         }
@@ -835,8 +940,17 @@ fun OfficeSuiteEditorHost(
                 namedRanges = sheetsBridge.currentSheet.namedRanges,
                 defaultRef = "${sheetsBridge.selectedKey}:${sheetsBridge.selectedKey}",
                 onDismiss = { showNameManager = false },
-                onAdd = { n, r -> sheetsBridge.mutateSheet { it.copy(namedRanges = it.namedRanges + (n to r)) }; toast("Defined $n") },
-                onDelete = { n -> sheetsBridge.mutateSheet { it.copy(namedRanges = it.namedRanges - n) } },
+                onAdd = { n, r ->
+                    if (sheetsBridge.guardEditable()) {
+                        sheetsBridge.mutateSheet { it.copy(namedRanges = it.namedRanges + (n to r)) }
+                        toast("Defined $n")
+                    }
+                },
+                onDelete = { n ->
+                    if (sheetsBridge.guardEditable()) {
+                        sheetsBridge.mutateSheet { it.copy(namedRanges = it.namedRanges - n) }
+                    }
+                },
                 onJump = { ref -> wsParseCellKey(ref.substringBefore(":"))?.let { (r, c) -> sheetsBridge.selectCell(r, c) } }
             )
         }
@@ -846,9 +960,11 @@ fun OfficeSuiteEditorHost(
                 initial = sheetsBridge.currentSheet.comments[commentTargetKey].orEmpty(),
                 onDismiss = { showCommentDialog = false },
                 onSave = { note ->
-                    sheetsBridge.mutateSheet { s ->
-                        val nc = if (note.isEmpty()) s.comments - commentTargetKey else s.comments + (commentTargetKey to note)
-                        s.copy(comments = nc)
+                    if (sheetsBridge.guardEditable()) {
+                        sheetsBridge.mutateSheet { s ->
+                            val nc = if (note.isEmpty()) s.comments - commentTargetKey else s.comments + (commentTargetKey to note)
+                            s.copy(comments = nc)
+                        }
                     }
                 }
             )
@@ -861,8 +977,10 @@ fun OfficeSuiteEditorHost(
                 initialUrl = sheetsBridge.currentSheet.links[tgtKey].orEmpty(),
                 onDismiss = { showLinkDialog = false; linkTargetKey = null },
                 onSave = { lbl, url ->
-                    sheetsBridge.mutateSheet { s -> s.copy(cells = s.cells + (tgtKey to lbl), links = s.links + (tgtKey to url)) }
-                    if (tgtKey == sheetsBridge.selectedKey) sheetsBridge.formulaText = lbl
+                    if (sheetsBridge.guardEditable()) {
+                        sheetsBridge.mutateSheet { s -> s.copy(cells = s.cells + (tgtKey to lbl), links = s.links + (tgtKey to url)) }
+                        if (tgtKey == sheetsBridge.selectedKey) sheetsBridge.formulaText = lbl
+                    }
                     linkTargetKey = null
                 }
             )
@@ -874,62 +992,78 @@ fun OfficeSuiteEditorHost(
                 initial = sheetsBridge.currentSheet.styles[tgtKey] ?: WsCellStyle(),
                 onDismiss = { showFormatCellsDialog = false },
                 onApply = { updatedStyle ->
-                    sheetsBridge.mutateSheet { s -> s.copy(styles = s.styles + (tgtKey to updatedStyle)) }
-                    toast("Formatted $tgtKey")
+                    if (sheetsBridge.guardEditable()) {
+                        sheetsBridge.mutateSheet { s -> s.copy(styles = s.styles + (tgtKey to updatedStyle)) }
+                        toast("Formatted $tgtKey")
+                    }
                 }
             )
         }
         if (showRowHeightDialog) {
             val targetRow = sheetsBridge.selectedRow
             WsRowColSizeDialog("Row ${targetRow + 1} Height", sheetsBridge.currentSheet.rowHeightsDp[targetRow] ?: 24f, { showRowHeightDialog = false }) { h ->
-                sheetsBridge.mutateSheet { it.copy(rowHeightsDp = it.rowHeightsDp + (targetRow to h.coerceIn(18f, 120f))) }
+                if (sheetsBridge.guardEditable()) {
+                    sheetsBridge.mutateSheet { it.copy(rowHeightsDp = it.rowHeightsDp + (targetRow to h.coerceIn(18f, 120f))) }
+                }
             }
         }
         if (showColWidthDialog) {
             val targetCol = sheetsBridge.selectedCol
             WsRowColSizeDialog("Column ${wsColLetter(targetCol)} Width", sheetsBridge.currentSheet.colWidthsDp[targetCol] ?: 74f, { showColWidthDialog = false }) { w ->
-                sheetsBridge.mutateSheet { it.copy(colWidthsDp = it.colWidthsDp + (targetCol to w.coerceIn(44f, 260f))) }
+                if (sheetsBridge.guardEditable()) {
+                    sheetsBridge.mutateSheet { it.copy(colWidthsDp = it.colWidthsDp + (targetCol to w.coerceIn(44f, 260f))) }
+                }
             }
         }
         if (showValidationDialog) {
             val targetKey = sheetsBridge.selectedKey
             WsDataValidationDialog(targetKey, sheetsBridge.currentSheet.validations[targetKey], { showValidationDialog = false }) { rule ->
-                sheetsBridge.mutateSheet { s ->
-                    s.copy(validations = if (rule == null) s.validations - targetKey else s.validations + (targetKey to rule))
+                if (sheetsBridge.guardEditable()) {
+                    sheetsBridge.mutateSheet { s ->
+                        s.copy(validations = if (rule == null) s.validations - targetKey else s.validations + (targetKey to rule))
+                    }
+                    toast(if (rule == null) "Validation cleared" else "Validation applied to $targetKey")
                 }
-                toast(if (rule == null) "Validation cleared" else "Validation applied to $targetKey")
             }
         }
         if (showGoalSeekDialog) {
             WsGoalSeekDialog(sheetsBridge.selectedKey, { showGoalSeekDialog = false }) { fKey, target, iKey ->
-                val solved = sheetsBridge.currentSheet.solveGoalSeek(fKey, iKey, target)
-                if (solved != null) {
-                    sheetsBridge.mutateSheet { s -> s.copy(cells = s.cells + (iKey to solved.toString())) }
-                    if (iKey == sheetsBridge.selectedKey) sheetsBridge.formulaText = solved.toString()
-                    toast("Goal Seek set $iKey = $solved")
-                } else {
-                    toast("Ensure $fKey is a formula referencing $iKey")
+                if (sheetsBridge.guardEditable()) {
+                    val solved = sheetsBridge.currentSheet.solveGoalSeek(fKey, iKey, target)
+                    if (solved != null) {
+                        sheetsBridge.mutateSheet { s -> s.copy(cells = s.cells + (iKey to solved.toString())) }
+                        if (iKey == sheetsBridge.selectedKey) sheetsBridge.formulaText = solved.toString()
+                        toast("Goal Seek set $iKey = $solved")
+                    } else {
+                        toast("Ensure $fKey is a formula referencing $iKey")
+                    }
                 }
             }
         }
         if (showTextToColsDialog) {
             val targetCol = sheetsBridge.selectedCol
             WsTextToColumnsDialog(wsColLetter(targetCol), { showTextToColsDialog = false }) { delim ->
-                val (next, cnt) = sheetsBridge.currentSheet.textToColumns(targetCol, delim)
-                sheetsBridge.mutateSheet { next }
-                toast("Split $cnt row(s)")
+                if (sheetsBridge.guardEditable()) {
+                    val (next, cnt) = sheetsBridge.currentSheet.textToColumns(targetCol, delim)
+                    sheetsBridge.mutateSheet { next }
+                    toast("Split $cnt row(s)")
+                }
             }
         }
         if (showAdvFilterDialog) {
             val targetCol = sheetsBridge.selectedCol
             WsAdvancedFilterDialog(wsColLetter(targetCol), sheetsBridge.currentSheet.filterQuery.orEmpty(), { showAdvFilterDialog = false }) { q ->
-                sheetsBridge.mutateSheet { it.copy(hasFilter = q.isNotBlank(), filterColumn = if (q.isNotBlank()) targetCol else null, filterQuery = q.ifBlank { null }) }
+                if (sheetsBridge.guardEditable()) {
+                    sheetsBridge.mutateSheet { it.copy(hasFilter = q.isNotBlank(), filterColumn = if (q.isNotBlank()) targetCol else null, filterQuery = q.ifBlank { null }) }
+                }
             }
         }
         if (showHeaderFooterDialog) {
             WsHeaderFooterDialog(sheetsBridge.currentSheet.headerText, sheetsBridge.currentSheet.footerText, { showHeaderFooterDialog = false }) { h, f ->
-                sheetsBridge.mutateSheet { it.copy(headerText = h, footerText = f) }
-                sheetsBridge.viewMode = WsSheetViewMode.PAGE_LAYOUT
+                if (sheetsBridge.guardEditable()) {
+                    sheetsBridge.mutateSheet { it.copy(headerText = h, footerText = f) }
+                    sheetsBridge.viewMode = WsSheetViewMode.PAGE_LAYOUT
+                }
             }
         }
         if (showEvaluateDialog) {
@@ -948,13 +1082,17 @@ fun OfficeSuiteEditorHost(
             WsSingleTextDialog("Insert Text Box", "Note text", "", { showTextBoxDialog = false }) { txt ->
                 if (txt.isNotBlank()) {
                     if (activeSuite == WsSuiteApp.SHEETS) {
-                        sheetsBridge.mutateSheet { it.copy(textBoxes = it.textBoxes + txt) }
+                        if (sheetsBridge.guardEditable()) {
+                            sheetsBridge.mutateSheet { it.copy(textBoxes = it.textBoxes + txt) }
+                        }
                     } else if (activeSuite == WsSuiteApp.WRITER) {
                         val idx = writerBridge.safeBlockIndex
-                        writerBridge.mutateDoc("Inserted text box") { d ->
+                        if (writerBridge.mutateDoc("Inserted text box") { d ->
                             val list = d.blocks.toMutableList()
                             list.add((idx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.TEXT_BOX, text = txt))
                             d.copy(blocks = list)
+                        }) {
+                            writerBridge.activeBlockIndex = idx + 1
                         }
                     } else {
                         val cur = slidesBridge.slideItems[slidesBridge.activeSlideIndex]
@@ -967,7 +1105,7 @@ fun OfficeSuiteEditorHost(
         if (showRenameSheetDialog) {
             val curName = sheetsBridge.sheets.getOrNull(renameSheetIdx)?.name.orEmpty()
             WsSingleTextDialog("Rename Sheet", "Sheet name", curName, { showRenameSheetDialog = false }) { newName ->
-                if (newName.isNotBlank()) {
+                if (newName.isNotBlank() && !(renameSheetIdx == sheetsBridge.activeSheetIndex && !sheetsBridge.guardEditable())) {
                     sheetsBridge.sheets[renameSheetIdx] = sheetsBridge.sheets[renameSheetIdx].copy(name = newName)
                     sheetsBridge.pushWorkbook()
                 }
@@ -1183,7 +1321,13 @@ fun OfficeSuiteEditorHost(
                         onShare = onShare,
                         onImportCsv = onImportFile,
                         onOpenFindReplace = { repl -> findStartReplace = repl; showFindDialog = true },
-                        onMutateSheet = { t -> sheetsBridge.mutateSheet(t) },
+                        onMutateSheet = { t ->
+                            val prev = sheetsBridge.currentSheet
+                            val probe = t(prev)
+                            if (probe.isProtected != prev.isProtected || sheetsBridge.guardEditable()) {
+                                sheetsBridge.mutateSheet { probe }
+                            }
+                        },
                         onAddPivotSheet = {
                             val p = sheetsBridge.currentSheet.buildPivotSheet(
                                 "Pivot_${sheetsBridge.sheets.size}",
@@ -1212,17 +1356,17 @@ fun OfficeSuiteEditorHost(
                         },
                         onOpenDialog = { dlg ->
                             when (dlg) {
-                                "LINK" -> showLinkDialog = true
-                                "COMMENT" -> { commentTargetKey = sheetsBridge.selectedKey; showCommentDialog = true }
-                                "TEXTBOX" -> showTextBoxDialog = true
+                                "LINK" -> if (sheetsBridge.guardEditable()) showLinkDialog = true
+                                "COMMENT" -> if (sheetsBridge.guardEditable()) { commentTargetKey = sheetsBridge.selectedKey; showCommentDialog = true }
+                                "TEXTBOX" -> if (sheetsBridge.guardEditable()) showTextBoxDialog = true
                                 "PAGE_SETUP" -> showPageSetupDialog = true
                                 "FUNCTIONS" -> showFunctionPicker = true
-                                "NAMES" -> showNameManager = true
+                                "NAMES" -> if (sheetsBridge.guardEditable()) showNameManager = true
                                 "EVALUATE" -> showEvaluateDialog = true
                                 "ERRORS" -> showErrorCheckDialog = true
-                                "TEXT_TO_COLS" -> showTextToColsDialog = true
-                                "VALIDATION" -> showValidationDialog = true
-                                "GOAL_SEEK" -> showGoalSeekDialog = true
+                                "TEXT_TO_COLS" -> if (sheetsBridge.guardEditable()) showTextToColsDialog = true
+                                "VALIDATION" -> if (sheetsBridge.guardEditable()) showValidationDialog = true
+                                "GOAL_SEEK" -> if (sheetsBridge.guardEditable()) showGoalSeekDialog = true
                             }
                         },
                         onInsertFormula = sheetsBridge::insertFormulaHelper,

@@ -26,6 +26,7 @@ data class DocsEditorUiState(
     val ribbonTab: WsWriterRibbonTab = WsWriterRibbonTab.HOME,
     val wordRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO),
     val ribbonDockPosition: RibbonDockPosition = RibbonDockPosition.TOP,
+    val showAiFloatingBubble: Boolean = true,
     val viewMode: WsWriterViewMode = WsWriterViewMode.PRINT_LAYOUT,
     val showRuler: Boolean = true,
     val showFormattingMarks: Boolean = false,

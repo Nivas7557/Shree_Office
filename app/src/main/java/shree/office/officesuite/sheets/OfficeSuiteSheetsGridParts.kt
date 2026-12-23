@@ -1,0 +1,1471 @@
+package shree.office.officesuite
+
+import android.os.SystemClock
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FilterAlt
+import androidx.compose.material.icons.outlined.FormatClear
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import shree.office.engine.SheetPageBreakPlan
+import shree.office.ui.components.CrystalFloatingPopup
+import shree.office.ui.components.renderNodeScrollLayer
+import kotlin.math.roundToInt
+
+// Extracted from WsSheetsGrid to keep each composable's DEX method compact and prevent ART VerifyError register spills.
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun WsSheetsRowHeadersColumn(
+    sheet: WsSheetData,
+    pageSetup: WsPageSetup,
+    breakPlan: SheetPageBreakPlan,
+    windowRows: List<Int>,
+    visibleRows: List<Int>,
+    visibleRowIndexMap: Map<Int, Int>,
+    rowTopOffsetsDp: FloatArray,
+    numRows: Int,
+    defaultRowH: Float,
+    rowHeaderWidthDp: Dp,
+    topSpacerDp: Dp,
+    bottomSpacerDp: Dp,
+    scale: Float,
+    viewMode: WsSheetViewMode,
+    selectedRow: Int,
+    effectiveRowRange: IntRange?,
+    normCellRange: WsCellRange?,
+    selectAll: Boolean,
+    tapAgainEnabled: Boolean,
+    contextRow: Int?,
+    onSetContextRow: (Int?) -> Unit,
+    hasClipboard: Boolean,
+    lastInsertRowCount: Int,
+    onSelectRow: (Int) -> Unit,
+    onSelectRowRange: ((IntRange) -> Unit)?,
+    onRowAction: (String, Int) -> Unit,
+    onInsertRowsCount: ((Int, Int) -> Unit)?,
+    onSetRowHeight: ((Int, Float) -> Unit)?,
+    onUpdatePageBreak: ((Boolean, Int, Int) -> Unit)?,
+    onClearSelection: (() -> Unit)?,
+    onSetActiveResizingRow: (Pair<Int, Float>?) -> Unit
+) {
+    val p = LocalWsPalette.current
+    val density = LocalDensity.current
+
+    Box {
+        Column(modifier = Modifier.width(rowHeaderWidthDp)) {
+            if (topSpacerDp > 0.dp) Spacer(Modifier.height(topSpacerDp))
+            windowRows.forEach { r ->
+                WsSheetsRowHeaderCell(
+                    r = r,
+                    sheet = sheet,
+                    pageSetup = pageSetup,
+                    breakPlan = breakPlan,
+                    visibleRows = visibleRows,
+                    visibleRowIndexMap = visibleRowIndexMap,
+                    rowTopOffsetsDp = rowTopOffsetsDp,
+                    numRows = numRows,
+                    defaultRowH = defaultRowH,
+                    rowHeaderWidthDp = rowHeaderWidthDp,
+                    scale = scale,
+                    viewMode = viewMode,
+                    selectedRow = selectedRow,
+                    effectiveRowRange = effectiveRowRange,
+                    normCellRange = normCellRange,
+                    selectAll = selectAll,
+                    tapAgainEnabled = tapAgainEnabled,
+                    isContextOpen = contextRow == r,
+                    onSetContextRow = onSetContextRow,
+                    hasClipboard = hasClipboard,
+                    lastInsertRowCount = lastInsertRowCount,
+                    onSelectRow = onSelectRow,
+                    onRowAction = onRowAction,
+                    onInsertRowsCount = onInsertRowsCount,
+                    onSetRowHeight = onSetRowHeight,
+                    onUpdatePageBreak = onUpdatePageBreak,
+                    onClearSelection = onClearSelection,
+                    onSetActiveResizingRow = onSetActiveResizingRow
+                )
+            }
+            if (bottomSpacerDp > 0.dp) Spacer(Modifier.height(bottomSpacerDp))
+        }
+
+        // Stable multi-row range drag handle overlaid on row header column so dragging never unmounts mid-gesture
+        if (effectiveRowRange != null && onSelectRowRange != null && rowTopOffsetsDp.size > 1) {
+            val endVisIdx = (visibleRowIndexMap[effectiveRowRange.last] ?: 0).coerceIn(0, visibleRows.lastIndex.coerceAtLeast(0))
+            val handleY = rowTopOffsetsDp[(endVisIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
+            val latestRowAnchor by rememberUpdatedState(effectiveRowRange.first)
+            var rowDragDeltaPx by remember { mutableFloatStateOf(0f) }
+            var dragStartBottomDp by remember { mutableFloatStateOf(0f) }
+            Box(
+                modifier = Modifier
+                    .offset(x = (rowHeaderWidthDp - 16.dp).coerceAtLeast(0.dp), y = (handleY - 14.dp).coerceAtLeast(0.dp))
+                    .size(28.dp)
+                    .zIndex(5f)
+                    .pointerInput(visibleRows, rowTopOffsetsDp) {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                rowDragDeltaPx = 0f
+                                dragStartBottomDp = rowTopOffsetsDp[(endVisIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)]
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                rowDragDeltaPx += dragAmount
+                                val targetYDp = dragStartBottomDp + with(density) { rowDragDeltaPx.toDp().value }
+                                var bestVisIdx = 0
+                                for (vi in visibleRows.indices) {
+                                    val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
+                                    if (targetYDp >= mid) bestVisIdx = vi
+                                }
+                                val targetActualRow = visibleRows[bestVisIdx]
+                                val a = latestRowAnchor.coerceIn(0, (numRows - 1).coerceAtLeast(0))
+                                onSelectRowRange(minOf(a, targetActualRow)..maxOf(a, targetActualRow))
+                            }
+                        )
+                    }
+                    .testTag("ws_row_drag_handle_${effectiveRowRange.last}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .shadow(3.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Color(0xFF2563EB))
+                        .border(1.5.dp, Color.White, CircleShape)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WsSheetsRowHeaderCell(
+    r: Int,
+    sheet: WsSheetData,
+    pageSetup: WsPageSetup,
+    breakPlan: SheetPageBreakPlan,
+    visibleRows: List<Int>,
+    visibleRowIndexMap: Map<Int, Int>,
+    rowTopOffsetsDp: FloatArray,
+    numRows: Int,
+    defaultRowH: Float,
+    rowHeaderWidthDp: Dp,
+    scale: Float,
+    viewMode: WsSheetViewMode,
+    selectedRow: Int,
+    effectiveRowRange: IntRange?,
+    normCellRange: WsCellRange?,
+    selectAll: Boolean,
+    tapAgainEnabled: Boolean,
+    isContextOpen: Boolean,
+    onSetContextRow: (Int?) -> Unit,
+    hasClipboard: Boolean,
+    lastInsertRowCount: Int,
+    onSelectRow: (Int) -> Unit,
+    onRowAction: (String, Int) -> Unit,
+    onInsertRowsCount: ((Int, Int) -> Unit)?,
+    onSetRowHeight: ((Int, Float) -> Unit)?,
+    onUpdatePageBreak: ((Boolean, Int, Int) -> Unit)?,
+    onClearSelection: (() -> Unit)?,
+    onSetActiveResizingRow: (Pair<Int, Float>?) -> Unit
+) {
+    val p = LocalWsPalette.current
+    val density = LocalDensity.current
+    val rawRowH = sheet.rowHeightsDp[r] ?: defaultRowH
+    val rowH = (rawRowH * scale).dp
+    val isInBlueRowRange = effectiveRowRange != null && r in effectiveRowRange
+    val isInCellRangeRow = normCellRange != null && r in normCellRange.startRow..normCellRange.endRow
+    val isSelectedRow = r == selectedRow || isInCellRangeRow || isInBlueRowRange || selectAll
+    val isFullBlueRow = isInBlueRowRange || selectAll
+    val showRowResizeGrip = (r == selectedRow || (effectiveRowRange != null && r == effectiveRowRange.last))
+    val isGrouped = r in sheet.groupedRows
+    val isRowBreakEdge = viewMode == WsSheetViewMode.PAGE_BREAK &&
+        (r in breakPlan.manualRowBreakAfter || r in pageSetup.pageBreaks || r in breakPlan.autoRowBreakAfter || r in breakPlan.paperEdgeRows)
+    var rowDragAccumPx by remember(r) { mutableFloatStateOf(0f) }
+    val latestRawRowH by rememberUpdatedState(rawRowH)
+
+    Box(
+        contentAlignment = Alignment.CenterEnd,
+        modifier = Modifier.zIndex(if (showRowResizeGrip || isRowBreakEdge) 3f else 0f)
+    ) {
+        Box(modifier = Modifier.width(rowHeaderWidthDp).height(rowH)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        when {
+                            isFullBlueRow -> Color(0xFF2563EB).copy(alpha = if (p.isDark) 0.35f else 0.18f)
+                            isSelectedRow -> p.gridHeaderSelectedBg
+                            else -> p.gridHeaderBg
+                        }
+                    )
+                    .border(
+                        width = if (isFullBlueRow) 1.dp else 0.5.dp,
+                        color = if (isFullBlueRow) Color(0xFF2563EB) else p.gridLine
+                    )
+                    .combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            if (tapAgainEnabled && effectiveRowRange != null && r in effectiveRowRange && effectiveRowRange.first == effectiveRowRange.last) {
+                                onSetContextRow(r)
+                            } else {
+                                onSelectRow(r)
+                            }
+                        },
+                        onLongClick = { onSelectRow(r); onSetContextRow(r) }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isGrouped) {
+                        Box(Modifier.width(3.dp).height(10.dp).background(p.sheetsGreen))
+                        Spacer(Modifier.width(2.dp))
+                    }
+                    Text(
+                        text = "${r + 1}",
+                        fontSize = (10.5f * scale).sp,
+                        fontWeight = if (isSelectedRow) FontWeight.SemiBold else FontWeight.Normal,
+                        color = when {
+                            isFullBlueRow -> Color(0xFF93C5FD)
+                            isSelectedRow -> p.sheetsGreen
+                            else -> p.gridTextSecondary
+                        }
+                    )
+                }
+            }
+
+            // Generous row resize grip with crisp vertical double-sided resize arrow
+            if (showRowResizeGrip && !isRowBreakEdge && onSetRowHeight != null) {
+                var resizeStartH by remember(r) { mutableFloatStateOf(rawRowH) }
+                var resizeAccumPx by remember(r) { mutableFloatStateOf(0f) }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(18.dp)
+                        .combinedClickable(
+                            onClick = {},
+                            onDoubleClick = { onRowAction("AUTOFIT_ROW", r) }
+                        )
+                        .pointerInput(r, scale) {
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    resizeStartH = latestRawRowH
+                                    resizeAccumPx = 0f
+                                    onSetActiveResizingRow(r to latestRawRowH)
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    resizeAccumPx += dragAmount
+                                    val deltaDp = resizeAccumPx / density.density / scale
+                                    val nextH = (resizeStartH + deltaDp).coerceIn(16f, 140f)
+                                    onSetActiveResizingRow(r to nextH)
+                                    onSetRowHeight(r, nextH)
+                                },
+                                onDragEnd = { onSetActiveResizingRow(null) },
+                                onDragCancel = { onSetActiveResizingRow(null) }
+                            )
+                        }
+                        .testTag("ws_row_resize_arrows_$r"),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 1.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (isFullBlueRow) Color(0xFF2563EB) else p.sheetsGreen.copy(alpha = 0.88f))
+                            .padding(horizontal = 3.dp, vertical = 1.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.size(width = 10.dp, height = 11.dp)) {
+                            val cx = size.width / 2f
+                            val stroke = 1.35.dp.toPx()
+                            val tipH = 2.6.dp.toPx()
+                            val tipW = 2.6.dp.toPx()
+                            drawLine(Color.White, Offset(cx - tipW, tipH + 0.5f), Offset(cx, 0.5f), strokeWidth = stroke, cap = StrokeCap.Round)
+                            drawLine(Color.White, Offset(cx + tipW, tipH + 0.5f), Offset(cx, 0.5f), strokeWidth = stroke, cap = StrokeCap.Round)
+                            drawLine(Color.White, Offset(cx - tipW - 0.8f, size.height / 2f), Offset(cx + tipW + 0.8f, size.height / 2f), strokeWidth = stroke * 0.9f, cap = StrokeCap.Round)
+                            val by = size.height - 0.5f
+                            drawLine(Color.White, Offset(cx - tipW, by - tipH), Offset(cx, by), strokeWidth = stroke, cap = StrokeCap.Round)
+                            drawLine(Color.White, Offset(cx + tipW, by - tipH), Offset(cx, by), strokeWidth = stroke, cap = StrokeCap.Round)
+                        }
+                    }
+                }
+            }
+
+            // Draggable blue horizontal page break grip in Page Break Preview with live offset preview & exact snap
+            if (isRowBreakEdge && onUpdatePageBreak != null) {
+                var isDraggingHdrRowBreak by remember(r) { mutableStateOf(false) }
+                val latestRowOffs by rememberUpdatedState(rowTopOffsetsDp)
+                val latestVisRows by rememberUpdatedState(visibleRows)
+                val latestOnBreak by rememberUpdatedState(onUpdatePageBreak)
+                val rVisIdx = visibleRowIndexMap[r] ?: 0
+                val latestRVisIdx by rememberUpdatedState(rVisIdx)
+                Box(
+                    modifier = Modifier
+                        .zIndex(if (isDraggingHdrRowBreak) 8f else 2f)
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(16.dp)
+                        .graphicsLayer { translationY = if (isDraggingHdrRowBreak) rowDragAccumPx else 0f }
+                        .pointerInput(r, numRows) {
+                            var localDrag = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { localDrag = 0f; isDraggingHdrRowBreak = true; rowDragAccumPx = 0f },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    localDrag += dragAmount
+                                    rowDragAccumPx = localDrag
+                                },
+                                onDragEnd = {
+                                    val offs = latestRowOffs
+                                    val vRows = latestVisRows
+                                    val baseY = offs[(latestRVisIdx + 1).coerceIn(1, offs.lastIndex)]
+                                    val dropDp = baseY + (localDrag / density.density)
+                                    var bestVis = 0
+                                    for (vi in vRows.indices) {
+                                        if (vi + 1 < offs.size && dropDp >= (offs[vi] + offs[vi + 1]) / 2f) bestVis = vi
+                                    }
+                                    val target = vRows[bestVis.coerceIn(0, vRows.lastIndex)]
+                                        .coerceIn(0, (numRows - 1).coerceAtLeast(0))
+                                    if (target != r) latestOnBreak?.invoke(true, r, target)
+                                    localDrag = 0f
+                                    isDraggingHdrRowBreak = false
+                                    rowDragAccumPx = 0f
+                                },
+                                onDragCancel = { localDrag = 0f; isDraggingHdrRowBreak = false; rowDragAccumPx = 0f }
+                            )
+                        },
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (isDraggingHdrRowBreak) 8.dp else 6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0xFF2563EB)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(Modifier.width(12.dp).height(1.5.dp).background(Color.White.copy(alpha = 0.9f), CircleShape))
+                    }
+                }
+            }
+        }
+
+        if (isContextOpen) {
+            CrystalFloatingPopup(expanded = true, onDismissRequest = { onSetContextRow(null) }) {
+                var insRows by remember(isContextOpen, lastInsertRowCount) { mutableIntStateOf(lastInsertRowCount.coerceIn(1, 99)) }
+                var rowHVal by remember(isContextOpen, r) { mutableIntStateOf((sheet.rowHeightsDp[r] ?: defaultRowH).roundToInt()) }
+                Row(
+                    modifier = Modifier
+                        .width(244.dp)
+                        .background(p.sheetsGreen.copy(alpha = if (p.isDark) 0.16f else 0.08f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Row ${r + 1}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.sheetsGreen)
+                    Text("${rowHVal} dp", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+                }
+                HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                Row(
+                    modifier = Modifier.width(244.dp).padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    WsContextMiniAction(Icons.Outlined.ContentCopy, "Copy", p.textPrimary) { onRowAction("COPY_ROW", r); onSetContextRow(null) }
+                    if (hasClipboard) {
+                        WsContextMiniAction(Icons.Outlined.ContentPaste, "Paste", p.textPrimary) { onRowAction("PASTE_ROW", r); onSetContextRow(null) }
+                    }
+                    WsContextMiniAction(Icons.Outlined.Add, "Below", p.sheetsGreen) { onRowAction("INSERT_BELOW", r); onSetContextRow(null) }
+                    WsContextMiniAction(Icons.Outlined.CleaningServices, "Clear", p.textPrimary) { onRowAction("CLEAR", r); onSetContextRow(null) }
+                    WsContextMiniAction(Icons.Outlined.DeleteOutline, "Del", Color(0xFFDC2626)) { onRowAction("DELETE", r); onSetContextRow(null) }
+                }
+                HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                WsInlineStepperActionRow(
+                    label = "Insert",
+                    unit = "Row(s)",
+                    value = insRows,
+                    minVal = 1,
+                    maxVal = 99,
+                    accent = p.sheetsGreen,
+                    onValueChange = { insRows = it },
+                    onApply = {
+                        if (onInsertRowsCount != null) onInsertRowsCount(r, insRows)
+                        else repeat(insRows) { onRowAction("INSERT_ABOVE", r) }
+                        onSetContextRow(null)
+                    }
+                )
+                WsInlineStepperActionRow(
+                    label = "Height",
+                    unit = "dp",
+                    value = rowHVal,
+                    minVal = 16,
+                    maxVal = 140,
+                    accent = p.themeAccent,
+                    onValueChange = { next ->
+                        rowHVal = next
+                        onSetRowHeight?.invoke(r, next.toFloat())
+                    },
+                    onApply = {
+                        onSetRowHeight?.invoke(r, rowHVal.toFloat())
+                        onSetContextRow(null)
+                    }
+                )
+                HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                WsHybridMenuItem(Icons.Outlined.Tune, "AutoFit Row", p.sheetsGreen) { onRowAction("AUTOFIT_ROW", r); onSetContextRow(null) }
+                WsHybridMenuItem(Icons.Outlined.FormatClear, "Clear Format Only", p.textPrimary) { onRowAction("CLEAR_FORMAT", r); onSetContextRow(null) }
+                if (onClearSelection != null && (effectiveRowRange != null || selectAll)) {
+                    HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+                    WsHybridMenuItem(Icons.Outlined.Close, "Clear Selection", Color(0xFF2563EB)) { onClearSelection(); onSetContextRow(null) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WsSheetsCellsViewport(
+    hScroll: ScrollState,
+    sheet: WsSheetData,
+    evaluatedValues: Map<String, String>,
+    pageSetup: WsPageSetup,
+    breakPlan: SheetPageBreakPlan,
+    windowRows: List<Int>,
+    visibleRows: List<Int>,
+    visibleRowIndexMap: Map<Int, Int>,
+    colLeftOffsetsDp: FloatArray,
+    rowTopOffsetsDp: FloatArray,
+    mergedAt: Map<Long, WsMergedRegion>,
+    liveFormulaRefs: List<FormulaRefHighlight>,
+    numCols: Int,
+    numRows: Int,
+    defaultColW: Float,
+    defaultRowH: Float,
+    topSpacerDp: Dp,
+    bottomSpacerDp: Dp,
+    scale: Float,
+    viewMode: WsSheetViewMode,
+    activeDrawTool: WsDrawTool,
+    selectedRow: Int,
+    selectedCol: Int,
+    effectiveRowRange: IntRange?,
+    effectiveColRange: IntRange?,
+    normCellRange: WsCellRange?,
+    selectAll: Boolean,
+    precedents: Set<String>,
+    dependents: Set<String>,
+    liveFormulaText: String,
+    isInlineEditing: Boolean,
+    isFormulaBarFocused: Boolean,
+    formulaCursorPos: Int,
+    showFormulas: Boolean,
+    maxAll: Double,
+    minAll: Double,
+    top3Cutoff: Double,
+    tapAgainEnabled: Boolean,
+    inlineFocus: FocusRequester,
+    activeResizingCol: Pair<Int, Float>?,
+    activeResizingRow: Pair<Int, Float>?,
+    contextCell: Pair<Int, Int>?,
+    onSetContextCell: (Pair<Int, Int>?) -> Unit,
+    openValidationKey: String?,
+    onSetOpenValidationKey: (String?) -> Unit,
+    onSetOpenFilterCol: (Int?) -> Unit,
+    showQuickPageLayoutMenu: Boolean,
+    onSetShowQuickPageLayoutMenu: (Boolean) -> Unit,
+    lastInsertRowCount: Int,
+    onSelectCell: (Int, Int) -> Unit,
+    onSelectCellRange: ((WsCellRange?) -> Unit)?,
+    onStartInlineEdit: (Int, Int) -> Unit,
+    onInlineTextChange: (String) -> Unit,
+    onFormulaCursorPosChange: ((Int) -> Unit)?,
+    onCommitInlineEdit: () -> Unit,
+    onInsertFormulaCellRef: ((String) -> Unit)?,
+    onSetCellValueDirect: (Int, Int, String) -> Unit,
+    onBatchSetCells: ((Map<String, String>) -> Unit)?,
+    onCellAction: (String, Int, Int) -> Unit,
+    onRowAction: (String, Int) -> Unit,
+    onColAction: (String, Int) -> Unit,
+    onSetCellFillColor: ((Int, Int, Color?) -> Unit)?,
+    onSetCellTextColor: ((Int, Int, Color?) -> Unit)?,
+    onInsertRowsCount: ((Int, Int) -> Unit)?,
+    onInsertColsCount: ((Int, Int) -> Unit)?,
+    onOpenFormatCells: ((Int, Int) -> Unit)?,
+    onOpenHyperlink: ((Int, Int) -> Unit)?,
+    onOpenLink: (String) -> Unit,
+    onUpdatePageBreak: ((Boolean, Int, Int) -> Unit)?,
+    onUpdatePrintAreaBounds: ((Int, Int, Int, Int) -> Unit)?,
+    onToggleOrientation: (() -> Unit)?,
+    onCyclePaperSize: (() -> Unit)?,
+    onCycleMarginPreset: (() -> Unit)?,
+    onToggleFitToOnePage: (() -> Unit)?,
+    onSetPrintAreaToSelection: (() -> Unit)?,
+    onResetPageBreaks: (() -> Unit)?,
+    onEscKey: (() -> Unit)?,
+    onTabKey: (() -> Unit)?
+) {
+    val p = LocalWsPalette.current
+    val dottedStroke = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f) }
+    var lastTapCellKey by remember { mutableStateOf<String?>(null) }
+    var lastTapUptimeMs by remember { mutableLongStateOf(0L) }
+
+    Box(modifier = Modifier.renderNodeScrollLayer().horizontalScroll(hScroll)) {
+        Column {
+            if (topSpacerDp > 0.dp) Spacer(Modifier.height(topSpacerDp))
+            windowRows.forEach { r ->
+                val rowH = ((sheet.rowHeightsDp[r] ?: defaultRowH) * scale).dp
+                Row {
+                    for (c in 0 until numCols) {
+                        val merge = mergedAt[(r.toLong() shl 20) or (c.toLong() and 0xFFFFFL)]
+                        if (merge != null && !merge.isOrigin(r, c)) {
+                            if (r > merge.startRow && c == merge.startCol) {
+                                var skipWVal = 0f
+                                for (mc in merge.startCol..merge.endCol.coerceAtMost(numCols - 1)) {
+                                    skipWVal += (sheet.colWidthsDp[mc] ?: defaultColW) * scale
+                                }
+                                val originStyle = sheet.styles[wsCellKey(merge.startRow, merge.startCol)]
+                                Spacer(
+                                    Modifier
+                                        .width(skipWVal.dp)
+                                        .height(rowH)
+                                        .background(originStyle?.fillColor ?: p.gridBg)
+                                )
+                            }
+                            continue
+                        }
+                        val spanCols = if (merge != null) merge.endCol - merge.startCol + 1 else 1
+                        var colWVal = 0f
+                        for (mc in c until (c + spanCols).coerceAtMost(numCols)) {
+                            colWVal += (sheet.colWidthsDp[mc] ?: defaultColW) * scale
+                        }
+                        WsSheetsGridCellItem(
+                            r = r,
+                            c = c,
+                            colW = colWVal.dp,
+                            rowH = rowH,
+                            sheet = sheet,
+                            evaluatedValues = evaluatedValues,
+                            breakPlan = breakPlan,
+                            liveFormulaRefs = liveFormulaRefs,
+                            viewMode = viewMode,
+                            activeDrawTool = activeDrawTool,
+                            selectedRow = selectedRow,
+                            selectedCol = selectedCol,
+                            effectiveRowRange = effectiveRowRange,
+                            effectiveColRange = effectiveColRange,
+                            normCellRange = normCellRange,
+                            selectAll = selectAll,
+                            precedents = precedents,
+                            dependents = dependents,
+                            liveFormulaText = liveFormulaText,
+                            isInlineEditing = isInlineEditing,
+                            isFormulaBarFocused = isFormulaBarFocused,
+                            formulaCursorPos = formulaCursorPos,
+                            showFormulas = showFormulas,
+                            scale = scale,
+                            maxAll = maxAll,
+                            minAll = minAll,
+                            top3Cutoff = top3Cutoff,
+                            dottedStroke = dottedStroke,
+                            tapAgainEnabled = tapAgainEnabled,
+                            inlineFocus = inlineFocus,
+                            lastTapCellKey = lastTapCellKey,
+                            lastTapUptimeMs = lastTapUptimeMs,
+                            onRecordTap = { k, ts -> lastTapCellKey = k; lastTapUptimeMs = ts },
+                            isContextOpen = contextCell == (r to c),
+                            onSetContextCell = onSetContextCell,
+                            isValidationOpen = openValidationKey == wsCellKey(r, c),
+                            onSetOpenValidationKey = onSetOpenValidationKey,
+                            onSetOpenFilterCol = onSetOpenFilterCol,
+                            lastInsertRowCount = lastInsertRowCount,
+                            onSelectCell = onSelectCell,
+                            onStartInlineEdit = onStartInlineEdit,
+                            onInlineTextChange = onInlineTextChange,
+                            onFormulaCursorPosChange = onFormulaCursorPosChange,
+                            onCommitInlineEdit = onCommitInlineEdit,
+                            onInsertFormulaCellRef = onInsertFormulaCellRef,
+                            onSetCellValueDirect = onSetCellValueDirect,
+                            onCellAction = onCellAction,
+                            onRowAction = onRowAction,
+                            onColAction = onColAction,
+                            onSetCellFillColor = onSetCellFillColor,
+                            onSetCellTextColor = onSetCellTextColor,
+                            onInsertRowsCount = onInsertRowsCount,
+                            onInsertColsCount = onInsertColsCount,
+                            onOpenFormatCells = onOpenFormatCells,
+                            onOpenHyperlink = onOpenHyperlink,
+                            onOpenLink = onOpenLink,
+                            onEscKey = onEscKey,
+                            onTabKey = onTabKey
+                        )
+                    }
+                }
+            }
+            if (bottomSpacerDp > 0.dp) Spacer(Modifier.height(bottomSpacerDp))
+        }
+
+        WsSheetsCellRangeOverlay(
+            normCellRange = normCellRange,
+            selectedRow = selectedRow,
+            selectedCol = selectedCol,
+            numCols = numCols,
+            visibleRows = visibleRows,
+            visibleRowIndexMap = visibleRowIndexMap,
+            colLeftOffsetsDp = colLeftOffsetsDp,
+            rowTopOffsetsDp = rowTopOffsetsDp,
+            activeResizingCol = activeResizingCol,
+            activeResizingRow = activeResizingRow,
+            isInlineEditing = isInlineEditing,
+            hasHeaderRangeSelection = effectiveRowRange != null || effectiveColRange != null || selectAll,
+            onSelectCellRange = onSelectCellRange,
+            onAutoFillRange = { srcRange, targetRange ->
+                val isVertical = targetRange.endRow > srcRange.endRow
+                val batchUpdates = LinkedHashMap<String, String>()
+                if (isVertical) {
+                    for (cc in srcRange.startCol..srcRange.endCol) {
+                        val srcVals = (srcRange.startRow..srcRange.endRow).map { rr ->
+                            sheet.cells[wsCellKey(rr, cc)].orEmpty()
+                        }
+                        if (srcVals.all { it.isEmpty() }) continue
+                        var step = 1
+                        for (rr in (srcRange.endRow + 1)..targetRange.endRow) {
+                            batchUpdates[wsCellKey(rr, cc)] = computeAutoFillNextValue(srcVals, step, dRowPerStep = 1, dColPerStep = 0)
+                            step++
+                        }
+                    }
+                } else if (targetRange.endCol > srcRange.endCol) {
+                    for (rr in srcRange.startRow..srcRange.endRow) {
+                        val srcVals = (srcRange.startCol..srcRange.endCol).map { cc ->
+                            sheet.cells[wsCellKey(rr, cc)].orEmpty()
+                        }
+                        if (srcVals.all { it.isEmpty() }) continue
+                        var step = 1
+                        for (cc in (srcRange.endCol + 1)..targetRange.endCol) {
+                            batchUpdates[wsCellKey(rr, cc)] = computeAutoFillNextValue(srcVals, step, dRowPerStep = 0, dColPerStep = 1)
+                            step++
+                        }
+                    }
+                }
+                if (batchUpdates.isNotEmpty()) {
+                    if (onBatchSetCells != null) {
+                        onBatchSetCells(batchUpdates)
+                    } else {
+                        batchUpdates.forEach { (k, v) ->
+                            wsParseCellKey(k)?.let { (rr, cc) -> onSetCellValueDirect(rr, cc, v) }
+                        }
+                    }
+                }
+                onSelectCellRange?.invoke(targetRange)
+            }
+        )
+
+        // Unified Google Sheets-style dashed colored borders + draggable corner handle for live formula references
+        if (liveFormulaRefs.isNotEmpty() && (isInlineEditing || isFormulaBarFocused)) {
+            WsFormulaRefRangeOverlay(
+                refs = liveFormulaRefs,
+                formulaText = liveFormulaText,
+                formulaCursorPos = formulaCursorPos,
+                numCols = numCols,
+                visibleRows = visibleRows,
+                visibleRowIndexMap = visibleRowIndexMap,
+                colLeftOffsetsDp = colLeftOffsetsDp,
+                rowTopOffsetsDp = rowTopOffsetsDp,
+                dashedEffect = dottedStroke,
+                canDragRange = onInsertFormulaCellRef != null &&
+                    isInFormulaRefMode(liveFormulaText, isInlineEditing || isFormulaBarFocused, formulaCursorPos),
+                onResizeRange = { resizedRange ->
+                    onInsertFormulaCellRef?.invoke(resizedRange.formatRef())
+                    if (isInlineEditing) {
+                        try { inlineFocus.requestFocus() } catch (_: Exception) {}
+                    }
+                }
+            )
+        }
+
+        if (viewMode == WsSheetViewMode.PAGE_BREAK) {
+            WsSheetsPageBreakOverlay(
+                sheet = sheet,
+                pageSetup = pageSetup,
+                breakPlan = breakPlan,
+                numCols = numCols,
+                numRows = numRows,
+                visibleRows = visibleRows,
+                visibleRowIndexMap = visibleRowIndexMap,
+                colLeftOffsetsDp = colLeftOffsetsDp,
+                rowTopOffsetsDp = rowTopOffsetsDp,
+                defaultColW = defaultColW,
+                defaultRowH = defaultRowH,
+                scale = scale,
+                selectedRow = selectedRow,
+                selectedCol = selectedCol,
+                showQuickPageLayoutMenu = showQuickPageLayoutMenu,
+                onSetShowQuickPageLayoutMenu = onSetShowQuickPageLayoutMenu,
+                onUpdatePageBreak = onUpdatePageBreak,
+                onUpdatePrintAreaBounds = onUpdatePrintAreaBounds,
+                onToggleOrientation = onToggleOrientation,
+                onCyclePaperSize = onCyclePaperSize,
+                onCycleMarginPreset = onCycleMarginPreset,
+                onToggleFitToOnePage = onToggleFitToOnePage,
+                onSetPrintAreaToSelection = onSetPrintAreaToSelection,
+                onResetPageBreaks = onResetPageBreaks,
+                onOpenPageSetup = { onCellAction("PAGE_SETUP", selectedRow, selectedCol) }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WsSheetsGridCellItem(
+    r: Int,
+    c: Int,
+    colW: Dp,
+    rowH: Dp,
+    sheet: WsSheetData,
+    evaluatedValues: Map<String, String>,
+    breakPlan: SheetPageBreakPlan,
+    liveFormulaRefs: List<FormulaRefHighlight>,
+    viewMode: WsSheetViewMode,
+    activeDrawTool: WsDrawTool,
+    selectedRow: Int,
+    selectedCol: Int,
+    effectiveRowRange: IntRange?,
+    effectiveColRange: IntRange?,
+    normCellRange: WsCellRange?,
+    selectAll: Boolean,
+    precedents: Set<String>,
+    dependents: Set<String>,
+    liveFormulaText: String,
+    isInlineEditing: Boolean,
+    isFormulaBarFocused: Boolean,
+    formulaCursorPos: Int,
+    showFormulas: Boolean,
+    scale: Float,
+    maxAll: Double,
+    minAll: Double,
+    top3Cutoff: Double,
+    dottedStroke: PathEffect,
+    tapAgainEnabled: Boolean,
+    inlineFocus: FocusRequester,
+    lastTapCellKey: String?,
+    lastTapUptimeMs: Long,
+    onRecordTap: (String?, Long) -> Unit,
+    isContextOpen: Boolean,
+    onSetContextCell: (Pair<Int, Int>?) -> Unit,
+    isValidationOpen: Boolean,
+    onSetOpenValidationKey: (String?) -> Unit,
+    onSetOpenFilterCol: (Int?) -> Unit,
+    lastInsertRowCount: Int,
+    onSelectCell: (Int, Int) -> Unit,
+    onStartInlineEdit: (Int, Int) -> Unit,
+    onInlineTextChange: (String) -> Unit,
+    onFormulaCursorPosChange: ((Int) -> Unit)?,
+    onCommitInlineEdit: () -> Unit,
+    onInsertFormulaCellRef: ((String) -> Unit)?,
+    onSetCellValueDirect: (Int, Int, String) -> Unit,
+    onCellAction: (String, Int, Int) -> Unit,
+    onRowAction: (String, Int) -> Unit,
+    onColAction: (String, Int) -> Unit,
+    onSetCellFillColor: ((Int, Int, Color?) -> Unit)?,
+    onSetCellTextColor: ((Int, Int, Color?) -> Unit)?,
+    onInsertRowsCount: ((Int, Int) -> Unit)?,
+    onInsertColsCount: ((Int, Int) -> Unit)?,
+    onOpenFormatCells: ((Int, Int) -> Unit)?,
+    onOpenHyperlink: ((Int, Int) -> Unit)?,
+    onOpenLink: (String) -> Unit,
+    onEscKey: (() -> Unit)?,
+    onTabKey: (() -> Unit)?
+) {
+    val p = LocalWsPalette.current
+    val key = wsCellKey(r, c)
+    val raw = sheet.cells[key].orEmpty()
+    val style = sheet.styles[key]
+    val isSelected = r == selectedRow && c == selectedCol
+    val inCellRectRange = normCellRange?.contains(r, c) == true
+    val inHighlightRange = selectAll ||
+        inCellRectRange ||
+        (effectiveRowRange != null && r in effectiveRowRange) ||
+        (effectiveColRange != null && c in effectiveColRange)
+    val isPrecedent = key in precedents
+    val isDependent = key in dependents
+    val hasComment = !sheet.comments[key].isNullOrBlank()
+    val linkUrl = sheet.links[key]
+    val isCheckbox = key in sheet.checkboxes
+    val sparkData = sheet.sparklines[key]
+    val validation = sheet.validations[key]
+
+    val effectiveRaw = if (isSelected) liveFormulaText else raw
+    val evalVal = evaluatedValues[key]
+    val display = remember(effectiveRaw, style, showFormulas, sheet.cells, isSelected, evalVal, sheet.namedRanges) {
+        if (isSelected && !effectiveRaw.startsWith("=")) effectiveRaw
+        else wsFormatDisplayValue(effectiveRaw, style, showFormulas, sheet.cells, evalVal, sheet.namedRanges)
+    }
+
+    val numVal = (evalVal ?: effectiveRaw).toDoubleOrNull()
+    var condBg: Color? = null
+    var dataBarRatio = 0f
+    sheet.condRules.forEach { rule ->
+        if (rule.colIndex != -1 && rule.colIndex != c) return@forEach
+        if (numVal == null) return@forEach
+        when (rule.type) {
+            WsCondRuleType.HIGHLIGHT_GT -> if (numVal > rule.threshold) condBg = Color(0xFFC6EFCE)
+            WsCondRuleType.HIGHLIGHT_LT -> if (numVal < 0.0) condBg = Color(0xFFFFC7CE)
+            WsCondRuleType.TOP_3 -> if (numVal >= top3Cutoff) condBg = Color(0xFFFFEB9C)
+            WsCondRuleType.DATA_BARS -> {
+                val span = (maxAll - minAll.coerceAtMost(0.0)).takeIf { it > 0.0 } ?: 1.0
+                dataBarRatio = ((numVal - minAll.coerceAtMost(0.0)) / span).toFloat().coerceIn(0.05f, 1f)
+            }
+            WsCondRuleType.COLOR_SCALE -> {
+                val span = (maxAll - minAll).takeIf { it > 0.0 } ?: 1.0
+                val t = ((numVal - minAll) / span).toFloat().coerceIn(0f, 1f)
+                condBg = lerp(Color(0xFFFCA5A5), Color(0xFF86EFAC), t)
+            }
+        }
+    }
+
+    val inPrintArea = r in breakPlan.printMinRow..breakPlan.printMaxRow &&
+        c in breakPlan.printMinCol..breakPlan.printMaxCol
+    val isPageBreakMode = viewMode == WsSheetViewMode.PAGE_BREAK
+    val cellBg = style?.fillColor
+        ?: condBg
+        ?: if (inHighlightRange && !isSelected) p.selectionTint
+        else if (isPageBreakMode && !inPrintArea) Color(0xFF94A3B8).copy(alpha = 0.28f)
+        else p.gridBg
+
+    val hAlign = when (style?.hAlign) {
+        WsHAlign.CENTER -> TextAlign.Center
+        WsHAlign.RIGHT -> TextAlign.End
+        else -> if (effectiveRaw.toDoubleOrNull() != null) TextAlign.End else TextAlign.Start
+    }
+    val contentAlign = when {
+        style?.vAlign == WsVAlign.TOP && style.hAlign == WsHAlign.CENTER -> Alignment.TopCenter
+        style?.vAlign == WsVAlign.TOP && style.hAlign == WsHAlign.RIGHT -> Alignment.TopEnd
+        style?.vAlign == WsVAlign.TOP -> Alignment.TopStart
+        style?.vAlign == WsVAlign.BOTTOM && style.hAlign == WsHAlign.CENTER -> Alignment.BottomCenter
+        style?.vAlign == WsVAlign.BOTTOM && style.hAlign == WsHAlign.RIGHT -> Alignment.BottomEnd
+        style?.vAlign == WsVAlign.BOTTOM -> Alignment.BottomStart
+        style?.hAlign == WsHAlign.CENTER -> Alignment.Center
+        style?.hAlign == WsHAlign.RIGHT -> Alignment.CenterEnd
+        effectiveRaw.toDoubleOrNull() != null -> Alignment.CenterEnd
+        else -> Alignment.CenterStart
+    }
+
+    val matchingFormulaRef = liveFormulaRefs.firstOrNull { it.range.contains(r, c) }
+    val borderMod = when {
+        isSelected -> Modifier.border(2.dp, p.sheetsGreen)
+        // Unified dashed border is drawn by WsFormulaRefRangeOverlay; keep only subtle cell fill tint here
+        matchingFormulaRef != null -> Modifier
+            .background(matchingFormulaRef.color.copy(alpha = 0.08f))
+            .then(if (sheet.showGridlines) Modifier.border(0.5.dp, p.gridLine) else Modifier)
+        isPrecedent -> Modifier.border(1.8.dp, Color(0xFF2563EB))
+        isDependent -> Modifier.border(1.8.dp, Color(0xFFD97706))
+        style?.borderMode == WsBorderMode.THICK_BOX -> Modifier.border(1.6.dp, p.gridTextPrimary)
+        style?.borderMode == WsBorderMode.ALL || style?.borderAll == true -> Modifier.border(0.9.dp, p.gridTextPrimary.copy(alpha = 0.78f))
+        style?.borderMode == WsBorderMode.BOTTOM -> Modifier.drawBehind {
+            drawLine(p.gridTextPrimary, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2f)
+        }
+        sheet.showGridlines -> Modifier.border(0.5.dp, p.gridLine)
+        else -> Modifier
+    }
+
+    val isRowTopEdge = effectiveRowRange != null && r == effectiveRowRange.first
+    val isRowBottomEdge = effectiveRowRange != null && r == effectiveRowRange.last
+    val isColLeftEdge = effectiveColRange != null && c == effectiveColRange.first
+    val isColRightEdge = effectiveColRange != null && c == effectiveColRange.last
+    val isRangeTopEdge = inCellRectRange && r == normCellRange?.startRow
+    val isRangeBottomEdge = inCellRectRange && r == normCellRange?.endRow
+    val isRangeLeftEdge = inCellRectRange && c == normCellRange?.startCol
+    val isRangeRightEdge = inCellRectRange && c == normCellRange?.endCol
+    val guidelineColor = p.sheetsGreen
+
+    Box(contentAlignment = Alignment.BottomStart) {
+        Box(
+            modifier = Modifier
+                .width(colW)
+                .height(rowH)
+                .background(cellBg)
+                .then(
+                    if (inHighlightRange && !isSelected) Modifier.drawBehind {
+                        drawRect(p.selectionTint.copy(alpha = 0.22f))
+                    } else Modifier
+                )
+                .then(
+                    if (dataBarRatio > 0f) Modifier.drawBehind {
+                        drawRect(Color(0x5510B981), size = Size(size.width * dataBarRatio, size.height))
+                    } else Modifier
+                )
+                .then(borderMod)
+                .then(
+                    if (isRowTopEdge || isRowBottomEdge || isColLeftEdge || isColRightEdge ||
+                        isRangeTopEdge || isRangeBottomEdge || isRangeLeftEdge || isRangeRightEdge
+                    ) Modifier.drawBehind {
+                        if (isRowTopEdge || isRangeTopEdge) {
+                            drawLine(guidelineColor, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 2.2f, pathEffect = dottedStroke)
+                        }
+                        if (isRowBottomEdge || isRangeBottomEdge) {
+                            drawLine(guidelineColor, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2.2f, pathEffect = dottedStroke)
+                        }
+                        if (isColLeftEdge || isRangeLeftEdge) {
+                            drawLine(guidelineColor, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 2.2f, pathEffect = dottedStroke)
+                        }
+                        if (isColRightEdge || isRangeRightEdge) {
+                            drawLine(guidelineColor, Offset(size.width - 1f, 0f), Offset(size.width - 1f, size.height), strokeWidth = 2.2f, pathEffect = dottedStroke)
+                        }
+                    } else Modifier
+                )
+                .then(
+                    if (activeDrawTool == WsDrawTool.SELECT) {
+                        Modifier.combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                val now = SystemClock.uptimeMillis()
+                                val isDoubleTap = lastTapCellKey == key && (now - lastTapUptimeMs) in 1L..420L
+                                onRecordTap(key, now)
+                                // In formula reference mode, tapping another cell inserts its ref without closing keyboard or committing
+                                val canInsertRef = onInsertFormulaCellRef != null &&
+                                    !isSelected &&
+                                    isInFormulaRefMode(liveFormulaText, isInlineEditing || isFormulaBarFocused, formulaCursorPos)
+                                if (canInsertRef) {
+                                    onInsertFormulaCellRef(key)
+                                    if (isInlineEditing) {
+                                        try { inlineFocus.requestFocus() } catch (_: Exception) {}
+                                    }
+                                } else if (isCheckbox) {
+                                    val next = if (raw.equals("TRUE", true)) "FALSE" else "TRUE"
+                                    onSetCellValueDirect(r, c, next)
+                                } else if (isDoubleTap && !sheet.isProtected) {
+                                    onRecordTap(null, now)
+                                    onSetContextCell(null)
+                                    onStartInlineEdit(r, c)
+                                } else if (validation?.type == "LIST" && isSelected && !sheet.isProtected) {
+                                    onSetOpenValidationKey(key)
+                                } else if (tapAgainEnabled && isSelected && !isInlineEditing && effectiveRowRange == null && effectiveColRange == null && !selectAll) {
+                                    onSetContextCell(r to c)
+                                } else {
+                                    onSelectCell(r, c)
+                                }
+                            },
+                            onLongClick = { onSelectCell(r, c); onSetContextCell(r to c) }
+                        )
+                    } else Modifier
+                )
+                .padding(start = (4 + (style?.indent ?: 0) * 6).dp, end = 4.dp),
+            contentAlignment = contentAlign
+        ) {
+            WsSheetsGridCellContent(
+                r = r,
+                c = c,
+                key = key,
+                raw = raw,
+                display = display,
+                style = style,
+                sheet = sheet,
+                linkUrl = linkUrl,
+                isCheckbox = isCheckbox,
+                sparkData = sparkData,
+                hasComment = hasComment,
+                validation = validation,
+                isSelected = isSelected,
+                isInlineEditing = isInlineEditing,
+                liveFormulaText = liveFormulaText,
+                formulaCursorPos = formulaCursorPos,
+                scale = scale,
+                hAlign = hAlign,
+                inlineFocus = inlineFocus,
+                onInlineTextChange = onInlineTextChange,
+                onFormulaCursorPosChange = onFormulaCursorPosChange,
+                onCommitInlineEdit = onCommitInlineEdit,
+                onSetOpenFilterCol = onSetOpenFilterCol,
+                onSetOpenValidationKey = onSetOpenValidationKey,
+                onEscKey = onEscKey,
+                onTabKey = onTabKey
+            )
+        }
+
+        if (isValidationOpen && validation?.type == "LIST") {
+            CrystalFloatingPopup(
+                expanded = true,
+                onDismissRequest = { onSetOpenValidationKey(null) }
+            ) {
+                validation.options.forEach { opt ->
+                    WsMenuItem(opt, {
+                        onSetCellValueDirect(r, c, opt)
+                        onSetOpenValidationKey(null)
+                    }, selected = raw == opt)
+                }
+            }
+        }
+
+        if (isContextOpen) {
+            WsSheetsCellContextMenu(
+                row = r,
+                col = c,
+                expanded = true,
+                style = style,
+                linkUrl = linkUrl,
+                lastInsertRowCount = lastInsertRowCount,
+                onDismiss = { onSetContextCell(null) },
+                onCellAction = onCellAction,
+                onRowAction = onRowAction,
+                onColAction = onColAction,
+                onStartInlineEdit = onStartInlineEdit,
+                onSetCellFillColor = onSetCellFillColor,
+                onSetCellTextColor = onSetCellTextColor,
+                onInsertRowsCount = onInsertRowsCount,
+                onInsertColsCount = onInsertColsCount,
+                onOpenFormatCells = onOpenFormatCells,
+                onOpenHyperlink = onOpenHyperlink,
+                onOpenLink = onOpenLink
+            )
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.WsSheetsGridCellContent(
+    r: Int,
+    c: Int,
+    key: String,
+    raw: String,
+    display: String,
+    style: WsCellStyle?,
+    sheet: WsSheetData,
+    linkUrl: String?,
+    isCheckbox: Boolean,
+    sparkData: List<Float>?,
+    hasComment: Boolean,
+    validation: WsDataValidation?,
+    isSelected: Boolean,
+    isInlineEditing: Boolean,
+    liveFormulaText: String,
+    formulaCursorPos: Int,
+    scale: Float,
+    hAlign: TextAlign,
+    inlineFocus: FocusRequester,
+    onInlineTextChange: (String) -> Unit,
+    onFormulaCursorPosChange: ((Int) -> Unit)?,
+    onCommitInlineEdit: () -> Unit,
+    onSetOpenFilterCol: (Int?) -> Unit,
+    onSetOpenValidationKey: (String?) -> Unit,
+    onEscKey: (() -> Unit)?,
+    onTabKey: (() -> Unit)?
+) {
+    val p = LocalWsPalette.current
+    val hasDarkFill = style?.fillColor != null && style.fillColor.luminance() < 0.35f
+    val resolvedTextColor = when {
+        style?.textColor == null -> if (hasDarkFill) Color.White else p.gridTextPrimary
+        hasDarkFill && style.textColor.luminance() < 0.35f -> Color.White
+        !hasDarkFill && style.textColor.luminance() > 0.85f -> p.gridTextPrimary
+        else -> style.textColor
+    }
+
+    when {
+        sparkData != null && sparkData.size >= 2 -> {
+            Canvas(Modifier.fillMaxSize().padding(2.dp)) {
+                val mn = sparkData.minOrNull() ?: 0f
+                val mx = (sparkData.maxOrNull() ?: 1f).coerceAtLeast(mn + 0.01f)
+                val step = size.width / (sparkData.size - 1)
+                val path = Path().apply {
+                    sparkData.forEachIndexed { idx, v ->
+                        val y = size.height - ((v - mn) / (mx - mn)) * size.height
+                        if (idx == 0) moveTo(0f, y) else lineTo(idx * step, y)
+                    }
+                }
+                drawPath(path, color = p.sheetsGreen, style = Stroke(width = 2.5f))
+            }
+        }
+        isCheckbox -> {
+            val checked = raw.equals("TRUE", true)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(13.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (checked) p.sheetsGreen else Color.Transparent)
+                        .border(1.2.dp, if (checked) p.sheetsGreen else p.strongDivider, RoundedCornerShape(3.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (checked) Icon(Icons.Outlined.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                }
+                Text(if (checked) "TRUE" else "FALSE", fontSize = 9.5.sp, color = p.gridTextSecondary)
+            }
+        }
+        isSelected && isInlineEditing -> {
+            val inlineKeyboard = LocalSoftwareKeyboardController.current
+            val safeInlineCursor = formulaCursorPos.coerceIn(0, liveFormulaText.length)
+            var inlineFieldValue by remember {
+                mutableStateOf(TextFieldValue(liveFormulaText, TextRange(safeInlineCursor)))
+            }
+            // Wait one frame after BasicTextField attaches so requestFocus always succeeds and opens IME
+            LaunchedEffect(key) {
+                withFrameNanos { }
+                runCatching { inlineFocus.requestFocus() }
+                inlineKeyboard?.show()
+            }
+            LaunchedEffect(liveFormulaText, safeInlineCursor) {
+                if (inlineFieldValue.text != liveFormulaText || inlineFieldValue.selection.end != safeInlineCursor) {
+                    inlineFieldValue = TextFieldValue(
+                        text = liveFormulaText,
+                        selection = TextRange(safeInlineCursor.coerceIn(0, liveFormulaText.length))
+                    )
+                }
+            }
+            val inlineRefHighlights = remember(liveFormulaText) {
+                if (liveFormulaText.trimStart().startsWith("=")) extractFormulaRefHighlights(liveFormulaText)
+                else emptyList()
+            }
+            val inlineFormulaTransform = remember(inlineRefHighlights, resolvedTextColor) {
+                if (inlineRefHighlights.isEmpty()) {
+                    VisualTransformation.None
+                } else {
+                    VisualTransformation { input ->
+                        val styled = buildColoredFormulaAnnotatedString(input.text, inlineRefHighlights, resolvedTextColor)
+                        val out = if (styled.length == input.text.length) styled else input
+                        TransformedText(out, safeIdentityOffsetMapping(input.text.length, out.length))
+                    }
+                }
+            }
+            BasicTextField(
+                value = inlineFieldValue,
+                onValueChange = { nextTv ->
+                    val changed = nextTv.text != liveFormulaText
+                    inlineFieldValue = nextTv
+                    onFormulaCursorPosChange?.invoke(nextTv.selection.end)
+                    if (changed) onInlineTextChange(nextTv.text)
+                },
+                singleLine = true,
+                visualTransformation = inlineFormulaTransform,
+                textStyle = TextStyle(
+                    fontFamily = wsComposeFontFamily(style?.fontFamily ?: "Calibri"),
+                    fontSize = ((style?.fontSize ?: 11) * scale * 0.96f).sp,
+                    fontWeight = if (style?.bold == true) FontWeight.Bold else FontWeight.Normal,
+                    fontStyle = if (style?.italic == true) FontStyle.Italic else FontStyle.Normal,
+                    color = resolvedTextColor
+                ),
+                cursorBrush = SolidColor(p.sheetsGreen),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onCommitInlineEdit() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(inlineFocus)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown) {
+                            when (ev.key) {
+                                Key.Escape -> { onEscKey?.invoke(); true }
+                                Key.Tab -> { onTabKey?.invoke(); true }
+                                else -> false
+                            }
+                        } else false
+                    }
+            )
+        }
+        display.isNotEmpty() -> {
+            val decorations = buildList {
+                if (!linkUrl.isNullOrBlank() || style?.underline == true) add(TextDecoration.Underline)
+                if (style?.strikethrough == true) add(TextDecoration.LineThrough)
+            }
+            val rotDeg = style?.textRotationDeg ?: 0f
+            Text(
+                text = display,
+                fontFamily = wsComposeFontFamily(style?.fontFamily ?: "Calibri"),
+                fontSize = ((style?.fontSize ?: 11) * scale * 0.96f).sp,
+                fontWeight = if (style?.bold == true) FontWeight.Bold else FontWeight.Normal,
+                fontStyle = if (style?.italic == true) FontStyle.Italic else FontStyle.Normal,
+                textDecoration = if (decorations.isEmpty()) TextDecoration.None else TextDecoration.combine(decorations),
+                color = when {
+                    !linkUrl.isNullOrBlank() -> Color(0xFF2563EB)
+                    display.startsWith("#") -> Color(0xFFDC2626)
+                    else -> resolvedTextColor
+                },
+                textAlign = hAlign,
+                maxLines = if (style?.wrapText == true) 3 else 1,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .then(if (sheet.hasFilter && r == sheet.filterHeaderRow) Modifier.padding(end = 15.dp) else Modifier)
+                    .then(if (rotDeg != 0f) Modifier.rotate(rotDeg) else Modifier)
+            )
+        }
+    }
+
+    if (hasComment) {
+        Canvas(Modifier.align(Alignment.TopEnd).size(7.dp)) {
+            val tri = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(size.width, 0f)
+                lineTo(size.width, size.height)
+                close()
+            }
+            drawPath(tri, Color(0xFFDC2626))
+        }
+    }
+
+    if (sheet.hasFilter && r == sheet.filterHeaderRow) {
+        val isColFiltered = sheet.filterColumn == c && !sheet.filterValue.isNullOrBlank()
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .minimumInteractiveComponentSize()
+                .size(18.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (isColFiltered) p.sheetsGreen else p.surfaceBg.copy(alpha = 0.94f))
+                .border(0.7.dp, if (isColFiltered) p.sheetsGreen else p.strongDivider, RoundedCornerShape(4.dp))
+                .clickable { onSetOpenFilterCol(c) },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isColFiltered) Icons.Outlined.FilterAlt else Icons.Outlined.KeyboardArrowDown,
+                contentDescription = "Filter ${wsColLetter(c)}",
+                tint = if (isColFiltered) Color.White else p.textPrimary,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+    }
+
+    if (isSelected && validation?.type == "LIST") {
+        Icon(
+            Icons.Outlined.KeyboardArrowDown,
+            contentDescription = "Pick value",
+            tint = p.sheetsGreen,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .size(14.dp)
+                .clickable { onSetOpenValidationKey(key) }
+        )
+    }
+}
+
+// Draws one crisp dashed rounded border per referenced range (matching Google Sheets) plus a smooth draggable
+// corner handle on the active formula reference so users can expand e.g. F9 -> F9:F15 without closing the keyboard.
+@Composable
+private fun WsFormulaRefRangeOverlay(
+    refs: List<FormulaRefHighlight>,
+    formulaText: String,
+    formulaCursorPos: Int,
+    numCols: Int,
+    visibleRows: List<Int>,
+    visibleRowIndexMap: Map<Int, Int>,
+    colLeftOffsetsDp: FloatArray,
+    rowTopOffsetsDp: FloatArray,
+    dashedEffect: PathEffect,
+    canDragRange: Boolean,
+    onResizeRange: (WsCellRange) -> Unit
+) {
+    if (visibleRows.isEmpty() || colLeftOffsetsDp.size < 2 || rowTopOffsetsDp.size < 2) return
+    val density = LocalDensity.current
+    val maxRowIdx = visibleRowIndexMap.size - 1
+    val safeCursor = formulaCursorPos.coerceIn(0, formulaText.length)
+    val activeRef = remember(refs, safeCursor) {
+        refs.firstOrNull { safeCursor in it.textStart..it.textEnd } ?: refs.lastOrNull()
+    }
+
+    // Draw one dashed outline per referenced cell/range
+    refs.forEach { hl ->
+        val nr = hl.range.normalized()
+        val visStart = visibleRowIndexMap[nr.startRow]
+            ?: visibleRows.indexOfFirst { it >= nr.startRow }.takeIf { it >= 0 }
+            ?: return@forEach
+        val visEnd = visibleRowIndexMap[nr.endRow]
+            ?: visibleRows.indexOfLast { it <= nr.endRow }.takeIf { it >= 0 }
+            ?: return@forEach
+        if (visStart > visEnd) return@forEach
+        val sc = nr.startCol.coerceIn(0, numCols - 1)
+        val ec = nr.endCol.coerceIn(sc, numCols - 1)
+        val leftDp = colLeftOffsetsDp.getOrElse(sc) { 0f }
+        val rightDp = colLeftOffsetsDp.getOrElse((ec + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)) { leftDp }
+        val topDp = rowTopOffsetsDp.getOrElse(visStart) { 0f }
+        val botDp = rowTopOffsetsDp.getOrElse((visEnd + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)) { topDp }
+        val wDp = (rightDp - leftDp).coerceAtLeast(1f)
+        val hDp = (botDp - topDp).coerceAtLeast(1f)
+
+        Box(
+            modifier = Modifier
+                .offset(x = leftDp.dp, y = topDp.dp)
+                .width(wDp.dp)
+                .height(hDp.dp)
+                .zIndex(6f)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val inset = 1.5f
+                drawRect(
+                    color = hl.color,
+                    topLeft = Offset(inset, inset),
+                    size = Size((size.width - inset * 2f).coerceAtLeast(1f), (size.height - inset * 2f).coerceAtLeast(1f)),
+                    style = Stroke(width = 3.2f, pathEffect = dashedEffect)
+                )
+            }
+        }
+    }
+
+    // Smooth draggable corner handle on the active formula reference (expands F9 -> F9:F15 live)
+    if (canDragRange && activeRef != null) {
+        val nr = activeRef.range.normalized()
+        val visEnd = visibleRowIndexMap[nr.endRow]
+            ?: visibleRows.indexOfLast { it <= nr.endRow }.takeIf { it >= 0 }
+            ?: return
+        val ec = nr.endCol.coerceIn(0, numCols - 1)
+        val handleXDp = colLeftOffsetsDp.getOrElse((ec + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)) { 0f }
+        val handleYDp = rowTopOffsetsDp.getOrElse((visEnd + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)) { 0f }
+        val latestOnResize by rememberUpdatedState(onResizeRange)
+        val latestAnchorRow by rememberUpdatedState(nr.startRow)
+        val latestAnchorCol by rememberUpdatedState(nr.startCol)
+        val latestHandleXDp by rememberUpdatedState(handleXDp)
+        val latestHandleYDp by rememberUpdatedState(handleYDp)
+        var dragXAccumPx by remember { mutableFloatStateOf(0f) }
+        var dragYAccumPx by remember { mutableFloatStateOf(0f) }
+        var startEndXDp by remember { mutableFloatStateOf(handleXDp) }
+        var startEndYDp by remember { mutableFloatStateOf(handleYDp) }
+        var lastEmittedRef by remember { mutableStateOf<WsCellRange?>(null) }
+
+        Box(
+            modifier = Modifier
+                .offset(x = (handleXDp - 18f).coerceAtLeast(0f).dp, y = (handleYDp - 18f).coerceAtLeast(0f).dp)
+                .size(36.dp)
+                .zIndex(8f)
+                .pointerInput(numCols, maxRowIdx, colLeftOffsetsDp, rowTopOffsetsDp) {
+                    detectDragGestures(
+                        onDragStart = {
+                            dragXAccumPx = 0f
+                            dragYAccumPx = 0f
+                            startEndXDp = latestHandleXDp
+                            startEndYDp = latestHandleYDp
+                            lastEmittedRef = null
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            dragXAccumPx += dragAmount.x
+                            dragYAccumPx += dragAmount.y
+                            val targetXDp = startEndXDp + with(density) { dragXAccumPx.toDp().value }
+                            val targetYDp = startEndYDp + with(density) { dragYAccumPx.toDp().value }
+                            var bestCol = 0
+                            for (cc in 0 until numCols) {
+                                val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
+                                if (targetXDp >= mid) bestCol = cc
+                            }
+                            var bestVisIdx = 0
+                            for (vi in 0..maxRowIdx.coerceAtLeast(0)) {
+                                val top = rowTopOffsetsDp.getOrElse(vi) { 0f }
+                                val bot = rowTopOffsetsDp.getOrElse(vi + 1) { top }
+                                if (targetYDp >= (top + bot) / 2f) bestVisIdx = vi
+                            }
+                            val bestRow = visibleRows.getOrElse(bestVisIdx) { latestAnchorRow }
+                            val nextRange = WsCellRange(latestAnchorRow, latestAnchorCol, bestRow, bestCol).normalized()
+                            if (nextRange != lastEmittedRef) {
+                                lastEmittedRef = nextRange
+                                latestOnResize(nextRange)
+                            }
+                        },
+                        onDragEnd = { lastEmittedRef = null },
+                        onDragCancel = { lastEmittedRef = null }
+                    )
+                }
+                .testTag("ws_formula_ref_drag_handle"),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(12.dp)
+                    .shadow(3.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(activeRef.color)
+                    .border(1.8.dp, Color.White, CircleShape)
+            )
+        }
+    }
+}
+

@@ -54,6 +54,7 @@ internal class WsSlidesHostBridge(
     // Host-synchronized display properties
     var palette by mutableStateOf(initialPalette)
     var ribbonDockPosition by mutableStateOf(initialRibbonDockPosition)
+    var showAiFloatingBubble by mutableStateOf(true)
 
     // Ribbon & viewport state
     var slidesTab by mutableStateOf(WsSlidesRibbonTab.HOME)
@@ -190,6 +191,9 @@ internal fun WsSlidesWorkspacePane(
                         if (fromIdx in bridge.slideItems.indices && toIdx in bridge.slideItems.indices && fromIdx != toIdx) {
                             val moved = bridge.slideItems.removeAt(fromIdx)
                             bridge.slideItems.add(toIdx, moved)
+                            val remapped = remapWsStrokesOnMove(bridge.slideStrokes, fromIdx, toIdx)
+                            bridge.slideStrokes.clear()
+                            bridge.slideStrokes.addAll(remapped)
                             bridge.onSetActiveSlideIndex(toIdx)
                             bridge.onSyncSlidesToDeck()
                         }
@@ -204,13 +208,15 @@ internal fun WsSlidesWorkspacePane(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
-                WsAiFloatingFab(
-                    accent = bridge.palette.themeAccent,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 14.dp, bottom = 14.dp),
-                    onClick = bridge.onOpenAiCopilot
-                )
+                if (bridge.showAiFloatingBubble) {
+                    WsAiFloatingFab(
+                        accent = bridge.palette.themeAccent,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 14.dp),
+                        onClick = bridge.onOpenAiCopilot
+                    )
+                }
                 if (!bridge.ribbonPinned && bridge.transientRibbonOpen) {
                     Box(
                         modifier = Modifier
@@ -314,15 +320,23 @@ private fun WsSlidesRibbonSection(bridge: WsSlidesHostBridge) {
             bridge.onSyncSlidesToDeck()
         },
         onDuplicateSlide = {
-            val cur = bridge.slideItems[bridge.activeSlideIndex]
-            bridge.slideItems.add(bridge.activeSlideIndex + 1, cur.copy(title = "${cur.title} (Copy)"))
-            bridge.onSetActiveSlideIndex(bridge.activeSlideIndex + 1)
+            val activeIdx = bridge.activeSlideIndex
+            val cur = bridge.slideItems[activeIdx]
+            bridge.slideItems.add(activeIdx + 1, cur.copy(title = "${cur.title} (Copy)"))
+            val remapped = remapWsStrokesOnDuplicate(bridge.slideStrokes, activeIdx)
+            bridge.slideStrokes.clear()
+            bridge.slideStrokes.addAll(remapped)
+            bridge.onSetActiveSlideIndex(activeIdx + 1)
             bridge.onSyncSlidesToDeck()
         },
         onDeleteSlide = {
             if (bridge.slideItems.size > 1) {
-                bridge.slideItems.removeAt(bridge.activeSlideIndex)
-                bridge.onSetActiveSlideIndex(bridge.activeSlideIndex.coerceAtMost(bridge.slideItems.lastIndex))
+                val activeIdx = bridge.activeSlideIndex
+                bridge.slideItems.removeAt(activeIdx)
+                val remapped = remapWsStrokesOnDelete(bridge.slideStrokes, activeIdx)
+                bridge.slideStrokes.clear()
+                bridge.slideStrokes.addAll(remapped)
+                bridge.onSetActiveSlideIndex(activeIdx.coerceAtMost(bridge.slideItems.lastIndex))
                 bridge.onSyncSlidesToDeck()
             }
         },
@@ -358,3 +372,44 @@ private fun WsSlidesRibbonSection(bridge: WsSlidesHostBridge) {
         onCommandExecuted = { if (!bridge.ribbonPinned) bridge.onSetTransientRibbonOpen(false) }
     )
 }
+
+// Remaps and clones freehand ink strokes when duplicating a slide at duplicatedIdx
+internal fun remapWsStrokesOnDuplicate(strokes: List<WsInkStroke>, duplicatedIdx: Int): List<WsInkStroke> {
+    val out = ArrayList<WsInkStroke>(strokes.size + 4)
+    strokes.forEach { st ->
+        when {
+            st.pageIndex == duplicatedIdx -> {
+                out.add(st)
+                out.add(st.copy(pageIndex = duplicatedIdx + 1))
+            }
+            st.pageIndex > duplicatedIdx -> out.add(st.copy(pageIndex = st.pageIndex + 1))
+            else -> out.add(st)
+        }
+    }
+    return out
+}
+
+// Drops deleted slide strokes and shifts subsequent slide indices down by one
+internal fun remapWsStrokesOnDelete(strokes: List<WsInkStroke>, deletedIdx: Int): List<WsInkStroke> =
+    strokes.mapNotNull { st ->
+        when {
+            st.pageIndex == deletedIdx -> null
+            st.pageIndex > deletedIdx -> st.copy(pageIndex = st.pageIndex - 1)
+            else -> st
+        }
+    }
+
+// Remaps slide ink stroke indices cleanly when moving a slide from fromIdx to toIdx
+internal fun remapWsStrokesOnMove(strokes: List<WsInkStroke>, fromIdx: Int, toIdx: Int): List<WsInkStroke> {
+    if (fromIdx == toIdx) return strokes
+    return strokes.map { st ->
+        val nextPage = when {
+            st.pageIndex == fromIdx -> toIdx
+            fromIdx < toIdx && st.pageIndex in (fromIdx + 1)..toIdx -> st.pageIndex - 1
+            fromIdx > toIdx && st.pageIndex in toIdx until fromIdx -> st.pageIndex + 1
+            else -> st.pageIndex
+        }
+        if (nextPage == st.pageIndex) st else st.copy(pageIndex = nextPage)
+    }
+}
+

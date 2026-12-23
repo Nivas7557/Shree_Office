@@ -181,6 +181,7 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
         filterHeaderRow = filterHeaderRow.coerceAtLeast(0),
         filterColumn = filterCol,
         filterQuery = filterQuery.ifBlank { null },
+        advancedFilters = advancedFilters,
         slicerColumn = slicerCols.firstOrNull(),
         comments = notes,
         links = links.mapKeys { it.key.uppercase() },
@@ -420,6 +421,7 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
         filterHeaderRow = filterHeaderRow.coerceAtLeast(0),
         filterCol = if (hasFilter) (filterColumn ?: 0) else null,
         filterQuery = filterQuery.orEmpty(),
+        advancedFilters = advancedFilters,
         frozenRows = frozenRows,
         frozenCols = frozenCols,
         pageSetup = pageSetup.toSheetPageSetup(existing.pageSetup).copy(

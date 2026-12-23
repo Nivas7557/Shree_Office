@@ -70,6 +70,7 @@ data class OfficeUiState(
     val autoSaveIntervalSec: Int = 1,
     val autoSaveOnTabSwitch: Boolean = true,
     val aiAutoNamingEnabled: Boolean = true,
+    val showAiFloatingBubble: Boolean = true,
     val defaultPaperTheme: PaperTheme = PaperTheme.CRISP,
     val springAnimationsEnabled: Boolean = true,
     val glassPopupsEnabled: Boolean = true,
@@ -164,6 +165,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val savedTransparencyPct = repository.getOverlayTransparencyPct()
         val savedHighContrastText = repository.getHighContrastOverlayText()
         val savedTapAgainCtx = repository.getTapAgainContextMenuEnabled()
+        val savedShowAiBubble = repository.getShowAiFloatingBubble()
         _uiState.update {
             it.copy(
                 isDarkTheme = savedDark,
@@ -179,6 +181,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 autoSaveIntervalSec = savedAutoSaveInterval,
                 autoSaveOnTabSwitch = savedAutoSaveOnSwitch,
                 aiAutoNamingEnabled = savedAiAutoNaming,
+                showAiFloatingBubble = savedShowAiBubble,
                 defaultPaperTheme = savedDefaultPaper,
                 springAnimationsEnabled = savedSpringAnim,
                 glassPopupsEnabled = savedGlassPopups,
@@ -328,23 +331,17 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             .map { it.tabId }
             .toSet()
 
-        val dirtyToFlush = snap.openTabs.filter { it.tabId !in awakeIds && it.isDirty }
-        if (dirtyToFlush.isNotEmpty()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                dirtyToFlush.forEach { tab ->
-                    pendingSaveJobs.remove(tab.tabId)?.cancel()
-                    persistTabSync(tab)
-                }
-            }
-        }
+        val dirtyTabs = snap.openTabs.filter { it.tabId !in awakeIds && it.isDirty }
+        val dirtyIds = dirtyTabs.map { it.tabId }.toSet()
 
+        // Immediately put clean background tabs to sleep; delay dirty tab eviction until IO flush completes
         _uiState.update { state ->
             val updated = state.openTabs.map { tab ->
-                if (mode == TabSleepMode.OFF || tab.tabId in awakeIds) {
-                    if (tab.isSleeping) tab.copy(isSleeping = false) else tab
-                } else {
-                    // Put older background tab to sleep; LOW_RAM also drops in-memory payload after persisting
-                    tab.copy(
+                when {
+                    mode == TabSleepMode.OFF || tab.tabId in awakeIds ->
+                        if (tab.isSleeping) tab.copy(isSleeping = false) else tab
+                    tab.tabId in dirtyIds -> tab
+                    else -> tab.copy(
                         isSleeping = true,
                         isDirty = false,
                         undoStack = emptyList(),
@@ -357,6 +354,39 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             }
             state.copy(openTabs = updated)
         }
+
+        if (dirtyTabs.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val flushedIds = mutableSetOf<String>()
+                dirtyTabs.forEach { tab ->
+                    pendingSaveJobs.remove(tab.tabId)?.cancel()
+                    persistTabSync(tab)
+                    flushedIds.add(tab.tabId)
+                }
+                if (flushedIds.isNotEmpty()) {
+                    _uiState.update { state ->
+                        val updated = state.openTabs.map { tab ->
+                            val stillActiveOrAwake = state.tabSleepMode == TabSleepMode.OFF ||
+                                tab.tabId == state.activeTabId ||
+                                tab.tabId in awakeIds
+                            if (!stillActiveOrAwake && tab.tabId in flushedIds && !tab.isSleeping) {
+                                val dropPayload = state.tabSleepMode == TabSleepMode.LOW_RAM
+                                tab.copy(
+                                    isSleeping = true,
+                                    isDirty = false,
+                                    undoStack = emptyList(),
+                                    redoStack = emptyList(),
+                                    docDocument = if (dropPayload) null else tab.docDocument,
+                                    sheetWorkbook = if (dropPayload) null else tab.sheetWorkbook,
+                                    slideDeck = if (dropPayload) null else tab.slideDeck
+                                )
+                            } else tab
+                        }
+                        state.copy(openTabs = updated)
+                    }
+                }
+            }
+        }
     }
 
     // Switches Hybrid Ribbon dock position between TOP (Desktop OfficeSuite) and BOTTOM (Thumb Zone)
@@ -367,6 +397,16 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleRibbonDockPosition() {
         setRibbonDockPosition(_uiState.value.ribbonDockPosition.toggled())
+    }
+
+    // Persists floating AI shortcut bubble visibility across Sheets, Writer, and Slides
+    fun setShowAiFloatingBubble(enabled: Boolean) {
+        repository.setShowAiFloatingBubble(enabled)
+        _uiState.update { it.copy(showAiFloatingBubble = enabled) }
+    }
+
+    fun toggleAiFloatingBubble() {
+        setShowAiFloatingBubble(!_uiState.value.showAiFloatingBubble)
     }
 
     // Independent Word Ribbon & Workspace Mode mutations (real-time + persisted)

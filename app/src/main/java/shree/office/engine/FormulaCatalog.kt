@@ -590,7 +590,24 @@ object FormulaCatalog {
         val suggestions: List<FormulaFunctionInfo>
     )
 
-    // Returns live Excel function autocomplete matches for the identifier token right before cursorPos
+    // Represents the active function call around cursorPos including the 0-based argument index being edited
+    data class ActiveFunctionCall(
+        val info: FormulaFunctionInfo,
+        val activeArgIndex: Int,
+        val openParenIndex: Int,
+        val argLabels: List<String>
+    )
+
+    private val POPULAR_ORDER: Map<String, Int> = listOf(
+        "SUM", "AVERAGE", "COUNT", "IF", "SUMIF", "SUMIFS", "COUNTIF", "COUNTIFS",
+        "COUNTA", "MAX", "MIN", "VLOOKUP", "XLOOKUP", "INDEX", "MATCH", "IFERROR",
+        "IFS", "ROUND", "CONCAT", "TEXTJOIN", "FILTER", "SORT", "UNIQUE", "HLOOKUP",
+        "LEFT", "RIGHT", "MID", "LEN", "TRIM", "UPPER", "LOWER", "TEXT", "VALUE",
+        "DATE", "TODAY", "NOW", "DATEDIF", "AND", "OR", "NOT", "PMT", "SUMPRODUCT",
+        "AVERAGEIF", "MEDIAN", "STDEV", "RANK", "SUBSTITUTE", "FIND", "SEARCH", "SWITCH"
+    ).withIndex().associate { (i, name) -> name to i }
+
+    // Returns live Excel/Sheets function autocomplete matches for the identifier token right before cursorPos
     fun suggestFunctions(formula: String, cursorPos: Int = formula.length): AutocompleteResult? {
         val safeCursor = cursorPos.coerceIn(0, formula.length)
         val trimmedStart = formula.trimStart()
@@ -614,13 +631,17 @@ object FormulaCatalog {
         val validBoundary = prevChar in charArrayOf('=', '(', ',', ';', '+', '-', '*', '/', '&', '^', '<', '>', ' ')
         if (!validBoundary) return null
 
-        // Skip plain cell references like A1, B12 when user has finished typing digits (unless matching e.g. LOG10, DEC2BIN)
         val upper = token.uppercase(Locale.US)
-        val startsWithMatches = FUNCTIONS.filter { it.name.startsWith(upper) }.sortedBy { it.name }
+        val rankComparator = compareBy<FormulaFunctionInfo>(
+            { POPULAR_ORDER[it.name.uppercase(Locale.US)] ?: Int.MAX_VALUE },
+            { it.name.length },
+            { it.name }
+        )
+        val startsWithMatches = FUNCTIONS.filter { it.name.startsWith(upper) }.sortedWith(rankComparator)
         val containsMatches = if (upper.length >= 2) {
-            FUNCTIONS.filter { !it.name.startsWith(upper) && it.name.contains(upper) }.sortedBy { it.name }
+            FUNCTIONS.filter { !it.name.startsWith(upper) && it.name.contains(upper) }.sortedWith(rankComparator)
         } else emptyList()
-        val combined = (startsWithMatches + containsMatches).take(10)
+        val combined = (startsWithMatches + containsMatches).take(12)
         if (combined.isEmpty()) return null
 
         return AutocompleteResult(
@@ -631,26 +652,75 @@ object FormulaCatalog {
         )
     }
 
-    // Finds the innermost unclosed function call (e.g. `=SUM(A1,` -> SUM) for live syntax tooltip
-    fun activeFunctionHint(formula: String, cursorPos: Int = formula.length): FormulaFunctionInfo? {
+    // Finds the innermost unclosed function call and calculates the active argument index for live parameter highlighting
+    fun activeFunctionCall(formula: String, cursorPos: Int = formula.length): ActiveFunctionCall? {
         val safeCursor = cursorPos.coerceIn(0, formula.length)
         if (!formula.trimStart().startsWith("=")) return null
         val before = formula.substring(0, safeCursor)
         var depth = 0
+        var inQuote = false
+        var argIndex = 0
         for (i in before.lastIndex downTo 0) {
-            when (before[i]) {
+            val ch = before[i]
+            if (ch == '"') {
+                inQuote = !inQuote
+                continue
+            }
+            if (inQuote) continue
+            when (ch) {
                 ')' -> depth++
+                ',' , ';' -> if (depth == 0) argIndex++
                 '(' -> {
                     if (depth == 0) {
-                        var end = i
                         var start = i
                         while (start > 0 && (before[start - 1].isLetterOrDigit() || before[start - 1] == '.')) start--
-                        val fnName = before.substring(start, end).uppercase(Locale.US)
-                        return FUNCTIONS.find { it.name.equals(fnName, ignoreCase = true) }
-                    } else depth--
+                        val fnName = before.substring(start, i).uppercase(Locale.US)
+                        val info = FUNCTIONS.find { it.name.equals(fnName, ignoreCase = true) } ?: return null
+                        return ActiveFunctionCall(
+                            info = info,
+                            activeArgIndex = argIndex,
+                            openParenIndex = i,
+                            argLabels = parseSyntaxArgs(info.syntax)
+                        )
+                    } else {
+                        depth--
+                    }
                 }
             }
         }
         return null
+    }
+
+    // Splits a function syntax string like "SUMIF(range, criteria, [sum_range])" into individual argument labels
+    internal fun parseSyntaxArgs(syntax: String): List<String> {
+        val openIdx = syntax.indexOf('(')
+        val closeIdx = syntax.lastIndexOf(')')
+        if (openIdx < 0 || closeIdx <= openIdx) return emptyList()
+        val inner = syntax.substring(openIdx + 1, closeIdx).trim()
+        if (inner.isEmpty()) return emptyList()
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var depth = 0
+        var inQuote = false
+        for (ch in inner) {
+            when {
+                ch == '"' -> { inQuote = !inQuote; cur.append(ch) }
+                !inQuote && ch == '(' -> { depth++; cur.append(ch) }
+                !inQuote && ch == ')' -> { depth = (depth - 1).coerceAtLeast(0); cur.append(ch) }
+                !inQuote && depth == 0 && (ch == ',' || ch == ';') -> {
+                    out.add(cur.toString().trim())
+                    cur.setLength(0)
+                }
+                else -> cur.append(ch)
+            }
+        }
+        val tail = cur.toString().trim()
+        if (tail.isNotEmpty()) out.add(tail)
+        return out
+    }
+
+    // Finds the innermost unclosed function call (e.g. `=SUM(A1,` -> SUM) for live syntax tooltip
+    fun activeFunctionHint(formula: String, cursorPos: Int = formula.length): FormulaFunctionInfo? {
+        return activeFunctionCall(formula, cursorPos)?.info
     }
 }

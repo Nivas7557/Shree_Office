@@ -33,7 +33,7 @@ fun WsPageInkOverlay(
     val scratchPath = remember { Path() }
     var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
     val drawKind = uiState.drawKind
-    val drawActive = drawKind != WsWriterDrawKind.SELECT
+    val drawActive = drawKind != WsWriterDrawKind.SELECT && !uiState.doc.isReadOnly && !uiState.doc.hasLoadError
 
     Canvas(
         modifier = modifier

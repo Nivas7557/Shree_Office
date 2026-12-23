@@ -6,6 +6,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -406,5 +407,133 @@ class OfficeSuiteBugFixesTest {
         assertEquals(1, merged.merged.size)
         assertEquals(WsMergedRegion(1, 1, 2, 2), merged.merged.first())
         assertEquals(WsHAlign.CENTER, merged.styles["B2"]?.hAlign)
+    }
+
+    @Test
+    fun hiddenRowsAndAdvancedFiltersVisibleRowsAndSlideStrokeRemappingWork() {
+        val modelSheet = Worksheet(
+            id = "adv_1",
+            name = "Adv",
+            hiddenRows = setOf(2),
+            advancedFilters = listOf(
+                shree.office.model.AdvancedFilterRule(colIndex = 1, operator = "GREATER_THAN", value = "100")
+            ),
+            cells = mapOf(
+                "A1" to SheetCell("Item"),
+                "B1" to SheetCell("Amount"),
+                "A2" to SheetCell("Desk"),
+                "B2" to SheetCell("150"),
+                "A3" to SheetCell("HiddenRow"),
+                "B3" to SheetCell("300"),
+                "A4" to SheetCell("Pen"),
+                "B4" to SheetCell("20")
+            )
+        )
+        val live = modelSheet.toWsSheetData()
+        assertEquals(1, live.advancedFilters.size)
+
+        val visible = computeVisibleSheetRows(live, numRows = 5, evaluatedValues = emptyMap())
+        // Row 0 is header (kept if not hidden), row 1 (150 > 100) matches, row 2 is hiddenRows, row 3 (20 <= 100) excluded, row 4 empty
+        assertEquals(listOf(0, 1), visible)
+
+        val persisted = SheetWorkbook(sheets = listOf(modelSheet)).updateFromWsSheets(listOf(live), 0).sheets.first()
+        assertEquals(1, persisted.advancedFilters.size)
+
+        val s0 = WsInkStroke(Color.Black, 2f, false, listOf(androidx.compose.ui.geometry.Offset(0.1f, 0.1f)), pageIndex = 0)
+        val s1 = WsInkStroke(Color.Blue, 2f, false, listOf(androidx.compose.ui.geometry.Offset(0.2f, 0.2f)), pageIndex = 1)
+        val s2 = WsInkStroke(Color.Green, 2f, false, listOf(androidx.compose.ui.geometry.Offset(0.3f, 0.3f)), pageIndex = 2)
+
+        val afterDup = remapWsStrokesOnDuplicate(listOf(s0, s1, s2), duplicatedIdx = 1)
+        assertEquals(listOf(0, 1, 2, 3), afterDup.map { it.pageIndex })
+
+        val afterDel = remapWsStrokesOnDelete(afterDup, deletedIdx = 1)
+        assertEquals(listOf(0, 1, 2), afterDel.map { it.pageIndex })
+
+        val afterMove = remapWsStrokesOnMove(listOf(s0, s1, s2), fromIdx = 0, toIdx = 2)
+        assertEquals(2, afterMove[0].pageIndex)
+        assertEquals(0, afterMove[1].pageIndex)
+        assertEquals(1, afterMove[2].pageIndex)
+    }
+
+    // Verifies Google Sheets-style autocomplete ranks popular functions first and highlights the exact active argument
+    @Test
+    fun formulaCatalogRanksPopularFunctionsAndTracksActiveArgIndex() {
+        val suggestions = shree.office.engine.FormulaCatalog.suggestFunctions("=S")!!.suggestions
+        assertEquals("SUM", suggestions.first().name)
+
+        val call0 = shree.office.engine.FormulaCatalog.activeFunctionCall("=SUMIF(A1:A5")
+        assertNotNull(call0)
+        assertEquals("SUMIF", call0!!.info.name)
+        assertEquals(0, call0.activeArgIndex)
+
+        val call1 = shree.office.engine.FormulaCatalog.activeFunctionCall("=SUMIF(A1:A5, \">10\", ")
+        assertNotNull(call1)
+        assertEquals(2, call1!!.activeArgIndex)
+
+        // Nested call commas must not advance outer function's argument index
+        val nested = shree.office.engine.FormulaCatalog.activeFunctionCall("=IF(SUM(A1,B1)>5, ")
+        assertNotNull(nested)
+        assertEquals("IF", nested!!.info.name)
+        assertEquals(1, nested.activeArgIndex)
+
+        // Commas inside quotes must not advance argument index
+        val quoted = shree.office.engine.FormulaCatalog.activeFunctionCall("=IF(A1=\"a,b,c\", ")
+        assertNotNull(quoted)
+        assertEquals(1, quoted!!.activeArgIndex)
+    }
+
+    // Verifies point-and-click cell reference mode inserts/replaces refs without leaving editing mode
+    @Test
+    fun formulaRefModeAndInsertReplaceWorkAcrossOperatorsAndRanges() {
+        assertTrue(isInFormulaRefMode("=SUM(", isActivelyEditing = true))
+        assertTrue(isInFormulaRefMode("=A1+", isActivelyEditing = true))
+        assertTrue(isInFormulaRefMode("=SUM(A1:", isActivelyEditing = true))
+        assertFalse(isInFormulaRefMode("=SUM(A1:A5)", isActivelyEditing = true))
+        assertFalse(isInFormulaRefMode("=SUM(", isActivelyEditing = false))
+        assertFalse(isInFormulaRefMode("=\"hello ", isActivelyEditing = true))
+
+        val r1 = insertOrReplaceFormulaRef("=SUM(", 5, "A2")
+        assertEquals("=SUM(A2", r1.text)
+        assertEquals(7, r1.cursorPos)
+
+        // Tapping another cell right after inserting replaces A2 -> B2 instead of appending
+        val r2 = insertOrReplaceFormulaRef(r1.text, r1.cursorPos, "B2", r1.insertedSpan)
+        assertEquals("=SUM(B2", r2.text)
+
+        // After ':', tapping appends the end of the range without clobbering the start cell
+        val r3 = insertOrReplaceFormulaRef("=SUM(A2:", 8, "A10")
+        assertEquals("=SUM(A2:A10", r3.text)
+
+        // Inserting after an operator appends cleanly
+        val r4 = insertOrReplaceFormulaRef("=A1+", 4, "C3")
+        assertEquals("=A1+C3", r4.text)
+
+        // Cursor immediately after operand B1 replaces B1 cleanly
+        val r5 = insertOrReplaceFormulaRef("=A1+B1", 6, "C3")
+        assertEquals("=A1+C3", r5.text)
+    }
+
+    // Verifies smart one-tap Autofill detects contiguous adjacent rows and shifts relative refs while locking $ anchors
+    @Test
+    fun smartFormulaAutofillDetectsContiguousRowsAndPreservesAbsoluteAnchors() {
+        val cells = mapOf(
+            "A2" to "10", "B2" to "2", "C2" to "=A2*B2*\$D\$1",
+            "A3" to "20", "B3" to "3",
+            "A4" to "30", "B4" to "4",
+            "A5" to "40", "B5" to "5",
+            // Row 6 blank stops autofill cleanly
+            "A7" to "50", "B7" to "6"
+        )
+        val suggestion = computeSmartFormulaAutofillSuggestion(cells, editedRow = 1, editedCol = 2)
+        assertNotNull(suggestion)
+        assertEquals("C3", suggestion!!.startKey)
+        assertEquals("C5", suggestion.endKey)
+        assertEquals(3, suggestion.rowCount)
+
+        val updates = buildSmartFormulaAutofillUpdates(suggestion)
+        assertEquals(3, updates.size)
+        assertEquals("=A3*B3*\$D\$1", updates["C3"])
+        assertEquals("=A4*B4*\$D\$1", updates["C4"])
+        assertEquals("=A5*B5*\$D\$1", updates["C5"])
     }
 }

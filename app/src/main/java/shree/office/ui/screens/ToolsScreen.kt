@@ -105,7 +105,8 @@ fun ToolsScreen(
     onSetGlassPopups: (Boolean) -> Unit = {},
     onSetOverlayTransparencyPct: (Int) -> Unit = {},
     onSetHighContrastOverlayText: (Boolean) -> Unit = {},
-    onSetTapAgainContext: (Boolean) -> Unit = {}
+    onSetTapAgainContext: (Boolean) -> Unit = {},
+    onSetShowAiFloatingBubble: (Boolean) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -586,6 +587,14 @@ fun ToolsScreen(
                                             checked = state.aiAutoNamingEnabled,
                                             testTag = "settings_ai_autonaming_switch",
                                             onToggle = { onSetAiAutoNamingEnabled(!state.aiAutoNamingEnabled) }
+                                        )
+                                        HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder.copy(alpha = 0.6f))
+                                        OpenToggleRow(
+                                            title = "AI Floating Shortcut Bubble",
+                                            subtitle = "Show quick AI shortcut bubble on Sheets, Writer & Slides",
+                                            checked = state.showAiFloatingBubble,
+                                            testTag = "settings_ai_bubble_switch",
+                                            onToggle = { onSetShowAiFloatingBubble(!state.showAiFloatingBubble) }
                                         )
                                         HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder.copy(alpha = 0.6f))
                                         OpenToggleRow(

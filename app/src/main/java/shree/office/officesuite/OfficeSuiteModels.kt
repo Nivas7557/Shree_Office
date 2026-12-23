@@ -257,6 +257,7 @@ data class WsSheetData(
     val filterColumn: Int? = null,
     val filterValue: String? = null,
     val filterQuery: String? = null,
+    val advancedFilters: List<shree.office.model.AdvancedFilterRule> = emptyList(),
     val slicerColumn: Int? = null,
     val comments: Map<String, String> = emptyMap(),
     val links: Map<String, String> = emptyMap(),

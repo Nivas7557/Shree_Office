@@ -279,6 +279,7 @@ fun WsQuickAccessBar(
     onSearch: () -> Unit
 ) {
     val p = LocalWsPalette.current
+    var showShareMenu by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().background(p.chromeBrush)) {
         HorizontalDivider(thickness = 0.5.dp, color = p.divider)
@@ -319,6 +320,43 @@ fun WsQuickAccessBar(
             WsQatIconBtn(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo)
             WsQatIconBtn(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo)
             WsQatIconBtn(Icons.Outlined.Save, "Save", onClick = onSave)
+            Box {
+                WsQatIconBtn(
+                    icon = Icons.Outlined.IosShare,
+                    desc = "Share & Export",
+                    onClick = { showShareMenu = true },
+                    testTag = "ws_qat_share_btn"
+                )
+                DropdownMenu(
+                    expanded = showShareMenu,
+                    onDismissRequest = { showShareMenu = false },
+                    containerColor = p.elevatedBg
+                ) {
+                    WsMenuItem(
+                        text = "Share Original File",
+                        onClick = { showShareMenu = false; onShareFile() },
+                        leading = { Icon(Icons.Outlined.Description, contentDescription = null, tint = p.themeAccent, modifier = Modifier.size(15.dp)) }
+                    )
+                    WsMenuItem(
+                        text = "Share / Export as PDF",
+                        onClick = { showShareMenu = false; onShare() },
+                        leading = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(15.dp)) }
+                    )
+                    if (onOpenExportOptions != null) {
+                        WsMenuItem(
+                            text = "More Export Formats...",
+                            onClick = { showShareMenu = false; onOpenExportOptions() },
+                            leading = { Icon(Icons.Outlined.IosShare, contentDescription = null, tint = p.sheetsGreen, modifier = Modifier.size(15.dp)) }
+                        )
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = p.divider)
+                    WsMenuItem(
+                        text = "Print Preview & Save",
+                        onClick = { showShareMenu = false; onPrint() },
+                        leading = { Icon(Icons.Outlined.Print, contentDescription = null, tint = p.textSecondary, modifier = Modifier.size(15.dp)) }
+                    )
+                }
+            }
             WsQatIconBtn(Icons.Outlined.Print, "Print", onClick = onPrint)
             WsQatIconBtn(Icons.Outlined.ChatBubbleOutline, "Comments", onClick = onComments)
 
@@ -340,6 +378,7 @@ private fun WsQatIconBtn(
     icon: ImageVector,
     desc: String,
     enabled: Boolean = true,
+    testTag: String? = null,
     onClick: () -> Unit
 ) {
     val p = LocalWsPalette.current
@@ -347,7 +386,8 @@ private fun WsQatIconBtn(
         modifier = Modifier
             .size(28.dp)
             .clip(RoundedCornerShape(6.dp))
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         Icon(
