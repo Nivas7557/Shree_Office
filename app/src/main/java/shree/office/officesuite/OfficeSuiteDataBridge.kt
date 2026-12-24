@@ -181,6 +181,7 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
         filterHeaderRow = filterHeaderRow.coerceAtLeast(0),
         filterColumn = filterCol,
         filterQuery = filterQuery.ifBlank { null },
+        filterSelectedValues = if (filterQuery.startsWith("IN:")) filterQuery.removePrefix("IN:").split("|||").filter { it.isNotEmpty() }.toSet() else null,
         advancedFilters = advancedFilters,
         slicerColumn = slicerCols.firstOrNull(),
         comments = notes,
@@ -307,8 +308,8 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
         }
         val borderStyle = when (st.borderMode) {
             WsBorderMode.THICK_BOX -> CellBorderStyle.THICK_BOX
-            WsBorderMode.BOTTOM -> CellBorderStyle.BOTTOM_DOUBLE
-            WsBorderMode.ALL, WsBorderMode.OUTSIDE -> CellBorderStyle.ALL
+            WsBorderMode.BOTTOM, WsBorderMode.DOUBLE_BOTTOM -> CellBorderStyle.BOTTOM_DOUBLE
+            WsBorderMode.ALL, WsBorderMode.OUTSIDE, WsBorderMode.TOP, WsBorderMode.LEFT, WsBorderMode.RIGHT, WsBorderMode.TOP_BOTTOM, WsBorderMode.TOP_DOUBLE_BOTTOM -> CellBorderStyle.ALL
             WsBorderMode.NONE -> if (st.borderAll) CellBorderStyle.ALL else CellBorderStyle.DEFAULT
         }
         val numFmt = when (st.numberFormat) {
@@ -426,7 +427,7 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
         },
         filterHeaderRow = filterHeaderRow.coerceAtLeast(0),
         filterCol = if (hasFilter) (filterColumn ?: 0) else null,
-        filterQuery = filterQuery.orEmpty(),
+        filterQuery = if (filterSelectedValues != null) ("IN:" + filterSelectedValues.joinToString("|||")) else filterQuery.orEmpty(),
         advancedFilters = advancedFilters,
         frozenRows = frozenRows,
         frozenCols = frozenCols,

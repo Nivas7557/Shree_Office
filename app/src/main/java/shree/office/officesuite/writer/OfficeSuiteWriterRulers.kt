@@ -207,15 +207,15 @@ fun WsHorizontalRuler(
                                 val rightIndScaled = (latestCanonW - latestMr - latestRightInd) * scale
 
                                 val candidates = listOf(
-                                    WsRulerHandle.FIRST_LINE_INDENT to (abs(touchDp - firstLineScaled) + if (touchYDp < 12f) 0f else 6f),
-                                    WsRulerHandle.HANGING_INDENT to (abs(touchDp - hangingScaled) + if (touchYDp in 10f..19f) 0f else 6f),
-                                    WsRulerHandle.LEFT_INDENT to (abs(touchDp - leftBaseScaled) + if (touchYDp > 17f) 0f else 6f),
+                                    WsRulerHandle.FIRST_LINE_INDENT to (abs(touchDp - firstLineScaled) + if (touchYDp < 14f) 0f else 6f),
+                                    WsRulerHandle.HANGING_INDENT to (abs(touchDp - hangingScaled) + if (touchYDp in 9f..21f) 0f else 6f),
+                                    WsRulerHandle.LEFT_INDENT to (abs(touchDp - leftBaseScaled) + if (touchYDp > 15f) 0f else 6f),
                                     WsRulerHandle.RIGHT_INDENT to abs(touchDp - rightIndScaled),
                                     WsRulerHandle.LEFT_MARGIN to (abs(touchDp - mlScaled) + 3f),
                                     WsRulerHandle.RIGHT_MARGIN to (abs(touchDp - mrEdgeScaled) + 3f)
                                 )
                                 val best = candidates.minByOrNull { it.second }
-                                dragging = if (best != null && best.second <= 26f) best.first else null
+                                dragging = if (best != null && best.second <= 36f) best.first else null
                                 activeHandle = dragging
                                 startMl = latestMl
                                 startMr = latestMr

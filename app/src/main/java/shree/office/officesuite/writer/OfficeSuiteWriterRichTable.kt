@@ -4,13 +4,22 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -124,7 +133,12 @@ internal fun WsDocTableBlock(
     uiState: DocsEditorUiState,
     modifier: Modifier = Modifier
 ) {
-    if (block.tableCells.isNotEmpty()) {
+    val isSelected = blockIndex == uiState.safeActiveBlockIndex
+    Column(modifier = modifier) {
+        if (isSelected && !uiState.doc.isReadOnly && !uiState.doc.hasLoadError) {
+            WsTableContextualToolsBar(block, blockIndex, uiState)
+        }
+        if (block.tableCells.isNotEmpty()) {
         WsRichMergedTableBlock(
             block = block,
             blockIndex = blockIndex,
@@ -146,6 +160,155 @@ internal fun WsDocTableBlock(
             uiState = uiState,
             modifier = modifier
         )
+    }
+    }
+}
+
+// English: Contextual desktop table tools bar for inserting/deleting rows & columns, styling, and deleting tables
+@Composable
+private fun WsTableContextualToolsBar(
+    block: DocBlock,
+    blockIndex: Int,
+    uiState: DocsEditorUiState
+) {
+    val p = LocalWsPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .shadow(2.dp, RoundedCornerShape(6.dp))
+            .background(p.elevatedBg, RoundedCornerShape(6.dp))
+            .border(0.5.dp, p.divider, RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        // Table Tools Title Badge
+        Row(
+            modifier = Modifier
+                .background(p.writerBlue.copy(alpha = 0.12f), RoundedCornerShape(4.dp))
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Table Tools",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = p.writerBlue
+            )
+        }
+
+        Box(Modifier.width(1.dp).height(16.dp).background(p.divider))
+
+        WsTableQuickActionChip("+ Row ↑") {
+            uiState.onMutateTable(blockIndex, "INSERT_ROW_ABOVE", 0, 0)
+        }
+        WsTableQuickActionChip("+ Row ↓") {
+            uiState.onMutateTable(blockIndex, "INSERT_ROW_BELOW", 0, 0)
+        }
+        WsTableQuickActionChip("+ Col ←") {
+            uiState.onMutateTable(blockIndex, "INSERT_COL_LEFT", 0, 0)
+        }
+        WsTableQuickActionChip("+ Col →") {
+            uiState.onMutateTable(blockIndex, "INSERT_COL_RIGHT", 0, 0)
+        }
+
+        Box(Modifier.width(1.dp).height(16.dp).background(p.divider))
+
+        WsTableQuickActionChip("− Row", isDestructive = true) {
+            uiState.onMutateTable(blockIndex, "DELETE_ROW", 0, 0)
+        }
+        WsTableQuickActionChip("− Col", isDestructive = true) {
+            uiState.onMutateTable(blockIndex, "DELETE_COL", 0, 0)
+        }
+
+        Box(Modifier.width(1.dp).height(16.dp).background(p.divider))
+
+        WsTableToggleChip(
+            label = "Header Row",
+            active = block.tableHeaderStyled
+        ) {
+            uiState.onMutateTable(blockIndex, "TOGGLE_HEADER", 0, 0)
+        }
+        WsTableToggleChip(
+            label = "Banded Rows",
+            active = block.tableBandedRows
+        ) {
+            uiState.onMutateTable(blockIndex, "TOGGLE_BANDED", 0, 0)
+        }
+
+        Box(Modifier.width(1.dp).height(16.dp).background(p.divider))
+
+        WsTableQuickActionChip("🗑 Delete Table", isDestructive = true) {
+            uiState.onMutateTable(blockIndex, "DELETE_TABLE", 0, 0)
+        }
+    }
+}
+
+// English: Sleek compact action chip button for table operations
+@Composable
+private fun WsTableQuickActionChip(
+    label: String,
+    isDestructive: Boolean = false,
+    onClick: () -> Unit
+) {
+    val p = LocalWsPalette.current
+    val tint = if (isDestructive) Color(0xFFDC2626) else p.textPrimary
+    val bg = if (isDestructive) Color(0xFFDC2626).copy(alpha = 0.08f) else p.inputBg
+    val borderCol = if (isDestructive) Color(0xFFDC2626).copy(alpha = 0.35f) else p.inputBorder
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(bg)
+            .border(0.5.dp, borderCol, RoundedCornerShape(4.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = tint
+        )
+    }
+}
+
+// English: Toggle chip for header and banded row states in Word tables
+@Composable
+private fun WsTableToggleChip(
+    label: String,
+    active: Boolean,
+    onToggle: () -> Unit
+) {
+    val p = LocalWsPalette.current
+    val bg = if (active) p.writerBlue.copy(alpha = 0.15f) else p.inputBg
+    val borderCol = if (active) p.writerBlue else p.inputBorder
+    val textCol = if (active) p.writerBlue else p.textPrimary
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(bg)
+            .border(0.5.dp, borderCol, RoundedCornerShape(4.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (active) {
+                Text("✓", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = textCol)
+            }
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                color = textCol
+            )
+        }
     }
 }
 

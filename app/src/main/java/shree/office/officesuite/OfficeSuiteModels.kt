@@ -90,7 +90,9 @@ enum class WsSheetViewMode {
 enum class WsHAlign { LEFT, CENTER, RIGHT }
 enum class WsVAlign { TOP, MIDDLE, BOTTOM }
 
-enum class WsBorderMode { NONE, ALL, OUTSIDE, THICK_BOX, BOTTOM }
+enum class WsBorderMode {
+    NONE, ALL, OUTSIDE, THICK_BOX, BOTTOM, TOP, LEFT, RIGHT, DOUBLE_BOTTOM, TOP_BOTTOM, TOP_DOUBLE_BOTTOM
+}
 
 enum class WsCondRuleType(val label: String) {
     HIGHLIGHT_GT("Greater Than"),
@@ -258,6 +260,7 @@ data class WsSheetData(
     val filterColumn: Int? = null,
     val filterValue: String? = null,
     val filterQuery: String? = null,
+    val filterSelectedValues: Set<String>? = null,
     val advancedFilters: List<shree.office.model.AdvancedFilterRule> = emptyList(),
     val slicerColumn: Int? = null,
     val comments: Map<String, String> = emptyMap(),
@@ -1040,7 +1043,9 @@ fun WsSheetData.deleteColAt(targetCol: Int): WsSheetData {
         checkboxes = nextChecks, validations = nextValidations, sparklines = nextSparklines,
         merged = nextMerged, hiddenCols = nextHiddenCols, groupedCols = nextGroupedCols,
         condRules = nextCondRules, formControls = nextFormControls, colWidthsDp = nextWidths,
-        filterColumn = nextFilterCol, slicerColumn = nextSlicerCol, pageSetup = nextPageSetup
+        filterColumn = nextFilterCol,
+        filterSelectedValues = if (nextFilterCol == null) null else filterSelectedValues,
+        slicerColumn = nextSlicerCol, pageSetup = nextPageSetup
     )
 }
 
@@ -1595,7 +1600,7 @@ fun WsSheetData.uniqueValuesInCol(col: Int, evaluated: Map<String, String>): Lis
     return rows.filter { it >= startRow }
         .mapNotNull { r -> (evaluated[wsCellKey(r, col)] ?: cells[wsCellKey(r, col)])?.trim()?.takeIf { it.isNotEmpty() } }
         .distinct()
-        .take(30)
+        .take(200)
 }
 
 fun wsFormatCleanNum(v: Double): String = formatCleanNum(v)

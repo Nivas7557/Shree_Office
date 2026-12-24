@@ -629,9 +629,8 @@ fun OfficeSuiteEditorHost(
                 }
 
                 // Allow bottom chrome to roll down smoothly in all sheet views (including Page Break View)
-                // and automatically hide whenever the user is dragging ranges, auto-fill, or break handles.
-                val bottomTabsVisible = activeSuite != WsSuiteApp.SHEETS ||
-                    (!sheetsBridge.isSheetDragging && sheetsBridge.bottomChromeVisible)
+                // governed stably by bottomChromeVisible without micro-drag layout jitter.
+                val bottomTabsVisible = activeSuite != WsSuiteApp.SHEETS || sheetsBridge.bottomChromeVisible
 
                 val bottomPanelConfig = LocalBottomPanelConfig.current
                 // Hide AutoSave Quick Access bar when keyboard is open (Undo/Redo/Search move next to Esc/Tab)

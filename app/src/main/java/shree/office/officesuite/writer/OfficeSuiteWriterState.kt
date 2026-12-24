@@ -50,6 +50,7 @@ data class DocsEditorUiState(
     val onOpenExportDialog: () -> Unit = {},
     val onUpdateBlockText: (Int, String) -> Unit = { _, _ -> },
     val onUpdateTableCell: (blockIdx: Int, row: Int, col: Int, value: String) -> Unit = { _, _, _, _ -> },
+    val onMutateTable: (blockIdx: Int, action: String, targetRow: Int, targetCol: Int) -> Unit = { _, _, _, _ -> },
     val onToggleChecklist: (Int) -> Unit = {},
     val onAddParagraphAfter: (Int) -> Unit = {},
     val onAddInkStroke: (InkStroke) -> Unit = {},

@@ -435,26 +435,28 @@ private fun WsSheetsRowHeaderCell(
                         isSelectedRow -> p.themeAccent
                         else -> p.gridTextSecondary
                     },
-                    modifier = Modifier.padding(start = if (showCollapseBadge || showExpandBadge) 10.dp else 0.dp)
+                    modifier = Modifier.padding(start = if (showCollapseBadge || showExpandBadge) 15.dp else 0.dp)
                 )
             }
 
+            // Desktop Excel-style elevated floating outline level toggle badge (zero overlap with row label)
             if (showCollapseBadge || showExpandBadge) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
+                        .padding(start = 2.dp)
                         .minimumInteractiveComponentSize()
                         .clickable { onRowAction("TOGGLE_GROUP_ROWS", r) }
-                        .padding(start = 1.dp)
                         .testTag("ws_row_group_toggle_$r"),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
                             .size(13.dp)
+                            .shadow(2.dp, RoundedCornerShape(3.dp))
                             .clip(RoundedCornerShape(3.dp))
-                            .background(if (showExpandBadge) p.themeAccent else p.surfaceBg)
-                            .border(0.9.dp, p.themeAccent, RoundedCornerShape(3.dp)),
+                            .background(if (showExpandBadge) p.themeAccent else p.elevatedBg)
+                            .border(1.dp, p.themeAccent, RoundedCornerShape(3.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1217,8 +1219,31 @@ private fun WsSheetsGridCellItem(
         isDependent -> Modifier.border(1.8.dp, Color(0xFFD97706))
         style?.borderMode == WsBorderMode.THICK_BOX -> Modifier.border(1.6.dp, p.gridTextPrimary)
         style?.borderMode == WsBorderMode.ALL || style?.borderAll == true -> Modifier.border(0.9.dp, p.gridTextPrimary.copy(alpha = 0.78f))
+        style?.borderMode == WsBorderMode.OUTSIDE -> Modifier.border(1.2.dp, p.gridTextPrimary)
         style?.borderMode == WsBorderMode.BOTTOM -> Modifier.drawBehind {
-            drawLine(p.gridTextPrimary, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2f)
+            drawLine(p.gridTextPrimary, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2.2f)
+        }
+        style?.borderMode == WsBorderMode.TOP -> Modifier.drawBehind {
+            drawLine(p.gridTextPrimary, Offset(0f, 1f), Offset(size.width, 1f), strokeWidth = 2.2f)
+        }
+        style?.borderMode == WsBorderMode.LEFT -> Modifier.drawBehind {
+            drawLine(p.gridTextPrimary, Offset(1f, 0f), Offset(1f, size.height), strokeWidth = 2.2f)
+        }
+        style?.borderMode == WsBorderMode.RIGHT -> Modifier.drawBehind {
+            drawLine(p.gridTextPrimary, Offset(size.width - 1f, 0f), Offset(size.width - 1f, size.height), strokeWidth = 2.2f)
+        }
+        style?.borderMode == WsBorderMode.DOUBLE_BOTTOM -> Modifier.drawBehind {
+            drawLine(p.gridTextPrimary, Offset(0f, size.height - 3.5f), Offset(size.width, size.height - 3.5f), strokeWidth = 1.4f)
+            drawLine(p.gridTextPrimary, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), strokeWidth = 1.4f)
+        }
+        style?.borderMode == WsBorderMode.TOP_BOTTOM -> Modifier.drawBehind {
+            drawLine(p.gridTextPrimary, Offset(0f, 1f), Offset(size.width, 1f), strokeWidth = 1.6f)
+            drawLine(p.gridTextPrimary, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 1.6f)
+        }
+        style?.borderMode == WsBorderMode.TOP_DOUBLE_BOTTOM -> Modifier.drawBehind {
+            drawLine(p.gridTextPrimary, Offset(0f, 1f), Offset(size.width, 1f), strokeWidth = 1.6f)
+            drawLine(p.gridTextPrimary, Offset(0f, size.height - 3.5f), Offset(size.width, size.height - 3.5f), strokeWidth = 1.4f)
+            drawLine(p.gridTextPrimary, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), strokeWidth = 1.4f)
         }
         sheet.showGridlines -> Modifier.border(0.5.dp, p.gridLine)
         else -> Modifier

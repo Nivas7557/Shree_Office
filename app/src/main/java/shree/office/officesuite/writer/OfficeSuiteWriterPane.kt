@@ -203,7 +203,82 @@ internal class WsWriterHostBridge(
             val rows = blk.tableRows.mapIndexed { ri, row ->
                 if (ri == r) row.mapIndexed { ci, cell -> if (ci == c) v else cell } else row
             }
-            list[blkIdx] = blk.copy(tableRows = rows)
+            val cells = blk.tableCells.mapIndexed { ri, row ->
+                if (ri == r) row.mapIndexed { ci, cell -> if (ci == c) cell.copy(text = v) else cell } else row
+            }
+            list[blkIdx] = blk.copy(tableRows = rows, tableCells = cells)
+            d.copy(blocks = list)
+        }
+    }
+    // English: Contextual table operations for Word tables (insert/delete rows/columns, table styles, delete table)
+    private val cbMutateTable: (Int, String, Int, Int) -> Unit = { blkIdx, action, targetRow, targetCol ->
+        mutateDoc { d ->
+            val list = d.blocks.toMutableList()
+            val blk = list.getOrNull(blkIdx) ?: return@mutateDoc d
+            val isRich = blk.tableCells.isNotEmpty()
+            val numRows = if (isRich) blk.tableCells.size else blk.tableRows.size
+            val numCols = if (isRich) (blk.tableCells.firstOrNull()?.size ?: 0) else (blk.tableRows.firstOrNull()?.size ?: 0)
+            if (numRows == 0 || numCols == 0) return@mutateDoc d
+
+            when (action) {
+                "INSERT_ROW_ABOVE", "INSERT_ROW_BELOW" -> {
+                    val insertIdx = if (action == "INSERT_ROW_ABOVE") targetRow.coerceIn(0, numRows) else (targetRow + 1).coerceIn(0, numRows)
+                    val newPlainRow = List(numCols) { "" }
+                    val newRichRow = List(numCols) { shree.office.model.DocTableCell(text = "") }
+                    val nextPlain = blk.tableRows.toMutableList().apply { add(insertIdx.coerceIn(0, size), newPlainRow) }
+                    val nextRich = if (isRich) blk.tableCells.toMutableList().apply { add(insertIdx.coerceIn(0, size), newRichRow) } else emptyList()
+                    list[blkIdx] = blk.copy(tableRows = nextPlain, tableCells = nextRich)
+                }
+                "INSERT_COL_LEFT", "INSERT_COL_RIGHT" -> {
+                    val insertIdx = if (action == "INSERT_COL_LEFT") targetCol.coerceIn(0, numCols) else (targetCol + 1).coerceIn(0, numCols)
+                    val nextPlain = blk.tableRows.map { r ->
+                        r.toMutableList().apply { add(insertIdx.coerceIn(0, size), "") }
+                    }
+                    val nextRich = if (isRich) {
+                        blk.tableCells.map { r ->
+                            r.toMutableList().apply { add(insertIdx.coerceIn(0, size), shree.office.model.DocTableCell(text = "")) }
+                        }
+                    } else emptyList()
+                    val nextColWidths = if (blk.tableColWidthsPct.isNotEmpty()) {
+                        val equalW = 100f / (numCols + 1)
+                        List(numCols + 1) { equalW }
+                    } else emptyList()
+                    list[blkIdx] = blk.copy(tableRows = nextPlain, tableCells = nextRich, tableColWidthsPct = nextColWidths)
+                }
+                "DELETE_ROW" -> {
+                    if (numRows <= 1) {
+                        list.removeAt(blkIdx)
+                    } else {
+                        val rDel = targetRow.coerceIn(0, numRows - 1)
+                        val nextPlain = blk.tableRows.filterIndexed { i, _ -> i != rDel }
+                        val nextRich = if (isRich) blk.tableCells.filterIndexed { i, _ -> i != rDel } else emptyList()
+                        list[blkIdx] = blk.copy(tableRows = nextPlain, tableCells = nextRich)
+                    }
+                }
+                "DELETE_COL" -> {
+                    if (numCols <= 1) {
+                        list.removeAt(blkIdx)
+                    } else {
+                        val cDel = targetCol.coerceIn(0, numCols - 1)
+                        val nextPlain = blk.tableRows.map { r -> r.filterIndexed { i, _ -> i != cDel } }
+                        val nextRich = if (isRich) blk.tableCells.map { r -> r.filterIndexed { i, _ -> i != cDel } } else emptyList()
+                        val nextColWidths = if (blk.tableColWidthsPct.isNotEmpty()) {
+                            val equalW = 100f / (numCols - 1)
+                            List(numCols - 1) { equalW }
+                        } else emptyList()
+                        list[blkIdx] = blk.copy(tableRows = nextPlain, tableCells = nextRich, tableColWidthsPct = nextColWidths)
+                    }
+                }
+                "DELETE_TABLE" -> {
+                    list.removeAt(blkIdx)
+                }
+                "TOGGLE_HEADER" -> {
+                    list[blkIdx] = blk.copy(tableHeaderStyled = !blk.tableHeaderStyled)
+                }
+                "TOGGLE_BANDED" -> {
+                    list[blkIdx] = blk.copy(tableBandedRows = !blk.tableBandedRows)
+                }
+            }
             d.copy(blocks = list)
         }
     }
@@ -706,6 +781,7 @@ internal class WsWriterHostBridge(
             onOpenExportDialog = onOpenExportDialog,
             onUpdateBlockText = cbUpdateBlockText,
             onUpdateTableCell = cbUpdateTableCell,
+            onMutateTable = cbMutateTable,
             onToggleChecklist = cbToggleChecklist,
             onAddParagraphAfter = cbAddParagraphAfter,
             onAddInkStroke = cbAddInkStroke,

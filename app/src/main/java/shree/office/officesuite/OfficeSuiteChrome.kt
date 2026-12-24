@@ -590,42 +590,55 @@ fun WsRibbonTabStrip(
                 modifier = Modifier.size(14.dp)
             )
         }
-        // Quick Top/Bottom Thumb-Zone Dock toggle button with 48dp hit target.
-        if (onToggleDock != null) {
-            Box(
+        // Compact right-aligned ribbon move and pin controls (leaves full room for main tabs)
+        if (onToggleDock != null || onTogglePin != null) {
+            Row(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(if (isBottomDocked) p.activeTabBg else Color.Transparent)
-                    .clickable(onClick = onToggleDock)
-                    .testTag("ws_ribbon_dock_btn"),
-                contentAlignment = Alignment.Center
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(p.inputBg.copy(alpha = 0.85f))
+                    .border(0.6.dp, p.inputBorder.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 2.dp, vertical = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(1.dp)
             ) {
-                Icon(
-                    imageVector = if (isBottomDocked) Icons.Outlined.VerticalAlignTop else Icons.Outlined.VerticalAlignBottom,
-                    contentDescription = if (isBottomDocked) "Dock ribbon to top" else "Dock ribbon to bottom",
-                    tint = if (isBottomDocked) p.textPrimary else p.textMuted,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
-        // Ribbon pin/unpin toggle button with 48dp hit target.
-        if (onTogglePin != null) {
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(if (isPinned) p.activeTabBg else Color.Transparent)
-                    .clickable(onClick = onTogglePin)
-                    .testTag("ws_ribbon_pin_btn"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.PushPin,
-                    contentDescription = if (isPinned) "Unpin ribbon (auto-hide)" else "Pin ribbon open",
-                    tint = if (isPinned) p.textPrimary else p.textMuted,
-                    modifier = Modifier.size(14.dp)
-                )
+                if (onToggleDock != null) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (isBottomDocked) p.activeTabBg else Color.Transparent)
+                            .clickable(onClick = onToggleDock)
+                            .testTag("ws_ribbon_dock_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isBottomDocked) Icons.Outlined.VerticalAlignTop else Icons.Outlined.VerticalAlignBottom,
+                            contentDescription = if (isBottomDocked) "Dock ribbon to top" else "Dock ribbon to bottom",
+                            tint = if (isBottomDocked) p.textPrimary else p.textMuted,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+                if (onTogglePin != null) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (isPinned) p.activeTabBg else Color.Transparent)
+                            .clickable(onClick = onTogglePin)
+                            .testTag("ws_ribbon_pin_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PushPin,
+                            contentDescription = if (isPinned) "Unpin ribbon (auto-hide)" else "Pin ribbon open",
+                            tint = if (isPinned) p.textPrimary else p.textMuted,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
             }
         }
     }

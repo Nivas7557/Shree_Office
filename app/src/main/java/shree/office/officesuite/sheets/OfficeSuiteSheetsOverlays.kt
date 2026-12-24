@@ -139,23 +139,23 @@ internal fun WsSheetsPageBreakHudStrip(
             .fillMaxWidth()
             .background(crystal.dockBg.copy(alpha = if (p.isDark) 0.78f else 0.14f))
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(7.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .background(pbAccent.copy(alpha = 0.16f))
-                .border(0.7.dp, pbAccent.copy(alpha = 0.45f), RoundedCornerShape(7.dp))
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .border(0.6.dp, pbAccent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(Icons.Outlined.InsertPageBreak, contentDescription = null, tint = pbAccent, modifier = Modifier.size(13.dp))
+            Icon(Icons.Outlined.InsertPageBreak, contentDescription = null, tint = pbAccent, modifier = Modifier.size(11.dp))
             Text(
                 text = "${breakPlan.totalPages} Pg • $printAreaLabel",
-                fontSize = 10.sp,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
                 color = pbText,
                 maxLines = 1
@@ -1006,8 +1006,14 @@ private fun Sheet2DEdgeAutoScrollEffect(
     val latestTargetY by rememberUpdatedState(targetGridYdp)
     val latestOnScrolled by rememberUpdatedState(onScrolled)
     LaunchedEffect(active, enableX, enableY, viewportWidthDp, viewportHeightDp) {
-        val edgeDp = 46f
-        val maxPxPerFrame = with(density) { 18.dp.toPx() }
+        // Early initiation: starts gentle scrolling from bottom 30%, top 22%, and sides 25% of viewport
+        val edgeBottomDp = (viewportHeightDp * 0.30f).coerceIn(80f, 220f)
+        val edgeTopDp = (viewportHeightDp * 0.22f).coerceIn(60f, 160f)
+        val edgeXdp = (viewportWidthDp * 0.25f).coerceIn(60f, 180f)
+
+        val minPxPerFrame = with(density) { 2.5.dp.toPx() }
+        val maxPxPerFrame = with(density) { 32.dp.toPx() }
+
         while (true) {
             withFrameNanos { }
             val viewLeft = with(density) { hScroll.value.toDp().value }
@@ -1020,27 +1026,28 @@ private fun Sheet2DEdgeAutoScrollEffect(
             if (enableX) {
                 val distRight = viewRight - latestTargetX
                 val distLeft = latestTargetX - viewLeft
-                if (distRight < edgeDp) {
-                    val ratio = ((edgeDp - distRight) / edgeDp).coerceIn(0f, 1.4f)
-                    dx = maxPxPerFrame * ratio.pow(1.35f)
-                } else if (distLeft < edgeDp) {
-                    val ratio = ((edgeDp - distLeft) / edgeDp).coerceIn(0f, 1.4f)
-                    dx = -maxPxPerFrame * ratio.pow(1.35f)
+                if (distRight < edgeXdp) {
+                    val ratio = ((edgeXdp - distRight) / edgeXdp).coerceIn(0f, 2.5f)
+                    dx = minPxPerFrame + (maxPxPerFrame - minPxPerFrame) * ratio.pow(1.5f)
+                } else if (distLeft < edgeXdp) {
+                    val ratio = ((edgeXdp - distLeft) / edgeXdp).coerceIn(0f, 2.5f)
+                    dx = -(minPxPerFrame + (maxPxPerFrame - minPxPerFrame) * ratio.pow(1.5f))
                 }
             }
             if (enableY) {
                 val distBot = viewBottom - latestTargetY
                 val distTop = latestTargetY - viewTop
-                if (distBot < edgeDp) {
-                    val ratio = ((edgeDp - distBot) / edgeDp).coerceIn(0f, 1.4f)
-                    dy = maxPxPerFrame * ratio.pow(1.35f)
-                } else if (distTop < edgeDp) {
-                    val ratio = ((edgeDp - distTop) / edgeDp).coerceIn(0f, 1.4f)
-                    dy = -maxPxPerFrame * ratio.pow(1.35f)
+                if (distBot < edgeBottomDp) {
+                    // Early bottom 30% zone: starts gentle and accelerates rapidly as hand goes lower
+                    val ratio = ((edgeBottomDp - distBot) / edgeBottomDp).coerceIn(0f, 2.8f)
+                    dy = minPxPerFrame + (maxPxPerFrame - minPxPerFrame) * ratio.pow(1.5f)
+                } else if (distTop < edgeTopDp) {
+                    val ratio = ((edgeTopDp - distTop) / edgeTopDp).coerceIn(0f, 2.8f)
+                    dy = -(minPxPerFrame + (maxPxPerFrame - minPxPerFrame) * ratio.pow(1.5f))
                 }
             }
-            val scrolledX = if (abs(dx) > 0.25f) hScroll.scrollBy(dx) else 0f
-            val scrolledY = if (abs(dy) > 0.25f) vScroll.scrollBy(dy) else 0f
+            val scrolledX = if (abs(dx) > 0.2f) hScroll.scrollBy(dx) else 0f
+            val scrolledY = if (abs(dy) > 0.2f) vScroll.scrollBy(dy) else 0f
             if (abs(scrolledX) > 0.1f || abs(scrolledY) > 0.1f) {
                 latestOnScrolled()
             }

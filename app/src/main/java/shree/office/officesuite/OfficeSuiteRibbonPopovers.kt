@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -196,14 +199,27 @@ fun WsBorderPopover(
     onPick: (WsBorderMode) -> Unit
 ) {
     val p = LocalWsPalette.current
-    Column(modifier = Modifier.width(196.dp).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+    Column(
+        modifier = Modifier
+            .width(216.dp)
+            .heightIn(max = 320.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
         WsPopoverHeader("Borders")
         val items = listOf(
             WsBorderMode.BOTTOM to "Bottom Border",
+            WsBorderMode.TOP to "Top Border",
+            WsBorderMode.LEFT to "Left Border",
+            WsBorderMode.RIGHT to "Right Border",
             WsBorderMode.NONE to "No Border",
             WsBorderMode.ALL to "All Borders",
             WsBorderMode.OUTSIDE to "Outside Borders",
-            WsBorderMode.THICK_BOX to "Thick Box Border"
+            WsBorderMode.THICK_BOX to "Thick Box Border",
+            WsBorderMode.DOUBLE_BOTTOM to "Bottom Double Border",
+            WsBorderMode.TOP_BOTTOM to "Top and Bottom Border",
+            WsBorderMode.TOP_DOUBLE_BOTTOM to "Top and Double Bottom Border"
         )
         items.forEach { (mode, lbl) ->
             val sel = currentMode == mode
@@ -232,7 +248,23 @@ fun WsBorderPopover(
                         }
                         WsBorderMode.OUTSIDE -> drawRect(strokeColor, style = Stroke(2.2f))
                         WsBorderMode.THICK_BOX -> drawRect(strokeColor, style = Stroke(3.6f))
+                        WsBorderMode.TOP -> drawLine(strokeColor, Offset(0f, 0f), Offset(size.width, 0f), 2.8f)
                         WsBorderMode.BOTTOM -> drawLine(strokeColor, Offset(0f, size.height), Offset(size.width, size.height), 2.8f)
+                        WsBorderMode.LEFT -> drawLine(strokeColor, Offset(0f, 0f), Offset(0f, size.height), 2.8f)
+                        WsBorderMode.RIGHT -> drawLine(strokeColor, Offset(size.width, 0f), Offset(size.width, size.height), 2.8f)
+                        WsBorderMode.DOUBLE_BOTTOM -> {
+                            drawLine(strokeColor, Offset(0f, size.height - 2.5f), Offset(size.width, size.height - 2.5f), 1.4f)
+                            drawLine(strokeColor, Offset(0f, size.height), Offset(size.width, size.height), 1.4f)
+                        }
+                        WsBorderMode.TOP_BOTTOM -> {
+                            drawLine(strokeColor, Offset(0f, 0f), Offset(size.width, 0f), 2f)
+                            drawLine(strokeColor, Offset(0f, size.height), Offset(size.width, size.height), 2f)
+                        }
+                        WsBorderMode.TOP_DOUBLE_BOTTOM -> {
+                            drawLine(strokeColor, Offset(0f, 0f), Offset(size.width, 0f), 2f)
+                            drawLine(strokeColor, Offset(0f, size.height - 2.5f), Offset(size.width, size.height - 2.5f), 1.4f)
+                            drawLine(strokeColor, Offset(0f, size.height), Offset(size.width, size.height), 1.4f)
+                        }
                         WsBorderMode.NONE -> {
                             drawLine(Color(0xFFDC2626), Offset(2f, 2f), Offset(size.width - 2f, size.height - 2f), 1.6f)
                         }

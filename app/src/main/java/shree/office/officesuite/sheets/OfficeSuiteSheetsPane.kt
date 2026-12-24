@@ -773,7 +773,14 @@ private fun WsSheetsGridSection(
                 }
             },
             onSetFilter = { col, value ->
-                bridge.mutateSheet { it.copy(filterColumn = col, filterValue = value, filterQuery = null) }
+                bridge.mutateSheet { it.copy(filterColumn = col, filterValue = value, filterSelectedValues = null, filterQuery = null) }
+            },
+            onSetMultiFilter = { col, values ->
+                if (col == null || values == null) {
+                    bridge.mutateSheet { it.copy(filterColumn = null, filterValue = null, filterSelectedValues = null, filterQuery = null) }
+                } else {
+                    bridge.mutateSheet { it.copy(hasFilter = true, filterColumn = col, filterValue = null, filterSelectedValues = values, filterQuery = "IN:" + values.joinToString("|||")) }
+                }
             },
             onAddInkStroke = { stroke -> if (bridge.onGuardEditable()) bridge.mutateSheet { it.copy(strokes = it.strokes + stroke) } },
             onEraseNear = { pos: Offset ->
@@ -1421,25 +1428,20 @@ private fun WsSheetsSelectionBarSection(bridge: WsSheetsHostBridge) {
 private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
     val sheets = bridge.sheets
     val p = bridge.palette
-    // Roll down bottom tabs in ALL view modes (including Page Break View) whenever user collapses
-    // the dock or actively drags cell ranges, Smart Auto-Fill, internal breaks, or print area edges.
-    val showSheetTabs = !bridge.isSheetDragging && (bridge.isImeOpen || bridge.bottomChromeVisible)
-    val showStatusBar = !bridge.isSheetDragging || bridge.isImeOpen
+    // Smooth, unified ribbon roll-down governed smoothly by bottomChromeVisible / IME state
+    // (Prevents jarring multi-element layout thrashing / recreation during drags)
+    val isBottomDockExpanded = bridge.isImeOpen || bridge.bottomChromeVisible
 
-    // Single thick ribbon-style roll-down toggle strip: tap or swipe down/up to collapse/expand bottom deck
+    // Single sleek ribbon roll-down pull handle: tap or swipe to smoothly fold/unfold bottom deck
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(20.dp)
+            .height(16.dp)
             .background(p.inputBg.copy(alpha = 0.94f))
-            .border(width = 0.5.dp, color = p.inputBorder.copy(alpha = 0.72f))
+            .border(width = 0.5.dp, color = p.inputBorder.copy(alpha = 0.65f))
             .testTag("bottom_dock_rolldown_handle")
             .semantics {
-                contentDescription = if (bridge.bottomChromeVisible) {
-                    "Collapse bottom toolbar"
-                } else {
-                    "Expand bottom toolbar"
-                }
+                contentDescription = if (bridge.bottomChromeVisible) "Collapse bottom deck" else "Expand bottom deck"
             }
             .clickable { bridge.bottomChromeVisible = !bridge.bottomChromeVisible }
             .pointerInput(Unit) {
@@ -1449,10 +1451,10 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
                         accumulatedDrag += dragAmount
-                        if (accumulatedDrag > 18f && bridge.bottomChromeVisible) {
+                        if (accumulatedDrag > 14f && bridge.bottomChromeVisible) {
                             bridge.bottomChromeVisible = false
                             accumulatedDrag = 0f
-                        } else if (accumulatedDrag < -18f && !bridge.bottomChromeVisible) {
+                        } else if (accumulatedDrag < -14f && !bridge.bottomChromeVisible) {
                             bridge.bottomChromeVisible = true
                             accumulatedDrag = 0f
                         }
@@ -1463,161 +1465,154 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
     ) {
         Box(
             modifier = Modifier
-                .width(if (bridge.isSheetDragging) 56.dp else 44.dp)
-                .height(4.5.dp)
+                .width(42.dp)
+                .height(4.dp)
                 .clip(RoundedCornerShape(50))
                 .background(
-                    if (bridge.isSheetDragging || !bridge.bottomChromeVisible) {
-                        p.themeAccent.copy(alpha = 0.85f)
-                    } else {
-                        p.textSecondary.copy(alpha = 0.55f)
-                    }
+                    if (!bridge.bottomChromeVisible) p.themeAccent.copy(alpha = 0.85f)
+                    else p.textSecondary.copy(alpha = 0.45f)
                 )
         )
     }
 
+    // Unified single animated visibility wrapper prevents layout jitter & multiple competing layout resizes
     androidx.compose.animation.AnimatedVisibility(
-        visible = showSheetTabs,
-        enter = androidx.compose.animation.expandVertically(tween(190, easing = MotionTokens.FluidDecelEasing)) + fadeIn(tween(160)),
-        exit = androidx.compose.animation.shrinkVertically(tween(165, easing = MotionTokens.FluidExitEasing)) + fadeOut(tween(130))
+        visible = isBottomDockExpanded,
+        enter = androidx.compose.animation.expandVertically(tween(210, easing = MotionTokens.FluidDecelEasing)) + fadeIn(tween(180)),
+        exit = androidx.compose.animation.shrinkVertically(tween(190, easing = MotionTokens.FluidExitEasing)) + fadeOut(tween(140))
     ) {
-        WsSheetTabStrip(
-            sheets = sheets,
-            activeIndex = bridge.activeSheetIndex,
-            onSelectSheet = bridge::selectSheetTab,
-            onAddSheet = {
-                bridge.onCommitPendingCell()
-                val nextNum = sheets.size + 1
-                sheets.add(WsSheetData("s_$nextNum", "Sheet$nextNum"))
-                bridge.onSetActiveSheetIndex(sheets.lastIndex)
-                bridge.formulaOriginSheetIndex = sheets.lastIndex
-                bridge.onSetSelectedRowRange(null)
-                bridge.onSetSelectedColRange(null)
-                bridge.onSetSelectedCellRange(null)
-                bridge.onSetSelectAll(false)
-                bridge.onSetFormulaText("")
-                bridge.onPushWorkbook()
-            },
-            onRenameSheet = bridge.onOpenRenameSheetDialog,
-            onDuplicateSheet = { idx ->
-                val src = sheets[idx]
-                sheets.add(src.copy(id = "dup_${System.currentTimeMillis()}", name = "${src.name} Copy"))
-                bridge.onSetActiveSheetIndex(sheets.lastIndex)
-                bridge.formulaOriginSheetIndex = sheets.lastIndex
-                bridge.onPushWorkbook()
-            },
-            onDeleteSheet = { idx ->
-                if (sheets.size > 1) {
-                    sheets.removeAt(idx)
-                    val safeIdx = idx.coerceAtMost(sheets.lastIndex)
-                    bridge.onSetActiveSheetIndex(safeIdx)
-                    bridge.formulaOriginSheetIndex = safeIdx
+        Column(modifier = Modifier.fillMaxWidth()) {
+            WsSheetTabStrip(
+                sheets = sheets,
+                activeIndex = bridge.activeSheetIndex,
+                onSelectSheet = bridge::selectSheetTab,
+                onAddSheet = {
+                    bridge.onCommitPendingCell()
+                    val nextNum = sheets.size + 1
+                    sheets.add(WsSheetData("s_$nextNum", "Sheet$nextNum"))
+                    bridge.onSetActiveSheetIndex(sheets.lastIndex)
+                    bridge.formulaOriginSheetIndex = sheets.lastIndex
+                    bridge.onSetSelectedRowRange(null)
+                    bridge.onSetSelectedColRange(null)
+                    bridge.onSetSelectedCellRange(null)
+                    bridge.onSetSelectAll(false)
+                    bridge.onSetFormulaText("")
                     bridge.onPushWorkbook()
-                }
-            },
-            onSetSheetTabColor = { idx, hex ->
-                sheets[idx] = sheets[idx].copy(tabColorHex = hex)
-                bridge.onPushWorkbook()
-                bridge.onToast(if (hex == null) "Tab color reset" else "Tab color updated")
-            },
-            onMoveSheet = { fromIdx, toIdx ->
-                if (fromIdx in sheets.indices && toIdx in sheets.indices && fromIdx != toIdx) {
-                    val curId = sheets[bridge.activeSheetIndex].id
-                    val moved = sheets.removeAt(fromIdx)
-                    sheets.add(toIdx, moved)
-                    val nextIdx = sheets.indexOfFirst { it.id == curId }.coerceAtLeast(0)
-                    bridge.onSetActiveSheetIndex(nextIdx)
-                    bridge.formulaOriginSheetIndex = nextIdx
+                },
+                onRenameSheet = bridge.onOpenRenameSheetDialog,
+                onDuplicateSheet = { idx ->
+                    val src = sheets[idx]
+                    sheets.add(src.copy(id = "dup_${System.currentTimeMillis()}", name = "${src.name} Copy"))
+                    bridge.onSetActiveSheetIndex(sheets.lastIndex)
+                    bridge.formulaOriginSheetIndex = sheets.lastIndex
                     bridge.onPushWorkbook()
+                },
+                onDeleteSheet = { idx ->
+                    if (sheets.size > 1) {
+                        sheets.removeAt(idx)
+                        val safeIdx = idx.coerceAtMost(sheets.lastIndex)
+                        bridge.onSetActiveSheetIndex(safeIdx)
+                        bridge.formulaOriginSheetIndex = safeIdx
+                        bridge.onPushWorkbook()
+                    }
+                },
+                onSetSheetTabColor = { idx, hex ->
+                    sheets[idx] = sheets[idx].copy(tabColorHex = hex)
+                    bridge.onPushWorkbook()
+                    bridge.onToast(if (hex == null) "Tab color reset" else "Tab color updated")
+                },
+                onMoveSheet = { fromIdx, toIdx ->
+                    if (fromIdx in sheets.indices && toIdx in sheets.indices && fromIdx != toIdx) {
+                        val curId = sheets[bridge.activeSheetIndex].id
+                        val moved = sheets.removeAt(fromIdx)
+                        sheets.add(toIdx, moved)
+                        val nextIdx = sheets.indexOfFirst { it.id == curId }.coerceAtLeast(0)
+                        bridge.onSetActiveSheetIndex(nextIdx)
+                        bridge.formulaOriginSheetIndex = nextIdx
+                        bridge.onPushWorkbook()
+                    }
+                }
+            )
+
+            val showDesktopShortcutStrip = bridge.stickyAlt
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showDesktopShortcutStrip,
+                enter = androidx.compose.animation.expandVertically(tween(150)) + fadeIn(tween(120)),
+                exit = androidx.compose.animation.shrinkVertically(tween(130)) + fadeOut(tween(100))
+            ) {
+                WsDesktopShortcutStrip(bridge = bridge)
+            }
+
+            // Isolate edit-key visibility and status text checks via derivedStateOf so sheet tabs don't recompose on every cell tap
+            val sheetsShowEditKeys by remember(bridge) {
+                derivedStateOf {
+                    val editingAny = bridge.isInlineEditing || bridge.isFormulaBarFocused
+                    val origCellVal = if (editingAny) {
+                        bridge.sheets.getOrElse(bridge.originSheetIndex) { bridge.currentSheet }.cells[bridge.editingTargetKey].orEmpty()
+                    } else {
+                        bridge.currentSheet.cells[bridge.selectedKey].orEmpty()
+                    }
+                    editingAny ||
+                        bridge.isImeOpen ||
+                        bridge.formulaText != origCellVal ||
+                        bridge.selectedRowRange != null ||
+                        bridge.selectedColRange != null ||
+                        bridge.selectedCellRange != null ||
+                        bridge.selectAll ||
+                        bridge.sheetFormatPainterStyle != null ||
+                        bridge.isSheetContextMenuOpen ||
+                        bridge.stickyAlt
                 }
             }
-        )
-    }
+            val liveStatus by remember(bridge) { derivedStateOf { bridge.liveSelectionStatus } }
 
-    val showDesktopShortcutStrip = bridge.stickyAlt
-    androidx.compose.animation.AnimatedVisibility(
-        visible = showDesktopShortcutStrip,
-        enter = androidx.compose.animation.expandVertically(tween(150)) + fadeIn(tween(120)),
-        exit = androidx.compose.animation.shrinkVertically(tween(130)) + fadeOut(tween(100))
-    ) {
-        WsDesktopShortcutStrip(bridge = bridge)
-    }
-
-    // Isolate edit-key visibility and status text checks via derivedStateOf so sheet tabs don't recompose on every cell tap
-    val sheetsShowEditKeys by remember(bridge) {
-        derivedStateOf {
-            val editingAny = bridge.isInlineEditing || bridge.isFormulaBarFocused
-            val origCellVal = if (editingAny) {
-                bridge.sheets.getOrElse(bridge.originSheetIndex) { bridge.currentSheet }.cells[bridge.editingTargetKey].orEmpty()
-            } else {
-                bridge.currentSheet.cells[bridge.selectedKey].orEmpty()
-            }
-            editingAny ||
-                bridge.isImeOpen ||
-                bridge.formulaText != origCellVal ||
-                bridge.selectedRowRange != null ||
-                bridge.selectedColRange != null ||
-                bridge.selectedCellRange != null ||
-                bridge.selectAll ||
-                bridge.sheetFormatPainterStyle != null ||
-                bridge.isSheetContextMenuOpen ||
-                bridge.stickyAlt
-        }
-    }
-    val liveStatus by remember(bridge) { derivedStateOf { bridge.liveSelectionStatus } }
-
-    val isSingleCellActive by remember(bridge) {
-        derivedStateOf {
-            !bridge.selectAll &&
-                bridge.selectedRowRange == null &&
-                bridge.selectedColRange == null &&
-                (bridge.selectedCellRange == null || bridge.selectedCellRange?.isSingleCell == true)
-        }
-    }
-
-    // Smoothly roll down status bar as well during active drag so 2D edge auto-scrolling has max vertical room
-    androidx.compose.animation.AnimatedVisibility(
-        visible = showStatusBar,
-        enter = androidx.compose.animation.expandVertically(tween(190, easing = MotionTokens.FluidDecelEasing)) + fadeIn(tween(160)),
-        exit = androidx.compose.animation.shrinkVertically(tween(165, easing = MotionTokens.FluidExitEasing)) + fadeOut(tween(130))
-    ) {
-        WsStatusBar(
-            statusText = liveStatus,
-            viewMode = bridge.viewMode,
-            zoomPercent = bridge.zoomPercent,
-            onSetViewMode = bridge.onSetViewMode,
-            onZoomChange = bridge.onSetZoomPercent,
-            showEditKeys = sheetsShowEditKeys,
-            onEscKey = bridge.onPerformEscKey,
-            onTabKey = bridge.onPerformTabKey,
-            showModifierKeys = true,
-            altActive = bridge.stickyAlt,
-            onToggleAlt = bridge.onToggleStickyAlt,
-            showImeActions = bridge.isImeOpen,
-            canUndo = bridge.canUndo,
-            canRedo = bridge.canRedo,
-            onUndo = bridge.onUndoAction,
-            onRedo = bridge.onRedoAction,
-            onSearch = bridge.onSearchAction,
-            openTabsCount = bridge.openTabsCount,
-            onOpenTabsDrawer = bridge.onOpenTabsDrawer,
-            isBottomChromeHidden = !showSheetTabs,
-            onRevealBottomChrome = { bridge.bottomChromeVisible = true },
-            showKeyboardToggle = isSingleCellActive,
-            isKeyboardOpen = bridge.isImeOpen,
-            onToggleKeyboard = {
-                if (bridge.isImeOpen) {
-                    bridge.keyboard?.hide()
-                    bridge.focusManager.clearFocus()
-                } else if (bridge.onGuardEditable()) {
-                    bridge.editingTargetRow = bridge.selectedRow
-                    bridge.editingTargetCol = bridge.selectedCol
-                    bridge.onSetIsFormulaBarFocused(false)
-                    bridge.onSetIsInlineEditing(true)
-                    bridge.keyboard?.show()
+            val isSingleCellActive by remember(bridge) {
+                derivedStateOf {
+                    !bridge.selectAll &&
+                        bridge.selectedRowRange == null &&
+                        bridge.selectedColRange == null &&
+                        (bridge.selectedCellRange == null || bridge.selectedCellRange?.isSingleCell == true)
                 }
             }
-        )
+
+            WsStatusBar(
+                statusText = liveStatus,
+                viewMode = bridge.viewMode,
+                zoomPercent = bridge.zoomPercent,
+                onSetViewMode = bridge.onSetViewMode,
+                onZoomChange = bridge.onSetZoomPercent,
+                showEditKeys = sheetsShowEditKeys,
+                onEscKey = bridge.onPerformEscKey,
+                onTabKey = bridge.onPerformTabKey,
+                showModifierKeys = true,
+                altActive = bridge.stickyAlt,
+                onToggleAlt = bridge.onToggleStickyAlt,
+                showImeActions = bridge.isImeOpen,
+                canUndo = bridge.canUndo,
+                canRedo = bridge.canRedo,
+                onUndo = bridge.onUndoAction,
+                onRedo = bridge.onRedoAction,
+                onSearch = bridge.onSearchAction,
+                openTabsCount = bridge.openTabsCount,
+                onOpenTabsDrawer = bridge.onOpenTabsDrawer,
+                isBottomChromeHidden = !bridge.bottomChromeVisible,
+                onRevealBottomChrome = { bridge.bottomChromeVisible = true },
+                showKeyboardToggle = isSingleCellActive,
+                isKeyboardOpen = bridge.isImeOpen,
+                onToggleKeyboard = {
+                    if (bridge.isImeOpen) {
+                        bridge.keyboard?.hide()
+                        bridge.focusManager.clearFocus()
+                    } else if (bridge.onGuardEditable()) {
+                        bridge.editingTargetRow = bridge.selectedRow
+                        bridge.editingTargetCol = bridge.selectedCol
+                        bridge.onSetIsFormulaBarFocused(false)
+                        bridge.onSetIsInlineEditing(true)
+                        bridge.keyboard?.show()
+                    }
+                }
+            )
+        }
     }
 }
 

@@ -258,8 +258,8 @@ fun WsFormulaBar(
             val isCrossSheetAddr = cellAddress.contains('!')
             Row(
                 modifier = Modifier
-                    .widthIn(min = 56.dp, max = if (isCrossSheetAddr) 104.dp else 72.dp)
-                    .height(28.dp)
+                    .widthIn(min = 54.dp, max = if (isCrossSheetAddr) 100.dp else 68.dp)
+                    .height(26.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (isOffscreenEditing || isCrossSheetAddr) p.activeTabBg else p.inputBg)
                     .border(
@@ -271,21 +271,21 @@ fun WsFormulaBar(
                         if (isOffscreenEditing && onScrollToActiveCell != null) onScrollToActiveCell()
                         else if (onJumpToCell != null) showJumpDialog = true
                     }
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = 5.dp)
                     .testTag("ws_name_box"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     cellAddress,
-                    fontSize = if (isCrossSheetAddr) 10.5.sp else 11.5.sp,
+                    fontSize = if (isCrossSheetAddr) 10.sp else 11.sp,
                     color = if (isOffscreenEditing || isCrossSheetAddr) p.themeAccent else p.textPrimary,
                     fontWeight = if (isOffscreenEditing || isCrossSheetAddr) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(13.dp))
+                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(12.dp))
             }
 
             // Tightly packed action icon cluster while preserving 48.dp interactive touch bounds
@@ -309,7 +309,8 @@ fun WsFormulaBar(
                                     val newText = formulaText + ")"
                                     onFormulaChange(newText)
                                     onCursorPosChange?.invoke(newText.length)
-                                },
+                                }
+                                .padding(horizontal = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(")", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.themeAccent)
@@ -326,15 +327,15 @@ fun WsFormulaBar(
                     Modifier.minimumInteractiveComponentSize().size(26.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onInsertFx),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("fx", fontSize = 13.sp, fontStyle = FontStyle.Italic, fontFamily = FontFamily.Serif, color = p.textSecondary)
+                    Text("fx", fontSize = 12.5.sp, fontStyle = FontStyle.Italic, fontFamily = FontFamily.Serif, color = p.textSecondary)
                 }
             }
 
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(vertical = if (isExpandedBox) 3.dp else 1.dp)
-                    .heightIn(min = 28.dp, max = if (isExpandedBox) 68.dp else 30.dp)
+                    .padding(vertical = 0.dp)
+                    .heightIn(min = 26.dp, max = if (isExpandedBox) 62.dp else 28.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(p.inputBg)
                     .border(
@@ -343,7 +344,7 @@ fun WsFormulaBar(
                         shape = RoundedCornerShape(6.dp)
                     )
                     .then(if (isExpandedBox) Modifier.verticalScroll(expandScrollState) else Modifier)
-                    .padding(horizontal = 8.dp, vertical = if (isExpandedBox) 5.dp else 4.dp),
+                    .padding(horizontal = 7.dp, vertical = if (isExpandedBox) 3.dp else 2.dp),
                 contentAlignment = if (isExpandedBox) Alignment.TopStart else Alignment.CenterStart
             ) {
                 val refHighlights = remember(formulaText) { extractFormulaRefHighlights(formulaText) }
@@ -576,73 +577,123 @@ internal fun WsFormulaFloatingOverlay(
             }
         }
 
-        // 2. Non-interactive max-transparency active function syntax tip (all touches pass straight through to grid cells)
+        // 2. Google Sheets-style solid, high-readability floating active function guide & syntax card
         AnimatedVisibility(
             visible = showSyntax,
-            enter = fadeIn() + slideInVertically { -it / 4 },
-            exit = fadeOut() + slideOutVertically { -it / 4 }
+            enter = fadeIn() + slideInVertically { -it / 3 },
+            exit = fadeOut() + slideOutVertically { -it / 3 }
         ) {
             activeCall?.let { call ->
                 val syntaxAnnotated = remember(call, contrastInk, contrastGreen) {
                     buildFormulaSyntaxAnnotatedString(
                         call = call,
-                        baseColor = contrastInk,
-                        activeColor = contrastGreen,
-                        activeBgColor = contrastGreen.copy(alpha = 0.22f)
+                        baseColor = p.textPrimary,
+                        activeColor = Color(0xFF059669),
+                        activeBgColor = Color(0xFF10B981).copy(alpha = 0.18f)
                     )
                 }
+                val activeArgLabel = call.argLabels.getOrNull(call.activeArgIndex)
                 Column(
                     modifier = Modifier
-                        .widthIn(max = 330.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(p.gridBg.copy(alpha = 0.34f))
-                        .border(0.95.dp, contrastGreen.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .widthIn(min = 260.dp, max = 340.dp)
+                        .shadow(6.dp, RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(p.elevatedBg)
+                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.65f), RoundedCornerShape(9.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
                         .testTag("ws_formula_syntax_hint"),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    // Header row: Function badge, category, live preview
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = syntaxAnnotated,
-                            style = TextStyle(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                shadow = textHalo
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF059669))
+                                    .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                            ) {
+                                Text(
+                                    text = call.info.name,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White
+                                )
+                            }
+                            Text(
+                                text = call.info.category,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = p.textSecondary
+                            )
+                        }
                         if (!livePreviewValue.isNullOrBlank()) {
                             Text(
                                 text = "= $livePreviewValue",
-                                style = TextStyle(
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = contrastGreen,
-                                    shadow = textHalo
-                                ),
-                                maxLines = 1,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF059669),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(contrastGreen.copy(alpha = 0.16f))
-                                    .border(0.7.dp, contrastGreen.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                                    .border(0.6.dp, Color(0xFF10B981).copy(alpha = 0.5f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+
+                    // Syntax line with active argument highlighted
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(p.inputBg)
+                            .border(0.6.dp, p.inputBorder, RoundedCornerShape(5.dp))
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = syntaxAnnotated,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Active argument guide & description
+                    if (!activeArgLabel.isNullOrBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Argument ${(call.activeArgIndex + 1)}:",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF059669)
+                            )
+                            Text(
+                                text = activeArgLabel,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.textPrimary
                             )
                         }
                     }
                     Text(
                         text = call.info.description,
-                        style = TextStyle(
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = contrastMuted,
-                            shadow = textHalo
-                        ),
-                        maxLines = 1,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = p.textSecondary,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

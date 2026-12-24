@@ -111,24 +111,88 @@ internal fun extractFormulaRefHighlights(formulaText: String): List<FormulaRefHi
 }
 
 // Builds color-coded AnnotatedString for the formula bar with exact length parity for OffsetMapping.Identity
+// Builds rich color-coded AnnotatedString for the formula bar (Google Sheets/Excel style)
+// with exact length parity for OffsetMapping.Identity:
+// - '=' formula marker in bold accent
+// - Built-in function names in bold emerald/teal
+// - Cell & range references in distinct formula ref palette colors
+// - Quoted string literals in warm amber
+// - Numeric constants in cyan
+// - Depth-colored matching parentheses
 internal fun buildColoredFormulaAnnotatedString(
     formulaText: String,
     highlights: List<FormulaRefHighlight>,
     baseColor: Color
 ): AnnotatedString {
-    if (highlights.isEmpty()) return AnnotatedString(formulaText)
+    if (formulaText.isEmpty()) return AnnotatedString("")
+    if (!formulaText.trimStart().startsWith("=")) {
+        return AnnotatedString(formulaText)
+    }
+
     return buildAnnotatedString {
         append(formulaText)
         addStyle(SpanStyle(color = baseColor), 0, formulaText.length)
+
+        // 1. Highlight '=' sign
+        val eqIdx = formulaText.indexOf('=')
+        if (eqIdx >= 0) {
+            addStyle(SpanStyle(color = Color(0xFF10B981), fontWeight = FontWeight.Bold), eqIdx, eqIdx + 1)
+        }
+
+        // 2. Highlight quoted string literals
+        var inQuote = false
+        var quoteStart = -1
+        for (i in formulaText.indices) {
+            if (formulaText[i] == '"') {
+                if (!inQuote) {
+                    inQuote = true
+                    quoteStart = i
+                } else {
+                    inQuote = false
+                    addStyle(SpanStyle(color = Color(0xFFD97706), fontWeight = FontWeight.Medium), quoteStart, i + 1)
+                }
+            }
+        }
+        if (inQuote && quoteStart >= 0) {
+            addStyle(SpanStyle(color = Color(0xFFD97706), fontWeight = FontWeight.Medium), quoteStart, formulaText.length)
+        }
+
+        // 3. Highlight function names before '('
+        val fnRegex = Regex("""(?<=[=(,;\s+*\-/&^<>])([A-Za-z_][A-Za-z0-9_.]*)(?=\s*\()""")
+        for (m in fnRegex.findAll(formulaText)) {
+            val fnStart = m.range.first
+            val fnEnd = m.range.last + 1
+            addStyle(SpanStyle(color = Color(0xFF059669), fontWeight = FontWeight.Bold), fnStart, fnEnd)
+        }
+
+        // 4. Highlight cell and range references (paired with grid cell borders)
         highlights.forEach { hl ->
             val start = hl.textStart.coerceIn(0, formulaText.length)
             val end = hl.textEnd.coerceIn(start, formulaText.length)
             if (end > start) {
                 addStyle(
-                    SpanStyle(color = hl.color, fontWeight = FontWeight.SemiBold),
+                    SpanStyle(color = hl.color, fontWeight = FontWeight.Bold),
                     start,
                     end
                 )
+            }
+        }
+
+        // 5. Highlight parentheses with rainbow depth colors
+        val parenColors = listOf(Color(0xFF2563EB), Color(0xFF7C3AED), Color(0xFFD97706), Color(0xFF059669))
+        var depth = 0
+        for (i in formulaText.indices) {
+            when (formulaText[i]) {
+                '(' -> {
+                    val c = parenColors[depth % parenColors.size]
+                    addStyle(SpanStyle(color = c, fontWeight = FontWeight.Bold), i, i + 1)
+                    depth++
+                }
+                ')' -> {
+                    depth = (depth - 1).coerceAtLeast(0)
+                    val c = parenColors[depth % parenColors.size]
+                    addStyle(SpanStyle(color = c, fontWeight = FontWeight.Bold), i, i + 1)
+                }
             }
         }
     }

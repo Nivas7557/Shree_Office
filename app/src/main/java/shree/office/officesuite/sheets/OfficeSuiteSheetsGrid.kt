@@ -77,6 +77,12 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WrapText
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -219,6 +225,7 @@ fun WsSheetsGrid(
     onRowAction: (action: String, row: Int) -> Unit,
     onColAction: (action: String, col: Int) -> Unit,
     onSetFilter: (col: Int?, value: String?) -> Unit,
+    onSetMultiFilter: ((col: Int?, selectedValues: Set<String>?) -> Unit)? = null,
     onAddInkStroke: (WsInkStroke) -> Unit,
     onEraseNear: (Offset) -> Unit,
     onZoomFactor: (Float) -> Unit = {},
@@ -392,6 +399,7 @@ fun WsSheetsGrid(
         sheet.filterColumn,
         sheet.filterValue,
         sheet.filterQuery,
+        sheet.filterSelectedValues,
         sheet.advancedFilters,
         sheet.slicerColumn,
         sheet.hiddenRows,
@@ -726,25 +734,28 @@ fun WsSheetsGrid(
                                                         isFullBlueCol -> if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
                                                         isSelectedCol -> p.themeAccent
                                                         else -> p.gridTextSecondary
-                                                    }
+                                                    },
+                                                    modifier = Modifier.padding(top = if (showColCollapseBadge || showColExpandBadge) 9.dp else 0.dp)
                                                 )
                                             }
+                                            // Desktop Excel-style elevated floating column outline level toggle badge
                                             if (showColCollapseBadge || showColExpandBadge) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .align(Alignment.TopStart)
+                                                        .align(Alignment.TopCenter)
+                                                        .padding(top = 1.dp)
                                                         .minimumInteractiveComponentSize()
                                                         .clickable { onColAction("TOGGLE_GROUP_COLS", c) }
-                                                        .padding(start = 2.dp, top = 2.dp)
                                                         .testTag("ws_col_group_toggle_$c"),
-                                                    contentAlignment = Alignment.TopStart
+                                                    contentAlignment = Alignment.TopCenter
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
                                                             .size(13.dp)
+                                                            .shadow(2.dp, RoundedCornerShape(3.dp))
                                                             .clip(RoundedCornerShape(3.dp))
-                                                            .background(if (showColExpandBadge) p.themeAccent else p.surfaceBg)
-                                                            .border(0.9.dp, p.themeAccent, RoundedCornerShape(3.dp)),
+                                                            .background(if (showColExpandBadge) p.themeAccent else p.elevatedBg)
+                                                            .border(1.dp, p.themeAccent, RoundedCornerShape(3.dp)),
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         Text(
@@ -833,7 +844,7 @@ fun WsSheetsGrid(
                                                 showClearSelection = effectiveColRange != null || selectAll,
                                                 selectedColRange = effectiveColRange,
                                                 isFrozenAtCol = sheet.frozenCols > 0 && sheet.frozenCols >= c + 1,
-                                                isFilteredOnCol = sheet.hasFilter && sheet.filterColumn == c && sheet.filterValue != null,
+                                                isFilteredOnCol = sheet.hasFilter && sheet.filterColumn == c && (sheet.filterValue != null || sheet.filterSelectedValues != null || sheet.filterQuery != null),
                                                 hasHiddenCols = sheet.hiddenCols.isNotEmpty(),
                                                 isColGrouped = c in sheet.groupedCols,
                                                 hasGroupedCols = sheet.groupedCols.isNotEmpty(),
@@ -847,16 +858,29 @@ fun WsSheetsGrid(
                                         }
                                         if (openFilterCol == c) {
                                             CrystalFloatingPopup(expanded = true, onDismissRequest = { openFilterCol = null }) {
-                                                val uniques = sheet.uniqueValuesInCol(c, evaluatedValues)
-                                                WsMenuItem("(Show All)", { onSetFilter(null, null); openFilterCol = null }, selected = sheet.filterColumn != c || sheet.filterValue == null)
-                                                HorizontalDivider(color = p.divider)
-                                                if (uniques.isEmpty()) {
-                                                    WsMenuItem("No values in column", { openFilterCol = null })
-                                                } else {
-                                                    uniques.forEach { v ->
-                                                        WsMenuItem(v, { onSetFilter(c, v); openFilterCol = null }, selected = sheet.filterColumn == c && sheet.filterValue == v)
-                                                    }
-                                                }
+                                                WsDesktopFilterPopover(
+                                                    sheet = sheet,
+                                                    col = c,
+                                                    evaluatedValues = evaluatedValues,
+                                                    onApplyMultiFilter = { targetCol, values ->
+                                                        if (onSetMultiFilter != null) {
+                                                            onSetMultiFilter(targetCol, values)
+                                                        } else {
+                                                            onSetFilter(targetCol, values?.firstOrNull())
+                                                        }
+                                                    },
+                                                    onSortCol = { targetCol, asc ->
+                                                        onColAction(if (asc) "SORT_ASC" else "SORT_DESC", targetCol)
+                                                    },
+                                                    onClearFilter = {
+                                                        if (onSetMultiFilter != null) {
+                                                            onSetMultiFilter(null, null)
+                                                        } else {
+                                                            onSetFilter(null, null)
+                                                        }
+                                                    },
+                                                    onDismiss = { openFilterCol = null }
+                                                )
                                             }
                                         }
                                     }
@@ -1597,7 +1621,10 @@ internal fun computeVisibleSheetRows(
         if (r in sheet.hiddenRows) return@filter false
         if (sheet.groupCollapsed && r in sheet.groupedRows) return@filter false
         if (r <= headerCutoff) return@filter true
-        if (activeCol != null && !sheet.filterValue.isNullOrBlank()) {
+        if (activeCol != null && sheet.filterSelectedValues != null) {
+            val cellVal = (evaluatedValues[wsCellKey(r, activeCol)] ?: sheet.cells[wsCellKey(r, activeCol)]).orEmpty().trim()
+            if (cellVal !in sheet.filterSelectedValues) return@filter false
+        } else if (activeCol != null && !sheet.filterValue.isNullOrBlank()) {
             val cellVal = (evaluatedValues[wsCellKey(r, activeCol)] ?: sheet.cells[wsCellKey(r, activeCol)]).orEmpty()
             if (!cellVal.equals(sheet.filterValue, ignoreCase = true)) return@filter false
         }
@@ -1606,6 +1633,10 @@ internal fun computeVisibleSheetRows(
             val cellVal = (evaluatedValues[wsCellKey(r, activeCol)] ?: sheet.cells[wsCellKey(r, activeCol)]).orEmpty()
             val numVal = cellVal.toDoubleOrNull()
             when {
+                q.startsWith("IN:") -> {
+                    val allowed = q.removePrefix("IN:").split("|||").toSet()
+                    if (cellVal.trim() !in allowed) return@filter false
+                }
                 q.startsWith(">") -> if (numVal == null || numVal <= (q.drop(1).toDoubleOrNull() ?: 0.0)) return@filter false
                 q.startsWith("<") -> if (numVal == null || numVal >= (q.drop(1).toDoubleOrNull() ?: 0.0)) return@filter false
                 else -> if (!cellVal.contains(q, ignoreCase = true)) return@filter false
@@ -1615,6 +1646,280 @@ internal fun computeVisibleSheetRows(
             return@filter false
         }
         true
+    }
+}
+
+// English: Desktop Excel-style filter popover with Sort A-Z/Z-A, Clear Filter, live search, Select All, and unique item checkboxes
+@Composable
+internal fun WsDesktopFilterPopover(
+    sheet: WsSheetData,
+    col: Int,
+    evaluatedValues: Map<String, String>,
+    onApplyMultiFilter: (col: Int?, selectedValues: Set<String>?) -> Unit,
+    onSortCol: (col: Int, ascending: Boolean) -> Unit,
+    onClearFilter: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val p = LocalWsPalette.current
+    val allUniques = remember(sheet, col, evaluatedValues) {
+        sheet.uniqueValuesInCol(col, evaluatedValues)
+    }
+
+    var searchQuery by remember { mutableStateOf("") }
+    val initialSelected = remember(sheet, col, allUniques) {
+        when {
+            sheet.filterColumn == col && sheet.filterSelectedValues != null -> sheet.filterSelectedValues.intersect(allUniques.toSet())
+            sheet.filterColumn == col && sheet.filterValue != null -> setOf(sheet.filterValue)
+            else -> allUniques.toSet()
+        }
+    }
+    var selectedItems by remember { mutableStateOf(initialSelected) }
+
+    val filteredDisplayUniques = remember(allUniques, searchQuery) {
+        if (searchQuery.isBlank()) allUniques
+        else allUniques.filter { it.contains(searchQuery.trim(), ignoreCase = true) }
+    }
+
+    val isAllSelected = filteredDisplayUniques.isNotEmpty() && filteredDisplayUniques.all { it in selectedItems }
+
+    Column(
+        modifier = Modifier
+            .width(260.dp)
+            .padding(8.dp)
+    ) {
+        // Popover Header
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Filter: Column ${wsColLetter(col)}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = p.textPrimary
+            )
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "Close",
+                tint = p.textSecondary,
+                modifier = Modifier
+                    .size(18.dp)
+                    .clickable(onClick = onDismiss)
+            )
+        }
+
+        // Sort A to Z action
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    onSortCol(col, true)
+                    onDismiss()
+                }
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(Icons.Outlined.SwapVert, contentDescription = null, tint = p.themeAccent, modifier = Modifier.size(16.dp))
+            Text("Sort A to Z", fontSize = 11.5.sp, color = p.textPrimary)
+        }
+
+        // Sort Z to A action
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    onSortCol(col, false)
+                    onDismiss()
+                }
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(Icons.Outlined.SwapVert, contentDescription = null, tint = p.themeAccent, modifier = Modifier.size(16.dp))
+            Text("Sort Z to A", fontSize = 11.5.sp, color = p.textPrimary)
+        }
+
+        val hasActiveFilterOnCol = sheet.hasFilter && sheet.filterColumn == col && (sheet.filterValue != null || sheet.filterSelectedValues != null || sheet.filterQuery != null)
+        if (hasActiveFilterOnCol) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onClearFilter()
+                        onDismiss()
+                    }
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Outlined.FormatClear, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(16.dp))
+                Text("Clear Filter from ${wsColLetter(col)}", fontSize = 11.5.sp, color = Color(0xFFDC2626))
+            }
+        }
+
+        HorizontalDivider(color = p.divider, modifier = Modifier.padding(vertical = 4.dp))
+
+        // Search text input
+        BasicTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            singleLine = true,
+            textStyle = TextStyle(fontSize = 11.sp, color = p.textPrimary),
+            cursorBrush = SolidColor(p.themeAccent),
+            decorationBox = { innerTextField ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .background(p.inputBg, RoundedCornerShape(4.dp))
+                        .border(0.5.dp, p.inputBorder, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Outlined.Search, contentDescription = null, tint = p.textSecondary, modifier = Modifier.size(14.dp))
+                    Box(Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text("Search items...", fontSize = 11.sp, color = p.textSecondary.copy(alpha = 0.6f))
+                        }
+                        innerTextField()
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Clear",
+                            tint = p.textSecondary,
+                            modifier = Modifier.size(14.dp).clickable { searchQuery = "" }
+                        )
+                    }
+                }
+            }
+        )
+
+        Spacer(Modifier.height(6.dp))
+
+        // Multi-select list with checkboxes
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 160.dp),
+            shape = RoundedCornerShape(4.dp),
+            colors = CardDefaults.cardColors(containerColor = p.surfaceBg),
+            border = BorderStroke(0.5.dp, p.divider)
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().padding(2.dp)
+            ) {
+                // (Select All)
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                selectedItems = if (isAllSelected) {
+                                    selectedItems - filteredDisplayUniques.toSet()
+                                } else {
+                                    selectedItems + filteredDisplayUniques.toSet()
+                                }
+                            }
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Checkbox(
+                            checked = isAllSelected,
+                            onCheckedChange = { chk ->
+                                selectedItems = if (chk) {
+                                    selectedItems + filteredDisplayUniques.toSet()
+                                } else {
+                                    selectedItems - filteredDisplayUniques.toSet()
+                                }
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "(Select All)",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.textPrimary
+                        )
+                    }
+                }
+
+                if (filteredDisplayUniques.isEmpty()) {
+                    item {
+                        Text(
+                            text = "No matching items",
+                            fontSize = 10.5.sp,
+                            color = p.textSecondary,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                } else {
+                    items(filteredDisplayUniques) { itemVal ->
+                        val isChecked = itemVal in selectedItems
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedItems = if (isChecked) selectedItems - itemVal else selectedItems + itemVal
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Checkbox(
+                                checked = isChecked,
+                                onCheckedChange = { chk ->
+                                    selectedItems = if (chk) selectedItems + itemVal else selectedItems - itemVal
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = itemVal.ifBlank { "(Blanks)" },
+                                fontSize = 11.sp,
+                                color = p.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Action Buttons: Cancel and Apply (OK)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
+        ) {
+            OutlinedButton(
+                onClick = onDismiss,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                modifier = Modifier.height(26.dp)
+            ) {
+                Text("Cancel", fontSize = 10.5.sp)
+            }
+            Button(
+                onClick = {
+                    if (selectedItems.size >= allUniques.size) {
+                        onApplyMultiFilter(null, null)
+                    } else {
+                        onApplyMultiFilter(col, selectedItems)
+                    }
+                    onDismiss()
+                },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                modifier = Modifier.height(26.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = p.themeAccent)
+            ) {
+                Text("Apply", fontSize = 10.5.sp, color = Color.White)
+            }
+        }
     }
 }
 
