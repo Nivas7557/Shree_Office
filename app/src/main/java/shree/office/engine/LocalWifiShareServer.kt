@@ -137,21 +137,31 @@ class LocalWifiShareServer(
                     }
                 }
                 method == "POST" && path == "/upload" -> {
-                    val rawLen = headers["content-length"]?.toLongOrNull()
-                    if (rawLen != null && rawLen > 25_000_000L) {
-                        sendResponse(output, 413, "Payload Too Large", "text/plain", "File exceeds 25 MB limit".toByteArray())
-                        return
+                    val maxUploadBytes = 25_000_000L
+                    val transferEncoding = headers["transfer-encoding"].orEmpty().lowercase()
+                    val actualBody = if (transferEncoding.contains("chunked")) {
+                        // Decode HTTP/1.1 chunked upload body with strict 25 MB ceiling.
+                        readChunkedBody(input, maxUploadBytes) ?: run {
+                            sendResponse(output, 413, "Payload Too Large", "text/plain", "File exceeds 25 MB limit".toByteArray())
+                            return
+                        }
+                    } else {
+                        val rawLen = headers["content-length"]?.toLongOrNull()
+                        if (rawLen != null && rawLen > maxUploadBytes) {
+                            sendResponse(output, 413, "Payload Too Large", "text/plain", "File exceeds 25 MB limit".toByteArray())
+                            return
+                        }
+                        val contentLen = (rawLen ?: 0L).coerceIn(0L, maxUploadBytes).toInt()
+                        val body = ByteArray(contentLen)
+                        var read = 0
+                        while (read < contentLen) {
+                            val n = input.read(body, read, contentLen - read)
+                            if (n <= 0) break
+                            read += n
+                        }
+                        if (read == contentLen) body else body.copyOf(read)
                     }
-                    val contentLen = (rawLen ?: 0L).coerceIn(0L, 25_000_000L).toInt()
                     val contentType = headers["content-type"].orEmpty()
-                    val body = ByteArray(contentLen)
-                    var read = 0
-                    while (read < contentLen) {
-                        val n = input.read(body, read, contentLen - read)
-                        if (n <= 0) break
-                        read += n
-                    }
-                    val actualBody = if (read == contentLen) body else body.copyOf(read)
                     val savedName = saveMultipartUpload(contentType, actualBody)
                     if (savedName != null) {
                         onFilesChanged()
@@ -166,7 +176,56 @@ class LocalWifiShareServer(
         }
     }
 
-    // Strictly validates requested path stays inside ShreeWorkspace root using separator-safe canonical prefix check
+    // Decodes an HTTP/1.1 Transfer-Encoding: chunked stream while enforcing maxBytes to prevent OOM.
+    private fun readChunkedBody(input: BufferedInputStream, maxBytes: Long): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (true) {
+            val sizeLine = readAsciiLine(input) ?: break
+            val hexSize = sizeLine.substringBefore(';').trim()
+            val chunkSize = hexSize.toIntOrNull(16) ?: return null
+            if (chunkSize == 0) break
+            if (out.size().toLong() + chunkSize > maxBytes) return null
+            var remaining = chunkSize
+            while (remaining > 0) {
+                val toRead = minOf(remaining, buf.size)
+                val n = input.read(buf, 0, toRead)
+                if (n <= 0) return null
+                out.write(buf, 0, n)
+                remaining -= n
+            }
+            // Consume trailing CRLF after each chunk payload.
+            readAsciiLine(input)
+        }
+        return out.toByteArray()
+    }
+
+    // Reads a single CRLF-terminated ASCII header line with a bounded buffer.
+    private fun readAsciiLine(input: BufferedInputStream): String? {
+        val line = ByteArrayOutputStream()
+        while (line.size() < 4096) {
+            val b = input.read()
+            if (b < 0) return if (line.size() == 0) null else String(line.toByteArray(), Charsets.ISO_8859_1)
+            if (b == '\n'.code) break
+            if (b != '\r'.code) line.write(b)
+        }
+        return String(line.toByteArray(), Charsets.ISO_8859_1)
+    }
+
+    // Searches for a byte needle inside haystack starting from startIndex without cloning the full body as a String.
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, startIndex: Int = 0): Int {
+        if (needle.isEmpty() || startIndex < 0 || haystack.size < needle.size) return -1
+        val limit = haystack.size - needle.size
+        outer@ for (i in startIndex..limit) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+
+    // Strictly validates requested path stays inside ShreeWorkspace root using separator-safe canonical prefix check.
     private fun resolveSafeWorkspaceFile(requestedPath: String): File? {
         if (requestedPath.isBlank()) return null
         val root = File(context.filesDir, "ShreeWorkspace").canonicalFile
@@ -175,35 +234,35 @@ class LocalWifiShareServer(
         return if (isChild) candidate else null
     }
 
+    // Parses multipart/form-data upload payload directly from bytes to avoid doubling peak heap usage.
     private fun saveMultipartUpload(contentType: String, body: ByteArray): String? {
         val boundaryMatch = Regex("""boundary=(?:"([^"]+)"|([^;\s]+))""", RegexOption.IGNORE_CASE).find(contentType) ?: return null
         val boundaryToken = boundaryMatch.groupValues[1].ifBlank { boundaryMatch.groupValues[2] }.trim()
         if (boundaryToken.isBlank()) return null
-        val boundary = "--$boundaryToken"
-        val rawStr = String(body, Charsets.ISO_8859_1)
-        val partStart = rawStr.indexOf("filename=\"")
+        val headerSampleEnd = minOf(body.size, 8192)
+        val headerStr = String(body, 0, headerSampleEnd, Charsets.ISO_8859_1)
+        val partStart = headerStr.indexOf("filename=\"")
         if (partStart < 0) return null
         val fnStart = partStart + 10
-        val fnEnd = rawStr.indexOf('"', fnStart)
+        val fnEnd = headerStr.indexOf('"', fnStart)
         if (fnEnd < 0) return null
-        val decodedFileName = String(rawStr.substring(fnStart, fnEnd).toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8)
+        val decodedFileName = String(headerStr.substring(fnStart, fnEnd).toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8)
         val rawFileName = File(decodedFileName).name
             .replace(Regex("""[^\p{L}\p{N}._\- ]"""), "_")
             .trim()
             .take(80)
             .ifBlank { "uploaded_${System.currentTimeMillis()}.bin" }
 
-        val dataMarker = "\r\n\r\n"
-        val headerEnd = rawStr.indexOf(dataMarker, fnEnd)
+        val headerEnd = indexOfBytes(body, "\r\n\r\n".toByteArray(Charsets.ISO_8859_1), fnEnd)
         if (headerEnd < 0) return null
         val bytesStart = headerEnd + 4
-        val nextBoundary = rawStr.indexOf("\r\n$boundary", bytesStart)
+        val boundaryBytes = "\r\n--$boundaryToken".toByteArray(Charsets.ISO_8859_1)
+        val nextBoundary = indexOfBytes(body, boundaryBytes, bytesStart)
         val bytesEnd = if (nextBoundary > bytesStart) nextBoundary else body.size
-        val fileBytes = body.copyOfRange(bytesStart, bytesEnd)
-        if (fileBytes.isEmpty()) return null
+        if (bytesEnd <= bytesStart) return null
 
         val inbox = File(context.filesDir, "ShreeWorkspace/SharedInbox").apply { mkdirs() }
-        // Prevent overwriting an existing file on duplicate upload names
+        // Prevent overwriting an existing file on duplicate upload names.
         var outFile = File(inbox, rawFileName)
         if (outFile.exists()) {
             val base = outFile.nameWithoutExtension
@@ -215,7 +274,9 @@ class LocalWifiShareServer(
                 suffix++
             }
         }
-        outFile.writeBytes(fileBytes)
+        outFile.outputStream().buffered().use { out ->
+            out.write(body, bytesStart, bytesEnd - bytesStart)
+        }
         return outFile.name
     }
 

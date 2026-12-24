@@ -270,14 +270,27 @@ private fun WsPageRowsContent(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(1.5.dp)
     ) {
-        var lineCounter = (page.pageNumber - 1) * 32 + 1
+        // Compute accurate starting line number from blocks preceding this page instead of assuming 32 lines/page
+        val firstBlkOnPage = page.rows.firstOrNull()?.firstOrNull()?.first ?: 0
+        var lineCounter = remember(uiState.doc.blocks, firstBlkOnPage) {
+            var total = 1
+            for (i in 0 until firstBlkOnPage.coerceAtMost(uiState.doc.blocks.size)) {
+                val b = uiState.doc.blocks[i]
+                if (b.text.isNotBlank() && b.type != DocBlockType.DIVIDER) {
+                    total += b.text.count { it == '\n' } + 1
+                }
+            }
+            total
+        }
         page.rows.forEach { visualRow ->
             if (visualRow.size == 1) {
                 val (blkIdx, blk) = visualRow[0]
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     if (showLineNumbers && blk.text.isNotBlank() && blk.type != DocBlockType.DIVIDER) {
+                        val lineStart = lineCounter
+                        lineCounter += blk.text.count { it == '\n' } + 1
                         Text(
-                            text = "${lineCounter++}",
+                            text = "$lineStart",
                             fontSize = (7.5f * layout.scale).coerceAtLeast(6.5f).sp,
                             color = layout.paperMuted.copy(alpha = 0.7f),
                             fontFamily = FontFamily.Monospace,

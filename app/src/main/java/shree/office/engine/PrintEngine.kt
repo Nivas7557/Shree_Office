@@ -741,9 +741,10 @@ object PrintEngine {
 
                                 val display = evalVal?.let { SpreadsheetUtils.formatValue(it, st) }.orEmpty()
                                 if (display.isNotEmpty()) {
+                                    // Respect explicit cell bold styling instead of forcing row 0 bold during print
                                     cellPaint.typeface = when {
                                         st.bold && st.italic -> Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
-                                        st.bold || r == 0 -> Typeface.DEFAULT_BOLD
+                                        st.bold -> Typeface.DEFAULT_BOLD
                                         st.italic -> Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
                                         else -> Typeface.DEFAULT
                                     }

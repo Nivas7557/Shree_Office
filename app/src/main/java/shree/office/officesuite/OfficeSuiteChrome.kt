@@ -222,9 +222,10 @@ fun WsOpenTabsBar(
                                 .background(activeInk)
                         )
                     }
+                    // Reserve a 48dp accessible hit area around the compact close icon.
                     Box(
                         modifier = Modifier
-                            .size((20f * iconScale.coerceAtMost(1.25f)).dp)
+                            .minimumInteractiveComponentSize()
                             .springPressScale(pressedScale = 0.85f)
                             .clip(CircleShape)
                             .clickable(
@@ -338,25 +339,31 @@ fun WsQuickAccessBar(
                     fontWeight = FontWeight.Medium
                 )
                 Spacer(Modifier.width(4.dp))
+                // Wrap visual 30x17dp switch inside a 48dp accessible clickable container.
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .width(30.dp)
-                        .height(17.dp)
-                        .clip(CircleShape)
-                        .background(if (autoSave) p.themeAccent else p.gridHeaderBg)
-                        .border(0.9.dp, if (autoSave) p.themeAccent else p.strongDivider, CircleShape)
                         .clickable(onClick = onToggleAutoSave)
-                        .padding(2.dp)
                         .testTag("ws_autosave_toggle"),
-                    contentAlignment = if (autoSave) Alignment.CenterEnd else Alignment.CenterStart
+                    contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(12.dp)
+                            .width(30.dp)
+                            .height(17.dp)
                             .clip(CircleShape)
-                            .background(if (autoSave) Color.White else p.textMuted)
-                    )
+                            .background(if (autoSave) p.themeAccent else p.gridHeaderBg)
+                            .border(0.9.dp, if (autoSave) p.themeAccent else p.strongDivider, CircleShape)
+                            .padding(2.dp),
+                        contentAlignment = if (autoSave) Alignment.CenterEnd else Alignment.CenterStart
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(if (autoSave) Color.White else p.textMuted)
+                        )
+                    }
                 }
                 Spacer(Modifier.width(6.dp))
             }
@@ -583,12 +590,11 @@ fun WsRibbonTabStrip(
                 modifier = Modifier.size(14.dp)
             )
         }
-        // Quick Top/Bottom Thumb-Zone Dock toggle button
+        // Quick Top/Bottom Thumb-Zone Dock toggle button with 48dp hit target.
         if (onToggleDock != null) {
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .size(28.dp)
                     .clip(RoundedCornerShape(7.dp))
                     .background(if (isBottomDocked) p.activeTabBg else Color.Transparent)
                     .clickable(onClick = onToggleDock)
@@ -603,11 +609,11 @@ fun WsRibbonTabStrip(
                 )
             }
         }
+        // Ribbon pin/unpin toggle button with 48dp hit target.
         if (onTogglePin != null) {
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .size(28.dp)
                     .clip(RoundedCornerShape(7.dp))
                     .background(if (isPinned) p.activeTabBg else Color.Transparent)
                     .clickable(onClick = onTogglePin)

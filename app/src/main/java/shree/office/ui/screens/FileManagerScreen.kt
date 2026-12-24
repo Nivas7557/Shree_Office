@@ -723,7 +723,16 @@ fun FileManagerScreen(
                                                 if (entry.isFolder) {
                                                     navigateTo(activeLoc.copy(currentPath = entry.path))
                                                 } else {
-                                                    onOpenExternalUri(Uri.fromFile(File(entry.path)))
+                                                    val targetFile = File(entry.path)
+                                                    // Use FileProvider URI for app-private files to prevent FileUriExposedException when shared externally.
+                                                    val safeUri = runCatching {
+                                                        androidx.core.content.FileProvider.getUriForFile(
+                                                            context,
+                                                            "shree.office.fileprovider",
+                                                            targetFile
+                                                        )
+                                                    }.getOrElse { Uri.fromFile(targetFile) }
+                                                    onOpenExternalUri(safeUri)
                                                 }
                                             }
                                         )

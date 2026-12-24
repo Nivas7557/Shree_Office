@@ -17,9 +17,17 @@ class FormulaDependencyGraph {
     // Maps precedentCell -> set of formula cells that depend on it (e.g., A1 -> {B1, C1})
     val dependents: MutableMap<String, MutableSet<String>> = HashMap()
 
+    // Tracks cells containing volatile functions (TODAY, NOW, RAND, RANDBETWEEN) that must always recalculate
+    val volatileCells: MutableSet<String> = HashSet()
+
+    // Tracks cells that reference another sheet (e.g., Sheet2!A1) so cross-sheet edits know to recalculate
+    val crossSheetFormulaCells: MutableSet<String> = HashSet()
+
     fun clear() {
         dependencies.clear()
         dependents.clear()
+        volatileCells.clear()
+        crossSheetFormulaCells.clear()
     }
 
     // Rebuilds the complete dependency graph for a worksheet in a single O(cells) pass
@@ -47,8 +55,19 @@ class FormulaDependencyGraph {
             }
         }
 
+        volatileCells.remove(normCell)
+        crossSheetFormulaCells.remove(normCell)
+
         val trimmed = rawValue.trim()
         if (!trimmed.startsWith("=")) return
+
+        // Flag volatile formulas and cross-sheet formulas for guaranteed recalculation
+        if (VOLATILE_REGEX.containsMatchIn(trimmed)) {
+            volatileCells.add(normCell)
+        }
+        if (hasCrossSheetReference(trimmed)) {
+            crossSheetFormulaCells.add(normCell)
+        }
 
         val newDeps = extractLocalReferences(trimmed).toMutableSet()
         if (newDeps.isEmpty()) return
@@ -135,7 +154,12 @@ class FormulaDependencyGraph {
             updateCellFormula(seed, raw)
         }
 
-        val (ordered, cycleNodes) = topologicalDependents(normSeeds)
+        // Include volatile cells in the recalculation wave so RAND/TODAY/NOW stay fresh
+        val combinedSeeds = LinkedHashSet<String>(normSeeds.size + volatileCells.size).apply {
+            addAll(normSeeds)
+            addAll(volatileCells)
+        }
+        val (ordered, cycleNodes) = topologicalDependents(combinedSeeds)
         val engine = FormulaEngine(workbook, externalWorkbooks)
 
         // Update plain literal seeds directly without touching unrelated cells
@@ -154,6 +178,16 @@ class FormulaDependencyGraph {
                 updated.remove(key)
             } else {
                 updated[key] = engine.evaluateCell(sheetIndex, key)
+            }
+        }
+
+        // Recalculate zero-precedent volatile formulas (e.g., =RAND(), =TODAY(), =NOW())
+        for (vKey in volatileCells) {
+            if (vKey !in ordered && vKey !in cycleNodes) {
+                val raw = sheet.cells[vKey]?.rawValue?.trim().orEmpty()
+                if (raw.isNotEmpty()) {
+                    updated[vKey] = engine.evaluateCell(sheetIndex, vKey)
+                }
             }
         }
 
@@ -182,7 +216,20 @@ class FormulaDependencyGraph {
             """"(?:[^"]|"")*"|(?:'[^']+'|[A-Za-z0-9_]+)!(\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?)|(\$?[A-Za-z]{1,3}\$?\d+):(\$?[A-Za-z]{1,3}\$?\d+)|(\$?[A-Za-z]{1,3}\$?\d+)(?!\s*\()"""
         )
 
+        // Matches volatile Excel functions whose outputs depend on clock or randomness
+        private val VOLATILE_REGEX = Regex("""\b(TODAY|NOW|RAND|RANDBETWEEN)\s*\(""", RegexOption.IGNORE_CASE)
+
+        // Matches cross-sheet references such as Sheet2!A1 or 'Sales Q1'!B2:C5
+        private val CROSS_SHEET_REGEX = Regex("""(?:'[^']+'|[A-Za-z0-9_]+)!\$?[A-Za-z]{1,3}\$?\d+""")
+
         private const val MAX_EXPANDED_RANGE_CELLS = 5000
+
+        // Returns true if the formula references any cell/range on another worksheet
+        fun hasCrossSheetReference(formula: String): Boolean {
+            if (!formula.startsWith("=")) return false
+            val withoutStrings = formula.replace(Regex(""""(?:[^"]|"")*""""), "")
+            return CROSS_SHEET_REGEX.containsMatchIn(withoutStrings)
+        }
 
         fun normalizeCellKey(key: String): String =
             key.trim().uppercase(Locale.US).replace("$", "")

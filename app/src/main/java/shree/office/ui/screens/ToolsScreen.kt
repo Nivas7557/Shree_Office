@@ -2443,23 +2443,30 @@ private fun ToolsPalettesAndDiySection(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.width(60.dp)
                 ) {
+                    // Keep outer clickable target at least 48dp while rendering the 42dp circular swatch inside.
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(42.dp)
                             .clip(CircleShape)
-                            .background(Brush.linearGradient(stops))
-                            .border(
-                                width = if (isSelected) 2.2.dp else 0.75.dp,
-                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.25f),
-                                shape = CircleShape
-                            )
                             .clickable { onSelectDiyTheme(diy.id) }
                             .testTag("diy_swatch_${diy.id}"),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (isSelected) {
-                            Icon(Icons.Default.Check, contentDescription = "Selected ${diy.name}", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(stops))
+                                .border(
+                                    width = if (isSelected) 2.2.dp else 0.75.dp,
+                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.25f),
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(Icons.Default.Check, contentDescription = "Selected ${diy.name}", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                     Text(
@@ -2723,16 +2730,23 @@ private fun DiyThemeBuilderDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Keep touch target >= 48dp while displaying a compact 30dp visual color dot.
                     DIY_QUICK_COLORS.forEach { presetColor ->
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(30.dp)
                                 .clip(CircleShape)
-                                .background(presetColor)
-                                .border(1.dp, crystal.hairlineBorder, CircleShape)
-                                .clickable { updateActiveColor(presetColor) }
-                        )
+                                .clickable { updateActiveColor(presetColor) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(presetColor)
+                                    .border(1.dp, crystal.hairlineBorder, CircleShape)
+                            )
+                        }
                     }
                 }
 

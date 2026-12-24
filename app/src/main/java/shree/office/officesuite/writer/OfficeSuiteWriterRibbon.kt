@@ -147,7 +147,8 @@ private fun WsWriterHomeRibbonRow(
 ) {
     val p = LocalWsPalette.current
     val activeBlock = uiState.activeBlock
-    val st = activeBlock.style
+    // Reflect inline formatting spans across the active selection in Home ribbon controls
+    val st = resolveEffectiveStyleForSelection(activeBlock, uiState.activeSelection.min, uiState.activeSelection.max)
     val on = remember(uiState.wordRibbonConfig) { { id: String -> uiState.wordRibbonConfig.isWordToolOn(id) } }
 
     val showClip = on("w_home_paste") || on("w_home_cut") || on("w_home_copy") || on("w_home_painter")

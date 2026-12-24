@@ -126,7 +126,12 @@ import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.gpuAcceleratedLayer
 import shree.office.ui.components.SheetAiCopilotDialog
 import shree.office.ui.components.SlidesAiCopilotDialog
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import shree.office.ui.screens.PdfTextSearchEngine
 import shree.office.ui.theme.LocalCrystalTheme
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -188,12 +193,22 @@ fun OfficeSuiteEditorHost(
     val palette = remember(crystal, selectionTintPct) { wsPaletteFromCrystal(crystal, selectionTintPct) }
     val saveableStateHolder = rememberSaveableStateHolder()
 
-    // Evict closed tab scroll/saveable state snapshots so closed documents leak zero state
+    // Persistent multi-turn AI Copilot conversation histories keyed per tab so switching tabs preserves chat
+    val sheetChatMap = remember { mutableStateMapOf<String, SnapshotStateList<AiChatMessage>>() }
+    val docsChatMap = remember { mutableStateMapOf<String, SnapshotStateList<AiChatMessage>>() }
+    val slidesChatMap = remember { mutableStateMapOf<String, SnapshotStateList<AiChatMessage>>() }
+
+    // Evict closed tab scroll/saveable state and AI chat histories so closed documents leak zero state
     var knownTabIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(openTabs) {
         val liveIds = openTabs.mapTo(HashSet(openTabs.size)) { it.tabId }
         val closedIds = knownTabIds - liveIds
-        closedIds.forEach { saveableStateHolder.removeState(it) }
+        closedIds.forEach { closedId ->
+            saveableStateHolder.removeState(closedId)
+            sheetChatMap.remove(closedId)
+            docsChatMap.remove(closedId)
+            slidesChatMap.remove(closedId)
+        }
         knownTabIds = liveIds
     }
 
@@ -209,10 +224,10 @@ fun OfficeSuiteEditorHost(
     var backstageSection by remember { mutableStateOf(WsBackstageSection.RECENT) }
     val visibleSheetsTabs = remember(excelRibbonConfig) { wsSheetsVisibleTabs(excelRibbonConfig) }
 
-    // Persistent multi-turn AI Copilot conversation histories scoped to this open tab
-    val sheetChatMessages = remember(activeTab.tabId) { mutableStateListOf<AiChatMessage>() }
-    val docsChatMessages = remember(activeTab.tabId) { mutableStateListOf<AiChatMessage>() }
-    val slidesChatMessages = remember(activeTab.tabId) { mutableStateListOf<AiChatMessage>() }
+    // Lazily bind the active tab's persistent AI Copilot chat list without wiping on tab switch
+    val sheetChatMessages = sheetChatMap.getOrPut(activeTab.tabId) { mutableStateListOf() }
+    val docsChatMessages = docsChatMap.getOrPut(activeTab.tabId) { mutableStateListOf() }
+    val slidesChatMessages = slidesChatMap.getOrPut(activeTab.tabId) { mutableStateListOf() }
 
     // Track active Toast so rapid feedback replaces cleanly without stacking delays
     var activeToast by remember { mutableStateOf<Toast?>(null) }
@@ -1650,8 +1665,51 @@ fun OfficeSuiteEditorHost(
                 }
 
                 WsSuiteApp.PDF -> {
+                    // Extract real PDF page text asynchronously so AI Copilot can analyze the actual document
+                    var pdfExtractedContext by remember(activeTab.fileEntry.path) {
+                        mutableStateOf("Document Title: ${activeTab.fileEntry.title}\nFormat: PDF\n(Extracting text...)")
+                    }
+                    LaunchedEffect(showAiCopilot, activeTab.fileEntry.path, activeSuite) {
+                        if (!showAiCopilot) return@LaunchedEffect
+                        val path = activeTab.fileEntry.path
+                        val title = activeTab.fileEntry.title
+                        val extracted = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val file = File(path)
+                                if (!file.exists()) {
+                                    "Document Title: $title\nFormat: PDF\n(File unavailable on disk.)"
+                                } else {
+                                    val pages = PdfTextSearchEngine.extractPages(file, maxPages = 30)
+                                    val combined = buildString {
+                                        append("Document Title: ").append(title).append("\nFormat: PDF\n\n")
+                                        var chars = 0
+                                        for (pg in pages) {
+                                            val body = pg.fullText.trim()
+                                            if (body.isEmpty()) continue
+                                            val section = "--- Page ${pg.pageIndex + 1} ---\n$body\n\n"
+                                            if (chars + section.length > 16_000) {
+                                                append(section.take((16_000 - chars).coerceAtLeast(0)))
+                                                append("\n...[truncated for context limit]")
+                                                break
+                                            }
+                                            append(section)
+                                            chars += section.length
+                                        }
+                                    }.trim()
+                                    if (combined.lines().size <= 2) {
+                                        "Document Title: $title\nFormat: PDF\n(No embedded text found; this PDF may be scanned images.)"
+                                    } else {
+                                        combined
+                                    }
+                                }
+                            }.getOrElse {
+                                "Document Title: $title\nFormat: PDF\n(Unable to read PDF text.)"
+                            }
+                        }
+                        pdfExtractedContext = extracted
+                    }
                     DocsAiCopilotDialog(
-                        documentText = "Document Title: ${activeTab.fileEntry.title}\nFormat: PDF",
+                        documentText = pdfExtractedContext,
                         onInsertText = { toast("PDF is view-only") },
                         onReplaceBlock = { toast("PDF is view-only") },
                         onGenerateSlidesDeck = { /* no-op */ },

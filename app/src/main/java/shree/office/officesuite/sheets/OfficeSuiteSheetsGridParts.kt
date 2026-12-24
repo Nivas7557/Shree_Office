@@ -1206,7 +1206,7 @@ private fun WsSheetsGridCellItem(
         if (numVal == null) return@forEach
         when (rule.type) {
             WsCondRuleType.HIGHLIGHT_GT -> if (numVal > rule.threshold) condBg = Color(0xFFC6EFCE)
-            WsCondRuleType.HIGHLIGHT_LT -> if (numVal < 0.0) condBg = Color(0xFFFFC7CE)
+            WsCondRuleType.HIGHLIGHT_LT -> if (numVal < rule.threshold) condBg = Color(0xFFFFC7CE)
             WsCondRuleType.TOP_3 -> if (numVal >= top3Cutoff) condBg = Color(0xFFFFEB9C)
             WsCondRuleType.DATA_BARS -> {
                 val span = (maxAll - minAll.coerceAtMost(0.0)).takeIf { it > 0.0 } ?: 1.0

@@ -1868,28 +1868,53 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Immediately flushes any pending debounced write for the active tab (called on tab switch or returning Home)
+    // Immediately flushes any pending debounced write for the active tab and clears isDirty only after disk write completes.
     private fun flushActiveTabSave() {
         val active = _uiState.value.activeTab ?: return
         val pending = pendingSaveJobs.remove(active.tabId)
         if (pending != null || active.isDirty) {
             pending?.cancel()
-            persistTabImmediately(active, refreshAfter = false)
-            _uiState.update { state ->
-                state.copy(openTabs = state.openTabs.map { if (it.tabId == active.tabId) it.copy(isDirty = false) else it })
+            // Capture current snapshots to avoid marking newer edits as clean when IO completes later.
+            val docSnap = active.docDocument
+            val sheetSnap = active.sheetWorkbook
+            val deckSnap = active.slideDeck
+            persistTabImmediately(active, refreshAfter = false) {
+                _uiState.update { state ->
+                    state.copy(
+                        openTabs = state.openTabs.map { t ->
+                            if (t.tabId == active.tabId &&
+                                t.docDocument === docSnap &&
+                                t.sheetWorkbook === sheetSnap &&
+                                t.slideDeck === deckSnap
+                            ) {
+                                t.copy(isDirty = false)
+                            } else t
+                        }
+                    )
+                }
             }
         }
     }
 
-    // Writes an OpenTab to disk immediately on Dispatchers.IO
-    private fun persistTabImmediately(tab: OpenTab, refreshAfter: Boolean) {
+    // Writes an OpenTab to disk immediately on Dispatchers.IO and invokes optional completion callback on success.
+    private fun persistTabImmediately(
+        tab: OpenTab,
+        refreshAfter: Boolean,
+        onSaved: (() -> Unit)? = null
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
-            persistTabSync(tab)
+            val saved = runCatching {
+                persistTabSync(tab)
+                true
+            }.getOrDefault(false)
+            if (saved) {
+                onSaved?.invoke()
+            }
             if (refreshAfter) refreshFilesSync()
         }
     }
 
-    // Synchronously flushes an OpenTab to disk while skipping unparsed DOCX recovery tabs
+    // Synchronously flushes an OpenTab to disk while skipping unparsed DOCX recovery tabs.
     private fun persistTabSync(tab: OpenTab) {
         val file = File(tab.fileEntry.path)
         if (!tab.isDirty && file.exists()) return
@@ -1903,15 +1928,32 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // Cancels pending ViewModel jobs and flushes remaining dirty tabs on application scope without leaking this ViewModel.
     override fun onCleared() {
         globalSearchJob?.cancel()
         pendingSaveJobs.values.forEach { it.cancel() }
         pendingSaveJobs.clear()
         val dirtyTabs = _uiState.value.openTabs.filter { it.isDirty }
+        val repo = repository
         if (dirtyTabs.isNotEmpty()) {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                dirtyTabs.forEach { tab -> runCatching { persistTabSync(tab) } }
+            shree.office.ShreeOfficeApplication.appScope.launch {
+                dirtyTabs.forEach { tab ->
+                    runCatching {
+                        val file = File(tab.fileEntry.path)
+                        when (tab.type) {
+                            OfficeFileType.DOC -> tab.docDocument?.let { doc ->
+                                if (!doc.hasLoadError) repo.saveDoc(file, doc)
+                            }
+                            OfficeFileType.SHEET -> tab.sheetWorkbook?.let { repo.saveSheet(file, it) }
+                            OfficeFileType.SLIDE -> tab.slideDeck?.let { repo.saveSlideDeck(file, it) }
+                            OfficeFileType.PDF -> Unit
+                        }
+                    }
+                }
+                repo.close()
             }
+        } else {
+            repo.close()
         }
         super.onCleared()
     }

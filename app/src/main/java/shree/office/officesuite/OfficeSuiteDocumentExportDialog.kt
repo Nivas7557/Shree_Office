@@ -147,8 +147,11 @@ fun WsDocumentExportDialog(
     val wordCount = remember(doc.blocks) {
         doc.blocks.sumOf { b -> b.text.trim().split(Regex("\\s+")).count { it.isNotEmpty() } }
     }
-    val supportsHeaderFooter = selectedFormat == WsDocExportFormat.PDF || selectedFormat == WsDocExportFormat.HTML
-    val supportsComments = selectedFormat != WsDocExportFormat.DOCX && doc.comments.isNotEmpty()
+    // Reflect actual exporter capabilities (DOCX now exports headers, footers, page numbers, and comments)
+    val supportsHeaderFooter = selectedFormat == WsDocExportFormat.PDF ||
+        selectedFormat == WsDocExportFormat.HTML ||
+        selectedFormat == WsDocExportFormat.DOCX
+    val supportsComments = doc.comments.isNotEmpty()
 
     Dialog(
         onDismissRequest = onDismiss,

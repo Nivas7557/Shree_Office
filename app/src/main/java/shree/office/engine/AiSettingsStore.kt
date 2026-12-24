@@ -333,16 +333,92 @@ object AiSettingsStore {
         )
     )
 
-    // Loads saved API key scoped to a specific provider preset with legacy migration fallback
-    fun loadKeyForPreset(context: Context, preset: CustomApiPreset): String {
-        val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val scoped = sp.getString("${K_KEY}_${preset.name}", null)
-        if (scoped != null) return scoped
-        val activePresetName = sp.getString(K_PRESET, CustomApiPreset.GEMINI.name)
-        return if (activePresetName == preset.name) sp.getString(K_KEY, "").orEmpty() else ""
+    private const val KEYSTORE_ALIAS = "shree_ai_key_wrap_v1"
+    private const val ENC_PREFIX = "enc_v1:"
+
+    // Retrieves or generates a hardware-backed AES-256 GCM secret key from AndroidKeyStore.
+    private fun getOrCreateAesKey(): javax.crypto.SecretKey? = runCatching {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = (ks.getEntry(KEYSTORE_ALIAS, null) as? java.security.KeyStore.SecretKeyEntry)?.secretKey
+        if (existing != null) return@runCatching existing
+        val gen = javax.crypto.KeyGenerator.getInstance(
+            android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+            "AndroidKeyStore"
+        )
+        val spec = android.security.keystore.KeyGenParameterSpec.Builder(
+            KEYSTORE_ALIAS,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        gen.init(spec)
+        gen.generateKey()
+    }.getOrNull()
+
+    // Encrypts an API key with a random 12-byte GCM IV; returns original trimmed string in headless test environments.
+    private fun encryptApiKey(rawKey: String): String {
+        val clean = rawKey.trim()
+        if (clean.isEmpty()) return ""
+        val key = getOrCreateAesKey() ?: return clean
+        return runCatching {
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val cipherBytes = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
+            val ivB64 = android.util.Base64.encodeToString(iv, android.util.Base64.NO_WRAP)
+            val dataB64 = android.util.Base64.encodeToString(cipherBytes, android.util.Base64.NO_WRAP)
+            "$ENC_PREFIX$ivB64:$dataB64"
+        }.getOrDefault(clean)
     }
 
-    // Loads saved model ID scoped to a specific provider preset with legacy migration fallback
+    // Decrypts an AndroidKeyStore-wrapped key or returns legacy plaintext transparently.
+    private fun decryptApiKey(stored: String?): String {
+        val value = stored.orEmpty()
+        if (value.isEmpty()) return ""
+        if (!value.startsWith(ENC_PREFIX)) return value
+        val payload = value.removePrefix(ENC_PREFIX)
+        val splitIdx = payload.indexOf(':')
+        if (splitIdx <= 0) return ""
+        val key = getOrCreateAesKey() ?: return ""
+        return runCatching {
+            val iv = android.util.Base64.decode(payload.substring(0, splitIdx), android.util.Base64.NO_WRAP)
+            val cipherBytes = android.util.Base64.decode(payload.substring(splitIdx + 1), android.util.Base64.NO_WRAP)
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+            String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+        }.getOrDefault("")
+    }
+
+    // Loads saved API key scoped to a specific provider preset and transparently migrates legacy plaintext entries.
+    fun loadKeyForPreset(context: Context, preset: CustomApiPreset): String {
+        val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val scopedRaw = sp.getString("${K_KEY}_${preset.name}", null)
+        if (scopedRaw != null) {
+            val plain = decryptApiKey(scopedRaw)
+            if (!scopedRaw.startsWith(ENC_PREFIX) && plain.isNotEmpty()) {
+                val rewrapped = encryptApiKey(plain)
+                if (rewrapped.startsWith(ENC_PREFIX)) {
+                    sp.edit().putString("${K_KEY}_${preset.name}", rewrapped).apply()
+                }
+            }
+            return plain
+        }
+        val activePresetName = sp.getString(K_PRESET, CustomApiPreset.GEMINI.name)
+        if (activePresetName != preset.name) return ""
+        val legacyRaw = sp.getString(K_KEY, null)
+        val plain = decryptApiKey(legacyRaw)
+        if (legacyRaw != null && !legacyRaw.startsWith(ENC_PREFIX) && plain.isNotEmpty()) {
+            val rewrapped = encryptApiKey(plain)
+            if (rewrapped.startsWith(ENC_PREFIX)) {
+                sp.edit().putString(K_KEY, rewrapped).putString("${K_KEY}_${preset.name}", rewrapped).apply()
+            }
+        }
+        return plain
+    }
+
+    // Loads saved model ID scoped to a specific provider preset with legacy migration fallback.
     fun loadModelForPreset(context: Context, preset: CustomApiPreset): String {
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val scoped = sp.getString("${K_MODEL}_${preset.name}", null)?.trim()
@@ -355,7 +431,7 @@ object AiSettingsStore {
         return preset.defaultModel
     }
 
-    // Loads persisted AI execution mode, tier, BYOK API, and precision/style preferences
+    // Loads persisted AI execution mode, tier, BYOK API, and precision/style preferences.
     fun load(context: Context): AiConfig {
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val execMode = runCatching { AiExecutionMode.valueOf(sp.getString(K_EXEC_MODE, AiExecutionMode.OFFLINE_FIRST.name) ?: AiExecutionMode.OFFLINE_FIRST.name) }
@@ -372,7 +448,7 @@ object AiSettingsStore {
         val defaultThreads = (maxCores / 2).coerceIn(1, 4)
         val threads = sp.getInt(K_THREADS, defaultThreads).coerceIn(1, maxCores)
         val ctxLen = sp.getInt(K_CTX_LEN, 1024).let { if (it in listOf(512, 1024, 2048)) it else 1024 }
-        // Auto-upgrade legacy Gemini root URL without version suffix to /v1beta so REST calls succeed
+        // Auto-upgrade legacy Gemini root URL without version suffix to /v1beta so REST calls succeed.
         val rawUrl = sp.getString(K_URL, preset.baseUrl).orEmpty().ifBlank { preset.baseUrl }
         val resolvedUrl = if (preset == CustomApiPreset.GEMINI && rawUrl.trimEnd('/') == "https://generativelanguage.googleapis.com") {
             CustomApiPreset.GEMINI.baseUrl
@@ -395,17 +471,18 @@ object AiSettingsStore {
         )
     }
 
-    // Persists active AI execution mode, tier, preset-scoped API key & model, and precision/style config
+    // Persists active AI execution mode, tier, encrypted preset-scoped API key & model, and precision/style config.
     fun save(context: Context, config: AiConfig) {
         val cleanKey = config.apiKey.trim()
+        val storedKey = encryptApiKey(cleanKey)
         val cleanModel = config.modelId.trim().ifBlank { config.preset.defaultModel }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(K_EXEC_MODE, config.executionMode.name)
             .putString(K_TIER, config.activeTier.name)
             .putString(K_PRESET, config.preset.name)
             .putString(K_URL, config.apiBaseUrl.trim())
-            .putString(K_KEY, cleanKey)
-            .putString("${K_KEY}_${config.preset.name}", cleanKey)
+            .putString(K_KEY, storedKey)
+            .putString("${K_KEY}_${config.preset.name}", storedKey)
             .putString(K_MODEL, cleanModel)
             .putString("${K_MODEL}_${config.preset.name}", cleanModel)
             .putString(K_STYLE, config.responseStyle.name)

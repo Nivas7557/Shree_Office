@@ -51,9 +51,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Switch
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import shree.office.engine.FormulaCatalog
 import shree.office.ui.components.LocalGlassPopupsEnabled
 import shree.office.ui.components.LocalHighContrastOverlayText
 import shree.office.ui.components.LocalOverlayTransparencyPct
@@ -120,9 +122,11 @@ fun WsDialogShell(
                         shadow = overlayTextShadow(crystal.isDark, transparencyPct, highContrastText)
                     )
                 )
+                // Reserve a 48dp minimum touch target around the compact close icon for accessibility
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .minimumInteractiveComponentSize()
+                        .size(32.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
@@ -240,7 +244,7 @@ fun WsFindReplaceDialog(
     }
 }
 
-// ---------- Searchable Insert Function Picker ----------
+// ---------- Searchable Insert Function Picker backed by full FormulaCatalog ----------
 @Composable
 fun WsInsertFunctionDialog(
     onDismiss: () -> Unit,
@@ -248,74 +252,79 @@ fun WsInsertFunctionDialog(
 ) {
     val p = LocalWsPalette.current
     var search by remember { mutableStateOf("") }
-    val catalog = remember {
-        listOf(
-            "SUM" to "SUM(range) — Adds numbers in a range",
-            "AVERAGE" to "AVERAGE(range) — Arithmetic mean",
-            "COUNT" to "COUNT(range) — Counts numeric cells",
-            "MAX" to "MAX(range) — Largest value",
-            "MIN" to "MIN(range) — Smallest value",
-            "IF" to "IF(cond, true_val, false_val)",
-            "AND" to "AND(cond1, cond2) — All true",
-            "OR" to "OR(cond1, cond2) — Any true",
-            "NOT" to "NOT(cond) — Inverts boolean",
-            "IFERROR" to "IFERROR(expr, fallback)",
-            "SUMIF" to "SUMIF(range, criteria, sum_range)",
-            "COUNTIF" to "COUNTIF(range, criteria)",
-            "VLOOKUP" to "VLOOKUP(key, table, col, FALSE)",
-            "XLOOKUP" to "XLOOKUP(key, lookup, return)",
-            "INDEX" to "INDEX(range, row, col)",
-            "MATCH" to "MATCH(key, range, 0)",
-            "PMT" to "PMT(rate, nper, pv) — Loan EMI",
-            "FV" to "FV(rate, nper, pmt) — Future value",
-            "PV" to "PV(rate, nper, pmt) — Present value",
-            "NPV" to "NPV(rate, val1, val2, ...)",
-            "IRR" to "IRR(cashflows)",
-            "ROUND" to "ROUND(num, digits)",
-            "ABS" to "ABS(num) — Absolute value",
-            "SQRT" to "SQRT(num) — Square root",
-            "POWER" to "POWER(base, exp)",
-            "MEDIAN" to "MEDIAN(range) — Middle value",
-            "STDEV" to "STDEV(range) — Std deviation",
-            "RANK" to "RANK(num, range)",
-            "UNIQUE" to "UNIQUE(range) — Distinct list",
-            "LEFT" to "LEFT(text, n)",
-            "RIGHT" to "RIGHT(text, n)",
-            "MID" to "MID(text, start, len)",
-            "LEN" to "LEN(text) — Character count",
-            "TRIM" to "TRIM(text) — Remove extra spaces",
-            "UPPER" to "UPPER(text) — Uppercase",
-            "LOWER" to "LOWER(text) — Lowercase",
-            "TODAY" to "TODAY() — Current date",
-            "NOW" to "NOW() — Current date & time",
-            "YEAR" to "YEAR(date)",
-            "MONTH" to "MONTH(date)"
-        )
+    var selectedCategory by remember { mutableStateOf("All") }
+
+    // Filter the live FormulaCatalog.FUNCTIONS list by category and search query
+    val filtered = remember(search, selectedCategory) {
+        val trimmed = search.trim()
+        FormulaCatalog.FUNCTIONS.filter { info ->
+            val matchesCat = selectedCategory == "All" || info.category.equals(selectedCategory, ignoreCase = true)
+            val matchesQuery = trimmed.isBlank() ||
+                info.name.contains(trimmed, ignoreCase = true) ||
+                info.syntax.contains(trimmed, ignoreCase = true) ||
+                info.description.contains(trimmed, ignoreCase = true) ||
+                info.category.contains(trimmed, ignoreCase = true)
+            matchesCat && matchesQuery
+        }
     }
-    val filtered = remember(search) {
-        if (search.isBlank()) catalog
-        else catalog.filter { it.first.contains(search, true) || it.second.contains(search, true) }
-    }
-    WsDialogShell("Insert Function (fx)", onDismiss, accent = p.sheetsGreen) {
+    WsDialogShell("Insert Function (fx) — ${FormulaCatalog.FUNCTIONS.size}", onDismiss, accent = p.sheetsGreen) {
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
-            placeholder = { Text("Search SUM, IF, VLOOKUP, PMT...") },
+            placeholder = { Text("Search SUM, XLOOKUP, PMT, TEXTJOIN...") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        filtered.forEach { (fn, desc) ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(p.inputBg)
-                    .border(0.6.dp, p.divider, RoundedCornerShape(8.dp))
-                    .clickable { onPick(fn); onDismiss() }
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            ) {
-                Text(fn, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = p.sheetsGreen)
-                Text(desc, fontSize = 11.5.sp, color = p.textSecondary)
+        // Horizontal category filter chips wired to FormulaCatalog.CATEGORIES
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            FormulaCatalog.CATEGORIES.forEach { cat ->
+                val active = cat == selectedCategory
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (active) p.sheetsGreen else p.inputBg)
+                        .border(0.7.dp, if (active) p.sheetsGreen else p.divider, RoundedCornerShape(6.dp))
+                        .clickable { selectedCategory = cat }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = cat,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (active) Color.White else p.textPrimary
+                    )
+                }
+            }
+        }
+        if (filtered.isEmpty()) {
+            Text("No matching functions found.", fontSize = 12.sp, color = p.textMuted)
+        } else {
+            filtered.forEach { info ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(p.inputBg)
+                        .border(0.6.dp, p.divider, RoundedCornerShape(8.dp))
+                        .clickable { onPick(info.name); onDismiss() }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(info.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = p.sheetsGreen)
+                        Text(info.category, fontSize = 10.sp, color = p.textMuted)
+                    }
+                    Text(info.syntax, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = p.textPrimary)
+                    Text(info.description, fontSize = 11.sp, color = p.textSecondary)
+                }
             }
         }
     }
@@ -365,7 +374,17 @@ fun WsNameManagerDialog(
                     Text(n, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, color = p.textPrimary, modifier = Modifier.weight(1f))
                     Text(r, fontSize = 12.sp, color = p.sheetsGreen)
                     Spacer(Modifier.width(8.dp))
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete", tint = p.dangerRed, modifier = Modifier.size(18.dp).clickable { onDelete(n) })
+                    // Reserve a 48dp minimum interactive touch area for the delete icon
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable { onDelete(n) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete", tint = p.dangerRed, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }
@@ -702,7 +721,17 @@ fun WsChartCard(
                 }
             }
             Spacer(Modifier.width(6.dp))
-            Icon(Icons.Outlined.Close, contentDescription = "Close chart", tint = p.textMuted, modifier = Modifier.size(16.dp).clickable(onClick = onClose))
+            // Reserve a 48dp minimum interactive touch area for the chart close button
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Outlined.Close, contentDescription = "Close chart", tint = p.textMuted, modifier = Modifier.size(16.dp))
+            }
         }
         Spacer(Modifier.height(8.dp))
         Canvas(modifier = Modifier.fillMaxWidth().height(120.dp)) {

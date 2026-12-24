@@ -703,6 +703,15 @@ fun AiEngineInteractivePanel(
     var modelFetchNotice by remember { mutableStateOf<String?>(null) }
     var activeToast by remember { mutableStateOf<Toast?>(null) }
 
+    // Cancel any active toast notification when the settings dialog leaves composition.
+    DisposableEffect(Unit) {
+        onDispose {
+            activeToast?.cancel()
+            activeToast = null
+        }
+    }
+
+    // Shows a short feedback toast while cancelling any superseded toast instance.
     fun showNotice(msg: String) {
         activeToast?.cancel()
         activeToast = Toast.makeText(context, msg, Toast.LENGTH_SHORT).also { it.show() }

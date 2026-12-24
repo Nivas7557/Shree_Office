@@ -11,11 +11,12 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import shree.office.ShreeOfficeApplication
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import shree.office.data.cache.BinarySnapshotCache
@@ -27,12 +28,18 @@ import shree.office.model.*
 import shree.office.officesuite.WsBottomBarSizePreset
 import shree.office.officesuite.WsBottomPanelConfig
 import shree.office.ui.theme.CustomDiyTheme
+import java.io.ByteArrayInputStream
 import java.io.File
 
 // Local filesystem repository powering the Shree Office File Manager, Recents, Pinning, and Export/Import
 class OfficeRepository(private val context: Context) {
 
     private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Cancels repository background caching coroutines when the owning ViewModel is cleared.
+    fun close() {
+        cacheScope.cancel()
+    }
 
     // Room-backed local parse cache for instant zero-reparse reopening of .docx and .xlsx files
     val cacheRepository: DocumentCacheRepository by lazy {
@@ -449,7 +456,7 @@ class OfficeRepository(private val context: Context) {
         }
     }
 
-    // Computes total app cache bytes on disk (mmap snapshots, media cache, export temp files, and Room parse cache)
+    // Computes total app cache bytes on disk (mmap snapshots, media cache, export temp files, and SQLite parse DB) without blocking threads.
     fun computeCacheBytes(): Long {
         fun dirSize(dir: File): Long {
             if (!dir.exists()) return 0L
@@ -460,13 +467,17 @@ class OfficeRepository(private val context: Context) {
         }
         val fsCache = dirSize(context.cacheDir)
         val roomCache = runCatching {
-            if (isOnMainThread()) 0L
-            else runBlocking(Dispatchers.IO) { (cacheRepository.getTotalCacheMb() * 1024f * 1024f).toLong() }
+            val dbFile = context.getDatabasePath("shree_office_cache.db") ?: return@runCatching 0L
+            val wal = File(dbFile.absolutePath + "-wal")
+            val shm = File(dbFile.absolutePath + "-shm")
+            (if (dbFile.exists()) dbFile.length() else 0L) +
+                (if (wal.exists()) wal.length() else 0L) +
+                (if (shm.exists()) shm.length() else 0L)
         }.getOrDefault(0L)
         return fsCache + roomCache
     }
 
-    // Computes full StorageBreakdown from a list of all workspace FileEntry items
+    // Computes full StorageBreakdown from a list of all workspace FileEntry items.
     fun computeStorageBreakdown(allFiles: List<FileEntry>): StorageBreakdown {
         var docs = 0L
         var sheets = 0L
@@ -491,11 +502,14 @@ class OfficeRepository(private val context: Context) {
         )
     }
 
-    // Clears mmap snapshots, Room parse cache, DOCX media temp cache, and share export cache; returns freed bytes
+    // Clears mmap snapshots, Room parse cache asynchronously, DOCX media temp cache, and share export cache; returns freed bytes.
     fun clearAllCaches(): Long {
         val before = computeCacheBytes()
         runCatching { snapshotCache.clearAll() }
-        runCatching { runBlocking(Dispatchers.IO) { cacheRepository.clearAll() } }
+        // Run Room cache eviction on application scope instead of blocking calling thread with runBlocking.
+        ShreeOfficeApplication.appScope.launch {
+            runCatching { cacheRepository.clearAll() }
+        }
         listOf("docx_media", "exports", "pdf_cache").forEach { sub ->
             runCatching { File(context.cacheDir, sub).deleteRecursively() }
         }
@@ -799,20 +813,11 @@ class OfficeRepository(private val context: Context) {
         }
     }
 
-    // Loads a .docx or legacy document; checks mmap snapshot first, then Room cache, then ZipFile streaming
+    // Loads a .docx or legacy document; checks mmap snapshot first, then streams ZipFile without runBlocking deadlocks.
     fun loadDoc(file: File): DocDocument {
         if (!file.exists()) return DocDocument()
         if (file.extension.equals("docx", ignoreCase = true)) {
             snapshotCache.getFreshDoc(file)?.let { return it }
-            if (!isOnMainThread()) {
-                val cached = runCatching {
-                    runBlocking(Dispatchers.IO) { cacheRepository.getFreshDoc(file) }
-                }.getOrNull()
-                if (cached != null) {
-                    cacheScope.launch { snapshotCache.putDoc(file, cached) }
-                    return cached
-                }
-            }
             return try {
                 val mediaCache = File(context.cacheDir, "docx_media")
                 val parsed = OoxmlEngine.importDocx(file, mediaCache)
@@ -897,19 +902,11 @@ class OfficeRepository(private val context: Context) {
         }
     }
 
+    // Loads a .xlsx workbook from mmap snapshot cache or OOXML parser without blocking calling thread via runBlocking.
     fun loadSheet(file: File): SheetWorkbook {
         if (!file.exists()) return SheetWorkbook()
         if (file.extension.equals("xlsx", ignoreCase = true)) {
             snapshotCache.getFreshSheet(file)?.let { return it }
-            if (!isOnMainThread()) {
-                val cached = runCatching {
-                    runBlocking(Dispatchers.IO) { cacheRepository.getFreshSheet(file) }
-                }.getOrNull()
-                if (cached != null) {
-                    cacheScope.launch { snapshotCache.putSheet(file, cached) }
-                    return cached
-                }
-            }
             return try {
                 val parsed = OoxmlEngine.importXlsx(file)
                 cacheScope.launch {
@@ -1021,21 +1018,43 @@ class OfficeRepository(private val context: Context) {
                     toFileEntry(candidate, targetRelativeFolder)
                 }
                 "doc" -> {
-                    val doc = try {
-                        val mediaCache = File(context.cacheDir, "docx_media")
-                        OoxmlEngine.importDocx(input, mediaCache)
-                    } catch (_: Exception) {
-                        DocDocument(blocks = listOf(DocBlock(text = "Imported file: $rawName")))
+                    // Check file signature: OOXML ZIP starts with 'PK', while legacy binary .doc starts with OLE2 D0 CF 11 E0.
+                    val bytes = input.readBytes()
+                    val doc = if (isOle2CompoundFile(bytes)) {
+                        extractLegacyOle2DocFallback(bytes, rawName)
+                    } else {
+                        try {
+                            val mediaCache = File(context.cacheDir, "docx_media")
+                            OoxmlEngine.importDocx(ByteArrayInputStream(bytes), mediaCache)
+                        } catch (_: Exception) {
+                            DocDocument(blocks = listOf(DocBlock(text = "Imported file: $rawName")))
+                        }
                     }
                     val entry = createFile(baseTitle, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
                     saveDoc(File(entry.path), doc)
                     entry
                 }
                 "xlsx", "xls" -> {
-                    val wb = try {
-                        OoxmlEngine.importXlsx(input)
-                    } catch (_: Exception) {
-                        SheetWorkbook()
+                    // Guard against feeding legacy binary OLE2 .xls streams into OOXML ZIP parser.
+                    val bytes = input.readBytes()
+                    val wb = if (isOle2CompoundFile(bytes)) {
+                        SheetWorkbook(
+                            sheets = listOf(
+                                Worksheet(
+                                    name = "Import Notice",
+                                    cells = mapOf(
+                                        "A1" to SheetCell(rawValue = "Legacy binary .xls format detected ($rawName)."),
+                                        "A2" to SheetCell(rawValue = "Re-save as .xlsx or .csv in Excel/LibreOffice to preserve full formulas and formatting.")
+                                    )
+                                )
+                            )
+                        )
+                    } else {
+                        try {
+                            OoxmlEngine.importXlsx(ByteArrayInputStream(bytes))
+                        } catch (_: Exception) {
+                            SheetWorkbook()
+                        }
                     }
                     val entry = createFile(baseTitle, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
                     saveSheet(File(entry.path), wb)
@@ -1048,10 +1067,38 @@ class OfficeRepository(private val context: Context) {
                     entry
                 }
                 "pptx", "ppt" -> {
-                    val deck = try {
-                        OoxmlEngine.importPptx(input)
-                    } catch (_: Exception) {
-                        OfficeTemplates.createSlideDeck("ppt_blank")
+                    // Guard against feeding legacy binary OLE2 .ppt streams into OOXML ZIP parser.
+                    val bytes = input.readBytes()
+                    val deck = if (isOle2CompoundFile(bytes)) {
+                        SlideDeck(
+                            slides = listOf(
+                                SlidePage(
+                                    elements = listOf(
+                                        SlideElement(
+                                            kind = SlideElementKind.TEXT,
+                                            y = 0.18f,
+                                            height = 0.18f,
+                                            fontSizeSp = 28f,
+                                            bold = true,
+                                            text = baseTitle
+                                        ),
+                                        SlideElement(
+                                            kind = SlideElementKind.TEXT,
+                                            y = 0.42f,
+                                            height = 0.30f,
+                                            fontSizeSp = 16f,
+                                            text = "Legacy binary .ppt format detected ($rawName).\nPlease convert or Save As .pptx to edit full layouts and media."
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    } else {
+                        try {
+                            OoxmlEngine.importPptx(ByteArrayInputStream(bytes))
+                        } catch (_: Exception) {
+                            OfficeTemplates.createSlideDeck("ppt_blank")
+                        }
                     }
                     val entry = createFile(baseTitle, OfficeFileType.SLIDE, relativeFolder = targetRelativeFolder)
                     saveSlideDeck(File(entry.path), deck)
@@ -1067,6 +1114,41 @@ class OfficeRepository(private val context: Context) {
                 }
             }
         }
+    }
+
+    // Detects Microsoft Compound Binary File (OLE2) magic bytes: D0 CF 11 E0 A1 B1 1A E1.
+    private fun isOle2CompoundFile(bytes: ByteArray): Boolean {
+        if (bytes.size < 8) return false
+        val magic = byteArrayOf(
+            0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(),
+            0xA1.toByte(), 0xB1.toByte(), 0x1A.toByte(), 0xE1.toByte()
+        )
+        return magic.indices.all { bytes[it] == magic[it] }
+    }
+
+    // Builds a safe notice document when a user imports a legacy binary .doc file instead of OOXML .docx.
+    private fun extractLegacyOle2DocFallback(bytes: ByteArray, rawName: String): DocDocument {
+        // Guard against allocating excessive text when scanning legacy binary headers.
+        val sampleLimit = minOf(bytes.size, 256 * 1024)
+        val asciiRuns = Regex("""[\x20-\x7E]{24,}""")
+            .findAll(String(bytes, 0, sampleLimit, Charsets.ISO_8859_1))
+            .map { it.value.trim() }
+            .filter { run ->
+                !run.contains("Microsoft Word", ignoreCase = true) &&
+                    !run.contains("Times New Roman", ignoreCase = true) &&
+                    !run.contains("Normal.dot", ignoreCase = true) &&
+                    run.count { it.isLetter() } >= 12
+            }
+            .distinct()
+            .take(12)
+            .toList()
+        val blocks = mutableListOf(
+            DocBlock(
+                text = "Legacy binary .doc file detected ($rawName). Re-save as .docx in Word or LibreOffice for full formatting fidelity."
+            )
+        )
+        asciiRuns.forEach { snippet -> blocks.add(DocBlock(text = snippet)) }
+        return DocDocument(blocks = blocks)
     }
 
     private fun pruneExportCache(exportDir: File) {

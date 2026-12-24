@@ -698,70 +698,347 @@ private fun evalArithmetic(s: String): Double? {
 
 // ---------- Real Spreadsheet Manipulation & Analytics Helpers ----------
 
+// Generates a collision-free sheet name (e.g. Sheet3) even after intermediate sheets are deleted
+fun wsGenerateUniqueSheetName(existingNames: Collection<String>, basePrefix: String = "Sheet"): String {
+    val taken = existingNames.map { it.lowercase() }.toSet()
+    var idx = 1
+    while ("$basePrefix$idx".lowercase() in taken) {
+        idx++
+    }
+    return "$basePrefix$idx"
+}
+
+// Rewrites cross-sheet references when a worksheet tab is renamed (e.g., Sheet1!A1 -> Revenue!A1)
+fun wsRewriteCrossSheetRefs(formula: String, oldName: String, newName: String): String {
+    if (!formula.startsWith("=") || oldName == newName || oldName.isBlank()) return formula
+    val escapedOld = Regex.escape(oldName)
+    val safeNew = if (newName.any { !it.isLetterOrDigit() && it != '_' }) "'${newName.replace("'", "''")}'" else newName
+    val pattern = Regex("(?:'$escapedOld'|\\b$escapedOld)(?=!)")
+    return pattern.replace(formula) { safeNew }
+}
+
+// Shifts same-sheet cell and range references inside a formula after a row/column insert (delta=+1) or delete (delta=-1)
+fun wsShiftFormulaRefs(formula: String, isRow: Boolean, atIndex: Int, delta: Int): String {
+    if (!formula.startsWith("=") || delta == 0) return formula
+    val tokenRegex = Regex(
+        """"(?:[^"]|"")*"|(?:'[^']+'|[A-Za-z0-9_]+)!(\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?)|(\$?[A-Za-z]{1,3}\$?\d+):(\$?[A-Za-z]{1,3}\$?\d+)|(\$?[A-Za-z]{1,3}\$?\d+)(?!\s*\()"""
+    )
+    fun parseRefParts(ref: String): Quad? {
+        val m = Regex("""^(\$?)([A-Za-z]{1,3})(\$?)(\d+)$""").matchEntire(ref) ?: return null
+        val colAnchor = m.groupValues[1]
+        val colIdx = wsParseCellKey("${m.groupValues[2]}1")?.second ?: return null
+        val rowAnchor = m.groupValues[3]
+        val rowIdx = (m.groupValues[4].toIntOrNull() ?: return null) - 1
+        return Quad(colAnchor, colIdx, rowAnchor, rowIdx)
+    }
+    fun formatRef(colAnchor: String, colIdx: Int, rowAnchor: String, rowIdx: Int): String =
+        "$colAnchor${wsColLetter(colIdx.coerceAtLeast(0))}$rowAnchor${(rowIdx + 1).coerceAtLeast(1)}"
+    fun shiftAxis(idx: Int): Int? = when {
+        delta > 0 && idx >= atIndex -> idx + delta
+        delta < 0 && idx == atIndex -> null
+        delta < 0 && idx > atIndex -> idx + delta
+        else -> idx
+    }
+    return tokenRegex.replace(formula) { match ->
+        val raw = match.value
+        // Preserve quoted string literals and cross-sheet references verbatim
+        if (raw.startsWith("\"") || match.groups[1] != null) return@replace raw
+        val rStart = match.groups[2]?.value
+        val rEnd = match.groups[3]?.value
+        val single = match.groups[4]?.value
+        when {
+            rStart != null && rEnd != null -> {
+                val p1 = parseRefParts(rStart) ?: return@replace raw
+                val p2 = parseRefParts(rEnd) ?: return@replace raw
+                var r1 = p1.rowIdx
+                var r2 = p2.rowIdx
+                var c1 = p1.colIdx
+                var c2 = p2.colIdx
+                if (isRow) {
+                    val low = minOf(r1, r2)
+                    val high = maxOf(r1, r2)
+                    if (delta < 0 && low == atIndex && high == atIndex) return@replace "#REF!"
+                    val newLow = when {
+                        delta > 0 && low >= atIndex -> low + delta
+                        delta < 0 && low > atIndex -> low + delta
+                        else -> low
+                    }
+                    val newHigh = when {
+                        delta > 0 && high >= atIndex -> high + delta
+                        delta < 0 && high >= atIndex -> high + delta
+                        else -> high
+                    }
+                    if (r1 <= r2) { r1 = newLow; r2 = newHigh } else { r2 = newLow; r1 = newHigh }
+                } else {
+                    val low = minOf(c1, c2)
+                    val high = maxOf(c1, c2)
+                    if (delta < 0 && low == atIndex && high == atIndex) return@replace "#REF!"
+                    val newLow = when {
+                        delta > 0 && low >= atIndex -> low + delta
+                        delta < 0 && low > atIndex -> low + delta
+                        else -> low
+                    }
+                    val newHigh = when {
+                        delta > 0 && high >= atIndex -> high + delta
+                        delta < 0 && high >= atIndex -> high + delta
+                        else -> high
+                    }
+                    if (c1 <= c2) { c1 = newLow; c2 = newHigh } else { c2 = newLow; c1 = newHigh }
+                }
+                "${formatRef(p1.colAnchor, c1, p1.rowAnchor, r1)}:${formatRef(p2.colAnchor, c2, p2.rowAnchor, r2)}"
+            }
+            single != null -> {
+                val p = parseRefParts(single) ?: return@replace raw
+                if (isRow) {
+                    val nr = shiftAxis(p.rowIdx) ?: return@replace "#REF!"
+                    formatRef(p.colAnchor, p.colIdx, p.rowAnchor, nr)
+                } else {
+                    val nc = shiftAxis(p.colIdx) ?: return@replace "#REF!"
+                    formatRef(p.colAnchor, nc, p.rowAnchor, p.rowIdx)
+                }
+            }
+            else -> raw
+        }
+    }
+}
+
+private data class Quad(val colAnchor: String, val colIdx: Int, val rowAnchor: String, val rowIdx: Int)
+
+// Shifts a printArea reference string like "A1:F10" when inserting or deleting rows/columns
+private fun shiftPrintAreaRef(printArea: String?, isRow: Boolean, atIndex: Int, delta: Int): String? {
+    if (printArea.isNullOrBlank()) return printArea
+    val shifted = wsShiftFormulaRefs("=$printArea", isRow, atIndex, delta).removePrefix("=")
+    return if (shifted.contains("#REF!")) null else shifted
+}
+
+// Shifts merged regions cleanly across insert/delete row operations
+private fun shiftMergedRows(merged: List<WsMergedRegion>, atRow: Int, delta: Int): List<WsMergedRegion> {
+    return merged.mapNotNull { m ->
+        if (delta > 0) {
+            when {
+                m.endRow < atRow -> m
+                m.startRow >= atRow -> m.copy(startRow = m.startRow + delta, endRow = m.endRow + delta)
+                else -> m.copy(endRow = m.endRow + delta)
+            }
+        } else {
+            when {
+                m.endRow < atRow -> m
+                m.startRow == atRow && m.endRow == atRow -> null
+                m.startRow > atRow -> m.copy(startRow = m.startRow - 1, endRow = m.endRow - 1)
+                else -> m.copy(endRow = (m.endRow - 1).coerceAtLeast(m.startRow))
+            }
+        }
+    }.filterNot { it.startRow == it.endRow && it.startCol == it.endCol }
+}
+
+// Shifts merged regions cleanly across insert/delete column operations
+private fun shiftMergedCols(merged: List<WsMergedRegion>, atCol: Int, delta: Int): List<WsMergedRegion> {
+    return merged.mapNotNull { m ->
+        if (delta > 0) {
+            when {
+                m.endCol < atCol -> m
+                m.startCol >= atCol -> m.copy(startCol = m.startCol + delta, endCol = m.endCol + delta)
+                else -> m.copy(endCol = m.endCol + delta)
+            }
+        } else {
+            when {
+                m.endCol < atCol -> m
+                m.startCol == atCol && m.endCol == atCol -> null
+                m.startCol > atCol -> m.copy(startCol = m.startCol - 1, endCol = m.endCol - 1)
+                else -> m.copy(endCol = (m.endCol - 1).coerceAtLeast(m.startCol))
+            }
+        }
+    }.filterNot { it.startRow == it.endRow && it.startCol == it.endCol }
+}
+
+// Shifts a row/col index set when inserting (delta=+1) or deleting (delta=-1)
+private fun shiftIndexSet(indices: Set<Int>, atIndex: Int, delta: Int): Set<Int> {
+    return indices.mapNotNull { idx ->
+        when {
+            delta > 0 && idx >= atIndex -> idx + delta
+            delta < 0 && idx == atIndex -> null
+            delta < 0 && idx > atIndex -> idx + delta
+            else -> idx
+        }
+    }.toSet()
+}
+
 fun WsSheetData.insertRowAt(targetRow: Int): WsSheetData {
+    // Shift cell key down by one row for all rows at or below targetRow
     fun shiftKey(k: String): String? {
         val pos = wsParseCellKey(k) ?: return null
         val newR = if (pos.first >= targetRow) pos.first + 1 else pos.first
         return wsCellKey(newR, pos.second)
     }
-    val nextCells = cells.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextCells = cells.mapNotNull { (k, v) ->
+        shiftKey(k)?.let { nk -> nk to if (v.startsWith("=")) wsShiftFormulaRefs(v, isRow = true, atIndex = targetRow, delta = 1) else v }
+    }.toMap()
     val nextStyles = styles.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextComments = comments.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextLinks = links.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextChecks = checkboxes.mapNotNull(::shiftKey).toSet()
+    val nextValidations = validations.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextSparklines = sparklines.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextMerged = shiftMergedRows(merged, targetRow, 1)
+    val nextHiddenRows = shiftIndexSet(hiddenRows, targetRow, 1)
+    val nextGroupedRows = shiftIndexSet(groupedRows, targetRow, 1)
+    val nextFormControls = formControls.map { fc ->
+        shiftKey(fc.targetCell)?.let { fc.copy(targetCell = it) } ?: fc
+    }
     val nextHeights = rowHeightsDp.mapKeys { (r, _) -> if (r >= targetRow) r + 1 else r }
-    return copy(cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks, checkboxes = nextChecks, rowHeightsDp = nextHeights)
+    val nextFilterRow = if (filterHeaderRow >= targetRow) filterHeaderRow + 1 else filterHeaderRow
+    val nextPageSetup = pageSetup.copy(
+        printArea = shiftPrintAreaRef(pageSetup.printArea, isRow = true, atIndex = targetRow, delta = 1),
+        pageBreaks = shiftIndexSet(pageSetup.pageBreaks, targetRow, 1)
+    )
+    return copy(
+        cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks,
+        checkboxes = nextChecks, validations = nextValidations, sparklines = nextSparklines,
+        merged = nextMerged, hiddenRows = nextHiddenRows, groupedRows = nextGroupedRows,
+        formControls = nextFormControls, rowHeightsDp = nextHeights, filterHeaderRow = nextFilterRow,
+        pageSetup = nextPageSetup
+    )
 }
 
 fun WsSheetData.deleteRowAt(targetRow: Int): WsSheetData {
+    // Drop keys on targetRow and shift lower rows up by one
     fun shiftKey(k: String): String? {
         val pos = wsParseCellKey(k) ?: return null
         if (pos.first == targetRow) return null
         val newR = if (pos.first > targetRow) pos.first - 1 else pos.first
         return wsCellKey(newR, pos.second)
     }
-    val nextCells = cells.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextCells = cells.mapNotNull { (k, v) ->
+        shiftKey(k)?.let { nk -> nk to if (v.startsWith("=")) wsShiftFormulaRefs(v, isRow = true, atIndex = targetRow, delta = -1) else v }
+    }.toMap()
     val nextStyles = styles.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextComments = comments.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextLinks = links.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextChecks = checkboxes.mapNotNull(::shiftKey).toSet()
+    val nextValidations = validations.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextSparklines = sparklines.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextMerged = shiftMergedRows(merged, targetRow, -1)
+    val nextHiddenRows = shiftIndexSet(hiddenRows, targetRow, -1)
+    val nextGroupedRows = shiftIndexSet(groupedRows, targetRow, -1)
+    val nextFormControls = formControls.mapNotNull { fc ->
+        shiftKey(fc.targetCell)?.let { fc.copy(targetCell = it) }
+    }
     val nextHeights = rowHeightsDp.entries.filter { it.key != targetRow }.associate { (r, h) ->
         (if (r > targetRow) r - 1 else r) to h
     }
-    return copy(cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks, checkboxes = nextChecks, rowHeightsDp = nextHeights)
+    val nextFilterRow = if (filterHeaderRow > targetRow) filterHeaderRow - 1 else filterHeaderRow
+    val nextPageSetup = pageSetup.copy(
+        printArea = shiftPrintAreaRef(pageSetup.printArea, isRow = true, atIndex = targetRow, delta = -1),
+        pageBreaks = shiftIndexSet(pageSetup.pageBreaks, targetRow, -1)
+    )
+    return copy(
+        cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks,
+        checkboxes = nextChecks, validations = nextValidations, sparklines = nextSparklines,
+        merged = nextMerged, hiddenRows = nextHiddenRows, groupedRows = nextGroupedRows,
+        formControls = nextFormControls, rowHeightsDp = nextHeights, filterHeaderRow = nextFilterRow,
+        pageSetup = nextPageSetup
+    )
 }
 
 fun WsSheetData.insertColAt(targetCol: Int): WsSheetData {
+    // Shift cell key right by one column for all columns at or right of targetCol
     fun shiftKey(k: String): String? {
         val pos = wsParseCellKey(k) ?: return null
         val newC = if (pos.second >= targetCol) pos.second + 1 else pos.second
         return wsCellKey(pos.first, newC)
     }
-    val nextCells = cells.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextCells = cells.mapNotNull { (k, v) ->
+        shiftKey(k)?.let { nk -> nk to if (v.startsWith("=")) wsShiftFormulaRefs(v, isRow = false, atIndex = targetCol, delta = 1) else v }
+    }.toMap()
     val nextStyles = styles.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextComments = comments.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextLinks = links.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextChecks = checkboxes.mapNotNull(::shiftKey).toSet()
+    val nextValidations = validations.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextSparklines = sparklines.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextMerged = shiftMergedCols(merged, targetCol, 1)
+    val nextHiddenCols = shiftIndexSet(hiddenCols, targetCol, 1)
+    val nextGroupedCols = shiftIndexSet(groupedCols, targetCol, 1)
+    val nextCondRules = condRules.map { rule ->
+        if (rule.colIndex >= targetCol) rule.copy(colIndex = rule.colIndex + 1) else rule
+    }
+    val nextFormControls = formControls.map { fc ->
+        shiftKey(fc.targetCell)?.let { fc.copy(targetCell = it) } ?: fc
+    }
     val nextWidths = colWidthsDp.mapKeys { (c, _) -> if (c >= targetCol) c + 1 else c }
-    return copy(cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks, checkboxes = nextChecks, colWidthsDp = nextWidths)
+    val nextFilterCol = filterColumn?.let { if (it >= targetCol) it + 1 else it }
+    val nextSlicerCol = slicerColumn?.let { if (it >= targetCol) it + 1 else it }
+    val nextPageSetup = pageSetup.copy(
+        printArea = shiftPrintAreaRef(pageSetup.printArea, isRow = false, atIndex = targetCol, delta = 1),
+        colPageBreaks = shiftIndexSet(pageSetup.colPageBreaks, targetCol, 1)
+    )
+    return copy(
+        cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks,
+        checkboxes = nextChecks, validations = nextValidations, sparklines = nextSparklines,
+        merged = nextMerged, hiddenCols = nextHiddenCols, groupedCols = nextGroupedCols,
+        condRules = nextCondRules, formControls = nextFormControls, colWidthsDp = nextWidths,
+        filterColumn = nextFilterCol, slicerColumn = nextSlicerCol, pageSetup = nextPageSetup
+    )
 }
 
 fun WsSheetData.deleteColAt(targetCol: Int): WsSheetData {
+    // Drop keys on targetCol and shift columns to the right left by one
     fun shiftKey(k: String): String? {
         val pos = wsParseCellKey(k) ?: return null
         if (pos.second == targetCol) return null
         val newC = if (pos.second > targetCol) pos.second - 1 else pos.second
         return wsCellKey(pos.first, newC)
     }
-    val nextCells = cells.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextCells = cells.mapNotNull { (k, v) ->
+        shiftKey(k)?.let { nk -> nk to if (v.startsWith("=")) wsShiftFormulaRefs(v, isRow = false, atIndex = targetCol, delta = -1) else v }
+    }.toMap()
     val nextStyles = styles.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextComments = comments.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextLinks = links.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
     val nextChecks = checkboxes.mapNotNull(::shiftKey).toSet()
+    val nextValidations = validations.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextSparklines = sparklines.mapNotNull { (k, v) -> shiftKey(k)?.let { it to v } }.toMap()
+    val nextMerged = shiftMergedCols(merged, targetCol, -1)
+    val nextHiddenCols = shiftIndexSet(hiddenCols, targetCol, -1)
+    val nextGroupedCols = shiftIndexSet(groupedCols, targetCol, -1)
+    val nextCondRules = condRules.mapNotNull { rule ->
+        when {
+            rule.colIndex == targetCol -> null
+            rule.colIndex > targetCol -> rule.copy(colIndex = rule.colIndex - 1)
+            else -> rule
+        }
+    }
+    val nextFormControls = formControls.mapNotNull { fc ->
+        shiftKey(fc.targetCell)?.let { fc.copy(targetCell = it) }
+    }
     val nextWidths = colWidthsDp.entries.filter { it.key != targetCol }.associate { (c, w) ->
         (if (c > targetCol) c - 1 else c) to w
     }
-    return copy(cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks, checkboxes = nextChecks, colWidthsDp = nextWidths)
+    val nextFilterCol = filterColumn?.let {
+        when {
+            it == targetCol -> null
+            it > targetCol -> it - 1
+            else -> it
+        }
+    }
+    val nextSlicerCol = slicerColumn?.let {
+        when {
+            it == targetCol -> null
+            it > targetCol -> it - 1
+            else -> it
+        }
+    }
+    val nextPageSetup = pageSetup.copy(
+        printArea = shiftPrintAreaRef(pageSetup.printArea, isRow = false, atIndex = targetCol, delta = -1),
+        colPageBreaks = shiftIndexSet(pageSetup.colPageBreaks, targetCol, -1)
+    )
+    return copy(
+        cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks,
+        checkboxes = nextChecks, validations = nextValidations, sparklines = nextSparklines,
+        merged = nextMerged, hiddenCols = nextHiddenCols, groupedCols = nextGroupedCols,
+        condRules = nextCondRules, formControls = nextFormControls, colWidthsDp = nextWidths,
+        filterColumn = nextFilterCol, slicerColumn = nextSlicerCol, pageSetup = nextPageSetup
+    )
 }
 
 fun WsSheetData.clearRowAt(targetRow: Int): WsSheetData = copy(
@@ -872,15 +1149,27 @@ fun WsSheetData.sortByColumn(targetCol: Int, ascending: Boolean): WsSheetData {
         if (ascending) cmp else -cmp
     }
     val rowMapping = sortedPairs.mapIndexed { idx, pair -> pair.first to sortableRows[idx] }.toMap()
-    val nextCells = cells.mapNotNull { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@mapNotNull null
-        wsCellKey(rowMapping[pos.first] ?: pos.first, pos.second) to v
-    }.toMap()
-    val nextStyles = styles.mapNotNull { (k, v) ->
-        val pos = wsParseCellKey(k) ?: return@mapNotNull null
-        wsCellKey(rowMapping[pos.first] ?: pos.first, pos.second) to v
-    }.toMap()
-    return copy(cells = nextCells, styles = nextStyles)
+    // Remap every row-keyed metadata map (cells, styles, comments, links, checkboxes, validations, sparklines)
+    fun remapKey(k: String): String? {
+        val pos = wsParseCellKey(k) ?: return null
+        return wsCellKey(rowMapping[pos.first] ?: pos.first, pos.second)
+    }
+    val nextCells = cells.mapNotNull { (k, v) -> remapKey(k)?.let { it to v } }.toMap()
+    val nextStyles = styles.mapNotNull { (k, v) -> remapKey(k)?.let { it to v } }.toMap()
+    val nextComments = comments.mapNotNull { (k, v) -> remapKey(k)?.let { it to v } }.toMap()
+    val nextLinks = links.mapNotNull { (k, v) -> remapKey(k)?.let { it to v } }.toMap()
+    val nextChecks = checkboxes.mapNotNull(::remapKey).toSet()
+    val nextValidations = validations.mapNotNull { (k, v) -> remapKey(k)?.let { it to v } }.toMap()
+    val nextSparklines = sparklines.mapNotNull { (k, v) -> remapKey(k)?.let { it to v } }.toMap()
+    return copy(
+        cells = nextCells,
+        styles = nextStyles,
+        comments = nextComments,
+        links = nextLinks,
+        checkboxes = nextChecks,
+        validations = nextValidations,
+        sparklines = nextSparklines
+    )
 }
 
 fun WsSheetData.autoFitCol(targetCol: Int): WsSheetData {
@@ -992,46 +1281,39 @@ fun wsFindFormulaErrors(sheet: WsSheetData, evaluated: Map<String, String>): Lis
     }.sortedBy { wsParseCellKey(it.first)?.first ?: 0 }
 }
 
-// Removes duplicate rows based on content signature across all columns
+// Removes duplicate rows based on content signature across all columns while preserving all metadata
 fun WsSheetData.removeDuplicateRows(): Pair<WsSheetData, Int> {
     val rows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
-    val cols = cells.keys.mapNotNull { wsParseCellKey(it)?.second }.distinct().sorted()
     val seen = mutableSetOf<String>()
-    val keptRows = mutableListOf<Int>()
-    var removed = 0
+    val duplicateRows = mutableListOf<Int>()
+    val cols = cells.keys.mapNotNull { wsParseCellKey(it)?.second }.distinct().sorted()
     rows.forEach { r ->
         val sig = cols.joinToString("\u0001") { c -> cells[wsCellKey(r, c)].orEmpty().trim().lowercase() }
         if (sig.isNotBlank() && !seen.add(sig)) {
-            removed++
-        } else {
-            keptRows.add(r)
+            duplicateRows.add(r)
         }
     }
-    if (removed == 0) return this to 0
-    val nextCells = mutableMapOf<String, String>()
-    val nextStyles = mutableMapOf<String, WsCellStyle>()
-    keptRows.forEachIndexed { newIdx, oldR ->
-        cols.forEach { c ->
-            val oldK = wsCellKey(oldR, c)
-            val newK = wsCellKey(newIdx, c)
-            cells[oldK]?.let { nextCells[newK] = it }
-            styles[oldK]?.let { nextStyles[newK] = it }
-        }
+    if (duplicateRows.isEmpty()) return this to 0
+    // Delete duplicates bottom-up using deleteRowAt so gaps, formulas, comments, links, and validations stay intact
+    var updated = this
+    for (dupRow in duplicateRows.sortedDescending()) {
+        updated = updated.deleteRowAt(dupRow)
     }
-    return copy(cells = nextCells, styles = nextStyles) to removed
+    return updated to duplicateRows.size
 }
 
-// Splits a delimited column into adjacent columns
+// Splits a delimited column into adjacent columns without clipping past column P
 fun WsSheetData.textToColumns(targetCol: Int, delimiter: String): Pair<WsSheetData, Int> {
     val nextCells = cells.toMutableMap()
     var count = 0
+    val maxTargetCol = 100
     val targetRows = cells.keys.mapNotNull { wsParseCellKey(it) }.filter { it.second == targetCol }.map { it.first }
     targetRows.forEach { r ->
         val raw = cells[wsCellKey(r, targetCol)] ?: return@forEach
         if (!raw.contains(delimiter)) return@forEach
         val parts = raw.split(delimiter).map { it.trim() }
         parts.forEachIndexed { offset, part ->
-            if (targetCol + offset < 16) {
+            if (targetCol + offset < maxTargetCol) {
                 nextCells[wsCellKey(r, targetCol + offset)] = part
             }
         }
@@ -1126,10 +1408,7 @@ fun WsSheetData.buildChartFromColumn(
         labels.add(lbl.take(10))
         values.add(num)
     }
-    if (values.isEmpty()) {
-        labels.addAll(listOf("Q1", "Q2", "Q3", "Q4"))
-        values.addAll(listOf(25.0, 40.0, 32.0, 58.0))
-    }
+    // Keep empty series honest instead of injecting placeholder sample numbers
     val header = cells[wsCellKey(0, targetCol)].takeIf { !it.isNullOrBlank() && it.toDoubleOrNull() == null }
         ?: "Col ${wsColLetter(targetCol)}"
     return WsEmbeddedChart(
@@ -1168,7 +1447,8 @@ fun WsSheetData.buildPivotSheet(name: String, labelCol: Int, valueCol: Int, eval
         outCells[wsCellKey(r, 0)] = "Grand Total"
         outCells[wsCellKey(r, 1)] = "=SUM(B2:B$r)"
         outCells[wsCellKey(r, 2)] = "=SUM(C2:C$r)"
-        outCells[wsCellKey(r, 3)] = "=AVERAGE(D2:D$r)"
+        // Compute true weighted overall average (total sum / total count) instead of averaging group averages
+        outCells[wsCellKey(r, 3)] = "=IF(B${r + 1}=0,0,C${r + 1}/B${r + 1})"
         for (c in 0..3) {
             outStyles[wsCellKey(r, c)] = WsCellStyle(bold = true, fillColor = Color(0xFFF3F4F6), borderAll = true, borderMode = WsBorderMode.ALL)
         }
@@ -1180,28 +1460,33 @@ fun WsSheetData.buildPivotSheet(name: String, labelCol: Int, valueCol: Int, eval
 fun WsSheetData.buildForecastSheet(name: String, valueCol: Int, evaluated: Map<String, String>): WsSheetData {
     val rows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
     val nums = rows.mapNotNull { r -> (evaluated[wsCellKey(r, valueCol)] ?: cells[wsCellKey(r, valueCol)])?.toDoubleOrNull() }
-    val series = if (nums.size >= 2) nums else listOf(100.0, 120.0, 135.0, 160.0)
-    val n = series.size.toDouble()
-    val xs = series.indices.map { it + 1.0 }
-    val meanX = xs.average()
-    val meanY = series.average()
-    val num = xs.zip(series).sumOf { (x, y) -> (x - meanX) * (y - meanY) }
-    val den = xs.sumOf { (it - meanX).pow(2) }.takeIf { it > 0.0 } ?: 1.0
-    val slope = num / den
-    val intercept = meanY - slope * meanX
-
     val outCells = mutableMapOf("A1" to "Period", "B1" to "Actual", "C1" to "Forecast")
     val outStyles = mutableMapOf<String, WsCellStyle>()
     listOf("A1", "B1", "C1").forEach {
         outStyles[it] = WsCellStyle(bold = true, fillColor = Color(0xFFE8F0FE), borderAll = true, borderMode = WsBorderMode.ALL)
     }
-    series.forEachIndexed { idx, v ->
+    // Require at least 2 real numeric observations instead of fabricating dummy sample series
+    if (nums.size < 2) {
+        outCells["A2"] = "Note"
+        outCells["B2"] = "Need at least 2 numeric values in column ${wsColLetter(valueCol)}"
+        return WsSheetData(id = "fc_${System.currentTimeMillis()}", name = name, cells = outCells, styles = outStyles)
+    }
+    val n = nums.size.toDouble()
+    val xs = nums.indices.map { it + 1.0 }
+    val meanX = xs.average()
+    val meanY = nums.average()
+    val num = xs.zip(nums).sumOf { (x, y) -> (x - meanX) * (y - meanY) }
+    val den = xs.sumOf { (it - meanX).pow(2) }.takeIf { it > 0.0 } ?: 1.0
+    val slope = num / den
+    val intercept = meanY - slope * meanX
+
+    nums.forEachIndexed { idx, v ->
         outCells[wsCellKey(idx + 1, 0)] = "P${idx + 1}"
         outCells[wsCellKey(idx + 1, 1)] = formatCleanNum(v)
     }
     for (step in 1..4) {
         val x = n + step
-        val row = series.size + step
+        val row = nums.size + step
         outCells[wsCellKey(row, 0)] = "P${x.toInt()} (Est)"
         outCells[wsCellKey(row, 2)] = formatCleanNum(intercept + slope * x)
         outStyles[wsCellKey(row, 2)] = WsCellStyle(bold = true, textColor = Color(0xFF1D4ED8))
@@ -1246,26 +1531,42 @@ fun WsSheetData.buildStatsSheet(name: String, valueCol: Int, evaluated: Map<Stri
     return WsSheetData(id = "stat_${System.currentTimeMillis()}", name = name, cells = outCells, styles = outStyles)
 }
 
-// Goal Seek solver: uses secant/binary refinement to find input value so formula cell hits target
+// Goal Seek solver: evaluates candidate values through the full FormulaEngine using secant iteration
 fun WsSheetData.solveGoalSeek(formulaKey: String, inputKey: String, target: Double): Double? {
-    val formula = cells[formulaKey.uppercase()] ?: return null
+    val normFormulaKey = formulaKey.uppercase()
+    val normInputKey = inputKey.uppercase()
+    val formula = cells[normFormulaKey] ?: return null
     if (!formula.startsWith("=")) return null
     fun evalAt(x: Double): Double? {
-        val m = cells.toMutableMap()
-        m[inputKey.uppercase()] = x.toString()
-        val res = evaluateSimpleFormula(formula, m) ?: return null
-        return res.toDoubleOrNull()
+        val updatedCells = cells.toMutableMap().apply { put(normInputKey, x.toString()) }
+        return try {
+            val tempSheet = shree.office.model.Worksheet(
+                id = id,
+                name = name,
+                cells = updatedCells.mapValues { (_, v) -> shree.office.model.SheetCell(rawValue = v) }
+            )
+            val tempWb = shree.office.model.SheetWorkbook(
+                sheets = listOf(tempSheet),
+                namedRanges = namedRanges
+            )
+            val evaluated = FormulaEngine(tempWb).evaluateCell(0, normFormulaKey).asPlainString()
+            evaluated.toDoubleOrNull() ?: evaluateSimpleFormula(formula, updatedCells)?.toDoubleOrNull()
+        } catch (_: Exception) {
+            evaluateSimpleFormula(formula, updatedCells)?.toDoubleOrNull()
+        }
     }
-    var x = cells[inputKey.uppercase()]?.toDoubleOrNull() ?: 1.0
-    repeat(30) {
+    var x = cells[normInputKey]?.toDoubleOrNull() ?: 1.0
+    repeat(40) {
         val fx = evalAt(x) ?: return null
         val err = fx - target
         if (abs(err) < 1e-4) return (x * 10000.0).roundToInt() / 10000.0
         val h = maxOf(abs(x) * 1e-4, 1e-4)
         val fxh = evalAt(x + h) ?: return null
         val slope = (fxh - fx) / h
-        if (abs(slope) < 1e-9) return null
-        x -= err / slope
+        if (abs(slope) < 1e-9 || slope.isNaN() || slope.isInfinite()) return null
+        val nextX = x - err / slope
+        if (nextX.isNaN() || nextX.isInfinite()) return null
+        x = nextX
     }
     return (x * 10000.0).roundToInt() / 10000.0
 }

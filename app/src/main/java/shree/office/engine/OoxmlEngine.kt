@@ -67,6 +67,12 @@ object OoxmlEngine {
 
         val bodyXml = StringBuilder()
         var numberedCounter = 0
+        // Group comments by target block ID so exported DOCX keeps anchored Word comments intact
+        val commentIdByObj = linkedMapOf<DocComment, Int>()
+        doc.comments.forEachIndexed { idx, cmt -> commentIdByObj[cmt] = idx }
+        val commentsByBlockId = doc.comments.groupBy { it.blockId }
+        val anchoredCommentIds = mutableSetOf<Int>()
+
         for (blk in doc.blocks) {
             if (blk.type == DocBlockType.NUMBERED) numberedCounter++ else numberedCounter = 0
             when (blk.type) {
@@ -114,15 +120,23 @@ object OoxmlEngine {
                     val hlClean = blk.style.highlightColorHex.takeIf { it.removePrefix("#").length == 6 }
                     val leftTwips = (blk.style.indentLevel * 360) + dpToTwips(blk.style.leftIndentDp)
                     val rightTwips = dpToTwips(blk.style.rightIndentDp)
-                    val firstLineTwips = dpToTwips(blk.style.firstLineIndentDp.toFloat())
-                    val indXml = if (leftTwips > 0 || rightTwips > 0 || firstLineTwips > 0) {
+                    // Preserve signed first-line indent so negative values emit w:hanging instead of being dropped
+                    val firstLineTwips = ((blk.style.firstLineIndentDp.toFloat() / 0.78f) * 20f).roundToInt()
+                    val indXml = if (leftTwips > 0 || rightTwips > 0 || firstLineTwips != 0) {
                         buildString {
                             append("<w:ind")
                             if (leftTwips > 0) append(" w:left=\"$leftTwips\"")
                             if (rightTwips > 0) append(" w:right=\"$rightTwips\"")
                             if (firstLineTwips > 0) append(" w:firstLine=\"$firstLineTwips\"")
+                            else if (firstLineTwips < 0) append(" w:hanging=\"${-firstLineTwips}\"")
                             append("/>")
                         }
+                    } else ""
+                    // Emit custom paragraph tab stops so DOCX retains ruler alignment
+                    val tabsXml = if (blk.style.tabStopsDp.isNotEmpty()) {
+                        "<w:tabs>" + blk.style.tabStopsDp.joinToString("") { tabDp ->
+                            """<w:tab w:val="left" w:pos="${dpToTwips(tabDp)}"/>"""
+                        } + "</w:tabs>"
                     } else ""
                     val beforeTwips = dpToTwips(blk.style.spaceBeforeDp)
                     val afterTwips = dpToTwips(blk.style.spaceAfterDp.toFloat())
@@ -135,7 +149,12 @@ object OoxmlEngine {
                         "<w:pBdr><w:top w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/><w:left w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/><w:right w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/></w:pBdr>"
                     } else ""
 
-                    bodyXml.append("<w:p><w:pPr><w:jc w:val=\"$jc\"/>$spacingXml$indXml$shdXml$pBdrXml</w:pPr>")
+                    val blockComments = commentsByBlockId[blk.id].orEmpty()
+                    bodyXml.append("<w:p><w:pPr><w:jc w:val=\"$jc\"/>$tabsXml$spacingXml$indXml$shdXml$pBdrXml</w:pPr>")
+                    blockComments.forEach { cmt ->
+                        val cid = commentIdByObj[cmt] ?: return@forEach
+                        bodyXml.append("""<w:commentRangeStart w:id="$cid"/>""")
+                    }
                     val baseBold = blk.style.bold || blk.type in listOf(DocBlockType.TITLE, DocBlockType.HEADING_1, DocBlockType.HEADING_2, DocBlockType.HEADING_3)
                     val baseItalic = blk.style.italic || blk.type == DocBlockType.QUOTE
                     val baseUnder = blk.style.underline
@@ -228,13 +247,29 @@ object OoxmlEngine {
                             )
                         }
                     }
+                    blockComments.forEach { cmt ->
+                        val cid = commentIdByObj[cmt] ?: return@forEach
+                        bodyXml.append("""<w:commentRangeEnd w:id="$cid"/><w:r><w:commentReference w:id="$cid"/></w:r>""")
+                        anchoredCommentIds.add(cid)
+                    }
                     bodyXml.append("</w:p>")
                 }
             }
         }
 
+        // Attach any unanchored comments to a trailing paragraph so no review comment is lost
+        val orphanComments = commentIdByObj.entries.filter { it.value !in anchoredCommentIds }
+        if (orphanComments.isNotEmpty()) {
+            bodyXml.append("<w:p>")
+            orphanComments.forEach { (_, cid) ->
+                bodyXml.append("""<w:commentRangeStart w:id="$cid"/><w:commentRangeEnd w:id="$cid"/><w:r><w:commentReference w:id="$cid"/></w:r>""")
+            }
+            bodyXml.append("</w:p>")
+        }
+
         val hasHeader = doc.pageSetup.headerText.isNotBlank()
-        val hasFooter = doc.pageSetup.footerText.isNotBlank()
+        val hasFooter = doc.pageSetup.footerText.isNotBlank() || doc.pageSetup.showPageNumbers
+        val hasComments = doc.comments.isNotEmpty()
         val contentTypes = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -242,6 +277,7 @@ object OoxmlEngine {
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   ${if (hasHeader) """<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>""" else ""}
   ${if (hasFooter) """<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>""" else ""}
+  ${if (hasComments) """<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>""" else ""}
 </Types>"""
 
         val rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -253,8 +289,37 @@ object OoxmlEngine {
             append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">""")
             if (hasHeader) append("""<Relationship Id="rIdHdr1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>""")
             if (hasFooter) append("""<Relationship Id="rIdFtr1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>""")
+            if (hasComments) append("""<Relationship Id="rIdCmt1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>""")
             append("</Relationships>")
         }
+
+        val footerBodyXml = buildString {
+            if (doc.pageSetup.footerText.isNotBlank()) {
+                append("""<w:r><w:t xml:space="preserve">${xmlEscape(doc.pageSetup.footerText)}</w:t></w:r>""")
+                if (doc.pageSetup.showPageNumbers) {
+                    append("""<w:r><w:t xml:space="preserve">  •  Page </w:t></w:r>""")
+                }
+            } else if (doc.pageSetup.showPageNumbers) {
+                append("""<w:r><w:t xml:space="preserve">Page </w:t></w:r>""")
+            }
+            if (doc.pageSetup.showPageNumbers) {
+                // Emit native Word PAGE field so page numbers update dynamically when opened in Word/Docs
+                append("""<w:fldSimple w:instr="PAGE"/>""")
+            }
+        }
+
+        val commentsXml = if (hasComments) {
+            buildString {
+                append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">""")
+                commentIdByObj.forEach { (cmt, cid) ->
+                    val isoDate = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    }.format(java.util.Date(cmt.timestamp))
+                    append("""<w:comment w:id="$cid" w:author="${xmlEscape(cmt.author)}" w:date="$isoDate"><w:p><w:r><w:t xml:space="preserve">${xmlEscape(cmt.message)}</w:t></w:r></w:p></w:comment>""")
+                }
+                append("</w:comments>")
+            }
+        } else ""
 
         val (presetW, presetH) = when (doc.pageSetup.paperSize.uppercase()) {
             "LETTER" -> 612f to 792f
@@ -291,9 +356,10 @@ object OoxmlEngine {
             writeZipEntry(zos, "[Content_Types].xml", contentTypes)
             writeZipEntry(zos, "_rels/.rels", rels)
             writeZipEntry(zos, "word/document.xml", documentXml)
-            if (hasHeader || hasFooter) writeZipEntry(zos, "word/_rels/document.xml.rels", docRels)
+            if (hasHeader || hasFooter || hasComments) writeZipEntry(zos, "word/_rels/document.xml.rels", docRels)
             if (hasHeader) writeZipEntry(zos, "word/header1.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t xml:space="preserve">${xmlEscape(doc.pageSetup.headerText)}</w:t></w:r></w:p></w:hdr>""")
-            if (hasFooter) writeZipEntry(zos, "word/footer1.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t xml:space="preserve">${xmlEscape(doc.pageSetup.footerText)}</w:t></w:r></w:p></w:ftr>""")
+            if (hasFooter) writeZipEntry(zos, "word/footer1.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p>$footerBodyXml</w:p></w:ftr>""")
+            if (hasComments) writeZipEntry(zos, "word/comments.xml", commentsXml)
         }
     }
 
@@ -640,9 +706,19 @@ object OoxmlEngine {
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>"""
 
+        // Emit workbook-level named ranges as OOXML <definedNames>
+        val definedNamesXml = if (workbook.namedRanges.isNotEmpty()) {
+            "<definedNames>" + workbook.namedRanges.entries.joinToString("") { (name, ref) ->
+                val activeName = workbook.sheets.getOrNull(workbook.activeSheetIndex)?.name ?: "Sheet1"
+                val cleanRef = if (ref.contains("!")) ref else "'${activeName.replace("'", "''")}'!$ref"
+                """<definedName name="${xmlEscape(name)}">${xmlEscape(cleanRef)}</definedName>"""
+            } + "</definedNames>"
+        } else ""
+
         val workbookXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>$wbSheetsXml</sheets>
+  $definedNamesXml
 </workbook>"""
 
         val workbookRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -805,20 +881,30 @@ object OoxmlEngine {
                 } else ""
                 val sheetViewsXml = """<sheetViews><sheetView workbookViewId="0" showGridLines="${if (sheet.showGridlines) 1 else 0}">$paneXml</sheetView></sheetViews>"""
 
-                val colsXml = if (sheet.colWidthsDp.isNotEmpty()) {
-                    "<cols>" + sheet.colWidthsDp.toSortedMap().entries.joinToString("") { (cIdx, wDp) ->
-                        val excelW = (wDp / 7.2f).coerceIn(4f, 60f)
-                        """<col min="${cIdx + 1}" max="${cIdx + 1}" width="$excelW" customWidth="1"/>"""
+                // Preserve both custom column widths and hidden column flags
+                val allColIndices = (sheet.colWidthsDp.keys + sheet.hiddenCols).toSortedSet()
+                val colsXml = if (allColIndices.isNotEmpty()) {
+                    "<cols>" + allColIndices.joinToString("") { cIdx ->
+                        val wDp = sheet.colWidthsDp[cIdx]
+                        val wAttr = if (wDp != null) {
+                            """ width="${(wDp / 7.2f).coerceIn(4f, 60f)}" customWidth="1""""
+                        } else {
+                            """ width="11.5""""
+                        }
+                        val hiddenAttr = if (cIdx in sheet.hiddenCols) """ hidden="1"""" else ""
+                        """<col min="${cIdx + 1}" max="${cIdx + 1}"$wAttr$hiddenAttr/>"""
                     } + "</cols>"
                 } else ""
 
                 val sheetData = StringBuilder()
-                val allRowIndices = (rowsGrouped.keys + sheet.rowHeightsDp.keys).toSortedSet()
+                // Include hidden rows even if empty so hidden row state survives round-trip export
+                val allRowIndices = (rowsGrouped.keys + sheet.rowHeightsDp.keys + sheet.hiddenRows).toSortedSet()
                 for (rowIdx in allRowIndices) {
                     val items = rowsGrouped[rowIdx].orEmpty()
                     val customH = sheet.rowHeightsDp[rowIdx]
                     val htAttr = if (customH != null) """ ht="${(customH * 0.75f).coerceIn(12f, 200f)}" customHeight="1"""" else ""
-                    sheetData.append("<row r=\"${rowIdx + 1}\"$htAttr>")
+                    val hiddenRowAttr = if (rowIdx in sheet.hiddenRows) """ hidden="1"""" else ""
+                    sheetData.append("<row r=\"${rowIdx + 1}\"$htAttr$hiddenRowAttr>")
                     for ((_, _, pair) in items.sortedBy { it.second }) {
                         val (key, cell) = pair
                         val raw = cell.rawValue.trim()
@@ -853,6 +939,19 @@ object OoxmlEngine {
                     sheetData.append("</row>")
                 }
 
+                // Emit OOXML <autoFilter> when filtering or slicers are configured on the worksheet
+                val autoFilterXml = if (
+                    sheet.filterCol != null || sheet.filterQuery.isNotBlank() ||
+                    sheet.advancedFilters.isNotEmpty() || sheet.slicerCols.isNotEmpty()
+                ) {
+                    val maxC = (sheet.cells.keys.mapNotNull { SpreadsheetUtils.parseCellKey(it)?.second }.maxOrNull() ?: 0)
+                    val maxR = (sheet.cells.keys.mapNotNull { SpreadsheetUtils.parseCellKey(it)?.first }.maxOrNull() ?: sheet.filterHeaderRow)
+                        .coerceAtLeast(sheet.filterHeaderRow)
+                    val fTl = SpreadsheetUtils.toCellKey(sheet.filterHeaderRow, 0)
+                    val fBr = SpreadsheetUtils.toCellKey(maxR, maxC)
+                    """<autoFilter ref="$fTl:$fBr"/>"""
+                } else ""
+
                 val mergesXml = if (sheet.merges.isNotEmpty()) {
                     """<mergeCells count="${sheet.merges.size}">""" + sheet.merges.joinToString("") { m ->
                         val tl = SpreadsheetUtils.toCellKey(m.startRow, m.startCol)
@@ -861,12 +960,50 @@ object OoxmlEngine {
                     } + "</mergeCells>"
                 } else ""
 
+                // Export cell-level data validation rules (number range / dropdown list)
+                val validEntries = sheet.cells.entries.filter { (_, c) ->
+                    c.validation != null && c.validation.type != "NONE"
+                }
+                val validationsXml = if (validEntries.isNotEmpty()) {
+                    "<dataValidations count=\"${validEntries.size}\">" + validEntries.joinToString("") { (key, cell) ->
+                        val v = cell.validation!!
+                        when (v.type) {
+                            "LIST" -> {
+                                val listFormula = "\"${xmlEscape(v.allowedValues.joinToString(","))}\""
+                                """<dataValidation type="list" allowBlank="1" showDropDown="0" sqref="$key"><formula1>$listFormula</formula1></dataValidation>"""
+                            }
+                            else -> {
+                                val minF = v.minVal?.toString() ?: "-1E+307"
+                                val maxF = v.maxVal?.toString() ?: "1E+307"
+                                """<dataValidation type="decimal" operator="between" allowBlank="1" sqref="$key"><formula1>$minF</formula1><formula2>$maxF</formula2></dataValidation>"""
+                            }
+                        }
+                    } + "</dataValidations>"
+                } else ""
+
+                // Export print margins and orientation from SheetPageSetup
+                val ps = sheet.pageSetup
+                val pageMarginsXml = """<pageMargins left="${ps.marginLeftPt / 72f}" right="${ps.marginRightPt / 72f}" top="${ps.marginTopPt / 72f}" bottom="${ps.marginBottomPt / 72f}" header="0.3" footer="0.3"/>"""
+                val paperCode = when (ps.paperSize.uppercase()) {
+                    "LETTER" -> 1
+                    "LEGAL" -> 5
+                    "A3" -> 8
+                    "A5" -> 11
+                    else -> 9 // A4
+                }
+                val orientStr = if (ps.isLandscape) "landscape" else "portrait"
+                val pageSetupXml = """<pageSetup paperSize="$paperCode" orientation="$orientStr" scale="${ps.fitScalePct.coerceIn(10, 400)}"/>"""
+
                 val sheetXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   $sheetViewsXml
   $colsXml
   <sheetData>$sheetData</sheetData>
+  $autoFilterXml
   $mergesXml
+  $validationsXml
+  $pageMarginsXml
+  $pageSetupXml
 </worksheet>"""
                 writeZipEntry(zos, "xl/worksheets/sheet${sIdx + 1}.xml", sheetXml)
             }
@@ -975,10 +1112,14 @@ object OoxmlEngine {
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
 </Relationships>"""
 
+        // Match slide canvas dimensions to deck aspect ratio (4:3 vs 16:9 widescreen)
+        val slideCxEmu = if (deck.aspectRatio == SlideAspectRatio.STD_4_3) 9144000L else 12192000L
+        val slideCyEmu = 6858000L
+
         val presentationXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:sldIdLst>$sldIdLst</p:sldIdLst>
-  <p:sldSz cx="12192000" cy="6858000"/>
+  <p:sldSz cx="$slideCxEmu" cy="$slideCyEmu"/>
 </p:presentation>"""
 
         val presentationRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1003,16 +1144,34 @@ object OoxmlEngine {
                 val bgHex = cleanHex6(slide.backgroundHex, "0F172A")
                 val shapes = StringBuilder()
                 slide.elements.forEachIndexed { eIdx, el ->
-                    val xEmu = (el.x * 12192000).toLong().coerceAtLeast(0)
-                    val yEmu = (el.y * 6858000).toLong().coerceAtLeast(0)
-                    val cxEmu = (el.width * 12192000).toLong().coerceAtLeast(500000)
-                    val cyEmu = (el.height * 6858000).toLong().coerceAtLeast(300000)
+                    val xEmu = (el.x * slideCxEmu).toLong().coerceAtLeast(0)
+                    val yEmu = (el.y * slideCyEmu).toLong().coerceAtLeast(0)
+                    val cxEmu = (el.width * slideCxEmu).toLong().coerceAtLeast(500000)
+                    val cyEmu = (el.height * slideCyEmu).toLong().coerceAtLeast(300000)
                     val fontSz = (el.fontSizeSp * 100).toInt().coerceIn(800, 7200)
                     val fgHex = cleanHex6(el.textColorHex, "F8FAFC")
                     val shapeFillXml = if (el.fillColorHex.isNotBlank()) {
                         """<a:solidFill><a:srgbClr val="${cleanHex6(el.fillColorHex, "3B82F6")}"/></a:solidFill>"""
                     } else {
                         "<a:noFill/>"
+                    }
+                    // Map element rotation (60000ths of degree), flips, and preset shape geometry
+                    val rotAttr = if (el.rotationDeg != 0f) """ rot="${(el.rotationDeg * 60000f).roundToInt()}"""" else ""
+                    val flipHAttr = if (el.flipH) """ flipH="1"""" else ""
+                    val flipVAttr = if (el.flipV) """ flipV="1"""" else ""
+                    val prstGeom = if (el.kind == SlideElementKind.SHAPE) {
+                        when (el.shapeKind) {
+                            ShapeKind.OVAL -> "ellipse"
+                            ShapeKind.ROUNDED_RECT -> "roundRect"
+                            ShapeKind.TRIANGLE -> "triangle"
+                            ShapeKind.ARROW -> "rightArrow"
+                            ShapeKind.STAR -> "star5"
+                            ShapeKind.DIAMOND -> "diamond"
+                            ShapeKind.CALLOUT -> "wedgeRectCallout"
+                            ShapeKind.RECTANGLE -> "rect"
+                        }
+                    } else {
+                        "rect"
                     }
                     val rawText = if (el.kind == SlideElementKind.TABLE && el.tableRows.isNotEmpty()) {
                         el.tableRows.joinToString("\n") { row -> row.joinToString(" | ") }
@@ -1024,7 +1183,7 @@ object OoxmlEngine {
                     }
                     shapes.append(
                         """<p:sp><p:nvSpPr><p:cNvPr id="${eIdx + 2}" name="${el.kind.name}_${eIdx + 1}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-                        <p:spPr><a:xfrm><a:off x="$xEmu" y="$yEmu"/><a:ext cx="$cxEmu" cy="$cyEmu"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>$shapeFillXml</p:spPr>
+                        <p:spPr><a:xfrm$rotAttr$flipHAttr$flipVAttr><a:off x="$xEmu" y="$yEmu"/><a:ext cx="$cxEmu" cy="$cyEmu"/></a:xfrm><a:prstGeom prst="$prstGeom"><a:avLst/></a:prstGeom>$shapeFillXml</p:spPr>
                         <p:txBody><a:bodyPr/><a:lstStyle/>$parasXml</p:txBody></p:sp>"""
                     )
                 }
@@ -1454,64 +1613,74 @@ object OoxmlEngine {
                         if (c > maxCol) maxCol = c
                     }
                 }
-                val totalCols = (maxCol + 1).coerceIn(4, 12)
-                val totalRows = (maxRow + 1).coerceIn(6, 120)
+                // Paginate all rows and columns without hard 120-row or 12-column truncation
+                val totalCols = (maxCol + 1).coerceAtLeast(4)
+                val totalRows = (maxRow + 1).coerceAtLeast(6)
                 val rowsPerPage = 23
-                val colW = (pageW - margin * 2f) / totalCols
+                val colsPerPage = 12
 
                 var rStart = 0
                 while (rStart < totalRows) {
-                    val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
-                    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(15, 23, 42); textSize = 14f; typeface = Typeface.DEFAULT_BOLD }
-                    val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(100, 116, 139); textSize = 9f }
-                    val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(15, 23, 42); textSize = 9f }
-                    val gridPaint = Paint().apply { color = Color.rgb(203, 213, 225); style = Paint.Style.STROKE; strokeWidth = 0.65f }
-                    val hdrFill = Paint().apply { color = Color.rgb(220, 252, 231); style = Paint.Style.FILL }
-
-                    page.canvas.drawText(sheet.name, margin, 32f, titlePaint)
-                    page.canvas.drawText("Sheet ${sIdx + 1} of ${workbook.sheets.size} • Page $pageNum", pageW - margin - 120f, 32f, subPaint)
-
-                    // Column letter header strip (A, B, C...)
-                    var y = 44f
-                    for (c in 0 until totalCols) {
-                        val left = margin + c * colW
-                        page.canvas.drawRect(left, y, left + colW, y + 18f, hdrFill)
-                        page.canvas.drawRect(left, y, left + colW, y + 18f, gridPaint)
-                        cellPaint.typeface = Typeface.DEFAULT_BOLD
-                        cellPaint.color = Color.rgb(6, 95, 70)
-                        val colLbl = SpreadsheetUtils.colIndexToName(c)
-                        page.canvas.drawText(colLbl, left + colW / 2f - 4f, y + 12.5f, cellPaint)
-                    }
-                    y += 18f
-
                     val rEnd = (rStart + rowsPerPage).coerceAtMost(totalRows)
-                    for (r in rStart until rEnd) {
-                        for (c in 0 until totalCols) {
-                            val left = margin + c * colW
-                            val key = SpreadsheetUtils.toCellKey(r, c)
-                            val cell = sheet.cells[key]
-                            if (cell?.style?.bgColorHex?.isNotBlank() == true) {
-                                val bgP = Paint().apply { color = parseCanvasColor(cell.style.bgColorHex, Color.WHITE) }
-                                page.canvas.drawRect(left, y, left + colW, y + 21f, bgP)
-                            }
-                            page.canvas.drawRect(left, y, left + colW, y + 21f, gridPaint)
-                            val evalVal = evaluated[key]
-                            val display = evalVal?.let { SpreadsheetUtils.formatValue(it, cell?.style ?: CellStyle()) } ?: ""
-                            cellPaint.typeface = if (cell?.style?.bold == true || r == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                            cellPaint.color = parseCanvasColor(cell?.style?.textColorHex, Color.rgb(15, 23, 42))
-                            val maxChars = ((colW - 8f) / 5.2f).toInt().coerceAtLeast(4)
-                            val clipped = display.take(maxChars)
-                            val isNum = evalVal is EvalValue.Num
-                            val drawX = if (cell?.style?.align == HorizontalAlign.RIGHT || (isNum && cell?.style?.align != HorizontalAlign.LEFT)) {
-                                (left + colW - 4f - cellPaint.measureText(clipped)).coerceAtLeast(left + 4f)
-                            } else left + 4f
-                            page.canvas.drawText(clipped, drawX, y + 14f, cellPaint)
-                        }
-                        y += 21f
-                    }
+                    var cStart = 0
+                    while (cStart < totalCols) {
+                        val cEnd = (cStart + colsPerPage).coerceAtMost(totalCols)
+                        val visibleCols = (cEnd - cStart).coerceAtLeast(1)
+                        val colW = (pageW - margin * 2f) / visibleCols
 
-                    pdf.finishPage(page)
-                    pageNum++
+                        val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(15, 23, 42); textSize = 14f; typeface = Typeface.DEFAULT_BOLD }
+                        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(100, 116, 139); textSize = 9f }
+                        val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(15, 23, 42); textSize = 9f }
+                        val gridPaint = Paint().apply { color = Color.rgb(203, 213, 225); style = Paint.Style.STROKE; strokeWidth = 0.65f }
+                        val hdrFill = Paint().apply { color = Color.rgb(220, 252, 231); style = Paint.Style.FILL }
+
+                        page.canvas.drawText(sheet.name, margin, 32f, titlePaint)
+                        page.canvas.drawText("Sheet ${sIdx + 1} of ${workbook.sheets.size} • Page $pageNum", pageW - margin - 120f, 32f, subPaint)
+
+                        // Column letter header strip (A, B, C...)
+                        var y = 44f
+                        for (c in cStart until cEnd) {
+                            val left = margin + (c - cStart) * colW
+                            page.canvas.drawRect(left, y, left + colW, y + 18f, hdrFill)
+                            page.canvas.drawRect(left, y, left + colW, y + 18f, gridPaint)
+                            cellPaint.typeface = Typeface.DEFAULT_BOLD
+                            cellPaint.color = Color.rgb(6, 95, 70)
+                            val colLbl = SpreadsheetUtils.colIndexToName(c)
+                            page.canvas.drawText(colLbl, left + colW / 2f - 4f, y + 12.5f, cellPaint)
+                        }
+                        y += 18f
+
+                        for (r in rStart until rEnd) {
+                            for (c in cStart until cEnd) {
+                                val left = margin + (c - cStart) * colW
+                                val key = SpreadsheetUtils.toCellKey(r, c)
+                                val cell = sheet.cells[key]
+                                if (cell?.style?.bgColorHex?.isNotBlank() == true) {
+                                    val bgP = Paint().apply { color = parseCanvasColor(cell.style.bgColorHex, Color.WHITE) }
+                                    page.canvas.drawRect(left, y, left + colW, y + 21f, bgP)
+                                }
+                                page.canvas.drawRect(left, y, left + colW, y + 21f, gridPaint)
+                                val evalVal = evaluated[key]
+                                val display = evalVal?.let { SpreadsheetUtils.formatValue(it, cell?.style ?: CellStyle()) } ?: ""
+                                // Respect explicit bold style instead of forcing row 0 bold
+                                cellPaint.typeface = if (cell?.style?.bold == true) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                                cellPaint.color = parseCanvasColor(cell?.style?.textColorHex, Color.rgb(15, 23, 42))
+                                val maxChars = ((colW - 8f) / 5.2f).toInt().coerceAtLeast(4)
+                                val clipped = display.take(maxChars)
+                                val isNum = evalVal is EvalValue.Num
+                                val drawX = if (cell?.style?.align == HorizontalAlign.RIGHT || (isNum && cell?.style?.align != HorizontalAlign.LEFT)) {
+                                    (left + colW - 4f - cellPaint.measureText(clipped)).coerceAtLeast(left + 4f)
+                                } else left + 4f
+                                page.canvas.drawText(clipped, drawX, y + 14f, cellPaint)
+                            }
+                            y += 21f
+                        }
+
+                        pdf.finishPage(page)
+                        pageNum++
+                        cStart = cEnd
+                    }
                     rStart = rEnd
                 }
             }

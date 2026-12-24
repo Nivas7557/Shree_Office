@@ -260,6 +260,7 @@ fun PdfViewerArea(
         if (file.exists()) formatFileSizeReadable(file.length()) else "—"
     }
 
+    // Release cached bitmaps and close PdfRenderer on shared application IO scope to avoid leaking a CoroutineScope.
     DisposableEffect(file.absolutePath) {
         onDispose {
             val toClose = rendererHolder
@@ -268,7 +269,7 @@ fun PdfViewerArea(
             rendererHolder = null
             if (toClose != null) {
                 toClose.isClosed = true
-                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                shree.office.ShreeOfficeApplication.appScope.launch {
                     toClose.mutex.withLock {
                         runCatching { toClose.renderer.close() }
                         runCatching { toClose.descriptor.close() }
@@ -1835,11 +1836,30 @@ internal object PdfTextSearchEngine {
     private data class MediaBox(val left: Float, val bottom: Float, val width: Float, val height: Float)
     private data class PdfObj(val id: Int, val body: String, val streamBytes: ByteArray?, val isFlate: Boolean)
 
+    // Maximum PDF size loaded into RAM for pure-Kotlin text indexing to prevent OOM crashes on huge scans.
+    private const val MAX_INDEXABLE_BYTES = 16 * 1024 * 1024L
+
+    // Reads PDF objects up to MAX_INDEXABLE_BYTES and extracts positioned text spans across pages.
     fun extractPages(file: File, maxPages: Int): List<PdfExtractedPage> {
         val count = maxPages.coerceAtLeast(1)
         if (!file.exists()) return (0 until count).map { PdfExtractedPage(it, emptyList(), "") }
+        if (file.length() > MAX_INDEXABLE_BYTES) {
+            return (0 until count).map { PdfExtractedPage(it, emptyList(), "") }
+        }
         return try {
-            val bytes = file.readBytes()
+            val bytes = file.inputStream().buffered().use { input ->
+                val out = java.io.ByteArrayOutputStream(minOf(file.length().toInt(), 512 * 1024))
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > MAX_INDEXABLE_BYTES) return (0 until count).map { PdfExtractedPage(it, emptyList(), "") }
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
             val rawAscii = String(bytes, Charsets.ISO_8859_1)
             val objs = parsePdfObjects(bytes, rawAscii)
             val pageRefsOrder = collectOrderedPageIds(objs)

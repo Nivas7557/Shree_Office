@@ -5,8 +5,8 @@ import android.content.Context
 import android.os.Debug
 import android.os.Process
 import android.os.SystemClock
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import shree.office.ShreeOfficeApplication
 import shree.office.data.cache.ShreeCacheDatabase
 import java.io.File
 import kotlin.math.roundToInt
@@ -49,7 +49,7 @@ object LocalModelRuntimeBridge {
     val isModelLoaded: Boolean
         get() = loadedModelName.isNotEmpty()
 
-    // Probes libllama.so once and caches the result; never throws when native library is not bundled
+    // Probes libllama.so once and caches the result; never throws when native library is not bundled.
     fun isNativeRuntimeAvailable(): Boolean {
         if (!nativeProbed) {
             synchronized(this) {
@@ -65,19 +65,19 @@ object LocalModelRuntimeBridge {
         return nativeAvailable
     }
 
+    // Updates active model name and last-used timestamp for idle tracking.
     fun markUsed(modelDisplayName: String) {
         loadedModelName = modelDisplayName
         lastUsedAtMs = SystemClock.elapsedRealtime()
     }
 
+    // Clears active model state without invoking System.gc() to prevent UI frame stalls.
     fun unloadModel() {
         loadedModelName = ""
         lastUsedAtMs = 0L
-        // Encourage reclamation of transient allocations without forcing heavy GC stalls
-        System.gc()
     }
 
-    // Automatically releases active model tracking after idle timeout when smart hibernation is enabled
+    // Automatically releases active model tracking after idle timeout when smart hibernation is enabled.
     fun unloadIfIdle(maxIdleMs: Long = 120_000L): Boolean {
         if (!isModelLoaded) return false
         val idleMs = SystemClock.elapsedRealtime() - lastUsedAtMs
@@ -94,11 +94,22 @@ object AiRuntimeMonitor {
     private var lastCpuTimeMs: Long = -1L
     private var lastWallTimeMs: Long = -1L
 
+    // Estimates Room SQLite database + WAL/SHM footprint synchronously without blocking threads with runBlocking.
+    private fun estimateRoomDbFileBytes(appCtx: Context): Long = runCatching {
+        val mainDb = appCtx.getDatabasePath("shree_office_cache.db") ?: return@runCatching 0L
+        val walDb = File(mainDb.absolutePath + "-wal")
+        val shmDb = File(mainDb.absolutePath + "-shm")
+        (if (mainDb.exists()) mainDb.length() else 0L) +
+            (if (walDb.exists()) walDb.length() else 0L) +
+            (if (shmDb.exists()) shmDb.length() else 0L)
+    }.getOrDefault(0L)
+
+    // Samples device memory, app CPU utilization, cache directories, and offline model sizes safely.
     fun sample(context: Context): AiResourceSnapshot {
         val appCtx = context.applicationContext
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
 
-        // Device RAM from ActivityManager
+        // Read total and available RAM via ActivityManager.
         val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         val deviceTotalMb: Long
@@ -116,7 +127,7 @@ object AiRuntimeMonitor {
             deviceRamPct = 0f
         }
 
-        // App process PSS memory (falls back to JVM heap used if Debug.MemoryInfo unavailable)
+        // Read process PSS memory (falling back to JVM heap used if Debug.MemoryInfo is unavailable).
         val appPssMb = runCatching {
             val dbg = Debug.MemoryInfo()
             Debug.getMemoryInfo(dbg)
@@ -130,7 +141,7 @@ object AiRuntimeMonitor {
             (rt.totalMemory() - rt.freeMemory()) / (1024f * 1024f)
         }.coerceAtLeast(0f)
 
-        // Real process CPU% delta normalized by CPU core count
+        // Compute normalized process CPU percentage delta since previous sample.
         val nowCpuMs = Process.getElapsedCpuTime()
         val nowWallMs = SystemClock.elapsedRealtime()
         val cpuPct = if (lastCpuTimeMs >= 0L && lastWallTimeMs >= 0L) {
@@ -143,20 +154,16 @@ object AiRuntimeMonitor {
         lastCpuTimeMs = nowCpuMs
         lastWallTimeMs = nowWallMs
 
-        // Cache directory breakdowns + Room parse cache size (app-private internal storage only)
+        // Measure cache directory breakdowns plus SQLite parse cache file bytes without blocking.
         val cacheDir = appCtx.cacheDir
         val docxMediaDir = File(cacheDir, "docx_media")
         val pdfCacheDir = File(cacheDir, "pdf_cache")
-        val roomCacheBytes = runCatching {
-            runBlocking(Dispatchers.IO) {
-                ShreeCacheDatabase.getInstance(appCtx).documentCacheDao().getTotalCacheBytes() ?: 0L
-            }
-        }.getOrDefault(0L)
+        val roomCacheBytes = estimateRoomDbFileBytes(appCtx)
         val totalCacheBytes = dirSizeBytes(cacheDir) + roomCacheBytes
         val docxMediaBytes = dirSizeBytes(docxMediaDir)
         val pdfCacheBytes = dirSizeBytes(pdfCacheDir)
 
-        // Downloaded offline model weights footprint
+        // Measure downloaded offline model weights and partial transfer files.
         val modelSizes = linkedMapOf<AiTier, Float>()
         var totalModelsBytes = 0L
         AiSettingsStore.LOCAL_MODELS.forEach { spec ->
@@ -198,20 +205,15 @@ object AiRuntimeMonitor {
         )
     }
 
-    // Clears docx_media, pdf_cache, Room parse cache, and temporary cache files inside app-private cacheDir; returns MB freed
+    // Clears docx_media, pdf_cache, temporary cache files, and dispatches Room DB cleanup asynchronously; returns MB freed.
     fun clearAppCaches(context: Context): Float {
         val appCtx = context.applicationContext
         val cacheDir = appCtx.cacheDir ?: return 0f
-        val roomBeforeBytes = runCatching {
-            runBlocking(Dispatchers.IO) {
-                ShreeCacheDatabase.getInstance(appCtx).documentCacheDao().getTotalCacheBytes() ?: 0L
-            }
-        }.getOrDefault(0L)
+        val roomBeforeBytes = estimateRoomDbFileBytes(appCtx)
         val beforeBytes = dirSizeBytes(cacheDir) + roomBeforeBytes
-        runCatching {
-            runBlocking(Dispatchers.IO) {
-                ShreeCacheDatabase.getInstance(appCtx).documentCacheDao().clearAll()
-            }
+        // Clear Room parse cache asynchronously on application IO scope to avoid runBlocking deadlocks.
+        ShreeOfficeApplication.appScope.launch {
+            runCatching { ShreeCacheDatabase.getInstance(appCtx).documentCacheDao().clearAll() }
         }
         runCatching {
             val docxMedia = File(cacheDir, "docx_media")
@@ -219,7 +221,29 @@ object AiRuntimeMonitor {
             if (docxMedia.exists()) docxMedia.deleteRecursively()
             if (pdfCache.exists()) pdfCache.deleteRecursively()
             cacheDir.listFiles()?.forEach { child ->
-                // Preserve system webview/code caches if any, delete everything else safely
+                // Preserve system WebView or hidden dot-caches while removing user preview/export caches.
+                if (!child.name.equals("WebView", ignoreCase = true) && !child.name.startsWith(".")) {
+                    child.deleteRecursively()
+                }
+            }
+        }
+        val afterBytes = dirSizeBytes(cacheDir)
+        return bytesToMb((beforeBytes - afterBytes).coerceAtLeast(0L))
+    }
+
+    // Suspend variant that awaits Room DB clearing before computing exact reclaimed MB.
+    suspend fun clearAppCachesSuspend(context: Context): Float {
+        val appCtx = context.applicationContext
+        val cacheDir = appCtx.cacheDir ?: return 0f
+        val roomBefore = runCatching {
+            ShreeCacheDatabase.getInstance(appCtx).documentCacheDao().getTotalCacheBytes() ?: 0L
+        }.getOrDefault(0L)
+        val beforeBytes = dirSizeBytes(cacheDir) + roomBefore
+        runCatching { ShreeCacheDatabase.getInstance(appCtx).documentCacheDao().clearAll() }
+        runCatching {
+            File(cacheDir, "docx_media").deleteRecursively()
+            File(cacheDir, "pdf_cache").deleteRecursively()
+            cacheDir.listFiles()?.forEach { child ->
                 if (!child.name.equals("WebView", ignoreCase = true) && !child.name.startsWith(".")) {
                     child.deleteRecursively()
                 }

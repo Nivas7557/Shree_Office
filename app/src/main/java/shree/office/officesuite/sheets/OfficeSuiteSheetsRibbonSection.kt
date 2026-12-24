@@ -523,7 +523,19 @@ internal fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                         }
                         bridge.onToast("Grouped outline collapsed")
                     }
-                    "OUTLINE_SETTINGS" -> bridge.onOpenPageSetupDialog()
+                    // Toggle outline collapse state instead of opening Page Setup dialog
+                    "OUTLINE_SETTINGS" -> {
+                        if (!bridge.onGuardEditable()) return@WsSheetsRibbon
+                        val hasGroups = currentSheet.groupedRows.isNotEmpty() || currentSheet.groupedCols.isNotEmpty()
+                        if (!hasGroups) {
+                            bridge.onToast("Group rows or columns first to configure outline")
+                        } else {
+                            bridge.mutateSheet {
+                                it.copy(groupCollapsed = !it.groupCollapsed, colGroupCollapsed = !it.colGroupCollapsed)
+                            }
+                            bridge.onToast("Outline summary toggled")
+                        }
+                    }
                     "STATS" -> {
                         val st = currentSheet.buildStatsSheet("Stats_${sheets.size}", bridge.selectedCol, bridge.evaluatedValues)
                         sheets.add(st)
@@ -600,11 +612,13 @@ internal fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                         bridge.onSetFormulaText("")
                         bridge.onToast("Cleared content, format & notes")
                     }
+                    // Generate a unique sheet name and ID to avoid collisions after sheet deletion
                     "SHEET_INSERT" -> {
-                        val nextIdx = sheets.size + 1
-                        sheets.add(WsSheetData("s_$nextIdx", "Sheet$nextIdx"))
+                        val uniqueName = wsGenerateUniqueSheetName(sheets.map { it.name })
+                        sheets.add(WsSheetData("s_${System.currentTimeMillis()}_${sheets.size}", uniqueName))
                         bridge.onSetActiveSheetIndex(sheets.lastIndex)
                         bridge.onPushWorkbook()
+                        bridge.onToast("Added $uniqueName")
                     }
                 }
             },
@@ -612,32 +626,74 @@ internal fun WsSheetsRibbonSection(bridge: WsSheetsHostBridge) {
                 if (!bridge.onGuardEditable()) return@WsSheetsRibbon
                 when (act) {
                     "FILL_DOWN" -> {
-                        if (bridge.selectedRow <= 0) {
+                        val rng = bridge.selectedCellRange?.normalized()
+                        if (rng != null && rng.endRow > rng.startRow) {
+                            // Fill every column of the selected range downward from its top row with relative formula shift
+                            bridge.mutateSheet { s ->
+                                val next = s.cells.toMutableMap()
+                                for (c in rng.startCol..rng.endCol) {
+                                    val srcVal = s.cells[wsCellKey(rng.startRow, c)].orEmpty()
+                                    for (r in (rng.startRow + 1)..rng.endRow) {
+                                        val tk = wsCellKey(r, c)
+                                        if (srcVal.isEmpty()) next.remove(tk)
+                                        else next[tk] = if (srcVal.startsWith("=")) {
+                                            shree.office.engine.SpreadsheetUtils.shiftFormulaReferences(srcVal, rowDelta = r - rng.startRow, colDelta = 0)
+                                        } else srcVal
+                                    }
+                                }
+                                s.copy(cells = next)
+                            }
+                            bridge.onToast("Filled down across ${rng.formatRef()}")
+                        } else if (bridge.selectedRow <= 0) {
                             bridge.onToast("No cell above to fill from")
                         } else {
                             val aboveKey = wsCellKey(bridge.selectedRow - 1, bridge.selectedCol)
                             val aboveVal = currentSheet.cells[aboveKey].orEmpty()
+                            val shifted = if (aboveVal.startsWith("=")) {
+                                shree.office.engine.SpreadsheetUtils.shiftFormulaReferences(aboveVal, rowDelta = 1, colDelta = 0)
+                            } else aboveVal
                             bridge.mutateSheet { s ->
                                 val next = s.cells.toMutableMap()
-                                if (aboveVal.isEmpty()) next.remove(bridge.selectedKey) else next[bridge.selectedKey] = aboveVal
+                                if (shifted.isEmpty()) next.remove(bridge.selectedKey) else next[bridge.selectedKey] = shifted
                                 s.copy(cells = next)
                             }
-                            bridge.onSetFormulaText(aboveVal)
+                            bridge.onSetFormulaText(shifted)
                             bridge.onToast("Filled down from $aboveKey")
                         }
                     }
                     "FILL_RIGHT" -> {
-                        if (bridge.selectedCol <= 0) {
+                        val rng = bridge.selectedCellRange?.normalized()
+                        if (rng != null && rng.endCol > rng.startCol) {
+                            // Fill every row of the selected range rightward from its leftmost column with relative formula shift
+                            bridge.mutateSheet { s ->
+                                val next = s.cells.toMutableMap()
+                                for (r in rng.startRow..rng.endRow) {
+                                    val srcVal = s.cells[wsCellKey(r, rng.startCol)].orEmpty()
+                                    for (c in (rng.startCol + 1)..rng.endCol) {
+                                        val tk = wsCellKey(r, c)
+                                        if (srcVal.isEmpty()) next.remove(tk)
+                                        else next[tk] = if (srcVal.startsWith("=")) {
+                                            shree.office.engine.SpreadsheetUtils.shiftFormulaReferences(srcVal, rowDelta = 0, colDelta = c - rng.startCol)
+                                        } else srcVal
+                                    }
+                                }
+                                s.copy(cells = next)
+                            }
+                            bridge.onToast("Filled right across ${rng.formatRef()}")
+                        } else if (bridge.selectedCol <= 0) {
                             bridge.onToast("No cell to the left to fill from")
                         } else {
                             val leftKey = wsCellKey(bridge.selectedRow, bridge.selectedCol - 1)
                             val leftVal = currentSheet.cells[leftKey].orEmpty()
+                            val shifted = if (leftVal.startsWith("=")) {
+                                shree.office.engine.SpreadsheetUtils.shiftFormulaReferences(leftVal, rowDelta = 0, colDelta = 1)
+                            } else leftVal
                             bridge.mutateSheet { s ->
                                 val next = s.cells.toMutableMap()
-                                if (leftVal.isEmpty()) next.remove(bridge.selectedKey) else next[bridge.selectedKey] = leftVal
+                                if (shifted.isEmpty()) next.remove(bridge.selectedKey) else next[bridge.selectedKey] = shifted
                                 s.copy(cells = next)
                             }
-                            bridge.onSetFormulaText(leftVal)
+                            bridge.onSetFormulaText(shifted)
                             bridge.onToast("Filled right from $leftKey")
                         }
                     }

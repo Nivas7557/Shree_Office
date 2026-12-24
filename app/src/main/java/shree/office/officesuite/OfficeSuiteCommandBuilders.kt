@@ -76,8 +76,9 @@ fun buildWriterMasterCommands(
     onCommitCellToast: (String) -> Unit
 ): List<WsCommandNode> {
     val doc = uiState.doc
-    val st = uiState.activeBlock.style
     val blk = uiState.activeBlock
+    // Reflect inline span formatting at the current cursor/selection inside command palette active states
+    val st = resolveEffectiveStyleForSelection(blk, uiState.activeSelection.min, uiState.activeSelection.max)
     return listOf(
         // FILE
         WsCommandNode("w_print", "File", "Output", "Print Preview & Page Setup...", "Live PDF preview, margins, scaling, N-up", Icons.Outlined.Print, onExecute = onPrintPreview),

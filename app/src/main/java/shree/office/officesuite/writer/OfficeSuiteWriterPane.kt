@@ -147,17 +147,30 @@ internal class WsWriterHostBridge(
     private val cbUpdateBlockText: (Int, String) -> Unit = { idx, txt ->
         if (txt.contains('\n')) {
             val parts = txt.split('\n', limit = 2)
+            val splitOffset = parts[0].length
             mutateDoc(summary = "New paragraph") { d ->
                 val list = d.blocks.toMutableList()
                 if (idx in list.indices) {
                     val cur = list[idx]
-                    val adjustedSpans = adjustInlineSpansOnTextEdit(cur.inlineSpans, cur.text, parts[0])
-                    list[idx] = cur.copy(text = parts[0], inlineSpans = adjustedSpans)
+                    // Preserve inline formatting spans on both halves when splitting a paragraph with Enter
+                    val firstHalfSpans = cur.inlineSpans.mapNotNull { sp ->
+                        val s = sp.start.coerceIn(0, splitOffset)
+                        val e = sp.end.coerceIn(0, splitOffset)
+                        if (e > s) sp.copy(start = s, end = e) else null
+                    }
+                    val secondLen = parts[1].length
+                    val secondShift = splitOffset + 1
+                    val secondHalfSpans = cur.inlineSpans.mapNotNull { sp ->
+                        val s = (sp.start - secondShift).coerceIn(0, secondLen)
+                        val e = (sp.end - secondShift).coerceIn(0, secondLen)
+                        if (e > s) sp.copy(start = s, end = e) else null
+                    }
+                    list[idx] = cur.copy(text = parts[0], inlineSpans = firstHalfSpans)
                     val nextType = when (cur.type) {
                         DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST -> cur.type
                         else -> DocBlockType.PARAGRAPH
                     }
-                    list.add(idx + 1, DocBlock(type = nextType, text = parts[1], style = cur.style))
+                    list.add(idx + 1, DocBlock(type = nextType, text = parts[1], style = cur.style, inlineSpans = secondHalfSpans))
                 }
                 d.copy(blocks = list)
             }
@@ -285,41 +298,112 @@ internal class WsWriterHostBridge(
     }
     private val cbChangeCase: (WsChangeCaseMode) -> Unit = { mode ->
         val idx = safeBlockIndex
+        val sel = writerSelection
+        val hasSelection = !sel.collapsed && sel.min < activeBlock.text.length
+        // Apply case change only to the highlighted substring when text is selected, otherwise whole block
         mutateDoc("Changed case") { d ->
             val list = d.blocks.toMutableList()
-            if (list.isNotEmpty()) list[idx] = list[idx].copy(text = applyChangeCase(list[idx].text, mode))
+            if (list.isNotEmpty()) {
+                val cur = list[idx]
+                val nextText = if (hasSelection) {
+                    val s = sel.min.coerceIn(0, cur.text.length)
+                    val e = sel.max.coerceIn(s, cur.text.length)
+                    val transformed = applyChangeCase(cur.text.substring(s, e), mode)
+                    cur.text.substring(0, s) + transformed + cur.text.substring(e)
+                } else {
+                    applyChangeCase(cur.text, mode)
+                }
+                val adjustedSpans = adjustInlineSpansOnTextEdit(cur.inlineSpans, cur.text, nextText)
+                list[idx] = cur.copy(text = nextText, inlineSpans = adjustedSpans)
+            }
             d.copy(blocks = list)
         }
     }
     private val cbClipboard: (String) -> Unit = { op ->
         val idx = safeBlockIndex
         val curBlk = activeBlock
+        val sel = writerSelection
+        val hasSelection = !sel.collapsed && sel.min < curBlk.text.length
         when (op) {
             "COPY" -> {
-                writerClipboardBlock = curBlk
-                onToast("Paragraph copied")
+                if (hasSelection) {
+                    val s = sel.min.coerceIn(0, curBlk.text.length)
+                    val e = sel.max.coerceIn(s, curBlk.text.length)
+                    val snippet = curBlk.text.substring(s, e)
+                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(snippet))
+                    writerClipboardBlock = null
+                    onToast("Selection copied")
+                } else {
+                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(curBlk.text))
+                    writerClipboardBlock = curBlk
+                    onToast("Paragraph copied")
+                }
             }
             "CUT" -> {
-                writerClipboardBlock = curBlk
-                if (mutateDoc("Cut paragraph") { d ->
-                    val list = d.blocks.toMutableList()
-                    if (list.size > 1) list.removeAt(idx) else list[0] = DocBlock()
-                    d.copy(blocks = list)
-                }) {
-                    activeBlockIndex = (idx - 1).coerceAtLeast(0)
-                    onToast("Paragraph cut")
+                if (hasSelection) {
+                    val s = sel.min.coerceIn(0, curBlk.text.length)
+                    val e = sel.max.coerceIn(s, curBlk.text.length)
+                    val snippet = curBlk.text.substring(s, e)
+                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(snippet))
+                    writerClipboardBlock = null
+                    if (mutateDoc("Cut selection") { d ->
+                        val list = d.blocks.toMutableList()
+                        if (idx in list.indices) {
+                            val updatedText = list[idx].text.removeRange(s, e)
+                            val updatedSpans = adjustInlineSpansOnTextEdit(list[idx].inlineSpans, list[idx].text, updatedText)
+                            list[idx] = list[idx].copy(text = updatedText, inlineSpans = updatedSpans)
+                        }
+                        d.copy(blocks = list)
+                    }) {
+                        writerSelection = TextRange(s)
+                        onToast("Selection cut")
+                    }
+                } else {
+                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(curBlk.text))
+                    writerClipboardBlock = curBlk
+                    if (mutateDoc("Cut paragraph") { d ->
+                        val list = d.blocks.toMutableList()
+                        if (list.size > 1) list.removeAt(idx) else list[0] = DocBlock()
+                        d.copy(blocks = list)
+                    }) {
+                        activeBlockIndex = (idx - 1).coerceAtLeast(0)
+                        writerSelection = TextRange.Zero
+                        onToast("Paragraph cut")
+                    }
                 }
             }
             "PASTE", "PASTE_PLAIN" -> {
-                val src = writerClipboardBlock ?: DocBlock(text = clipboardManager.getText()?.text.orEmpty())
-                val insertBlk = if (op == "PASTE_PLAIN") DocBlock(text = src.text) else src.copy(id = newUid("blk"))
-                if (mutateDoc("Pasted paragraph") { d ->
-                    val list = d.blocks.toMutableList()
-                    list.add((idx + 1).coerceIn(0, list.size), insertBlk)
-                    d.copy(blocks = list)
-                }) {
-                    activeBlockIndex = idx + 1
-                    onToast(if (op == "PASTE_PLAIN") "Pasted plain text" else "Pasted")
+                val clipText = clipboardManager.getText()?.text.orEmpty()
+                val storedBlock = writerClipboardBlock
+                if (hasSelection || (storedBlock == null && clipText.isNotEmpty())) {
+                    // Paste inline at the active cursor or replace the selected substring
+                    val insertStr = if (op == "PASTE_PLAIN") clipText else (storedBlock?.text ?: clipText)
+                    val s = sel.min.coerceIn(0, curBlk.text.length)
+                    val e = sel.max.coerceIn(s, curBlk.text.length)
+                    if (mutateDoc("Pasted text") { d ->
+                        val list = d.blocks.toMutableList()
+                        if (idx in list.indices) {
+                            val nextText = list[idx].text.substring(0, s) + insertStr + list[idx].text.substring(e)
+                            val updatedSpans = adjustInlineSpansOnTextEdit(list[idx].inlineSpans, list[idx].text, nextText)
+                            list[idx] = list[idx].copy(text = nextText, inlineSpans = updatedSpans)
+                        }
+                        d.copy(blocks = list)
+                    }) {
+                        writerSelection = TextRange(s + insertStr.length)
+                        onToast(if (op == "PASTE_PLAIN") "Pasted plain text" else "Pasted")
+                    }
+                } else {
+                    val src = storedBlock ?: DocBlock(text = clipText)
+                    val insertBlk = if (op == "PASTE_PLAIN") DocBlock(text = src.text) else src.copy(id = newUid("blk"))
+                    if (mutateDoc("Pasted paragraph") { d ->
+                        val list = d.blocks.toMutableList()
+                        list.add((idx + 1).coerceIn(0, list.size), insertBlk)
+                        d.copy(blocks = list)
+                    }) {
+                        activeBlockIndex = idx + 1
+                        writerSelection = TextRange.Zero
+                        onToast(if (op == "PASTE_PLAIN") "Pasted plain text" else "Pasted")
+                    }
                 }
             }
             "FORMAT_PAINTER" -> {
@@ -378,13 +462,25 @@ internal class WsWriterHostBridge(
     }
     private val cbInsertField: (String) -> Unit = { fKey ->
         val idx = safeBlockIndex
+        val sel = writerSelection
         val value = doc.applyQuickField(fKey, documentTitle)
+        // Insert quick field at active cursor/selection instead of always appending at the end
         mutateDoc("Inserted field") { d ->
             val list = d.blocks.toMutableList()
-            if (list.isEmpty()) list.add(DocBlock(text = value))
-            else list[idx] = list[idx].copy(text = if (list[idx].text.isBlank()) value else "${list[idx].text} $value")
+            if (list.isEmpty()) {
+                list.add(DocBlock(text = value))
+            } else {
+                val cur = list[idx]
+                val s = sel.min.coerceIn(0, cur.text.length)
+                val e = sel.max.coerceIn(s, cur.text.length)
+                val nextText = if (cur.text.isBlank()) value
+                else cur.text.substring(0, s) + value + cur.text.substring(e)
+                val updatedSpans = adjustInlineSpansOnTextEdit(cur.inlineSpans, cur.text, nextText)
+                list[idx] = cur.copy(text = nextText, inlineSpans = updatedSpans)
+            }
             d.copy(blocks = list)
         }
+        writerSelection = TextRange((sel.min + value.length).coerceAtLeast(0))
     }
     private val cbInsertShapeBadge: (String) -> Unit = { sh ->
         val idx = safeBlockIndex

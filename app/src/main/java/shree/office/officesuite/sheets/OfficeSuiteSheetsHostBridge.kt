@@ -460,11 +460,34 @@ internal class WsSheetsHostBridge(
             return
         }
         val rule = latest.validations[key]
-        if (rule?.type == "NUMBER" && sanitizedFormula.isNotBlank()) {
-            val v = sanitizedFormula.toDoubleOrNull()
-            if (v == null || (rule.minVal != null && v < rule.minVal) || (rule.maxVal != null && v > rule.maxVal)) {
-                onToast("Invalid value (allowed ${rule.minVal ?: "-∞"}..${rule.maxVal ?: "∞"})")
-                return
+        if (rule != null && sanitizedFormula.isNotBlank()) {
+            // Evaluate formulas before checking NUMBER constraints so valid formulas like =SUM(A1:A3) pass
+            val candidateText = if (sanitizedFormula.trimStart().startsWith("=")) {
+                try {
+                    val tempWb = workbook.copy(
+                        sheets = workbook.sheets.mapIndexed { idx, ws ->
+                            if (idx != safeSheetIdx) ws
+                            else ws.copy(cells = ws.cells + (key to shree.office.model.SheetCell(rawValue = sanitizedFormula)))
+                        }
+                    )
+                    FormulaEngine(tempWb).evaluateCell(safeSheetIdx, key).asPlainString()
+                } catch (_: Exception) {
+                    sanitizedFormula
+                }
+            } else sanitizedFormula
+
+            if (rule.type == "NUMBER") {
+                val v = candidateText.toDoubleOrNull()
+                if (v == null || (rule.minVal != null && v < rule.minVal) || (rule.maxVal != null && v > rule.maxVal)) {
+                    onToast("Invalid value (allowed ${rule.minVal ?: "-∞"}..${rule.maxVal ?: "∞"})")
+                    return
+                }
+            } else if (rule.type == "LIST" && rule.options.isNotEmpty()) {
+                val allowed = rule.options.any { it.equals(candidateText.trim(), ignoreCase = true) }
+                if (!allowed) {
+                    onToast("Value must be one of: ${rule.options.joinToString(", ")}")
+                    return
+                }
             }
         }
         val wasCrossSheet = activeSheetIndex != safeSheetIdx
@@ -766,17 +789,25 @@ internal class WsSheetsHostBridge(
         }
     }
 
-    // Applies style toggle/update across active cell, rectangular range, row range, or col range
+    // Applies style toggle/update across active cell, rectangular range, row/col range, or entire sheet (selectAll)
     fun applyStyleToSelection(transform: (WsCellStyle) -> WsCellStyle) {
         if (!guardEditable()) return
         val rng = selectedCellRange
         val rRng = selectedRowRange
         val cRng = selectedColRange
+        val isAll = selectAll
         mutateSheet { s ->
+            val maxR = s.effectiveRowCount()
+            val maxC = s.effectiveColCount()
             val keys = when {
+                isAll -> {
+                    val populated = s.cells.keys + s.styles.keys
+                    if (populated.isNotEmpty()) populated
+                    else (0 until maxR).flatMap { rr -> (0 until maxC).map { cc -> wsCellKey(rr, cc) } }
+                }
                 rng != null -> rng.cellKeys()
-                rRng != null -> rRng.flatMap { rr -> (0 until s.effectiveColCount().coerceAtMost(26)).map { cc -> wsCellKey(rr, cc) } }
-                cRng != null -> cRng.flatMap { cc -> (0 until s.effectiveRowCount().coerceAtMost(100)).map { rr -> wsCellKey(rr, cc) } }
+                rRng != null -> rRng.flatMap { rr -> (0 until maxC).map { cc -> wsCellKey(rr, cc) } }
+                cRng != null -> cRng.flatMap { cc -> (0 until maxR).map { rr -> wsCellKey(rr, cc) } }
                 else -> listOf(selectedKey)
             }
             val ns = s.styles.toMutableMap()
@@ -837,32 +868,50 @@ internal class WsSheetsHostBridge(
                     onToast("Clipboard is empty")
                     return true
                 }
+                val isMultiCellTsv = clipTsv.contains('\t') || clipTsv.contains('\n')
                 val rng = selectedCellRange
-                if (rng != null) {
+                if (isMultiCellTsv) {
+                    // Paste 2D TSV matrix starting at top-left of selection (or active cell)
+                    val originRow = rng?.normalized()?.startRow ?: selectedRow
+                    val originCol = rng?.normalized()?.startCol ?: selectedCol
                     mutateSheet { s ->
                         val nc = s.cells.toMutableMap()
-                        val ns = s.styles.toMutableMap()
-                        val fillVal = clipboardVal.ifEmpty { clipTsv }
-                        rng.cellKeys().forEach { k ->
-                            if (fillVal.isNotEmpty()) nc[k] = fillVal
-                            clipboardStyle?.let { ns[k] = it }
-                        }
-                        s.copy(cells = nc, styles = ns)
-                    }
-                    onToast("Pasted into ${rng.formatRef()}")
-                } else if (clipTsv.contains('\t') || clipTsv.contains('\n')) {
-                    mutateSheet { s ->
-                        val nc = s.cells.toMutableMap()
-                        clipTsv.split('\n').forEachIndexed { dr, line ->
+                        clipTsv.replace("\r\n", "\n").split('\n').forEachIndexed { dr, line ->
                             line.split('\t').forEachIndexed { dc, v ->
-                                val tk = wsCellKey(selectedRow + dr, selectedCol + dc)
+                                val tk = wsCellKey(originRow + dr, originCol + dc)
                                 if (v.isEmpty()) nc.remove(tk) else nc[tk] = v
                             }
                         }
                         s.copy(cells = nc)
                     }
                     formulaText = currentSheet.cells[selectedKey].orEmpty()
-                    onToast("Pasted range at $selectedKey")
+                    onToast("Pasted range at ${wsCellKey(originRow, originCol)}")
+                } else if (rng != null) {
+                    // Fill rectangular range with single value/formula using relative reference shifting
+                    val n = rng.normalized()
+                    val fillVal = clipboardVal.ifEmpty { clipTsv }
+                    mutateSheet { s ->
+                        val nc = s.cells.toMutableMap()
+                        val ns = s.styles.toMutableMap()
+                        for (r in n.startRow..n.endRow) {
+                            for (c in n.startCol..n.endCol) {
+                                val k = wsCellKey(r, c)
+                                if (fillVal.isNotEmpty()) {
+                                    val shifted = if (fillVal.startsWith("=")) {
+                                        shree.office.engine.SpreadsheetUtils.shiftFormulaReferences(
+                                            fillVal,
+                                            rowDelta = r - n.startRow,
+                                            colDelta = c - n.startCol
+                                        )
+                                    } else fillVal
+                                    nc[k] = shifted
+                                }
+                                clipboardStyle?.let { ns[k] = it }
+                            }
+                        }
+                        s.copy(cells = nc, styles = ns)
+                    }
+                    onToast("Pasted into ${rng.formatRef()}")
                 } else {
                     val fillVal = clipboardVal.ifEmpty { clipTsv }
                     mutateSheet { s ->

@@ -5,6 +5,9 @@ import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.widget.Toast
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import shree.office.ShreeOfficeApplication
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -195,10 +198,12 @@ fun WsPrintPreviewDialog(
     var fromPageTxt by remember { mutableStateOf("1") }
     var toPageTxt by remember { mutableStateOf("") }
 
+    // Clean up temporary preview PDF on application IO scope so closing dialog never leaks a CoroutineScope.
     DisposableEffect(previewFile) {
         onDispose {
             previewBitmap = null
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { previewFile.delete() } }
+            val toDelete = previewFile
+            ShreeOfficeApplication.appScope.launch { runCatching { toDelete.delete() } }
         }
     }
 
@@ -392,15 +397,25 @@ fun WsPrintPreviewDialog(
                                         contentScale = ContentScale.FillBounds,
                                         modifier = Modifier.fillMaxSize()
                                     )
+                                    // Scale margin guide padding accurately from actual paper point dimensions to rendered dp size.
                                     if (showMarginGuides) {
+                                        val isLandscape = settings.isLandscape
+                                        val pageWidthPt = (if (isLandscape) settings.paperSize.heightPt else settings.paperSize.widthPt)
+                                            .toFloat().coerceAtLeast(1f)
+                                        val pageHeightPt = (if (isLandscape) settings.paperSize.widthPt else settings.paperSize.heightPt)
+                                            .toFloat().coerceAtLeast(1f)
+                                        val padStartDp = (dispW * (settings.marginLeftPt / pageWidthPt)).coerceIn(0.dp, dispW * 0.45f)
+                                        val padEndDp = (dispW * (settings.marginRightPt / pageWidthPt)).coerceIn(0.dp, dispW * 0.45f)
+                                        val padTopDp = (dispH * (settings.marginTopPt / pageHeightPt)).coerceIn(0.dp, dispH * 0.45f)
+                                        val padBottomDp = (dispH * (settings.marginBottomPt / pageHeightPt)).coerceIn(0.dp, dispH * 0.45f)
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(
-                                                    start = (settings.marginLeftPt / 4.2f * previewScale).coerceIn(4f, 44f).dp,
-                                                    end = (settings.marginRightPt / 4.2f * previewScale).coerceIn(4f, 44f).dp,
-                                                    top = (settings.marginTopPt / 4.2f * previewScale).coerceIn(4f, 44f).dp,
-                                                    bottom = (settings.marginBottomPt / 4.2f * previewScale).coerceIn(4f, 44f).dp
+                                                    start = padStartDp,
+                                                    end = padEndDp,
+                                                    top = padTopDp,
+                                                    bottom = padBottomDp
                                                 )
                                                 .border(1.dp, accent.copy(alpha = 0.72f))
                                         )
