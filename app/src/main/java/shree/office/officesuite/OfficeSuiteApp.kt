@@ -628,9 +628,10 @@ fun OfficeSuiteEditorHost(
                     }
                 }
 
+                // Allow bottom chrome to roll down smoothly in all sheet views (including Page Break View)
+                // and automatically hide whenever the user is dragging ranges, auto-fill, or break handles.
                 val bottomTabsVisible = activeSuite != WsSuiteApp.SHEETS ||
-                    sheetsBridge.viewMode != WsSheetViewMode.NORMAL ||
-                    sheetsBridge.bottomChromeVisible
+                    (!sheetsBridge.isSheetDragging && sheetsBridge.bottomChromeVisible)
 
                 val bottomPanelConfig = LocalBottomPanelConfig.current
                 // Hide AutoSave Quick Access bar when keyboard is open (Undo/Redo/Search move next to Esc/Tab)
@@ -1231,7 +1232,14 @@ fun OfficeSuiteEditorHost(
                 writerBridge.mutateDoc("Page setup") { it.copy(pageSetup = nextSetup) }
                 toast("Page Setup applied")
             }
-            "HEADER_FOOTER" -> WsWriterHeaderFooterDialog(activeWriterDoc.pageSetup, activeTab.fileEntry.title, { writerBridge.writerDialog = null }) { h, f, nums ->
+            "HEADER_FOOTER" -> WsWriterHeaderFooterDialog(
+                setup = activeWriterDoc.pageSetup,
+                docTitle = activeTab.fileEntry.title,
+                onDismiss = { writerBridge.writerDialog = null },
+                onApplyExtended = { nextSetup ->
+                    writerBridge.mutateDoc("Header & Footer") { it.copy(pageSetup = nextSetup) }
+                }
+            ) { h, f, nums ->
                 writerBridge.mutateDoc("Header & Footer") { it.copy(pageSetup = it.pageSetup.copy(headerText = h, footerText = f, showPageNumbers = nums)) }
             }
             "WATERMARK" -> WsWriterWatermarkDialog(activeWriterDoc.pageSetup.watermarkText, { writerBridge.writerDialog = null }) { wm ->

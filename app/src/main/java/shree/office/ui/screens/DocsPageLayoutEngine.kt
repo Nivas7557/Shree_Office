@@ -56,8 +56,11 @@ fun computeDocPageMetrics(setup: PageSetup): DocPageMetrics {
     val mH = ((setup.customMarginLeftDp ?: defaultMarginDp) + (setup.customMarginRightDp ?: defaultMarginDp)) / 2f
     val topDp = (setup.customMarginTopDp ?: (defaultMarginDp * 0.85f)).coerceAtLeast(12f)
     val bottomDp = (setup.customMarginBottomDp ?: (defaultMarginDp * 0.85f)).coerceAtLeast(12f)
-    val headerDp = if (setup.headerText.isNotBlank()) 18f else 0f
-    val footerDp = if (setup.footerText.isNotBlank() || setup.showPageNumbers) 18f else 8f
+    // Reserve header/footer zones when either regular or first-page header/footer content exists
+    val hasHeader = setup.headerText.isNotBlank() || (setup.differentFirstPage && setup.firstPageHeaderText.isNotBlank())
+    val hasFooter = setup.footerText.isNotBlank() || setup.showPageNumbers || (setup.differentFirstPage && setup.firstPageFooterText.isNotBlank())
+    val headerDp = if (hasHeader) 18f else 0f
+    val footerDp = if (hasFooter) 18f else 8f
 
     val mmW = (rawPtW * 25.4f / 72f).toInt()
     val mmH = (rawPtH * 25.4f / 72f).toInt()

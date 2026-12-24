@@ -267,8 +267,11 @@ object OoxmlEngine {
             bodyXml.append("</w:p>")
         }
 
-        val hasHeader = doc.pageSetup.headerText.isNotBlank()
+        val hasWatermark = doc.pageSetup.watermarkText.isNotBlank()
+        val hasHeader = doc.pageSetup.headerText.isNotBlank() || hasWatermark
         val hasFooter = doc.pageSetup.footerText.isNotBlank() || doc.pageSetup.showPageNumbers
+        val hasFirstHeader = doc.pageSetup.differentFirstPage && (doc.pageSetup.firstPageHeaderText.isNotBlank() || hasWatermark)
+        val hasFirstFooter = doc.pageSetup.differentFirstPage && doc.pageSetup.firstPageFooterText.isNotBlank()
         val hasComments = doc.comments.isNotEmpty()
         val contentTypes = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -276,7 +279,9 @@ object OoxmlEngine {
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   ${if (hasHeader) """<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>""" else ""}
+  ${if (hasFirstHeader) """<Override PartName="/word/header2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>""" else ""}
   ${if (hasFooter) """<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>""" else ""}
+  ${if (hasFirstFooter) """<Override PartName="/word/footer2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>""" else ""}
   ${if (hasComments) """<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>""" else ""}
 </Types>"""
 
@@ -288,7 +293,9 @@ object OoxmlEngine {
         val docRels = buildString {
             append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">""")
             if (hasHeader) append("""<Relationship Id="rIdHdr1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>""")
+            if (hasFirstHeader) append("""<Relationship Id="rIdHdr2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header2.xml"/>""")
             if (hasFooter) append("""<Relationship Id="rIdFtr1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>""")
+            if (hasFirstFooter) append("""<Relationship Id="rIdFtr2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/>""")
             if (hasComments) append("""<Relationship Id="rIdCmt1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>""")
             append("</Relationships>")
         }
@@ -339,12 +346,28 @@ object OoxmlEngine {
         val mRight = dpToTwips(doc.pageSetup.customMarginRightDp ?: defMarginDp)
         val colsXml = if (doc.pageSetup.columnCount > 1) "<w:cols w:num=\"${doc.pageSetup.columnCount.coerceIn(1, 3)}\" w:space=\"720\"/>" else ""
 
+        // Emit Word-compatible diagonal VML watermark inside header XML when watermarkText is set
+        val watermarkVml = if (hasWatermark) {
+            val wm = xmlEscape(doc.pageSetup.watermarkText)
+            """<w:r><w:pict><v:shapetype id="_x0000_t136" coordsize="21600,21600" path="m@7,l@8,m@5,21600l@6,21600e"><v:path textpathok="t" o:connecttype="custom" o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800"/></v:shapetype><v:shape id="PowerPlusWaterMarkObject1" o:spid="_x0000_s2049" type="#_x0000_t136" style="position:absolute;margin-left:0;margin-top:0;width:468pt;height:117pt;rotation:315;z-index:-251658240;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin" fillcolor="silver" stroked="f"><v:fill opacity=".35"/><v:textpath style="font-family:&quot;Calibri&quot;;font-size:1pt" string="$wm"/></v:shape></w:pict></w:r>"""
+        } else ""
+        val borderColor = doc.pageSetup.pageBorderColorHex.trim().removePrefix("#").takeIf { it.length == 6 } ?: "1F2937"
+        val borderSz = (doc.pageSetup.pageBorderWidthDp * 8f).roundToInt().coerceIn(4, 48)
+        val pgBordersXml = if (doc.pageSetup.showPageBorder) {
+            """<w:pgBorders w:offsetFrom="page"><w:top w:val="single" w:sz="$borderSz" w:space="24" w:color="$borderColor"/><w:left w:val="single" w:sz="$borderSz" w:space="24" w:color="$borderColor"/><w:bottom w:val="single" w:sz="$borderSz" w:space="24" w:color="$borderColor"/><w:right w:val="single" w:sz="$borderSz" w:space="24" w:color="$borderColor"/></w:pgBorders>"""
+        } else ""
+        val titlePgXml = if (doc.pageSetup.differentFirstPage) "<w:titlePg/>" else ""
+
         val sectRefs = buildString {
             if (hasHeader) append("""<w:headerReference w:type="default" r:id="rIdHdr1"/>""")
+            if (hasFirstHeader) append("""<w:headerReference w:type="first" r:id="rIdHdr2"/>""")
             if (hasFooter) append("""<w:footerReference w:type="default" r:id="rIdFtr1"/>""")
+            if (hasFirstFooter) append("""<w:footerReference w:type="first" r:id="rIdFtr2"/>""")
             append("""<w:pgSz w:w="$pgWTwips" w:h="$pgHTwips"$orientAttr/>""")
             append("""<w:pgMar w:top="$mTop" w:right="$mRight" w:bottom="$mBottom" w:left="$mLeft" w:header="720" w:footer="720" w:gutter="0"/>""")
+            append(pgBordersXml)
             append(colsXml)
+            append(titlePgXml)
         }
 
         val documentXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -352,13 +375,18 @@ object OoxmlEngine {
   <w:body>$bodyXml<w:sectPr>$sectRefs</w:sectPr></w:body>
 </w:document>"""
 
+        fun buildHeaderXml(text: String): String =
+            """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><w:p>$watermarkVml<w:r><w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r></w:p></w:hdr>"""
+
         ZipOutputStream(output).use { zos ->
             writeZipEntry(zos, "[Content_Types].xml", contentTypes)
             writeZipEntry(zos, "_rels/.rels", rels)
             writeZipEntry(zos, "word/document.xml", documentXml)
-            if (hasHeader || hasFooter || hasComments) writeZipEntry(zos, "word/_rels/document.xml.rels", docRels)
-            if (hasHeader) writeZipEntry(zos, "word/header1.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t xml:space="preserve">${xmlEscape(doc.pageSetup.headerText)}</w:t></w:r></w:p></w:hdr>""")
+            if (hasHeader || hasFirstHeader || hasFooter || hasFirstFooter || hasComments) writeZipEntry(zos, "word/_rels/document.xml.rels", docRels)
+            if (hasHeader) writeZipEntry(zos, "word/header1.xml", buildHeaderXml(doc.pageSetup.headerText))
+            if (hasFirstHeader) writeZipEntry(zos, "word/header2.xml", buildHeaderXml(doc.pageSetup.firstPageHeaderText))
             if (hasFooter) writeZipEntry(zos, "word/footer1.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p>$footerBodyXml</w:p></w:ftr>""")
+            if (hasFirstFooter) writeZipEntry(zos, "word/footer2.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t xml:space="preserve">${xmlEscape(doc.pageSetup.firstPageFooterText)}</w:t></w:r></w:p></w:ftr>""")
             if (hasComments) writeZipEntry(zos, "word/comments.xml", commentsXml)
         }
     }
@@ -706,13 +734,33 @@ object OoxmlEngine {
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>"""
 
-        // Emit workbook-level named ranges as OOXML <definedNames>
-        val definedNamesXml = if (workbook.namedRanges.isNotEmpty()) {
-            "<definedNames>" + workbook.namedRanges.entries.joinToString("") { (name, ref) ->
+        // Emit workbook-level named ranges plus per-sheet Print_Area and Print_Titles defined names
+        val definedEntries = buildList {
+            workbook.namedRanges.entries.forEach { (name, ref) ->
                 val activeName = workbook.sheets.getOrNull(workbook.activeSheetIndex)?.name ?: "Sheet1"
                 val cleanRef = if (ref.contains("!")) ref else "'${activeName.replace("'", "''")}'!$ref"
-                """<definedName name="${xmlEscape(name)}">${xmlEscape(cleanRef)}</definedName>"""
-            } + "</definedNames>"
+                add("""<definedName name="${xmlEscape(name)}">${xmlEscape(cleanRef)}</definedName>""")
+            }
+            workbook.sheets.forEachIndexed { idx, sheet ->
+                val escapedSheet = sheet.name.replace("'", "''")
+                val ps = sheet.pageSetup
+                val area = ps.printArea?.trim().orEmpty()
+                if (area.isNotEmpty()) {
+                    add("""<definedName name="_xlnm.Print_Area" localSheetId="$idx">'${xmlEscape(escapedSheet)}'!${xmlEscape(area)}</definedName>""")
+                }
+                val titleParts = buildList {
+                    val rowsSpec = ps.printTitleRows.trim().ifEmpty { if (ps.repeatHeaderRow) "1:1" else "" }
+                    val colsSpec = ps.printTitleCols.trim().ifEmpty { if (ps.repeatHeaderCol) "A:A" else "" }
+                    if (rowsSpec.isNotEmpty()) add("'${xmlEscape(escapedSheet)}'!\$${rowsSpec.replace(":", ":\$")}")
+                    if (colsSpec.isNotEmpty()) add("'${xmlEscape(escapedSheet)}'!\$${colsSpec.replace(":", ":\$")}")
+                }
+                if (titleParts.isNotEmpty()) {
+                    add("""<definedName name="_xlnm.Print_Titles" localSheetId="$idx">${titleParts.joinToString(",")}</definedName>""")
+                }
+            }
+        }
+        val definedNamesXml = if (definedEntries.isNotEmpty()) {
+            "<definedNames>${definedEntries.joinToString("")}</definedNames>"
         } else ""
 
         val workbookXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -993,6 +1041,24 @@ object OoxmlEngine {
                 }
                 val orientStr = if (ps.isLandscape) "landscape" else "portrait"
                 val pageSetupXml = """<pageSetup paperSize="$paperCode" orientation="$orientStr" scale="${ps.fitScalePct.coerceIn(10, 400)}"/>"""
+                // Export sheet header/footer text and manual page breaks for desktop Excel print fidelity
+                val headerFooterXml = if (ps.headerText.isNotBlank() || ps.footerText.isNotBlank()) {
+                    val oddH = if (ps.headerText.isNotBlank()) "<oddHeader>${xmlEscape(ps.headerText)}</oddHeader>" else ""
+                    val oddF = if (ps.footerText.isNotBlank()) "<oddFooter>${xmlEscape(ps.footerText)}</oddFooter>" else ""
+                    "<headerFooter>$oddH$oddF</headerFooter>"
+                } else ""
+                val rowBreaksXml = if (ps.manualRowBreaks.isNotEmpty()) {
+                    val sorted = ps.manualRowBreaks.sorted()
+                    "<rowBreaks count=\"${sorted.size}\" manualBreakCount=\"${sorted.size}\">" +
+                        sorted.joinToString("") { r -> """<brk id="${(r + 1).coerceAtLeast(1)}" max="16383" man="1"/>""" } +
+                        "</rowBreaks>"
+                } else ""
+                val colBreaksXml = if (ps.manualColBreaks.isNotEmpty()) {
+                    val sorted = ps.manualColBreaks.sorted()
+                    "<colBreaks count=\"${sorted.size}\" manualBreakCount=\"${sorted.size}\">" +
+                        sorted.joinToString("") { c -> """<brk id="${(c + 1).coerceAtLeast(1)}" max="1048575" man="1"/>""" } +
+                        "</colBreaks>"
+                } else ""
 
                 val sheetXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
@@ -1004,6 +1070,9 @@ object OoxmlEngine {
   $validationsXml
   $pageMarginsXml
   $pageSetupXml
+  $headerFooterXml
+  $rowBreaksXml
+  $colBreaksXml
 </worksheet>"""
                 writeZipEntry(zos, "xl/worksheets/sheet${sIdx + 1}.xml", sheetXml)
             }
@@ -1092,9 +1161,13 @@ object OoxmlEngine {
         val sldIdLst = StringBuilder()
         val presRels = StringBuilder()
 
-        deck.slides.forEachIndexed { idx, _ ->
+        val notesOverrides = StringBuilder()
+        deck.slides.forEachIndexed { idx, slide ->
             val num = idx + 1
             slideOverrides.append("""<Override PartName="/ppt/slides/slide$num.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>""")
+            if (slide.speakerNotes.isNotBlank()) {
+                notesOverrides.append("""<Override PartName="/ppt/notesSlides/notesSlide$num.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>""")
+            }
             sldIdLst.append("""<p:sldId id="${256 + idx}" r:id="rId$num"/>""")
             presRels.append("""<Relationship Id="rId$num" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide$num.xml"/>""")
         }
@@ -1105,6 +1178,7 @@ object OoxmlEngine {
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
   $slideOverrides
+  $notesOverrides
 </Types>"""
 
         val rootRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1188,19 +1262,48 @@ object OoxmlEngine {
                     )
                 }
                 val bgXml = """<p:bg><p:bgPr><a:solidFill><a:srgbClr val="$bgHex"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>"""
+                val showAttr = if (slide.isHidden) """ show="0"""" else ""
                 val slideXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"$showAttr>
   <p:cSld>$bgXml<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>$shapes</p:spTree></p:cSld>
 </p:sld>"""
-                writeZipEntry(zos, "ppt/slides/slide${idx + 1}.xml", slideXml)
+                val sNum = idx + 1
+                writeZipEntry(zos, "ppt/slides/slide$sNum.xml", slideXml)
+
+                // Emit standard OOXML speaker notes part when presenter notes are present on the slide
+                if (slide.speakerNotes.isNotBlank()) {
+                    val notesParas = slide.speakerNotes.split("\n").joinToString("") { line ->
+                        """<a:p><a:r><a:t>${xmlEscape(line)}</a:t></a:r></a:p>"""
+                    }
+                    val notesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+    <p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes Placeholder"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+      <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>$notesParas</p:txBody></p:sp>
+  </p:spTree></p:cSld>
+</p:notes>"""
+                    val slideRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdNotes1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide$sNum.xml"/>
+</Relationships>"""
+                    val notesRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdSlide1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide$sNum.xml"/>
+</Relationships>"""
+                    writeZipEntry(zos, "ppt/notesSlides/notesSlide$sNum.xml", notesXml)
+                    writeZipEntry(zos, "ppt/slides/_rels/slide$sNum.xml.rels", slideRelsXml)
+                    writeZipEntry(zos, "ppt/notesSlides/_rels/notesSlide$sNum.xml.rels", notesRelsXml)
+                }
             }
         }
     }
 
-    // Imports a .pptx ZIP archive preserving numeric slide order, background colors, geometry, shapes, and styles
+    // Imports a .pptx ZIP archive preserving numeric slide order, background colors, geometry, shapes, styles, and speaker notes
     fun importPptx(input: InputStream): SlideDeck {
         val slideNumRegex = Regex("""slide(\d+)\.xml$""", RegexOption.IGNORE_CASE)
+        val notesNumRegex = Regex("""notesSlide(\d+)\.xml$""", RegexOption.IGNORE_CASE)
         val slideEntries = mutableListOf<Pair<Int, ByteArray>>()
+        val notesEntries = mutableMapOf<Int, ByteArray>()
         ZipInputStream(input).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
@@ -1208,6 +1311,11 @@ object OoxmlEngine {
                     val slideNum = slideNumRegex.find(entry.name)?.groupValues?.getOrNull(1)?.toIntOrNull()
                     if (slideNum != null) {
                         slideEntries.add(slideNum to zis.readBytes())
+                    }
+                } else if (!entry.isDirectory && entry.name.startsWith("ppt/notesSlides/notesSlide", ignoreCase = true) && entry.name.endsWith(".xml", ignoreCase = true)) {
+                    val noteNum = notesNumRegex.find(entry.name)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    if (noteNum != null) {
+                        notesEntries[noteNum] = zis.readBytes()
                     }
                 }
                 entry = zis.nextEntry
@@ -1227,7 +1335,7 @@ object OoxmlEngine {
             isNamespaceAware = true
         }
 
-        val slides = slideEntries.sortedBy { it.first }.map { (_, bytes) ->
+        val slides = slideEntries.sortedBy { it.first }.map { (slideNum, bytes) ->
             var slideBgHex = "#0F172A"
             val parsedElements = mutableListOf<SlideElement>()
 
@@ -1345,9 +1453,36 @@ object OoxmlEngine {
                 }
             }
             saxFactory.newSAXParser().parse(ByteArrayInputStream(bytes), handler)
+            // Extract speaker notes text from matching notesSlideN.xml if present
+            val parsedNotes = notesEntries[slideNum]?.let { nBytes ->
+                val noteParas = mutableListOf<String>()
+                val noteBuf = StringBuilder()
+                var inNoteT = false
+                val noteHandler = object : org.xml.sax.helpers.DefaultHandler() {
+                    override fun startElement(uri: String?, localName: String?, qName: String?, attrs: org.xml.sax.Attributes?) {
+                        val tag = localName?.takeIf { it.isNotEmpty() } ?: qName?.substringAfter(':').orEmpty()
+                        if (tag == "t") inNoteT = true
+                        if (tag == "p") noteBuf.clear()
+                    }
+                    override fun characters(ch: CharArray, start: Int, length: Int) {
+                        if (inNoteT) noteBuf.appendRange(ch, start, start + length)
+                    }
+                    override fun endElement(uri: String?, localName: String?, qName: String?) {
+                        val tag = localName?.takeIf { it.isNotEmpty() } ?: qName?.substringAfter(':').orEmpty()
+                        if (tag == "t") inNoteT = false
+                        if (tag == "p") {
+                            val line = noteBuf.toString().trim()
+                            if (line.isNotEmpty()) noteParas.add(line)
+                        }
+                    }
+                }
+                runCatching { saxFactory.newSAXParser().parse(ByteArrayInputStream(nBytes), noteHandler) }
+                noteParas.joinToString("\n")
+            }.orEmpty()
             SlidePage(
                 layout = SlideLayout.TITLE_CONTENT,
                 backgroundHex = slideBgHex,
+                speakerNotes = parsedNotes,
                 elements = parsedElements
             )
         }

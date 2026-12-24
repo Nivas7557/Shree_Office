@@ -206,6 +206,13 @@ internal fun WsSlidesWorkspacePane(
                         bridge.slideItems[bridge.activeSlideIndex] = bridge.slideItems[bridge.activeSlideIndex].copy(subtitle = it)
                         bridge.onSyncSlidesToDeck()
                     },
+                    aspectRatio = bridge.slideDeck.aspectRatio,
+                    footerText = bridge.slideDeck.footerText,
+                    onUpdateSpeakerNotes = { notes ->
+                        val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesCanvas
+                        bridge.slideItems[bridge.activeSlideIndex] = cur.copy(speakerNotes = notes)
+                        bridge.onSyncSlidesToDeck()
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
                 if (bridge.showAiFloatingBubble) {
@@ -369,6 +376,26 @@ private fun WsSlidesRibbonSection(bridge: WsSlidesHostBridge) {
             bridge.onToast("Transition: ${tr.label}")
         },
         onStartSlideshow = bridge.onStartSlideshow,
+        aspectRatio = bridge.slideDeck.aspectRatio,
+        isCurrentHidden = bridge.slideItems.getOrNull(bridge.activeSlideIndex)?.isHidden == true,
+        showSlideNumber = bridge.slideItems.getOrNull(bridge.activeSlideIndex)?.showSlideNumber ?: true,
+        onSetAspectRatio = { ratio ->
+            val next = bridge.slideDeck.copy(aspectRatio = ratio)
+            bridge.slideDeck = next
+            bridge.onSyncSlidesToDeck()
+            bridge.onToast("Slide size: ${ratio.label}")
+        },
+        onToggleHideSlide = {
+            val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesRibbon
+            bridge.slideItems[bridge.activeSlideIndex] = cur.copy(isHidden = !cur.isHidden)
+            bridge.onSyncSlidesToDeck()
+            bridge.onToast(if (!cur.isHidden) "Slide hidden" else "Slide visible")
+        },
+        onToggleSlideNumber = {
+            val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesRibbon
+            bridge.slideItems[bridge.activeSlideIndex] = cur.copy(showSlideNumber = !cur.showSlideNumber)
+            bridge.onSyncSlidesToDeck()
+        },
         onCommandExecuted = { if (!bridge.ribbonPinned) bridge.onSetTransientRibbonOpen(false) }
     )
 }

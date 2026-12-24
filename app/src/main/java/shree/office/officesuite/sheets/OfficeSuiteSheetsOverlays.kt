@@ -1,12 +1,14 @@
 package shree.office.officesuite
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +69,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,6 +77,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,7 +90,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -98,6 +104,8 @@ import shree.office.engine.SheetPageBreakPlan
 import shree.office.ui.components.BubbleDirection
 import shree.office.ui.components.CrystalFloatingPopup
 import shree.office.ui.theme.LocalCrystalTheme
+import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 // Modularized Page Break HUD, Overlay Handles, Range Selection Overlay, and Grid Context Menus
@@ -977,6 +985,69 @@ internal fun WsSheetsCellContextMenu(
     }
 }
 
+// Smooth 2D edge auto-scroller active during range selection, auto-fill, or page-break/print-area dragging.
+// Scrolls both X and Y axes simultaneously whenever the pointer target nears any edge of the visible viewport.
+@Composable
+private fun Sheet2DEdgeAutoScrollEffect(
+    active: Boolean,
+    targetGridXdp: Float,
+    targetGridYdp: Float,
+    hScroll: ScrollState?,
+    vScroll: ScrollState?,
+    viewportWidthDp: Float,
+    viewportHeightDp: Float,
+    enableX: Boolean = true,
+    enableY: Boolean = true,
+    onScrolled: () -> Unit = {}
+) {
+    if (!active || hScroll == null || vScroll == null || viewportWidthDp <= 0f || viewportHeightDp <= 0f) return
+    val density = LocalDensity.current
+    val latestTargetX by rememberUpdatedState(targetGridXdp)
+    val latestTargetY by rememberUpdatedState(targetGridYdp)
+    val latestOnScrolled by rememberUpdatedState(onScrolled)
+    LaunchedEffect(active, enableX, enableY, viewportWidthDp, viewportHeightDp) {
+        val edgeDp = 46f
+        val maxPxPerFrame = with(density) { 18.dp.toPx() }
+        while (true) {
+            withFrameNanos { }
+            val viewLeft = with(density) { hScroll.value.toDp().value }
+            val viewTop = with(density) { vScroll.value.toDp().value }
+            val viewRight = viewLeft + viewportWidthDp
+            val viewBottom = viewTop + viewportHeightDp
+
+            var dx = 0f
+            var dy = 0f
+            if (enableX) {
+                val distRight = viewRight - latestTargetX
+                val distLeft = latestTargetX - viewLeft
+                if (distRight < edgeDp) {
+                    val ratio = ((edgeDp - distRight) / edgeDp).coerceIn(0f, 1.4f)
+                    dx = maxPxPerFrame * ratio.pow(1.35f)
+                } else if (distLeft < edgeDp) {
+                    val ratio = ((edgeDp - distLeft) / edgeDp).coerceIn(0f, 1.4f)
+                    dx = -maxPxPerFrame * ratio.pow(1.35f)
+                }
+            }
+            if (enableY) {
+                val distBot = viewBottom - latestTargetY
+                val distTop = latestTargetY - viewTop
+                if (distBot < edgeDp) {
+                    val ratio = ((edgeDp - distBot) / edgeDp).coerceIn(0f, 1.4f)
+                    dy = maxPxPerFrame * ratio.pow(1.35f)
+                } else if (distTop < edgeDp) {
+                    val ratio = ((edgeDp - distTop) / edgeDp).coerceIn(0f, 1.4f)
+                    dy = -maxPxPerFrame * ratio.pow(1.35f)
+                }
+            }
+            val scrolledX = if (abs(dx) > 0.25f) hScroll.scrollBy(dx) else 0f
+            val scrolledY = if (abs(dy) > 0.25f) vScroll.scrollBy(dy) else 0f
+            if (abs(scrolledX) > 0.1f || abs(scrolledY) > 0.1f) {
+                latestOnScrolled()
+            }
+        }
+    }
+}
+
 @Composable
 internal fun WsSheetsCellRangeOverlay(
     normCellRange: WsCellRange?,
@@ -995,10 +1066,16 @@ internal fun WsSheetsCellRangeOverlay(
     isInlineEditing: Boolean,
     hasHeaderRangeSelection: Boolean,
     onSelectCellRange: ((WsCellRange?) -> Unit)?,
-    onAutoFillRange: ((srcRange: WsCellRange, targetRange: WsCellRange) -> Unit)? = null
+    onAutoFillRange: ((srcRange: WsCellRange, targetRange: WsCellRange) -> Unit)? = null,
+    hScroll: ScrollState? = null,
+    vScroll: ScrollState? = null,
+    viewportWidthDp: Float = 0f,
+    viewportHeightDp: Float = 0f,
+    onDragActiveChange: ((Boolean) -> Unit)? = null
 ) {
     val p = LocalWsPalette.current
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val headerBorderColor = if (p.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
     val brightRangeColor = lerp(p.sheetsGreen, Color.White, if (p.isDark) 0.24f else 0.16f)
 
@@ -1073,8 +1150,65 @@ internal fun WsSheetsCellRangeOverlay(
 
             if (onSelectCellRange != null) {
                 var isDraggingCellRange by remember { mutableStateOf(false) }
-                var cellRangeDeltaPx by remember { mutableStateOf(Offset.Zero) }
-                var startBottomRightDp by remember { mutableStateOf(Offset.Zero) }
+                var rangeDragTargetGridDp by remember { mutableStateOf(Offset.Zero) }
+                var lastRangeScrollDp by remember { mutableStateOf(Offset.Zero) }
+                var lastSnappedRangeKey by remember { mutableStateOf("") }
+                val latestAnchorR by rememberUpdatedState(rMin)
+                val latestAnchorC by rememberUpdatedState(cMin)
+                val latestOnSelectRange by rememberUpdatedState(onSelectCellRange)
+                val latestColOffsRange by rememberUpdatedState(colLeftOffsetsDp)
+                val latestRowOffsRange by rememberUpdatedState(rowTopOffsetsDp)
+                val latestVisRowsRange by rememberUpdatedState(visibleRows)
+                val latestOnDragActive by rememberUpdatedState(onDragActiveChange)
+
+                fun commitRangeAtGridPoint(gridX: Float, gridY: Float) {
+                    val cOffs = latestColOffsRange
+                    val rOffs = latestRowOffsRange
+                    val vRows = latestVisRowsRange
+                    if (cOffs.size <= 1 || rOffs.size <= 1 || vRows.isEmpty()) return
+                    var bestCol = 0
+                    for (cc in 0 until numCols) {
+                        if (cc + 1 < cOffs.size && gridX >= (cOffs[cc] + cOffs[cc + 1]) / 2f) bestCol = cc
+                    }
+                    var bestVisR = 0
+                    for (vi in vRows.indices) {
+                        if (vi + 1 < rOffs.size && gridY >= (rOffs[vi] + rOffs[vi + 1]) / 2f) bestVisR = vi
+                    }
+                    val targetActualR = vRows[bestVisR]
+                    val snapKey = "$targetActualR:$bestCol"
+                    if (snapKey != lastSnappedRangeKey) {
+                        lastSnappedRangeKey = snapKey
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    if (targetActualR == latestAnchorR && bestCol == latestAnchorC) {
+                        latestOnSelectRange?.invoke(null)
+                    } else {
+                        latestOnSelectRange?.invoke(WsCellRange(latestAnchorR, latestAnchorC, targetActualR, bestCol).normalized())
+                    }
+                }
+
+                // True 2D edge auto-scroll while dragging cell range near any viewport border
+                Sheet2DEdgeAutoScrollEffect(
+                    active = isDraggingCellRange,
+                    targetGridXdp = rangeDragTargetGridDp.x,
+                    targetGridYdp = rangeDragTargetGridDp.y,
+                    hScroll = hScroll,
+                    vScroll = vScroll,
+                    viewportWidthDp = viewportWidthDp,
+                    viewportHeightDp = viewportHeightDp,
+                    enableX = true,
+                    enableY = true,
+                    onScrolled = {
+                        val curSX = with(density) { (hScroll?.value ?: 0).toDp().value }
+                        val curSY = with(density) { (vScroll?.value ?: 0).toDp().value }
+                        val nextX = rangeDragTargetGridDp.x + (curSX - lastRangeScrollDp.x)
+                        val nextY = rangeDragTargetGridDp.y + (curSY - lastRangeScrollDp.y)
+                        lastRangeScrollDp = Offset(curSX, curSY)
+                        rangeDragTargetGridDp = Offset(nextX, nextY)
+                        commitRangeAtGridPoint(nextX, nextY)
+                    }
+                )
+
                 val anchorR = rMin
                 val anchorC = cMin
                 Box(
@@ -1085,40 +1219,38 @@ internal fun WsSheetsCellRangeOverlay(
                         )
                         .size(48.dp)
                         .zIndex(4f)
-                        .pointerInput(anchorR, anchorC, numCols, visibleRows, colLeftOffsetsDp, rowTopOffsetsDp) {
+                        .pointerInput(anchorR, anchorC, numCols) {
                             detectDragGestures(
                                 onDragStart = {
                                     isDraggingCellRange = true
-                                    cellRangeDeltaPx = Offset.Zero
-                                    startBottomRightDp = Offset(
-                                        colLeftOffsetsDp[(cMax + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)],
-                                        rowTopOffsetsDp[(visMaxR + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)]
+                                    latestOnDragActive?.invoke(true)
+                                    val sx = with(density) { (hScroll?.value ?: 0).toDp().value }
+                                    val sy = with(density) { (vScroll?.value ?: 0).toDp().value }
+                                    lastRangeScrollDp = Offset(sx, sy)
+                                    rangeDragTargetGridDp = Offset(
+                                        latestColOffsRange[(cMax + 1).coerceAtMost(latestColOffsRange.lastIndex)],
+                                        latestRowOffsRange[(visMaxR + 1).coerceAtMost(latestRowOffsRange.lastIndex)]
                                     )
+                                    lastSnappedRangeKey = ""
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    cellRangeDeltaPx += dragAmount
-                                    val targetXDp = startBottomRightDp.x + with(density) { cellRangeDeltaPx.x.toDp().value }
-                                    val targetYDp = startBottomRightDp.y + with(density) { cellRangeDeltaPx.y.toDp().value }
-                                    var bestCol = 0
-                                    for (cc in 0 until numCols) {
-                                        val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
-                                        if (targetXDp >= mid) bestCol = cc
-                                    }
-                                    var bestVisR = 0
-                                    for (vi in visibleRows.indices) {
-                                        val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
-                                        if (targetYDp >= mid) bestVisR = vi
-                                    }
-                                    val targetActualR = visibleRows[bestVisR]
-                                    if (targetActualR == anchorR && bestCol == anchorC) {
-                                        onSelectCellRange(null)
-                                    } else {
-                                        onSelectCellRange(WsCellRange(anchorR, anchorC, targetActualR, bestCol).normalized())
-                                    }
+                                    val sx = with(density) { (hScroll?.value ?: 0).toDp().value }
+                                    val sy = with(density) { (vScroll?.value ?: 0).toDp().value }
+                                    val nextX = rangeDragTargetGridDp.x + (dragAmount.x / density.density) + (sx - lastRangeScrollDp.x)
+                                    val nextY = rangeDragTargetGridDp.y + (dragAmount.y / density.density) + (sy - lastRangeScrollDp.y)
+                                    lastRangeScrollDp = Offset(sx, sy)
+                                    rangeDragTargetGridDp = Offset(nextX, nextY)
+                                    commitRangeAtGridPoint(nextX, nextY)
                                 },
-                                onDragEnd = { isDraggingCellRange = false },
-                                onDragCancel = { isDraggingCellRange = false }
+                                onDragEnd = {
+                                    isDraggingCellRange = false
+                                    latestOnDragActive?.invoke(false)
+                                },
+                                onDragCancel = {
+                                    isDraggingCellRange = false
+                                    latestOnDragActive?.invoke(false)
+                                }
                             )
                         }
                         .testTag("ws_cell_range_drag_handle"),
@@ -1169,8 +1301,70 @@ internal fun WsSheetsCellRangeOverlay(
                 }
                 var isDraggingFill by remember { mutableStateOf(false) }
                 var fillPreview by remember { mutableStateOf<WsCellRange?>(null) }
-                var fillDeltaPx by remember { mutableStateOf(Offset.Zero) }
+                var fillTargetGridDp by remember { mutableStateOf(Offset.Zero) }
                 var fillStartDp by remember { mutableStateOf(Offset.Zero) }
+                var lastFillScrollDp by remember { mutableStateOf(Offset.Zero) }
+                var lastSnappedFillKey by remember { mutableStateOf("") }
+                val latestColOffsFill by rememberUpdatedState(colLeftOffsetsDp)
+                val latestRowOffsFill by rememberUpdatedState(rowTopOffsetsDp)
+                val latestVisRowsFill by rememberUpdatedState(visibleRows)
+                val latestOnFillDragActive by rememberUpdatedState(onDragActiveChange)
+
+                fun commitFillPreviewAt(gridX: Float, gridY: Float) {
+                    val cOffs = latestColOffsFill
+                    val rOffs = latestRowOffsFill
+                    val vRows = latestVisRowsFill
+                    if (cOffs.size <= 1 || rOffs.size <= 1 || vRows.isEmpty()) return
+                    val dxDp = gridX - fillStartDp.x
+                    val dyDp = gridY - fillStartDp.y
+                    val isVert = abs(dyDp) >= abs(dxDp)
+                    val nextRange = if (isVert && dyDp > 6f) {
+                        var bestVisR = visMaxR.coerceIn(0, vRows.lastIndex)
+                        for (vi in bestVisR until vRows.size) {
+                            if (vi + 1 < rOffs.size && gridY >= (rOffs[vi] + rOffs[vi + 1]) / 2f) bestVisR = vi
+                        }
+                        val targetR = vRows[bestVisR]
+                        if (targetR > srcRange.endRow) WsCellRange(srcRange.startRow, srcRange.startCol, targetR, srcRange.endCol) else srcRange
+                    } else if (!isVert && dxDp > 8f) {
+                        val rightStart = cOffs[(cMax + 1).coerceAtMost(cOffs.lastIndex)]
+                        val targetX = rightStart + dxDp
+                        var bestC = cMax.coerceIn(0, numCols - 1)
+                        for (cc in bestC until numCols) {
+                            if (cc + 1 < cOffs.size && targetX >= (cOffs[cc] + cOffs[cc + 1]) / 2f) bestC = cc
+                        }
+                        if (bestC > srcRange.endCol) WsCellRange(srcRange.startRow, srcRange.startCol, srcRange.endRow, bestC) else srcRange
+                    } else {
+                        srcRange
+                    }
+                    val snapKey = nextRange.formatRef()
+                    if (snapKey != lastSnappedFillKey) {
+                        lastSnappedFillKey = snapKey
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    fillPreview = nextRange
+                }
+
+                // True 2D edge auto-scroll during Smart Blue Auto-Fill drag
+                Sheet2DEdgeAutoScrollEffect(
+                    active = isDraggingFill,
+                    targetGridXdp = fillTargetGridDp.x,
+                    targetGridYdp = fillTargetGridDp.y,
+                    hScroll = hScroll,
+                    vScroll = vScroll,
+                    viewportWidthDp = viewportWidthDp,
+                    viewportHeightDp = viewportHeightDp,
+                    enableX = true,
+                    enableY = true,
+                    onScrolled = {
+                        val curSX = with(density) { (hScroll?.value ?: 0).toDp().value }
+                        val curSY = with(density) { (vScroll?.value ?: 0).toDp().value }
+                        val nextX = fillTargetGridDp.x + (curSX - lastFillScrollDp.x)
+                        val nextY = fillTargetGridDp.y + (curSY - lastFillScrollDp.y)
+                        lastFillScrollDp = Offset(curSX, curSY)
+                        fillTargetGridDp = Offset(nextX, nextY)
+                        commitFillPreviewAt(nextX, nextY)
+                    }
+                )
 
                 fillPreview?.let { prev ->
                     val pVisMinR = (visibleRowIndexMap[prev.startRow] ?: visMinR).coerceIn(0, visibleRows.lastIndex)
@@ -1219,45 +1413,32 @@ internal fun WsSheetsCellRangeOverlay(
                         )
                         .size(48.dp)
                         .zIndex(4f)
-                        .pointerInput(srcRange, numCols, visibleRows, colLeftOffsetsDp, rowTopOffsetsDp) {
+                        .pointerInput(srcRange, numCols) {
                             detectDragGestures(
                                 onDragStart = {
                                     isDraggingFill = true
-                                    fillDeltaPx = Offset.Zero
-                                    fillStartDp = Offset(
-                                        (colLeftOffsetsDp[cMin] + colLeftOffsetsDp[(cMax + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)]) / 2f,
-                                        rowTopOffsetsDp[(visMaxR + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)]
+                                    latestOnFillDragActive?.invoke(true)
+                                    val sx = with(density) { (hScroll?.value ?: 0).toDp().value }
+                                    val sy = with(density) { (vScroll?.value ?: 0).toDp().value }
+                                    lastFillScrollDp = Offset(sx, sy)
+                                    val startPt = Offset(
+                                        (latestColOffsFill[cMin] + latestColOffsFill[(cMax + 1).coerceAtMost(latestColOffsFill.lastIndex)]) / 2f,
+                                        latestRowOffsFill[(visMaxR + 1).coerceAtMost(latestRowOffsFill.lastIndex)]
                                     )
+                                    fillStartDp = startPt
+                                    fillTargetGridDp = startPt
+                                    lastSnappedFillKey = srcRange.formatRef()
                                     fillPreview = srcRange
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    fillDeltaPx += dragAmount
-                                    val dxDp = with(density) { fillDeltaPx.x.toDp().value }
-                                    val dyDp = with(density) { fillDeltaPx.y.toDp().value }
-                                    val isVert = kotlin.math.abs(dyDp) >= kotlin.math.abs(dxDp)
-                                    if (isVert && dyDp > 6f) {
-                                        val targetY = fillStartDp.y + dyDp
-                                        var bestVisR = visMaxR
-                                        for (vi in visMaxR until visibleRows.size) {
-                                            val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
-                                            if (targetY >= mid) bestVisR = vi
-                                        }
-                                        val targetR = visibleRows[bestVisR]
-                                        fillPreview = if (targetR > srcRange.endRow) {
-                                            WsCellRange(srcRange.startRow, srcRange.startCol, targetR, srcRange.endCol)
-                                        } else srcRange
-                                    } else if (!isVert && dxDp > 8f) {
-                                        val targetX = colLeftOffsetsDp[(cMax + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)] + dxDp
-                                        var bestC = cMax
-                                        for (cc in cMax until numCols) {
-                                            val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
-                                            if (targetX >= mid) bestC = cc
-                                        }
-                                        fillPreview = if (bestC > srcRange.endCol) {
-                                            WsCellRange(srcRange.startRow, srcRange.startCol, srcRange.endRow, bestC)
-                                        } else srcRange
-                                    }
+                                    val sx = with(density) { (hScroll?.value ?: 0).toDp().value }
+                                    val sy = with(density) { (vScroll?.value ?: 0).toDp().value }
+                                    val nextX = fillTargetGridDp.x + (dragAmount.x / density.density) + (sx - lastFillScrollDp.x)
+                                    val nextY = fillTargetGridDp.y + (dragAmount.y / density.density) + (sy - lastFillScrollDp.y)
+                                    lastFillScrollDp = Offset(sx, sy)
+                                    fillTargetGridDp = Offset(nextX, nextY)
+                                    commitFillPreviewAt(nextX, nextY)
                                 },
                                 onDragEnd = {
                                     val tgt = fillPreview
@@ -1265,10 +1446,12 @@ internal fun WsSheetsCellRangeOverlay(
                                         onAutoFillRange(srcRange, tgt)
                                     }
                                     isDraggingFill = false
+                                    latestOnFillDragActive?.invoke(false)
                                     fillPreview = null
                                 },
                                 onDragCancel = {
                                     isDraggingFill = false
+                                    latestOnFillDragActive?.invoke(false)
                                     fillPreview = null
                                 }
                             )
@@ -1365,11 +1548,18 @@ internal fun WsSheetsPageBreakOverlay(
     onToggleFitToOnePage: (() -> Unit)?,
     onSetPrintAreaToSelection: (() -> Unit)?,
     onResetPageBreaks: (() -> Unit)?,
-    onOpenPageSetup: () -> Unit
+    onOpenPageSetup: () -> Unit,
+    hScroll: ScrollState? = null,
+    vScroll: ScrollState? = null,
+    viewportWidthDp: Float = 0f,
+    viewportHeightDp: Float = 0f,
+    onDragActiveChange: ((Boolean) -> Unit)? = null
 ) {
     if (colLeftOffsetsDp.size <= 1 || rowTopOffsetsDp.size <= 1 || visibleRows.isEmpty()) return
     val p = LocalWsPalette.current
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val latestOnDragActiveOuter by rememberUpdatedState(onDragActiveChange)
 
     val minC = breakPlan.printMinCol.coerceIn(0, numCols - 1)
     val baseMaxC = breakPlan.printMaxCol.coerceIn(minC, numCols - 1)
@@ -1424,6 +1614,56 @@ internal fun WsSheetsPageBreakOverlay(
     val boxHeightDp = (boxBottomDp - boxTopDp).coerceAtLeast(36.dp)
     val pbBlue = Color(0xFF2563EB)
 
+    // Viewport-anchored handle positions:
+    // - Internal page breaks anchor at 1/3rd of the visible screen (dotted single <-> / ↕ arrow)
+    // - Outer print-area borders anchor at 2/3rd of the visible screen (thick double <=> / ⇕ arrow)
+    // Guaranteeing ZERO overlap between page-break handles and print-area handles while scrolling!
+    val viewLeftDp = with(density) { (hScroll?.value ?: 0).toDp().value }
+    val viewTopDp = with(density) { (vScroll?.value ?: 0).toDp().value }
+    val effViewW = if (viewportWidthDp > 0f) viewportWidthDp else boxWidthDp.value
+    val effViewH = if (viewportHeightDp > 0f) viewportHeightDp else boxHeightDp.value
+    val internalColHandleYDp = (viewTopDp + effViewH / 3f)
+        .coerceIn(boxTopDp.value + 24f, (boxBottomDp.value - 24f).coerceAtLeast(boxTopDp.value + 24f)).dp
+    val internalRowHandleXDp = (viewLeftDp + effViewW / 3f)
+        .coerceIn(boxLeftDp.value + 24f, (boxRightDp.value - 24f).coerceAtLeast(boxLeftDp.value + 24f)).dp
+    val outerRightHandleYDp = (viewTopDp + effViewH * 2f / 3f)
+        .coerceIn(boxTopDp.value + 24f, (boxBottomDp.value - 24f).coerceAtLeast(boxTopDp.value + 24f)).dp
+    val outerBottomHandleXDp = (viewLeftDp + effViewW * 2f / 3f)
+        .coerceIn(boxLeftDp.value + 24f, (boxRightDp.value - 24f).coerceAtLeast(boxLeftDp.value + 24f)).dp
+
+    // Track active outer drag target for smooth 2D edge auto-scrolling
+    val outerTargetXDp = when (dragAxis) {
+        "RIGHT", "CORNER" -> liveRightDp.value
+        else -> outerBottomHandleXDp.value
+    }
+    val outerTargetYDp = when (dragAxis) {
+        "BOTTOM", "CORNER" -> liveBottomDp.value
+        else -> outerRightHandleYDp.value
+    }
+    var lastOuterScrollDp by remember { mutableStateOf(Offset.Zero) }
+    Sheet2DEdgeAutoScrollEffect(
+        active = dragAxis != null,
+        targetGridXdp = outerTargetXDp,
+        targetGridYdp = outerTargetYDp,
+        hScroll = hScroll,
+        vScroll = vScroll,
+        viewportWidthDp = effViewW,
+        viewportHeightDp = effViewH,
+        enableX = dragAxis == "RIGHT" || dragAxis == "CORNER",
+        enableY = dragAxis == "BOTTOM" || dragAxis == "CORNER",
+        onScrolled = {
+            val sx = with(density) { (hScroll?.value ?: 0).toDp().value }
+            val sy = with(density) { (vScroll?.value ?: 0).toDp().value }
+            val dsxPx = (sx - lastOuterScrollDp.x) * density.density
+            val dsyPx = (sy - lastOuterScrollDp.y) * density.density
+            lastOuterScrollDp = Offset(sx, sy)
+            dragDeltaPx += Offset(
+                if (dragAxis == "RIGHT" || dragAxis == "CORNER") dsxPx else 0f,
+                if (dragAxis == "BOTTOM" || dragAxis == "CORNER") dsyPx else 0f
+            )
+        }
+    )
+
     // 1) Page Chunk Watermarks ("Page 1", "Page 2", ...)
     breakPlan.rowChunks.forEachIndexed { rIdx, rChunk ->
         val cTopIdx = visibleRowIndexMap[rChunk.first] ?: return@forEachIndexed
@@ -1452,26 +1692,28 @@ internal fun WsSheetsPageBreakOverlay(
         }
     }
 
-    // 2) Crisp Blue Outer Page Boundary + Internal Break Lines
+    // 2) Thick Solid Blue Outer Print Area Boundary + Dotted Internal Page Break Lines
     Canvas(
         modifier = Modifier
             .offset(x = boxLeftDp, y = boxTopDp)
             .width(boxWidthDp)
             .height(boxHeightDp)
     ) {
-        val strokePx = 2.4.dp.toPx()
-        drawRect(color = pbBlue, style = Stroke(width = strokePx))
-        val dashFx = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+        val outerStrokePx = 3.2.dp.toPx()
+        val innerDashFx = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+        // Outer print area: bold solid blue border
+        drawRect(color = pbBlue, style = Stroke(width = outerStrokePx))
         if (dragAxis == null) {
             breakPlan.colChunks.dropLast(1).forEach { cChunk ->
                 val breakX = (colLeftOffsetsDp[(cChunk.last + 1).coerceIn(1, numCols)] - colLeftOffsetsDp[minC]).dp.toPx()
                 val isManual = cChunk.last in breakPlan.manualColBreakAfter
+                // Keep internal breaks dotted/dashed so users distinguish pages vs print area at a glance
                 drawLine(
                     color = pbBlue,
                     start = Offset(breakX, 0f),
                     end = Offset(breakX, size.height),
-                    strokeWidth = if (isManual) strokePx else 1.8.dp.toPx(),
-                    pathEffect = if (isManual) null else dashFx
+                    strokeWidth = if (isManual) 2.2.dp.toPx() else 1.8.dp.toPx(),
+                    pathEffect = innerDashFx
                 )
             }
             breakPlan.rowChunks.dropLast(1).forEach { rChunk ->
@@ -1482,14 +1724,14 @@ internal fun WsSheetsPageBreakOverlay(
                     color = pbBlue,
                     start = Offset(0f, breakY),
                     end = Offset(size.width, breakY),
-                    strokeWidth = if (isManual) strokePx else 1.8.dp.toPx(),
-                    pathEffect = if (isManual) null else dashFx
+                    strokeWidth = if (isManual) 2.2.dp.toPx() else 1.8.dp.toPx(),
+                    pathEffect = innerDashFx
                 )
             }
         }
     }
 
-    // 2b) Directly Draggable Internal Column & Row Break Strips with live GPU preview & exact offset snapping
+    // 2b) Viewport-Anchored 1/3rd Screen Handles for Internal Dotted Page Breaks (with snap-to-cell live guide & 2D auto-scroll)
     if (dragAxis == null && onUpdatePageBreak != null) {
         val latestOnUpdateBreak by rememberUpdatedState(onUpdatePageBreak)
         val latestColOffsets by rememberUpdatedState(colLeftOffsetsDp)
@@ -1503,172 +1745,298 @@ internal fun WsSheetsPageBreakOverlay(
             val cEdge = cChunk.last
             val baseBreakXDp = colLeftOffsetsDp[(cEdge + 1).coerceIn(1, numCols)]
             val latestBaseX by rememberUpdatedState(baseBreakXDp)
-            var colBreakDragPx by remember(cEdge) { mutableFloatStateOf(0f) }
+            var colBreakDragDp by remember(cEdge) { mutableFloatStateOf(0f) }
             var isDraggingColBreak by remember(cEdge) { mutableStateOf(false) }
-            val dragDeltaDp = with(density) { colBreakDragPx.toDp().value }
-            val snappedTargetCol = remember(isDraggingColBreak, dragDeltaDp, baseBreakXDp, colLeftOffsetsDp) {
+            var lastColScrollX by remember(cEdge) { mutableFloatStateOf(0f) }
+            var lastSnappedCol by remember(cEdge) { mutableIntStateOf(cEdge) }
+
+            val snappedTargetCol = remember(isDraggingColBreak, colBreakDragDp, baseBreakXDp, colLeftOffsetsDp) {
                 if (!isDraggingColBreak) cEdge
                 else {
-                    val targetX = (baseBreakXDp + dragDeltaDp).coerceAtLeast(colLeftOffsetsDp[minC + 1])
+                    val targetX = (baseBreakXDp + colBreakDragDp).coerceAtLeast(colLeftOffsetsDp[(minC + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)])
                     var best = minC
                     for (cc in minC until numCols) {
-                        val mid = (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f
-                        if (targetX >= mid) best = cc
+                        if (cc + 1 < colLeftOffsetsDp.size && targetX >= (colLeftOffsetsDp[cc] + colLeftOffsetsDp[cc + 1]) / 2f) best = cc
                     }
                     best.coerceIn(minC, numCols - 1)
                 }
             }
+            if (isDraggingColBreak && snappedTargetCol != lastSnappedCol) {
+                lastSnappedCol = snappedTargetCol
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            val snappedColXDp = colLeftOffsetsDp[(snappedTargetCol + 1).coerceIn(1, colLeftOffsetsDp.lastIndex)].dp
+
+            // Auto-scroll horizontally when dragging internal column break near left/right screen edges
+            Sheet2DEdgeAutoScrollEffect(
+                active = isDraggingColBreak,
+                targetGridXdp = baseBreakXDp + colBreakDragDp,
+                targetGridYdp = internalColHandleYDp.value,
+                hScroll = hScroll,
+                vScroll = vScroll,
+                viewportWidthDp = effViewW,
+                viewportHeightDp = effViewH,
+                enableX = true,
+                enableY = false,
+                onScrolled = {
+                    val sx = with(density) { (hScroll?.value ?: 0).toDp().value }
+                    colBreakDragDp += (sx - lastColScrollX)
+                    lastColScrollX = sx
+                }
+            )
+
+            // Crisp live snapped dotted guide line while dragging
+            if (isDraggingColBreak) {
+                Canvas(
+                    modifier = Modifier
+                        .zIndex(7f)
+                        .offset(x = snappedColXDp - 1.5.dp, y = boxTopDp)
+                        .width(3.dp)
+                        .height(boxHeightDp)
+                ) {
+                    drawLine(
+                        color = pbBlue,
+                        start = Offset(size.width / 2f, 0f),
+                        end = Offset(size.width / 2f, size.height),
+                        strokeWidth = 2.8.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 6f), 0f)
+                    )
+                }
+                Text(
+                    text = "Break after Col ${wsColLetter(snappedTargetCol)}",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .zIndex(12f)
+                        .offset(x = (snappedColXDp - 48.dp).coerceAtLeast(boxLeftDp + 4.dp), y = (internalColHandleYDp - 42.dp).coerceAtLeast(boxTopDp + 4.dp))
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(pbBlue)
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+            }
+
+            // Screen 1/3rd floating dotted single <-> arrow handle directly on the dotted vertical break line
             Box(
                 modifier = Modifier
-                    .zIndex(if (isDraggingColBreak) 8f else 2f)
-                    .offset(x = (baseBreakXDp.dp - 16.dp).coerceAtLeast(boxLeftDp), y = boxTopDp)
-                    .width(32.dp)
-                    .height(boxHeightDp)
-                    .graphicsLayer { translationX = if (isDraggingColBreak) colBreakDragPx else 0f }
+                    .zIndex(if (isDraggingColBreak) 11f else 5f)
+                    .offset(x = (if (isDraggingColBreak) snappedColXDp else baseBreakXDp.dp) - 24.dp, y = internalColHandleYDp - 24.dp)
+                    .size(48.dp)
                     .pointerInput(cEdge, numCols) {
-                        var totalDrag = 0f
                         detectHorizontalDragGestures(
                             onDragStart = {
-                                totalDrag = 0f
                                 isDraggingColBreak = true
-                                colBreakDragPx = 0f
+                                colBreakDragDp = 0f
+                                lastColScrollX = with(density) { (hScroll?.value ?: 0).toDp().value }
+                                lastSnappedCol = cEdge
+                                latestOnDragActiveOuter?.invoke(true)
                             },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
-                                totalDrag += dragAmount
-                                colBreakDragPx = totalDrag
+                                val sx = with(density) { (hScroll?.value ?: 0).toDp().value }
+                                colBreakDragDp += (dragAmount / density.density) + (sx - lastColScrollX)
+                                lastColScrollX = sx
                             },
                             onDragEnd = {
                                 val offsets = latestColOffsets
                                 val minColIdx = latestMinC
-                                val dropDp = latestBaseX + (totalDrag / density.density)
+                                val dropDp = latestBaseX + colBreakDragDp
                                 var best = minColIdx
                                 for (cc in minColIdx until numCols) {
-                                    if (cc + 1 < offsets.size) {
-                                        val mid = (offsets[cc] + offsets[cc + 1]) / 2f
-                                        if (dropDp >= mid) best = cc
-                                    }
+                                    if (cc + 1 < offsets.size && dropDp >= (offsets[cc] + offsets[cc + 1]) / 2f) best = cc
                                 }
                                 val target = best.coerceIn(minColIdx, numCols - 1)
-                                if (target != cEdge) {
-                                    latestOnUpdateBreak?.invoke(false, cEdge, target)
-                                }
-                                totalDrag = 0f
+                                if (target != cEdge) latestOnUpdateBreak?.invoke(false, cEdge, target)
                                 isDraggingColBreak = false
-                                colBreakDragPx = 0f
+                                colBreakDragDp = 0f
+                                latestOnDragActiveOuter?.invoke(false)
                             },
                             onDragCancel = {
-                                totalDrag = 0f
                                 isDraggingColBreak = false
-                                colBreakDragPx = 0f
+                                colBreakDragDp = 0f
+                                latestOnDragActiveOuter?.invoke(false)
                             }
                         )
                     },
                 contentAlignment = Alignment.Center
             ) {
-                if (isDraggingColBreak) {
-                    Box(Modifier.width(3.dp).fillMaxHeight().background(pbBlue))
-                    Text(
-                        text = "Break → ${wsColLetter(snappedTargetCol)}",
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .offset(y = 8.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(pbBlue)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
+                Box(
+                    modifier = Modifier
+                        .size(width = 30.dp, height = 22.dp)
+                        .shadow(2.dp, RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Color.White.copy(alpha = if (isDraggingColBreak) 1f else 0.94f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.width(30.dp).height(22.dp)) {
+                        drawRoundRect(
+                            color = pbBlue,
+                            style = Stroke(width = 1.4.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 3f), 0f)),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(11.dp.toPx())
+                        )
+                        val cy = size.height / 2f
+                        val x0 = 6.dp.toPx()
+                        val x1 = size.width - 6.dp.toPx()
+                        val head = 3.6.dp.toPx()
+                        // Dotted single <-> arrow shaft + crisp arrowheads
+                        drawLine(pbBlue, Offset(x0, cy), Offset(x1, cy), strokeWidth = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 2.5f), 0f))
+                        drawLine(pbBlue, Offset(x0 + head, cy - head * 0.85f), Offset(x0, cy), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(pbBlue, Offset(x0 + head, cy + head * 0.85f), Offset(x0, cy), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(pbBlue, Offset(x1 - head, cy - head * 0.85f), Offset(x1, cy), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(pbBlue, Offset(x1 - head, cy + head * 0.85f), Offset(x1, cy), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                    }
                 }
             }
         }
+
         breakPlan.rowChunks.dropLast(1).forEach { rChunk ->
             val rEdge = rChunk.last
             val visEnd = (visibleRowIndexMap[rEdge] ?: baseMaxVisR) + 1
             val baseBreakYDp = rowTopOffsetsDp[visEnd.coerceAtMost(rowTopOffsetsDp.lastIndex)]
             val latestBaseY by rememberUpdatedState(baseBreakYDp)
-            var rowBreakDragPx by remember(rEdge) { mutableFloatStateOf(0f) }
+            var rowBreakDragDp by remember(rEdge) { mutableFloatStateOf(0f) }
             var isDraggingRowBreak by remember(rEdge) { mutableStateOf(false) }
-            val dragDeltaDp = with(density) { rowBreakDragPx.toDp().value }
-            val snappedTargetRow = remember(isDraggingRowBreak, dragDeltaDp, baseBreakYDp, rowTopOffsetsDp, visibleRows) {
-                if (!isDraggingRowBreak) rEdge
+            var lastRowScrollY by remember(rEdge) { mutableFloatStateOf(0f) }
+            var lastSnappedRow by remember(rEdge) { mutableIntStateOf(rEdge) }
+
+            val snappedTargetVis = remember(isDraggingRowBreak, rowBreakDragDp, baseBreakYDp, rowTopOffsetsDp, visibleRows) {
+                if (!isDraggingRowBreak) (visibleRowIndexMap[rEdge] ?: minVisR)
                 else {
-                    val targetY = (baseBreakYDp + dragDeltaDp).coerceAtLeast(rowTopOffsetsDp[minVisR + 1])
+                    val targetY = (baseBreakYDp + rowBreakDragDp).coerceAtLeast(rowTopOffsetsDp[(minVisR + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)])
                     var bestVis = minVisR
                     for (vi in minVisR until visibleRows.size) {
-                        val mid = (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f
-                        if (targetY >= mid) bestVis = vi
+                        if (vi + 1 < rowTopOffsetsDp.size && targetY >= (rowTopOffsetsDp[vi] + rowTopOffsetsDp[vi + 1]) / 2f) bestVis = vi
                     }
-                    visibleRows[bestVis.coerceIn(minVisR, visibleRows.lastIndex)]
+                    bestVis.coerceIn(minVisR, visibleRows.lastIndex)
                 }
             }
+            val snappedTargetRow = visibleRows[snappedTargetVis.coerceIn(0, visibleRows.lastIndex)]
+            if (isDraggingRowBreak && snappedTargetRow != lastSnappedRow) {
+                lastSnappedRow = snappedTargetRow
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            val snappedRowYDp = rowTopOffsetsDp[(snappedTargetVis + 1).coerceIn(1, rowTopOffsetsDp.lastIndex)].dp
+
+            // Auto-scroll vertically when dragging internal row break near top/bottom screen edges
+            Sheet2DEdgeAutoScrollEffect(
+                active = isDraggingRowBreak,
+                targetGridXdp = internalRowHandleXDp.value,
+                targetGridYdp = baseBreakYDp + rowBreakDragDp,
+                hScroll = hScroll,
+                vScroll = vScroll,
+                viewportWidthDp = effViewW,
+                viewportHeightDp = effViewH,
+                enableX = false,
+                enableY = true,
+                onScrolled = {
+                    val sy = with(density) { (vScroll?.value ?: 0).toDp().value }
+                    rowBreakDragDp += (sy - lastRowScrollY)
+                    lastRowScrollY = sy
+                }
+            )
+
+            if (isDraggingRowBreak) {
+                Canvas(
+                    modifier = Modifier
+                        .zIndex(7f)
+                        .offset(x = boxLeftDp, y = snappedRowYDp - 1.5.dp)
+                        .width(boxWidthDp)
+                        .height(3.dp)
+                ) {
+                    drawLine(
+                        color = pbBlue,
+                        start = Offset(0f, size.height / 2f),
+                        end = Offset(size.width, size.height / 2f),
+                        strokeWidth = 2.8.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 6f), 0f)
+                    )
+                }
+                Text(
+                    text = "Break after Row ${snappedTargetRow + 1}",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .zIndex(12f)
+                        .offset(x = (internalRowHandleXDp + 20.dp).coerceAtMost((boxRightDp - 115.dp).coerceAtLeast(boxLeftDp + 4.dp)), y = (snappedRowYDp - 24.dp).coerceAtLeast(boxTopDp + 4.dp))
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(pbBlue)
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+            }
+
+            // Screen 1/3rd floating dotted single ↕ arrow handle directly on the dotted horizontal break line
             Box(
                 modifier = Modifier
-                    .zIndex(if (isDraggingRowBreak) 8f else 2f)
-                    .offset(x = boxLeftDp, y = (baseBreakYDp.dp - 16.dp).coerceAtLeast(boxTopDp))
-                    .width(boxWidthDp)
-                    .height(32.dp)
-                    .graphicsLayer { translationY = if (isDraggingRowBreak) rowBreakDragPx else 0f }
+                    .zIndex(if (isDraggingRowBreak) 11f else 5f)
+                    .offset(x = internalRowHandleXDp - 24.dp, y = (if (isDraggingRowBreak) snappedRowYDp else baseBreakYDp.dp) - 24.dp)
+                    .size(48.dp)
                     .pointerInput(rEdge, numRows) {
-                        var totalDrag = 0f
                         detectVerticalDragGestures(
                             onDragStart = {
-                                totalDrag = 0f
                                 isDraggingRowBreak = true
-                                rowBreakDragPx = 0f
+                                rowBreakDragDp = 0f
+                                lastRowScrollY = with(density) { (vScroll?.value ?: 0).toDp().value }
+                                lastSnappedRow = rEdge
+                                latestOnDragActiveOuter?.invoke(true)
                             },
                             onVerticalDrag = { change, dragAmount ->
                                 change.consume()
-                                totalDrag += dragAmount
-                                rowBreakDragPx = totalDrag
+                                val sy = with(density) { (vScroll?.value ?: 0).toDp().value }
+                                rowBreakDragDp += (dragAmount / density.density) + (sy - lastRowScrollY)
+                                lastRowScrollY = sy
                             },
                             onDragEnd = {
                                 val offsets = latestRowOffsets
                                 val vRows = latestVisRows
                                 val minV = latestMinVisR.coerceIn(0, (vRows.size - 1).coerceAtLeast(0))
-                                val dropDp = latestBaseY + (totalDrag / density.density)
+                                val dropDp = latestBaseY + rowBreakDragDp
                                 var bestVis = minV
                                 for (vi in minV until vRows.size) {
-                                    if (vi + 1 < offsets.size) {
-                                        val mid = (offsets[vi] + offsets[vi + 1]) / 2f
-                                        if (dropDp >= mid) bestVis = vi
-                                    }
+                                    if (vi + 1 < offsets.size && dropDp >= (offsets[vi] + offsets[vi + 1]) / 2f) bestVis = vi
                                 }
                                 val target = vRows[bestVis.coerceIn(minV, vRows.lastIndex)]
                                     .coerceIn(latestPrintMinRow, (numRows - 1).coerceAtLeast(0))
-                                if (target != rEdge) {
-                                    latestOnUpdateBreak?.invoke(true, rEdge, target)
-                                }
-                                totalDrag = 0f
+                                if (target != rEdge) latestOnUpdateBreak?.invoke(true, rEdge, target)
                                 isDraggingRowBreak = false
-                                rowBreakDragPx = 0f
+                                rowBreakDragDp = 0f
+                                latestOnDragActiveOuter?.invoke(false)
                             },
                             onDragCancel = {
-                                totalDrag = 0f
                                 isDraggingRowBreak = false
-                                rowBreakDragPx = 0f
+                                rowBreakDragDp = 0f
+                                latestOnDragActiveOuter?.invoke(false)
                             }
                         )
                     },
                 contentAlignment = Alignment.Center
             ) {
-                if (isDraggingRowBreak) {
-                    Box(Modifier.fillMaxWidth().height(3.dp).background(pbBlue))
-                    Text(
-                        text = "Break → Row ${snappedTargetRow + 1}",
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .offset(x = 8.dp, y = (-12).dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(pbBlue)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
+                Box(
+                    modifier = Modifier
+                        .size(width = 22.dp, height = 30.dp)
+                        .shadow(2.dp, RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Color.White.copy(alpha = if (isDraggingRowBreak) 1f else 0.94f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.width(22.dp).height(30.dp)) {
+                        drawRoundRect(
+                            color = pbBlue,
+                            style = Stroke(width = 1.4.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 3f), 0f)),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(11.dp.toPx())
+                        )
+                        val cx = size.width / 2f
+                        val y0 = 6.dp.toPx()
+                        val y1 = size.height - 6.dp.toPx()
+                        val head = 3.6.dp.toPx()
+                        drawLine(pbBlue, Offset(cx, y0), Offset(cx, y1), strokeWidth = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 2.5f), 0f))
+                        drawLine(pbBlue, Offset(cx - head * 0.85f, y0 + head), Offset(cx, y0), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(pbBlue, Offset(cx + head * 0.85f, y0 + head), Offset(cx, y0), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(pbBlue, Offset(cx - head * 0.85f, y1 - head), Offset(cx, y1), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(pbBlue, Offset(cx + head * 0.85f, y1 - head), Offset(cx, y1), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                    }
                 }
             }
         }
@@ -1685,26 +2053,35 @@ internal fun WsSheetsPageBreakOverlay(
     val latestBaseMaxVisROuter by rememberUpdatedState(baseMaxVisR)
     val latestPrintMinRowOuter by rememberUpdatedState(breakPlan.printMinRow)
 
-    // 3) Right Edge Center Vertical Capsule Handle (48dp touch target)
+    // 3) Outer Right Edge Handle — Viewport-anchored at 2/3rd height with THICK DOUBLE <=> arrow (zero overlap with 1/3rd page handles)
     Box(
         modifier = Modifier
-            .zIndex(if (dragAxis == "RIGHT") 10f else 4f)
-            .offset(x = boxRightDp - 24.dp, y = boxTopDp + boxHeightDp / 2 - 24.dp)
+            .zIndex(if (dragAxis == "RIGHT") 11f else 6f)
+            .offset(x = boxRightDp - 24.dp, y = outerRightHandleYDp - 24.dp)
             .size(48.dp)
             .pointerInput(numCols) {
-                var totalX = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { totalX = 0f; dragAxis = "RIGHT"; dragDeltaPx = Offset.Zero },
+                    onDragStart = {
+                        dragAxis = "RIGHT"
+                        dragDeltaPx = Offset.Zero
+                        lastOuterScrollDp = Offset(
+                            with(density) { (hScroll?.value ?: 0).toDp().value },
+                            with(density) { (vScroll?.value ?: 0).toDp().value }
+                        )
+                        latestOnDragActiveOuter?.invoke(true)
+                    },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
-                        totalX += dragAmount
-                        dragDeltaPx = Offset(totalX, 0f)
+                        val sx = with(density) { (hScroll?.value ?: 0).toDp().value }
+                        val dsxPx = (sx - lastOuterScrollDp.x) * density.density
+                        lastOuterScrollDp = lastOuterScrollDp.copy(x = sx)
+                        dragDeltaPx += Offset(dragAmount + dsxPx, 0f)
                     },
                     onDragEnd = {
                         val cOffs = latestColOffsOuter
                         val minColIdx = latestMinCOuter
                         val maxColIdx = latestBaseMaxCOuter
-                        val dropRight = (cOffs[(maxColIdx + 1).coerceAtMost(cOffs.lastIndex)] + totalX / density.density)
+                        val dropRight = (cOffs[(maxColIdx + 1).coerceAtMost(cOffs.lastIndex)] + dragDeltaPx.x / density.density)
                             .coerceAtLeast(cOffs[(minColIdx + 1).coerceAtMost(cOffs.lastIndex)])
                         var bestC = minColIdx
                         for (cc in minColIdx until numCols) {
@@ -1713,55 +2090,75 @@ internal fun WsSheetsPageBreakOverlay(
                         val vRows = latestVisRowsOuter
                         val curMaxRow = vRows.getOrElse(latestBaseMaxVisROuter.coerceIn(0, vRows.lastIndex)) { latestPrintMinRowOuter }
                         latestOnUpdatePrintArea?.invoke(latestPrintMinRowOuter, curMaxRow, minColIdx, bestC.coerceIn(minColIdx, numCols - 1))
-                        totalX = 0f
                         dragAxis = null
                         dragDeltaPx = Offset.Zero
+                        latestOnDragActiveOuter?.invoke(false)
                     },
-                    onDragCancel = { totalX = 0f; dragAxis = null; dragDeltaPx = Offset.Zero }
+                    onDragCancel = {
+                        dragAxis = null
+                        dragDeltaPx = Offset.Zero
+                        latestOnDragActiveOuter?.invoke(false)
+                    }
                 )
             },
         contentAlignment = Alignment.Center
     ) {
-        val arrowHalo = Color.White.copy(alpha = 0.92f)
-        Canvas(modifier = Modifier.width(14.dp).height(14.dp)) {
-            val cy = size.height / 2f
-            val x0 = 1.5f
-            val x1 = size.width - 1.5f
-            val head = 3.4f
-            drawLine(arrowHalo, Offset(x0, cy), Offset(x1, cy), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(x0 + head, cy - head), Offset(x0, cy), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(x0 + head, cy + head), Offset(x0, cy), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(x1 - head, cy - head), Offset(x1, cy), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(x1 - head, cy + head), Offset(x1, cy), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(x0, cy), Offset(x1, cy), strokeWidth = 2.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(x0 + head, cy - head), Offset(x0, cy), strokeWidth = 2.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(x0 + head, cy + head), Offset(x0, cy), strokeWidth = 2.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(x1 - head, cy - head), Offset(x1, cy), strokeWidth = 2.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(x1 - head, cy + head), Offset(x1, cy), strokeWidth = 2.0f, cap = StrokeCap.Round)
+        Box(
+            modifier = Modifier
+                .size(width = 30.dp, height = 24.dp)
+                .shadow(3.dp, RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .background(pbBlue)
+                .border(1.5.dp, Color.White, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.width(20.dp).height(14.dp)) {
+                val cy = size.height / 2f
+                val x0 = 1.5f
+                val x1 = size.width - 1.5f
+                val head = 4.2f
+                val rail = 2.0f
+                // Thick double-rail <=> arrow clearly distinguishing outer print area from dotted single <-> breaks
+                drawLine(Color.White, Offset(x0 + 2.5f, cy - rail), Offset(x1 - 2.5f, cy - rail), strokeWidth = 1.7f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(x0 + 2.5f, cy + rail), Offset(x1 - 2.5f, cy + rail), strokeWidth = 1.7f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(x0 + head, cy - head), Offset(x0, cy), strokeWidth = 1.9f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(x0 + head, cy + head), Offset(x0, cy), strokeWidth = 1.9f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(x1 - head, cy - head), Offset(x1, cy), strokeWidth = 1.9f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(x1 - head, cy + head), Offset(x1, cy), strokeWidth = 1.9f, cap = StrokeCap.Round)
+            }
         }
     }
 
-    // 4) Bottom Edge Center Horizontal Capsule Handle (48dp touch target)
+    // 4) Outer Bottom Edge Handle — Viewport-anchored at 2/3rd width with THICK DOUBLE ⇕ arrow (zero overlap with 1/3rd page handles)
     Box(
         modifier = Modifier
-            .zIndex(if (dragAxis == "BOTTOM") 10f else 4f)
-            .offset(x = boxLeftDp + boxWidthDp / 2 - 24.dp, y = boxBottomDp - 24.dp)
+            .zIndex(if (dragAxis == "BOTTOM") 11f else 6f)
+            .offset(x = outerBottomHandleXDp - 24.dp, y = boxBottomDp - 24.dp)
             .size(48.dp)
             .pointerInput(numRows) {
-                var totalY = 0f
                 detectVerticalDragGestures(
-                    onDragStart = { totalY = 0f; dragAxis = "BOTTOM"; dragDeltaPx = Offset.Zero },
+                    onDragStart = {
+                        dragAxis = "BOTTOM"
+                        dragDeltaPx = Offset.Zero
+                        lastOuterScrollDp = Offset(
+                            with(density) { (hScroll?.value ?: 0).toDp().value },
+                            with(density) { (vScroll?.value ?: 0).toDp().value }
+                        )
+                        latestOnDragActiveOuter?.invoke(true)
+                    },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
-                        totalY += dragAmount
-                        dragDeltaPx = Offset(0f, totalY)
+                        val sy = with(density) { (vScroll?.value ?: 0).toDp().value }
+                        val dsyPx = (sy - lastOuterScrollDp.y) * density.density
+                        lastOuterScrollDp = lastOuterScrollDp.copy(y = sy)
+                        dragDeltaPx += Offset(0f, dragAmount + dsyPx)
                     },
                     onDragEnd = {
                         val rOffs = latestRowOffsOuter
                         val vRows = latestVisRowsOuter
                         val minV = latestMinVisROuter.coerceIn(0, (vRows.size - 1).coerceAtLeast(0))
                         val baseMaxV = latestBaseMaxVisROuter.coerceIn(minV, (vRows.size - 1).coerceAtLeast(minV))
-                        val dropBottom = (rOffs[(baseMaxV + 1).coerceAtMost(rOffs.lastIndex)] + totalY / density.density)
+                        val dropBottom = (rOffs[(baseMaxV + 1).coerceAtMost(rOffs.lastIndex)] + dragDeltaPx.y / density.density)
                             .coerceAtLeast(rOffs[(minV + 1).coerceAtMost(rOffs.lastIndex)])
                         var bestV = minV
                         for (vi in minV until vRows.size) {
@@ -1769,50 +2166,69 @@ internal fun WsSheetsPageBreakOverlay(
                         }
                         val targetMaxRow = vRows.getOrElse(bestV.coerceIn(minV, vRows.lastIndex)) { latestPrintMinRowOuter }
                         latestOnUpdatePrintArea?.invoke(latestPrintMinRowOuter, targetMaxRow, latestMinCOuter, latestBaseMaxCOuter)
-                        totalY = 0f
                         dragAxis = null
                         dragDeltaPx = Offset.Zero
+                        latestOnDragActiveOuter?.invoke(false)
                     },
-                    onDragCancel = { totalY = 0f; dragAxis = null; dragDeltaPx = Offset.Zero }
+                    onDragCancel = {
+                        dragAxis = null
+                        dragDeltaPx = Offset.Zero
+                        latestOnDragActiveOuter?.invoke(false)
+                    }
                 )
             },
         contentAlignment = Alignment.Center
     ) {
-        val arrowHalo = Color.White.copy(alpha = 0.92f)
-        Canvas(modifier = Modifier.width(14.dp).height(14.dp)) {
-            val cx = size.width / 2f
-            val y0 = 1.5f
-            val y1 = size.height - 1.5f
-            val head = 3.4f
-            drawLine(arrowHalo, Offset(cx, y0), Offset(cx, y1), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(cx - head, y0 + head), Offset(cx, y0), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(cx + head, y0 + head), Offset(cx, y0), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(cx - head, y1 - head), Offset(cx, y1), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(cx + head, y1 - head), Offset(cx, y1), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(cx, y0), Offset(cx, y1), strokeWidth = 2.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(cx - head, y0 + head), Offset(cx, y0), strokeWidth = 2.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(cx + head, y0 + head), Offset(cx, y0), strokeWidth = 2.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(cx - head, y1 - head), Offset(cx, y1), strokeWidth = 2.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(cx + head, y1 - head), Offset(cx, y1), strokeWidth = 2.0f, cap = StrokeCap.Round)
+        Box(
+            modifier = Modifier
+                .size(width = 24.dp, height = 30.dp)
+                .shadow(3.dp, RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .background(pbBlue)
+                .border(1.5.dp, Color.White, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.width(14.dp).height(20.dp)) {
+                val cx = size.width / 2f
+                val y0 = 1.5f
+                val y1 = size.height - 1.5f
+                val head = 4.2f
+                val rail = 2.0f
+                drawLine(Color.White, Offset(cx - rail, y0 + 2.5f), Offset(cx - rail, y1 - 2.5f), strokeWidth = 1.7f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(cx + rail, y0 + 2.5f), Offset(cx + rail, y1 - 2.5f), strokeWidth = 1.7f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(cx - head, y0 + head), Offset(cx, y0), strokeWidth = 1.9f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(cx + head, y0 + head), Offset(cx, y0), strokeWidth = 1.9f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(cx - head, y1 - head), Offset(cx, y1), strokeWidth = 1.9f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(cx + head, y1 - head), Offset(cx, y1), strokeWidth = 1.9f, cap = StrokeCap.Round)
+            }
         }
     }
 
-    // 5) Bottom-Right Corner Circular Handle with Diagonal Resize Arrow (48dp touch target)
+    // 5) Bottom-Right Corner Circular Handle with Diagonal Resize Arrow (2D edge auto-scroll enabled)
     Box(
         modifier = Modifier
-            .zIndex(if (dragAxis == "CORNER") 10f else 5f)
+            .zIndex(if (dragAxis == "CORNER") 11f else 7f)
             .offset(x = boxRightDp - 24.dp, y = boxBottomDp - 24.dp)
             .size(48.dp)
             .pointerInput(numCols, numRows) {
-                var totalX = 0f
-                var totalY = 0f
                 detectDragGestures(
-                    onDragStart = { totalX = 0f; totalY = 0f; dragAxis = "CORNER"; dragDeltaPx = Offset.Zero },
+                    onDragStart = {
+                        dragAxis = "CORNER"
+                        dragDeltaPx = Offset.Zero
+                        lastOuterScrollDp = Offset(
+                            with(density) { (hScroll?.value ?: 0).toDp().value },
+                            with(density) { (vScroll?.value ?: 0).toDp().value }
+                        )
+                        latestOnDragActiveOuter?.invoke(true)
+                    },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        totalX += dragAmount.x
-                        totalY += dragAmount.y
-                        dragDeltaPx = Offset(totalX, totalY)
+                        val sx = with(density) { (hScroll?.value ?: 0).toDp().value }
+                        val sy = with(density) { (vScroll?.value ?: 0).toDp().value }
+                        val dsxPx = (sx - lastOuterScrollDp.x) * density.density
+                        val dsyPx = (sy - lastOuterScrollDp.y) * density.density
+                        lastOuterScrollDp = Offset(sx, sy)
+                        dragDeltaPx += Offset(dragAmount.x + dsxPx, dragAmount.y + dsyPx)
                     },
                     onDragEnd = {
                         val cOffs = latestColOffsOuter
@@ -1820,7 +2236,7 @@ internal fun WsSheetsPageBreakOverlay(
                         val vRows = latestVisRowsOuter
                         val minColIdx = latestMinCOuter
                         val maxColIdx = latestBaseMaxCOuter
-                        val dropRight = (cOffs[(maxColIdx + 1).coerceAtMost(cOffs.lastIndex)] + totalX / density.density)
+                        val dropRight = (cOffs[(maxColIdx + 1).coerceAtMost(cOffs.lastIndex)] + dragDeltaPx.x / density.density)
                             .coerceAtLeast(cOffs[(minColIdx + 1).coerceAtMost(cOffs.lastIndex)])
                         var bestC = minColIdx
                         for (cc in minColIdx until numCols) {
@@ -1828,7 +2244,7 @@ internal fun WsSheetsPageBreakOverlay(
                         }
                         val minV = latestMinVisROuter.coerceIn(0, (vRows.size - 1).coerceAtLeast(0))
                         val baseMaxV = latestBaseMaxVisROuter.coerceIn(minV, (vRows.size - 1).coerceAtLeast(minV))
-                        val dropBottom = (rOffs[(baseMaxV + 1).coerceAtMost(rOffs.lastIndex)] + totalY / density.density)
+                        val dropBottom = (rOffs[(baseMaxV + 1).coerceAtMost(rOffs.lastIndex)] + dragDeltaPx.y / density.density)
                             .coerceAtLeast(rOffs[(minV + 1).coerceAtMost(rOffs.lastIndex)])
                         var bestV = minV
                         for (vi in minV until vRows.size) {
@@ -1836,35 +2252,42 @@ internal fun WsSheetsPageBreakOverlay(
                         }
                         val targetMaxRow = vRows.getOrElse(bestV.coerceIn(minV, vRows.lastIndex)) { latestPrintMinRowOuter }
                         latestOnUpdatePrintArea?.invoke(latestPrintMinRowOuter, targetMaxRow, minColIdx, bestC.coerceIn(minColIdx, numCols - 1))
-                        totalX = 0f
-                        totalY = 0f
                         dragAxis = null
                         dragDeltaPx = Offset.Zero
+                        latestOnDragActiveOuter?.invoke(false)
                     },
-                    onDragCancel = { totalX = 0f; totalY = 0f; dragAxis = null; dragDeltaPx = Offset.Zero }
+                    onDragCancel = {
+                        dragAxis = null
+                        dragDeltaPx = Offset.Zero
+                        latestOnDragActiveOuter?.invoke(false)
+                    }
                 )
             },
         contentAlignment = Alignment.Center
     ) {
-        val arrowHalo = Color.White.copy(alpha = 0.94f)
-        Canvas(modifier = Modifier.size(16.dp)) {
-            val pad = 2.2f
-            val end = size.width - 2.2f
-            val head = 4.2f
-            drawLine(arrowHalo, Offset(pad, pad), Offset(end, end), strokeWidth = 4.2f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(pad, pad), Offset(pad + head, pad), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(pad, pad), Offset(pad, pad + head), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(end, end), Offset(end - head, end), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(arrowHalo, Offset(end, end), Offset(end, end - head), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(pad, pad), Offset(end, end), strokeWidth = 2.1f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(pad, pad), Offset(pad + head, pad), strokeWidth = 2.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(pad, pad), Offset(pad, pad + head), strokeWidth = 2.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(end, end), Offset(end - head, end), strokeWidth = 2.0f, cap = StrokeCap.Round)
-            drawLine(pbBlue, Offset(end, end), Offset(end, end - head), strokeWidth = 2.0f, cap = StrokeCap.Round)
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .shadow(3.dp, CircleShape)
+                .clip(CircleShape)
+                .background(pbBlue)
+                .border(1.8.dp, Color.White, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(14.dp)) {
+                val pad = 2.0f
+                val end = size.width - 2.0f
+                val head = 4.2f
+                drawLine(Color.White, Offset(pad, pad), Offset(end, end), strokeWidth = 2.0f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(pad, pad), Offset(pad + head, pad), strokeWidth = 1.9f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(pad, pad), Offset(pad, pad + head), strokeWidth = 1.9f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(end, end), Offset(end - head, end), strokeWidth = 1.9f, cap = StrokeCap.Round)
+                drawLine(Color.White, Offset(end, end), Offset(end, end - head), strokeWidth = 1.9f, cap = StrokeCap.Round)
+            }
         }
     }
 
-    // Live Range Pill while dragging Page Break handles
+    // Live Range Pill while dragging outer Print Area handles
     if (dragAxis != null) {
         Text(
             text = "Print Area → ${wsColLetter(minC)}${breakPlan.printMinRow + 1}:${wsColLetter(previewMaxC)}${previewMaxRowActual + 1}",
@@ -1873,7 +2296,7 @@ internal fun WsSheetsPageBreakOverlay(
             color = Color.White,
             modifier = Modifier
                 .zIndex(12f)
-                .offset(x = (boxRightDp - 118.dp).coerceAtLeast(boxLeftDp + 4.dp), y = (boxBottomDp - 36.dp).coerceAtLeast(boxTopDp + 4.dp))
+                .offset(x = (boxRightDp - 122.dp).coerceAtLeast(boxLeftDp + 4.dp), y = (boxBottomDp - 40.dp).coerceAtLeast(boxTopDp + 4.dp))
                 .clip(RoundedCornerShape(6.dp))
                 .background(pbBlue)
                 .padding(horizontal = 8.dp, vertical = 3.dp)

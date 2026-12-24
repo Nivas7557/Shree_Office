@@ -268,6 +268,7 @@ fun WsSheetsGrid(
     onOffscreenEditingChanged: ((Boolean) -> Unit)? = null,
     scrollToSelectedSignal: Int = 0,
     onScrollBottomChromeVisibleChanged: ((Boolean) -> Unit)? = null,
+    onDragActiveChange: ((Boolean) -> Unit)? = null,
     onMutatePageSetup: (((WsPageSetup) -> WsPageSetup) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -401,9 +402,10 @@ fun WsSheetsGrid(
         computeVisibleSheetRows(sheet, numRows, evaluatedValues)
     }
 
-    // Compute Page Break Plan only in PAGE_BREAK mode; key on cell keys (not values) so typing never rebuilds breaks
-    val populatedBoundsKey = remember(sheet.cells.keys, viewMode) {
-        if (viewMode != WsSheetViewMode.PAGE_BREAK) 0 to 0
+    // Compute Page Break Plan in both PAGE_BREAK and PAGE_LAYOUT modes; key on cell keys (not values) so typing never rebuilds breaks
+    val needsPagePlan = viewMode == WsSheetViewMode.PAGE_BREAK || viewMode == WsSheetViewMode.PAGE_LAYOUT
+    val populatedBoundsKey = remember(sheet.cells.keys, needsPagePlan) {
+        if (!needsPagePlan) 0 to 0
         else {
             var mr = 0
             var mc = 0
@@ -425,9 +427,9 @@ fun WsSheetsGrid(
         sheet.rowHeightsDp,
         sheet.hiddenRows,
         pageSetup,
-        viewMode
+        needsPagePlan
     ) {
-        if (viewMode != WsSheetViewMode.PAGE_BREAK) {
+        if (!needsPagePlan) {
             SheetPageBreakPlan(
                 colBreakAfter = emptySet(),
                 rowBreakAfter = emptySet(),
@@ -639,10 +641,11 @@ fun WsSheetsGrid(
                             }
                         }
 
-                        Box(modifier = Modifier.renderNodeScrollLayer().horizontalScroll(hScroll)) {
-                            Row {
-                                for (c in 0 until numCols) {
-                                    if (colWidthsScaled.getOrElse(c) { 0f } <= 0.01f) continue
+                        Box(modifier = Modifier.weight(1f)) {
+                            Box(modifier = Modifier.renderNodeScrollLayer().horizontalScroll(hScroll)) {
+                                Row {
+                                    for (c in 0 until numCols) {
+                                        if (colWidthsScaled.getOrElse(c) { 0f } <= 0.01f) continue
                                     val rawColW = sheet.colWidthsDp[c] ?: defaultColW
                                     val colW = (rawColW * scale).dp
                                     val isInBlueColRange = effectiveColRange != null && c in effectiveColRange
@@ -819,58 +822,6 @@ fun WsSheetsGrid(
                                                     }
                                                 }
                                             }
-                                            // Draggable blue vertical page break grip in Page Break Preview with live offset preview & exact snap
-                                            if (isColBreakEdge && onUpdatePageBreak != null) {
-                                                var isDraggingHdrColBreak by remember(c) { mutableStateOf(false) }
-                                                val latestColOffs by rememberUpdatedState(colLeftOffsetsDp)
-                                                val latestOnBreak by rememberUpdatedState(onUpdatePageBreak)
-                                                Box(
-                                                    modifier = Modifier
-                                                        .zIndex(if (isDraggingHdrColBreak) 8f else 2f)
-                                                        .align(Alignment.CenterEnd)
-                                                        .width(24.dp)
-                                                        .fillMaxHeight()
-                                                        .graphicsLayer { translationX = if (isDraggingHdrColBreak) colDragAccumPx else 0f }
-                                                        .pointerInput(c, numCols) {
-                                                            var localDrag = 0f
-                                                            detectHorizontalDragGestures(
-                                                                onDragStart = { localDrag = 0f; isDraggingHdrColBreak = true; colDragAccumPx = 0f },
-                                                                onHorizontalDrag = { change, dragAmount ->
-                                                                    change.consume()
-                                                                    localDrag += dragAmount
-                                                                    colDragAccumPx = localDrag
-                                                                },
-                                                                onDragEnd = {
-                                                                    val offs = latestColOffs
-                                                                    val baseX = offs[(c + 1).coerceIn(1, offs.lastIndex)]
-                                                                    val dropDp = baseX + (localDrag / density.density)
-                                                                    var best = 0
-                                                                    for (cc in 0 until numCols) {
-                                                                        if (cc + 1 < offs.size && dropDp >= (offs[cc] + offs[cc + 1]) / 2f) best = cc
-                                                                    }
-                                                                    val target = best.coerceIn(0, (numCols - 1).coerceAtLeast(0))
-                                                                    if (target != c) latestOnBreak?.invoke(false, c, target)
-                                                                    localDrag = 0f
-                                                                    isDraggingHdrColBreak = false
-                                                                    colDragAccumPx = 0f
-                                                                },
-                                                                onDragCancel = { localDrag = 0f; isDraggingHdrColBreak = false; colDragAccumPx = 0f }
-                                                            )
-                                                        },
-                                                    contentAlignment = Alignment.CenterEnd
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .width(if (isDraggingHdrColBreak) 9.dp else 7.dp)
-                                                            .fillMaxHeight()
-                                                            .clip(RoundedCornerShape(3.dp))
-                                                            .background(Color(0xFF2563EB)),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Box(Modifier.width(1.5.dp).height(10.dp).background(Color.White.copy(alpha = 0.9f), CircleShape))
-                                                    }
-                                                }
-                                            }
                                         }
                                         if (contextCol == c) {
                                             WsSheetsColContextMenu(
@@ -909,6 +860,42 @@ fun WsSheetsGrid(
                                             }
                                         }
                                     }
+                                }
+                            }
+                            }
+                            // Pinned sticky column headers overlay for frozen left columns so letters stay fixed while scrolling horizontally
+                            val fColsHdr = sheet.frozenCols.coerceIn(0, numCols)
+                            if (fColsHdr > 0 && hScroll.value > 0) {
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .height(colHeaderHeightDp)
+                                        .background(p.gridHeaderBg)
+                                        .zIndex(12f)
+                                ) {
+                                    for (c in 0 until fColsHdr) {
+                                        val wScaled = colWidthsScaled.getOrElse(c) { 0f }
+                                        if (wScaled <= 0.01f) continue
+                                        val isSelCol = c == selectedCol || selectAll || (effectiveColRange != null && c in effectiveColRange)
+                                        Box(
+                                            modifier = Modifier
+                                                .width(wScaled.dp)
+                                                .height(colHeaderHeightDp)
+                                                .background(if (isSelCol) p.gridHeaderSelectedBg else p.gridHeaderBg)
+                                                .border(0.5.dp, p.gridLine)
+                                                .clickable { onSelectCol(c) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = wsColLetter(c),
+                                                fontSize = (11f * scale).sp,
+                                                fontWeight = if (isSelCol) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (isSelCol) p.themeAccent else p.gridTextSecondary
+                                            )
+                                        }
+                                    }
+                                    // Vertical accent divider marking frozen column boundary in header bar
+                                    Box(Modifier.width(2.dp).fillMaxHeight().background(p.themeAccent.copy(alpha = 0.78f)))
                                 }
                             }
                         }
@@ -1168,7 +1155,10 @@ fun WsSheetsGrid(
                             onSetPrintAreaToSelection = onSetPrintAreaToSelection,
                             onResetPageBreaks = onResetPageBreaks,
                             onEscKey = onEscKey,
-                            onTabKey = onTabKey
+                            onTabKey = onTabKey,
+                            viewportWidthDp = (viewportWidthDp - if (sheet.showHeadings) rowHeaderWidthDp.value else 0f).coerceAtLeast(120f),
+                            viewportHeightDp = viewportHeightDp.coerceAtLeast(120f),
+                            onDragActiveChange = onDragActiveChange
                         )
                     }
 
@@ -1200,6 +1190,187 @@ fun WsSheetsGrid(
                             onSelectRowRange = onSelectRowRange,
                             onSelectColRange = onSelectColRange
                         )
+                    }
+
+                    // True 4-quadrant sticky Frozen Panes overlay: keeps frozen rows, frozen columns, and corner locked during scrolling
+                    val frozenRowCount = sheet.frozenRows.coerceIn(0, numRows)
+                    val frozenColCount = sheet.frozenCols.coerceIn(0, numCols)
+                    val frozenTopRowsList = remember(visibleRows, frozenRowCount) {
+                        if (frozenRowCount <= 0) emptyList() else visibleRows.filter { it < frozenRowCount }
+                    }
+                    val rowHdrPadDp = if (sheet.showHeadings) rowHeaderWidthDp else 0.dp
+                    val showFrozenRowsOverlay = frozenTopRowsList.isNotEmpty() && vScroll.value > 0
+                    val showFrozenColsOverlay = frozenColCount > 0 && hScroll.value > 0
+
+                    if (showFrozenRowsOverlay) {
+                        // Sticky top rows strip: vertically locked, horizontally synced with hScroll
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .fillMaxWidth()
+                                .zIndex(14f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(p.gridBg)
+                            ) {
+                                if (sheet.showHeadings) {
+                                    Column(modifier = Modifier.width(rowHeaderWidthDp).background(p.gridHeaderBg)) {
+                                        frozenTopRowsList.forEach { fr ->
+                                            val rhDp = ((sheet.rowHeightsDp[fr] ?: defaultRowH) * scale).dp
+                                            val isSelRow = fr == selectedRow || selectAll || (effectiveRowRange != null && fr in effectiveRowRange)
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(rowHeaderWidthDp)
+                                                    .height(rhDp)
+                                                    .background(if (isSelRow) p.gridHeaderSelectedBg else p.gridHeaderBg)
+                                                    .border(0.5.dp, p.gridLine)
+                                                    .clickable { onSelectRow(fr) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "${fr + 1}",
+                                                    fontSize = (10f * scale).sp,
+                                                    fontWeight = if (isSelRow) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (isSelRow) p.themeAccent else p.gridTextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(hScroll, enabled = false)
+                                ) {
+                                    Column(modifier = Modifier.background(p.gridBg)) {
+                                        frozenTopRowsList.forEach { fr ->
+                                            val rhDp = ((sheet.rowHeightsDp[fr] ?: defaultRowH) * scale).dp
+                                            Row {
+                                                for (c in 0 until numCols) {
+                                                    val cw = colWidthsScaled.getOrElse(c) { 0f }
+                                                    if (cw <= 0.01f) continue
+                                                    WsFrozenOverlayCell(
+                                                        r = fr,
+                                                        c = c,
+                                                        widthDp = cw.dp,
+                                                        heightDp = rhDp,
+                                                        sheet = sheet,
+                                                        evaluatedValues = evaluatedValues,
+                                                        showFormulas = showFormulas,
+                                                        scale = scale,
+                                                        isSelected = fr == selectedRow && c == selectedCol,
+                                                        onSelect = { onSelectCell(fr, c) },
+                                                        onEdit = { onStartInlineEdit(fr, c) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            // Horizontal freeze pane divider bar
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.dp)
+                                    .background(p.themeAccent.copy(alpha = 0.78f))
+                            )
+                        }
+                    }
+
+                    if (showFrozenColsOverlay) {
+                        // Sticky left columns strip: horizontally locked, vertically synced with vScroll
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = rowHdrPadDp)
+                                .fillMaxHeight()
+                                .zIndex(15f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .verticalScroll(vScroll, enabled = false)
+                                    .background(p.gridBg)
+                            ) {
+                                Column {
+                                    if (topSpacerDp > 0.dp) Spacer(Modifier.height(topSpacerDp))
+                                    windowRows.forEach { wr ->
+                                        val rhDp = ((sheet.rowHeightsDp[wr] ?: defaultRowH) * scale).dp
+                                        Row {
+                                            for (fc in 0 until frozenColCount) {
+                                                val cw = colWidthsScaled.getOrElse(fc) { 0f }
+                                                if (cw <= 0.01f) continue
+                                                WsFrozenOverlayCell(
+                                                    r = wr,
+                                                    c = fc,
+                                                    widthDp = cw.dp,
+                                                    heightDp = rhDp,
+                                                    sheet = sheet,
+                                                    evaluatedValues = evaluatedValues,
+                                                    showFormulas = showFormulas,
+                                                    scale = scale,
+                                                    isSelected = wr == selectedRow && fc == selectedCol,
+                                                    onSelect = { onSelectCell(wr, fc) },
+                                                    onEdit = { onStartInlineEdit(wr, fc) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (bottomSpacerDp > 0.dp) Spacer(Modifier.height(bottomSpacerDp))
+                                }
+                            }
+                            // Vertical freeze pane divider bar
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .fillMaxHeight()
+                                    .background(p.themeAccent.copy(alpha = 0.78f))
+                            )
+                        }
+                    }
+
+                    if (showFrozenRowsOverlay && showFrozenColsOverlay) {
+                        // Sticky top-left frozen corner intersection: locked in both X and Y axes
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = rowHdrPadDp)
+                                .background(p.gridBg)
+                                .zIndex(16f)
+                        ) {
+                            frozenTopRowsList.forEach { fr ->
+                                val rhDp = ((sheet.rowHeightsDp[fr] ?: defaultRowH) * scale).dp
+                                Row {
+                                    for (fc in 0 until frozenColCount) {
+                                        val cw = colWidthsScaled.getOrElse(fc) { 0f }
+                                        if (cw <= 0.01f) continue
+                                        WsFrozenOverlayCell(
+                                            r = fr,
+                                            c = fc,
+                                            widthDp = cw.dp,
+                                            heightDp = rhDp,
+                                            sheet = sheet,
+                                            evaluatedValues = evaluatedValues,
+                                            showFormulas = showFormulas,
+                                            scale = scale,
+                                            isSelected = fr == selectedRow && fc == selectedCol,
+                                            onSelect = { onSelectCell(fr, fc) },
+                                            onEdit = { onStartInlineEdit(fr, fc) }
+                                        )
+                                    }
+                                    Box(Modifier.width(2.dp).height(rhDp).background(p.themeAccent.copy(alpha = 0.78f)))
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .height(2.dp)
+                                    .width((colLeftOffsetsDp.getOrElse(frozenColCount) { 0f } + 2f).dp)
+                                    .background(p.themeAccent.copy(alpha = 0.78f))
+                            )
+                        }
                     }
                 } // End BoxWithConstraints viewport windowing
             }
@@ -1289,22 +1460,100 @@ fun WsSheetsGrid(
             }
         }
 
-        // Real Page Layout Footer banner
+        // Real interactive Page Layout Footer banner showing live page count, print area, and opening Page Setup on tap
         if (viewMode == WsSheetViewMode.PAGE_LAYOUT) {
             HorizontalDivider(thickness = 0.6.dp, color = p.divider)
-            Box(
+            val areaSuffix = pageSetup.printArea?.takeIf { it.isNotBlank() }?.let { "  •  Print Area: $it" }.orEmpty()
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(p.surfaceBg)
+                    .clickable { onCellAction("PAGE_SETUP", selectedRow, selectedCol) }
                     .padding(horizontal = 12.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = sheet.footerText.ifBlank { "Page 1  •  Shree Office" },
+                    text = sheet.footerText.ifBlank {
+                        "Page 1 of ${breakPlan.totalPages.coerceAtLeast(1)}$areaSuffix  •  Shree Office"
+                    },
                     fontSize = 10.sp,
-                    color = p.textMuted
+                    color = p.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Edit Footer",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.themeAccent
                 )
             }
+        }
+    }
+}
+
+// Compact opaque cell rendered inside sticky frozen-pane overlays so frozen data stays legible and interactive
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WsFrozenOverlayCell(
+    r: Int,
+    c: Int,
+    widthDp: androidx.compose.ui.unit.Dp,
+    heightDp: androidx.compose.ui.unit.Dp,
+    sheet: WsSheetData,
+    evaluatedValues: Map<String, String>,
+    showFormulas: Boolean,
+    scale: Float,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    onEdit: () -> Unit
+) {
+    val p = LocalWsPalette.current
+    val key = wsCellKey(r, c)
+    val raw = sheet.cells[key].orEmpty()
+    val display = if (showFormulas && raw.startsWith("=")) raw else (evaluatedValues[key] ?: raw)
+    val st = sheet.styles[key]
+    val bgColor = st?.fillColor ?: p.gridBg
+    val fgColor = st?.textColor ?: p.gridTextPrimary
+    val textAlign = when (st?.hAlign) {
+        WsHAlign.CENTER -> TextAlign.Center
+        WsHAlign.RIGHT -> TextAlign.End
+        else -> if (display.toDoubleOrNull() != null && st == null) TextAlign.End else TextAlign.Start
+    }
+    Box(
+        modifier = Modifier
+            .width(widthDp)
+            .height(heightDp)
+            .background(bgColor)
+            .border(
+                width = if (isSelected) 1.6.dp else 0.5.dp,
+                color = if (isSelected) p.themeAccent else p.gridLine
+            )
+            .combinedClickable(
+                onClick = onSelect,
+                onDoubleClick = onEdit
+            )
+            .padding(horizontal = 4.dp),
+        contentAlignment = when (textAlign) {
+            TextAlign.Center -> Alignment.Center
+            TextAlign.End -> Alignment.CenterEnd
+            else -> Alignment.CenterStart
+        }
+    ) {
+        if (display.isNotEmpty()) {
+            Text(
+                text = display,
+                fontSize = ((st?.fontSize ?: 11).toFloat() * scale).sp,
+                fontWeight = if (st?.bold == true) FontWeight.Bold else FontWeight.Normal,
+                fontStyle = if (st?.italic == true) FontStyle.Italic else FontStyle.Normal,
+                color = fgColor,
+                textAlign = textAlign,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
@@ -247,13 +248,20 @@ fun WsWriterPageSetupDialog(
     var landscape by remember { mutableStateOf(setup.isLandscape) }
     var paper by remember { mutableStateOf(setup.paperSize) }
     var cols by remember { mutableIntStateOf(setup.columnCount) }
+    var pageBorder by remember { mutableStateOf(setup.showPageBorder) }
+    var lineNums by remember { mutableStateOf(setup.showLineNumbers) }
+    var differentFirst by remember { mutableStateOf(setup.differentFirstPage) }
+    var watermark by remember { mutableStateOf(setup.watermarkText) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = p.elevatedBg,
         title = { Text("Page Setup & Custom Margins", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.5.sp) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text("Paper Size", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     WsWriterPaperSpecs.forEach { (sz, _, _) ->
@@ -287,6 +295,27 @@ fun WsWriterPageSetupDialog(
                         }
                     }
                 }
+                HorizontalDivider(color = p.divider)
+                // Desktop Page Layout flags: page border, line numbers, different first page, and watermark
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Page Border", fontSize = 12.sp, color = p.textPrimary)
+                    Switch(checked = pageBorder, onCheckedChange = { pageBorder = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Show Line Numbers", fontSize = 12.sp, color = p.textPrimary)
+                    Switch(checked = lineNums, onCheckedChange = { lineNums = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Different First Page Header/Footer", fontSize = 12.sp, color = p.textPrimary)
+                    Switch(checked = differentFirst, onCheckedChange = { differentFirst = it })
+                }
+                OutlinedTextField(
+                    value = watermark,
+                    onValueChange = { watermark = it },
+                    label = { Text("Watermark (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
@@ -296,6 +325,10 @@ fun WsWriterPageSetupDialog(
                         paperSize = paper,
                         isLandscape = landscape,
                         columnCount = cols,
+                        showPageBorder = pageBorder,
+                        showLineNumbers = lineNums,
+                        differentFirstPage = differentFirst,
+                        watermarkText = watermark.trim(),
                         customMarginTopDp = (top.toFloatOrNull() ?: 30f).coerceIn(12f, 90f),
                         customMarginBottomDp = (bottom.toFloatOrNull() ?: 30f).coerceIn(12f, 90f),
                         customMarginLeftDp = (left.toFloatOrNull() ?: 36f).coerceIn(12f, 80f),
@@ -314,19 +347,26 @@ fun WsWriterHeaderFooterDialog(
     setup: PageSetup,
     docTitle: String,
     onDismiss: () -> Unit,
+    onApplyExtended: ((PageSetup) -> Unit)? = null,
     onApply: (header: String, footer: String, showPageNums: Boolean) -> Unit
 ) {
     val p = LocalWsPalette.current
     var header by remember { mutableStateOf(setup.headerText) }
     var footer by remember { mutableStateOf(setup.footerText) }
     var pageNums by remember { mutableStateOf(setup.showPageNumbers) }
+    var differentFirst by remember { mutableStateOf(setup.differentFirstPage) }
+    var firstHeader by remember { mutableStateOf(setup.firstPageHeaderText) }
+    var firstFooter by remember { mutableStateOf(setup.firstPageFooterText) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = p.elevatedBg,
         title = { Text("Header, Footer & Page Numbers", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.5.sp) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text("Quick Header Presets", fontSize = 11.sp, color = p.textSecondary, fontWeight = FontWeight.SemiBold)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     listOf("Title" to docTitle, "Confidential" to "CONFIDENTIAL — INTERNAL", "Official" to "Government Proposal").forEach { (lbl, v) ->
@@ -339,11 +379,34 @@ fun WsWriterHeaderFooterDialog(
                     Text("Show Page Numbers (Page X of Y)", fontSize = 12.sp, color = p.textPrimary)
                     Switch(checked = pageNums, onCheckedChange = { pageNums = it })
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Different First Page", fontSize = 12.sp, color = p.textPrimary)
+                    Switch(checked = differentFirst, onCheckedChange = { differentFirst = it })
+                }
+                // Show dedicated first-page header/footer inputs when enabled
+                if (differentFirst) {
+                    OutlinedTextField(firstHeader, { firstHeader = it }, label = { Text("First-page Header") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(firstFooter, { firstFooter = it }, label = { Text("First-page Footer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
             }
         },
         confirmButton = {
             Button(colors = ButtonDefaults.buttonColors(containerColor = p.writerBlue), onClick = {
-                onApply(header, footer, pageNums); onDismiss()
+                if (onApplyExtended != null) {
+                    onApplyExtended(
+                        setup.copy(
+                            headerText = header,
+                            footerText = footer,
+                            showPageNumbers = pageNums,
+                            differentFirstPage = differentFirst,
+                            firstPageHeaderText = firstHeader,
+                            firstPageFooterText = firstFooter
+                        )
+                    )
+                } else {
+                    onApply(header, footer, pageNums)
+                }
+                onDismiss()
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

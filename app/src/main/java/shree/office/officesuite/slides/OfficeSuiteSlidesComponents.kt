@@ -49,9 +49,14 @@ import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Title
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.Numbers
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import shree.office.model.SlideAspectRatio
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import shree.office.ui.components.CrystalFloatingPopup
@@ -97,7 +102,7 @@ private fun slidesTabGroupKeys(tab: WsSlidesRibbonTab): List<String> = when (tab
     WsSlidesRibbonTab.HOME -> listOf("SLIDES", "INSERT")
     WsSlidesRibbonTab.INSERT -> listOf("CONTENT", "MEDIA")
     WsSlidesRibbonTab.DRAW -> listOf("INK")
-    WsSlidesRibbonTab.DESIGN -> listOf("THEMES")
+    WsSlidesRibbonTab.DESIGN -> listOf("THEMES", "PAGE_SETUP")
     WsSlidesRibbonTab.TRANSITIONS -> listOf("EFFECTS")
     WsSlidesRibbonTab.SLIDE_SHOW -> listOf("PLAY")
     WsSlidesRibbonTab.FILE -> emptyList()
@@ -121,6 +126,12 @@ fun WsSlidesRibbon(
     onApplyTheme: (bgHex: Long, textHex: Long?, accentHex: Long) -> Unit,
     onSetTransition: (WsSlideTransition) -> Unit,
     onStartSlideshow: () -> Unit,
+    aspectRatio: SlideAspectRatio = SlideAspectRatio.WIDE_16_9,
+    isCurrentHidden: Boolean = false,
+    showSlideNumber: Boolean = true,
+    onSetAspectRatio: (SlideAspectRatio) -> Unit = {},
+    onToggleHideSlide: () -> Unit = {},
+    onToggleSlideNumber: () -> Unit = {},
     onCommandExecuted: () -> Unit = {}
 ) {
     var openMenu by remember { mutableStateOf<String?>(null) }
@@ -179,12 +190,21 @@ fun WsSlidesRibbon(
                 WsRibbonLargeBtn("Highlighter", customIcon = { WsPenNibIcon(Color(0xFFFACC15), isHighlighter = true) }, active = drawTool == WsDrawTool.HIGHLIGHTER, onClick = { onSelectDrawTool(WsDrawTool.HIGHLIGHTER); onCommandExecuted() })
                 WsRibbonLargeBtn("Eraser", customIcon = { WsEraserIcon() }, active = drawTool == WsDrawTool.ERASER, onClick = { onSelectDrawTool(WsDrawTool.ERASER); onCommandExecuted() })
             }
-            WsSlidesRibbonTab.DESIGN -> WsCollapsibleRibbonGroup("Themes", expansion.isExpanded("THEMES"), { expansion.toggle("THEMES") }, Icons.Outlined.Palette, p.themeAccent, false) {
-                WsRibbonLargeBtn("Clean\nLight", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFFFFF, 0xFF1F2937, 0xFFD24726); onCommandExecuted() })
-                WsRibbonLargeBtn("Midnight\nDark", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF0F172A, 0xFFF8FAFC, 0xFF38BDF8); onCommandExecuted() })
-                WsRibbonLargeBtn("Royal\nIndigo", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF1E1B4B, 0xFFF8FAFC, 0xFFA78BFA); onCommandExecuted() })
-                WsRibbonLargeBtn("Forest\nGreen", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF064E3B, 0xFFF0FDF4, 0xFF34D399); onCommandExecuted() })
-                WsRibbonLargeBtn("Warm\nSunset", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFF7ED, 0xFF7C2D12, 0xFFEA580C); onCommandExecuted() })
+            WsSlidesRibbonTab.DESIGN -> {
+                WsCollapsibleRibbonGroup("Themes", expansion.isExpanded("THEMES"), { expansion.toggle("THEMES") }, Icons.Outlined.Palette, p.themeAccent, true) {
+                    WsRibbonLargeBtn("Clean\nLight", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFFFFF, 0xFF1F2937, 0xFFD24726); onCommandExecuted() })
+                    WsRibbonLargeBtn("Midnight\nDark", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF0F172A, 0xFFF8FAFC, 0xFF38BDF8); onCommandExecuted() })
+                    WsRibbonLargeBtn("Royal\nIndigo", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF1E1B4B, 0xFFF8FAFC, 0xFFA78BFA); onCommandExecuted() })
+                    WsRibbonLargeBtn("Forest\nGreen", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFF064E3B, 0xFFF0FDF4, 0xFF34D399); onCommandExecuted() })
+                    WsRibbonLargeBtn("Warm\nSunset", icon = Icons.Outlined.Palette, onClick = { onApplyTheme(0xFFFFF7ED, 0xFF7C2D12, 0xFFEA580C); onCommandExecuted() })
+                }
+                // Desktop Slide Size & Page Setup controls (16:9 / 4:3, Slide #, Hide Slide)
+                WsCollapsibleRibbonGroup("Slide Size", expansion.isExpanded("PAGE_SETUP"), { expansion.toggle("PAGE_SETUP") }, Icons.Outlined.AspectRatio, p.themeAccent, false) {
+                    WsRibbonLargeBtn("16:9\nWide", icon = Icons.Outlined.AspectRatio, active = aspectRatio == SlideAspectRatio.WIDE_16_9, onClick = { onSetAspectRatio(SlideAspectRatio.WIDE_16_9); onCommandExecuted() })
+                    WsRibbonLargeBtn("4:3\nStandard", icon = Icons.Outlined.AspectRatio, active = aspectRatio == SlideAspectRatio.STD_4_3, onClick = { onSetAspectRatio(SlideAspectRatio.STD_4_3); onCommandExecuted() })
+                    WsRibbonLargeBtn("Slide\nNumber", icon = Icons.Outlined.Numbers, active = showSlideNumber, onClick = { onToggleSlideNumber(); onCommandExecuted() })
+                    WsRibbonLargeBtn("Hide\nSlide", icon = Icons.Outlined.VisibilityOff, active = isCurrentHidden, onClick = { onToggleHideSlide(); onCommandExecuted() })
+                }
             }
             WsSlidesRibbonTab.TRANSITIONS -> WsCollapsibleRibbonGroup("Transitions", expansion.isExpanded("EFFECTS"), { expansion.toggle("EFFECTS") }, Icons.Outlined.Slideshow, p.themeAccent, false) {
                 WsSlideTransition.entries.forEach { tr ->
@@ -215,6 +235,9 @@ fun WsSlidesCanvas(
     onMoveSlide: ((fromIdx: Int, toIdx: Int) -> Unit)? = null,
     onUpdateTitle: (String) -> Unit,
     onUpdateSubtitle: (String) -> Unit,
+    aspectRatio: SlideAspectRatio = SlideAspectRatio.WIDE_16_9,
+    footerText: String = "",
+    onUpdateSpeakerNotes: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val p = LocalWsPalette.current
@@ -245,13 +268,17 @@ fun WsSlidesCanvas(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Outlined.InsertPageBreak, contentDescription = null, tint = pageBreakBlue, modifier = Modifier.size(14.dp))
                     Text(
-                        text = "Page Break View • Slide ${activeIndex + 1} (${(960 * slideScale).roundToInt()}×${(540 * slideScale).roundToInt()}pt)",
+                        text = if (aspectRatio == SlideAspectRatio.STD_4_3) {
+                            "Page Break View • Slide ${activeIndex + 1} (${(720 * slideScale).roundToInt()}×${(540 * slideScale).roundToInt()}pt)"
+                        } else {
+                            "Page Break View • Slide ${activeIndex + 1} (${(960 * slideScale).roundToInt()}×${(540 * slideScale).roundToInt()}pt)"
+                        },
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (p.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
                     )
                 }
-                Text("16:9 Fit", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = pageBreakBlue)
+                Text("${aspectRatio.label} Fit", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = pageBreakBlue)
             }
         }
         AnimatedContent(
@@ -273,7 +300,10 @@ fun WsSlidesCanvas(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .aspectRatio(aspectRatio.ratio)
+                    .then(
+                        if (current.isHidden) Modifier.alpha(0.62f) else Modifier
+                    )
                     .then(
                         if (isPageBreakMode) Modifier.border(1.4.dp, pageBreakBlue.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
                         else Modifier
@@ -437,7 +467,90 @@ fun WsSlidesCanvas(
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
+                    if (current.isHidden) {
+                        Text(
+                            text = "HIDDEN SLIDE",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF64748B).copy(alpha = 0.9f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                    // Render desktop-style slide footer and slide number at bottom of slide canvas
+                    if (footerText.isNotBlank() || current.showSlideNumber) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = footerText,
+                                fontSize = (8.5f * slideScale).coerceIn(7f, 12f).sp,
+                                color = slideText.copy(alpha = 0.62f),
+                                maxLines = 1
+                            )
+                            if (current.showSlideNumber) {
+                                Text(
+                                    text = "${idx + 1}",
+                                    fontSize = (8.5f * slideScale).coerceIn(7f, 12f).sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = slideText.copy(alpha = 0.72f)
+                                )
+                            }
+                        }
+                    }
                 }
+            }
+        }
+
+        // Speaker notes strip synchronized with PPTX notesSlide XML export/import
+        val activeSlideItem = slides.getOrElse(activeIndex) { WsSlideItem() }
+        var notesExpanded by remember { mutableStateOf(false) }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(p.elevatedBg.copy(alpha = 0.92f))
+                .border(0.6.dp, p.divider, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { notesExpanded = !notesExpanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (activeSlideItem.speakerNotes.isBlank()) "Speaker Notes (tap to add)" else "Speaker Notes • ${activeSlideItem.speakerNotes.length} chars",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.textSecondary
+                )
+                Text(
+                    text = if (notesExpanded) "Hide" else "Edit",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = p.themeAccent
+                )
+            }
+            if (notesExpanded) {
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = activeSlideItem.speakerNotes,
+                    onValueChange = onUpdateSpeakerNotes,
+                    placeholder = { Text("Add presenter notes exported to PPTX notesSlides...", fontSize = 11.sp) },
+                    minLines = 2,
+                    maxLines = 4,
+                    textStyle = TextStyle(fontSize = 11.5.sp, color = p.textPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
@@ -454,8 +567,9 @@ fun WsSlidesCanvas(
                     Box(
                         modifier = Modifier
                             .width(92.dp)
-                            .aspectRatio(16f / 9f)
+                            .aspectRatio(aspectRatio.ratio)
                             .springPressScale()
+                            .then(if (s.isHidden) Modifier.alpha(0.55f) else Modifier)
                             .clip(RoundedCornerShape(6.dp))
                             .background(bg)
                             .border(if (idx == activeIndex) 2.dp else 0.8.dp, if (idx == activeIndex) p.themeAccent else p.strongDivider, RoundedCornerShape(6.dp))
@@ -466,7 +580,12 @@ fun WsSlidesCanvas(
                             .padding(6.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("${idx + 1}. ${s.title.take(10)}", fontSize = 9.sp, color = fg, maxLines = 1)
+                        Text(
+                            text = if (s.isHidden) "${idx + 1}. [H] ${s.title.take(7)}" else "${idx + 1}. ${s.title.take(10)}",
+                            fontSize = 9.sp,
+                            color = fg,
+                            maxLines = 1
+                        )
                     }
                     CrystalFloatingPopup(expanded = thumbContextIdx == idx, onDismissRequest = { thumbContextIdx = null }) {
                         Row(

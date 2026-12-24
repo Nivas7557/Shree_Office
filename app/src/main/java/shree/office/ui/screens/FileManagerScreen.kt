@@ -51,7 +51,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderCopy
@@ -661,7 +661,7 @@ fun FileManagerScreen(
                                                         )
                                                         DropdownMenuItem(
                                                             text = { Text("Move to Folder") },
-                                                            leadingIcon = { Icon(Icons.Default.DriveFileMove, null) },
+                                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null) },
                                                             onClick = { openMenuPath = null; moveTarget = entry }
                                                         )
                                                         DropdownMenuItem(

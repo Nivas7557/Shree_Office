@@ -155,6 +155,24 @@ fun AiOfflineSettingsPanel(
                 )
             }
 
+            // Clearly communicate active offline engine capabilities when native libllama.so is not bundled
+            if (snapshot?.nativeRuntimeAvailable == false) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = slideAccent.copy(alpha = if (crystal.isDark) 0.16f else 0.10f),
+                    border = BorderStroke(0.6.dp, slideAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Built-in Zero-RAM Offline Engine and Local Ollama (LAN) are ready to use right now. CPU/GPU/NNAPI tuning sliders apply only when a native libllama.so build is bundled (dynamic native downloads are disabled for app safety).",
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.sp,
+                        color = colors.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
             val cur = snapshot
             Row(
                 modifier = Modifier.fillMaxWidth(),

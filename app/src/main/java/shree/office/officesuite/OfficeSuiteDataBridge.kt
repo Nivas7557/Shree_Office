@@ -508,7 +508,10 @@ fun SlideDeck.toWsSlides(): List<WsSlideItem> {
             accentHex = accentLong,
             bgHex = bgLong,
             textHex = textLong,
-            transition = wsTrans
+            transition = wsTrans,
+            speakerNotes = page.speakerNotes,
+            isHidden = page.isHidden,
+            showSlideNumber = page.showSlideNumber
         )
     }
 }
@@ -587,7 +590,10 @@ fun SlideDeck.withUpdatedWsSlides(items: List<WsSlideItem>, activeIdx: Int): Sli
         prev.copy(
             elements = els,
             backgroundHex = longToRgbHex(item.bgHex),
-            transition = modelTransition
+            transition = modelTransition,
+            speakerNotes = item.speakerNotes,
+            isHidden = item.isHidden,
+            showSlideNumber = item.showSlideNumber
         )
     }
     return copy(slides = updated, activeSlideIndex = activeIdx.coerceIn(0, (updated.size - 1).coerceAtLeast(0)))

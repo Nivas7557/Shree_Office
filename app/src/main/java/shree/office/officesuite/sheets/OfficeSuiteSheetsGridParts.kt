@@ -534,63 +534,6 @@ private fun WsSheetsRowHeaderCell(
                 }
             }
 
-            // Draggable blue horizontal page break grip in Page Break Preview with live offset preview & exact snap
-            if (isRowBreakEdge && onUpdatePageBreak != null) {
-                var isDraggingHdrRowBreak by remember(r) { mutableStateOf(false) }
-                val latestRowOffs by rememberUpdatedState(rowTopOffsetsDp)
-                val latestVisRows by rememberUpdatedState(visibleRows)
-                val latestOnBreak by rememberUpdatedState(onUpdatePageBreak)
-                val rVisIdx = visibleRowIndexMap[r] ?: 0
-                val latestRVisIdx by rememberUpdatedState(rVisIdx)
-                Box(
-                    modifier = Modifier
-                        .zIndex(if (isDraggingHdrRowBreak) 8f else 2f)
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(16.dp)
-                        .graphicsLayer { translationY = if (isDraggingHdrRowBreak) rowDragAccumPx else 0f }
-                        .pointerInput(r, numRows) {
-                            var localDrag = 0f
-                            detectVerticalDragGestures(
-                                onDragStart = { localDrag = 0f; isDraggingHdrRowBreak = true; rowDragAccumPx = 0f },
-                                onVerticalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    localDrag += dragAmount
-                                    rowDragAccumPx = localDrag
-                                },
-                                onDragEnd = {
-                                    val offs = latestRowOffs
-                                    val vRows = latestVisRows
-                                    val baseY = offs[(latestRVisIdx + 1).coerceIn(1, offs.lastIndex)]
-                                    val dropDp = baseY + (localDrag / density.density)
-                                    var bestVis = 0
-                                    for (vi in vRows.indices) {
-                                        if (vi + 1 < offs.size && dropDp >= (offs[vi] + offs[vi + 1]) / 2f) bestVis = vi
-                                    }
-                                    val target = vRows[bestVis.coerceIn(0, vRows.lastIndex)]
-                                        .coerceIn(0, (numRows - 1).coerceAtLeast(0))
-                                    if (target != r) latestOnBreak?.invoke(true, r, target)
-                                    localDrag = 0f
-                                    isDraggingHdrRowBreak = false
-                                    rowDragAccumPx = 0f
-                                },
-                                onDragCancel = { localDrag = 0f; isDraggingHdrRowBreak = false; rowDragAccumPx = 0f }
-                            )
-                        },
-                    contentAlignment = Alignment.BottomCenter
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (isDraggingHdrRowBreak) 8.dp else 6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Color(0xFF2563EB)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(Modifier.width(12.dp).height(1.5.dp).background(Color.White.copy(alpha = 0.9f), CircleShape))
-                    }
-                }
-            }
         }
 
         if (isContextOpen) {
@@ -707,7 +650,10 @@ internal fun WsSheetsCellsViewport(
     onSetPrintAreaToSelection: (() -> Unit)?,
     onResetPageBreaks: (() -> Unit)?,
     onEscKey: (() -> Unit)?,
-    onTabKey: (() -> Unit)?
+    onTabKey: (() -> Unit)?,
+    viewportWidthDp: Float = 0f,
+    viewportHeightDp: Float = 0f,
+    onDragActiveChange: ((Boolean) -> Unit)? = null
 ) {
     val p = LocalWsPalette.current
     val dottedStroke = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f) }
@@ -803,6 +749,11 @@ internal fun WsSheetsCellsViewport(
 
         WsSheetsCellRangeOverlay(
             normCellRange = normCellRange,
+            hScroll = hScroll,
+            vScroll = vScroll,
+            viewportWidthDp = viewportWidthDp,
+            viewportHeightDp = viewportHeightDp,
+            onDragActiveChange = onDragActiveChange,
             effectiveRowRange = effectiveRowRange,
             effectiveColRange = effectiveColRange,
             selectAll = selectAll,
@@ -913,7 +864,12 @@ internal fun WsSheetsCellsViewport(
                 onToggleFitToOnePage = onToggleFitToOnePage,
                 onSetPrintAreaToSelection = onSetPrintAreaToSelection,
                 onResetPageBreaks = onResetPageBreaks,
-                onOpenPageSetup = { onCellAction("PAGE_SETUP", selectedRow, selectedCol) }
+                onOpenPageSetup = { onCellAction("PAGE_SETUP", selectedRow, selectedCol) },
+                hScroll = hScroll,
+                vScroll = vScroll,
+                viewportWidthDp = viewportWidthDp,
+                viewportHeightDp = viewportHeightDp,
+                onDragActiveChange = onDragActiveChange
             )
         }
     }

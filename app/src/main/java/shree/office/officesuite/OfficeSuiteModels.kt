@@ -383,7 +383,10 @@ data class WsSlideItem(
     val accentHex: Long = 0xFFD24726,
     val bgHex: Long = 0xFFFFFFFF,
     val textHex: Long? = null,
-    val transition: WsSlideTransition = WsSlideTransition.FADE
+    val transition: WsSlideTransition = WsSlideTransition.FADE,
+    val speakerNotes: String = "",
+    val isHidden: Boolean = false,
+    val showSlideNumber: Boolean = true
 )
 
 // Helper for column index -> spreadsheet letter (0 -> A, 25 -> Z, 26 -> AA)

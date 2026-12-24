@@ -343,6 +343,11 @@ internal fun WsWriterLayoutRibbonRow(
                 }
                 if (on("w_lay_breaks")) WsRibbonLargeBtn("Breaks", icon = Icons.Outlined.InsertPageBreak, onClick = { uiState.onInsertBlock(DocBlockType.PAGE_BREAK, ""); uiState.onCommandExecuted() })
                 if (on("w_lay_line_numbers")) WsRibbonLargeBtn("Line\nNumbers", icon = Icons.AutoMirrored.Outlined.Rule, active = setup.showLineNumbers, onClick = { uiState.onToggleLineNumbers(); uiState.onCommandExecuted() })
+                // Direct desktop-style Page Setup, Header/Footer, Border, and Watermark controls on the Layout tab
+                WsRibbonLargeBtn("Page\nBorder", icon = Icons.Outlined.BorderAll, active = setup.showPageBorder, onClick = { uiState.onTogglePageBorder(); uiState.onCommandExecuted() })
+                WsRibbonLargeBtn("Watermark", icon = Icons.Outlined.Palette, active = setup.watermarkText.isNotBlank(), onClick = { uiState.onOpenDialog("WATERMARK"); uiState.onCommandExecuted() })
+                WsRibbonLargeBtn("Header &\nFooter", icon = Icons.Outlined.Description, active = setup.headerText.isNotBlank() || setup.footerText.isNotBlank() || setup.differentFirstPage, onClick = { uiState.onOpenDialog("HEADER_FOOTER"); uiState.onCommandExecuted() })
+                WsRibbonLargeBtn("Page\nSetup", icon = Icons.Outlined.Tune, onClick = { uiState.onOpenDialog("PAGE_SETUP"); uiState.onCommandExecuted() })
             }
             "PARA_LAY" -> WsCollapsibleRibbonGroup("Spacing", expansion.isExpanded("PARA_LAY"), { expansion.toggle("PARA_LAY") }, Icons.Outlined.Tune, p.themeAccent, divAfter) {
                 WsRibbonLargeBtn("Indent &\nSpacing", icon = Icons.Outlined.Tune, onClick = { uiState.onOpenDialog("PARAGRAPH_OPTIONS") })

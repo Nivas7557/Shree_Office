@@ -12,6 +12,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -70,7 +72,10 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import shree.office.engine.FormulaEngine
@@ -948,6 +953,7 @@ private fun WsSheetsGridSection(
             onOffscreenEditingChanged = { bridge.isEditingCellOffscreen = it },
             scrollToSelectedSignal = bridge.scrollToSelectedSignal,
             onScrollBottomChromeVisibleChanged = { visible -> bridge.bottomChromeVisible = visible },
+            onDragActiveChange = { dragging -> bridge.isSheetDragging = dragging },
             onMutatePageSetup = { transform -> bridge.mutatePageSetup(transform) },
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
@@ -1414,7 +1420,61 @@ private fun WsSheetsSelectionBarSection(bridge: WsSheetsHostBridge) {
 @Composable
 private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
     val sheets = bridge.sheets
-    val showSheetTabs = bridge.isImeOpen || bridge.viewMode != WsSheetViewMode.NORMAL || bridge.bottomChromeVisible
+    val p = bridge.palette
+    // Roll down bottom tabs in ALL view modes (including Page Break View) whenever user collapses
+    // the dock or actively drags cell ranges, Smart Auto-Fill, internal breaks, or print area edges.
+    val showSheetTabs = !bridge.isSheetDragging && (bridge.isImeOpen || bridge.bottomChromeVisible)
+    val showStatusBar = !bridge.isSheetDragging || bridge.isImeOpen
+
+    // Single thick ribbon-style roll-down toggle strip: tap or swipe down/up to collapse/expand bottom deck
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(20.dp)
+            .background(p.inputBg.copy(alpha = 0.94f))
+            .border(width = 0.5.dp, color = p.inputBorder.copy(alpha = 0.72f))
+            .testTag("bottom_dock_rolldown_handle")
+            .semantics {
+                contentDescription = if (bridge.bottomChromeVisible) {
+                    "Collapse bottom toolbar"
+                } else {
+                    "Expand bottom toolbar"
+                }
+            }
+            .clickable { bridge.bottomChromeVisible = !bridge.bottomChromeVisible }
+            .pointerInput(Unit) {
+                var accumulatedDrag = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { accumulatedDrag = 0f },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        accumulatedDrag += dragAmount
+                        if (accumulatedDrag > 18f && bridge.bottomChromeVisible) {
+                            bridge.bottomChromeVisible = false
+                            accumulatedDrag = 0f
+                        } else if (accumulatedDrag < -18f && !bridge.bottomChromeVisible) {
+                            bridge.bottomChromeVisible = true
+                            accumulatedDrag = 0f
+                        }
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(if (bridge.isSheetDragging) 56.dp else 44.dp)
+                .height(4.5.dp)
+                .clip(RoundedCornerShape(50))
+                .background(
+                    if (bridge.isSheetDragging || !bridge.bottomChromeVisible) {
+                        p.themeAccent.copy(alpha = 0.85f)
+                    } else {
+                        p.textSecondary.copy(alpha = 0.55f)
+                    }
+                )
+        )
+    }
 
     androidx.compose.animation.AnimatedVisibility(
         visible = showSheetTabs,
@@ -1515,43 +1575,50 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
         }
     }
 
-    WsStatusBar(
-        statusText = liveStatus,
-        viewMode = bridge.viewMode,
-        zoomPercent = bridge.zoomPercent,
-        onSetViewMode = bridge.onSetViewMode,
-        onZoomChange = bridge.onSetZoomPercent,
-        showEditKeys = sheetsShowEditKeys,
-        onEscKey = bridge.onPerformEscKey,
-        onTabKey = bridge.onPerformTabKey,
-        showModifierKeys = true,
-        altActive = bridge.stickyAlt,
-        onToggleAlt = bridge.onToggleStickyAlt,
-        showImeActions = bridge.isImeOpen,
-        canUndo = bridge.canUndo,
-        canRedo = bridge.canRedo,
-        onUndo = bridge.onUndoAction,
-        onRedo = bridge.onRedoAction,
-        onSearch = bridge.onSearchAction,
-        openTabsCount = bridge.openTabsCount,
-        onOpenTabsDrawer = bridge.onOpenTabsDrawer,
-        isBottomChromeHidden = !showSheetTabs,
-        onRevealBottomChrome = { bridge.bottomChromeVisible = true },
-        showKeyboardToggle = isSingleCellActive,
-        isKeyboardOpen = bridge.isImeOpen,
-        onToggleKeyboard = {
-            if (bridge.isImeOpen) {
-                bridge.keyboard?.hide()
-                bridge.focusManager.clearFocus()
-            } else if (bridge.onGuardEditable()) {
-                bridge.editingTargetRow = bridge.selectedRow
-                bridge.editingTargetCol = bridge.selectedCol
-                bridge.onSetIsFormulaBarFocused(false)
-                bridge.onSetIsInlineEditing(true)
-                bridge.keyboard?.show()
+    // Smoothly roll down status bar as well during active drag so 2D edge auto-scrolling has max vertical room
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showStatusBar,
+        enter = androidx.compose.animation.expandVertically(tween(190, easing = MotionTokens.FluidDecelEasing)) + fadeIn(tween(160)),
+        exit = androidx.compose.animation.shrinkVertically(tween(165, easing = MotionTokens.FluidExitEasing)) + fadeOut(tween(130))
+    ) {
+        WsStatusBar(
+            statusText = liveStatus,
+            viewMode = bridge.viewMode,
+            zoomPercent = bridge.zoomPercent,
+            onSetViewMode = bridge.onSetViewMode,
+            onZoomChange = bridge.onSetZoomPercent,
+            showEditKeys = sheetsShowEditKeys,
+            onEscKey = bridge.onPerformEscKey,
+            onTabKey = bridge.onPerformTabKey,
+            showModifierKeys = true,
+            altActive = bridge.stickyAlt,
+            onToggleAlt = bridge.onToggleStickyAlt,
+            showImeActions = bridge.isImeOpen,
+            canUndo = bridge.canUndo,
+            canRedo = bridge.canRedo,
+            onUndo = bridge.onUndoAction,
+            onRedo = bridge.onRedoAction,
+            onSearch = bridge.onSearchAction,
+            openTabsCount = bridge.openTabsCount,
+            onOpenTabsDrawer = bridge.onOpenTabsDrawer,
+            isBottomChromeHidden = !showSheetTabs,
+            onRevealBottomChrome = { bridge.bottomChromeVisible = true },
+            showKeyboardToggle = isSingleCellActive,
+            isKeyboardOpen = bridge.isImeOpen,
+            onToggleKeyboard = {
+                if (bridge.isImeOpen) {
+                    bridge.keyboard?.hide()
+                    bridge.focusManager.clearFocus()
+                } else if (bridge.onGuardEditable()) {
+                    bridge.editingTargetRow = bridge.selectedRow
+                    bridge.editingTargetCol = bridge.selectedCol
+                    bridge.onSetIsFormulaBarFocused(false)
+                    bridge.onSetIsInlineEditing(true)
+                    bridge.keyboard?.show()
+                }
             }
-        }
-    )
+        )
+    }
 }
 
 // Translucent desktop Alt KeyTips chord bar above WsStatusBar (tap chip or type Alt letter on soft/hardware keyboard)

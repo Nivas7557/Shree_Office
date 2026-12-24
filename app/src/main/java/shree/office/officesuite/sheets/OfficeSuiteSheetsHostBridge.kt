@@ -184,6 +184,8 @@ internal class WsSheetsHostBridge(
     var scrollToSelectedSignal by mutableIntStateOf(0)
     var smartAutofillSuggestion by mutableStateOf<SmartAutofillSuggestion?>(null)
     var bottomChromeVisible by mutableStateOf(true)
+    // True while user drags cell range, auto-fill handle, page break line, or print area border
+    var isSheetDragging by mutableStateOf(false)
 
     // Incremental DAG formula evaluation state updated strictly on sheet content changes
     val incrementalEvaluator = WsIncrementalFormulaEvaluator()

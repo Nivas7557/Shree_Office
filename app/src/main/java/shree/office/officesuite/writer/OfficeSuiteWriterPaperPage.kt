@@ -310,9 +310,19 @@ private fun WsPageRowsContent(
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy((10f * layout.scale).dp)
+                    horizontalArrangement = Arrangement.spacedBy((8f * layout.scale).dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    visualRow.forEach { (blkIdx, blk) ->
+                    visualRow.forEachIndexed { colPos, (blkIdx, blk) ->
+                        // Draw subtle vertical column rule ("Line between") between multi-column entries
+                        if (colPos > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .width(0.7.dp)
+                                    .heightIn(min = (24f * layout.scale).dp)
+                                    .background(layout.paperMuted.copy(alpha = 0.25f))
+                            )
+                        }
                         WsEditableDocBlock(
                             block = blk,
                             blockIndex = blkIdx,

@@ -1021,7 +1021,7 @@ class OfficeRepository(private val context: Context) {
                     // Check file signature: OOXML ZIP starts with 'PK', while legacy binary .doc starts with OLE2 D0 CF 11 E0.
                     val bytes = input.readBytes()
                     val doc = if (isOle2CompoundFile(bytes)) {
-                        extractLegacyOle2DocFallback(bytes, rawName)
+                        shree.office.engine.LegacyOle2Reader.parseDoc(bytes, rawName)
                     } else {
                         try {
                             val mediaCache = File(context.cacheDir, "docx_media")
@@ -1035,20 +1035,10 @@ class OfficeRepository(private val context: Context) {
                     entry
                 }
                 "xlsx", "xls" -> {
-                    // Guard against feeding legacy binary OLE2 .xls streams into OOXML ZIP parser.
+                    // Route legacy binary OLE2 .xls workbooks through pure-Kotlin BIFF8 parser.
                     val bytes = input.readBytes()
                     val wb = if (isOle2CompoundFile(bytes)) {
-                        SheetWorkbook(
-                            sheets = listOf(
-                                Worksheet(
-                                    name = "Import Notice",
-                                    cells = mapOf(
-                                        "A1" to SheetCell(rawValue = "Legacy binary .xls format detected ($rawName)."),
-                                        "A2" to SheetCell(rawValue = "Re-save as .xlsx or .csv in Excel/LibreOffice to preserve full formulas and formatting.")
-                                    )
-                                )
-                            )
-                        )
+                        shree.office.engine.LegacyOle2Reader.parseXls(bytes, rawName)
                     } else {
                         try {
                             OoxmlEngine.importXlsx(ByteArrayInputStream(bytes))
@@ -1067,32 +1057,10 @@ class OfficeRepository(private val context: Context) {
                     entry
                 }
                 "pptx", "ppt" -> {
-                    // Guard against feeding legacy binary OLE2 .ppt streams into OOXML ZIP parser.
+                    // Route legacy binary OLE2 .ppt decks through pure-Kotlin PowerPoint binary parser.
                     val bytes = input.readBytes()
                     val deck = if (isOle2CompoundFile(bytes)) {
-                        SlideDeck(
-                            slides = listOf(
-                                SlidePage(
-                                    elements = listOf(
-                                        SlideElement(
-                                            kind = SlideElementKind.TEXT,
-                                            y = 0.18f,
-                                            height = 0.18f,
-                                            fontSizeSp = 28f,
-                                            bold = true,
-                                            text = baseTitle
-                                        ),
-                                        SlideElement(
-                                            kind = SlideElementKind.TEXT,
-                                            y = 0.42f,
-                                            height = 0.30f,
-                                            fontSizeSp = 16f,
-                                            text = "Legacy binary .ppt format detected ($rawName).\nPlease convert or Save As .pptx to edit full layouts and media."
-                                        )
-                                    )
-                                )
-                            )
-                        )
+                        shree.office.engine.LegacyOle2Reader.parsePpt(bytes, rawName, baseTitle)
                     } else {
                         try {
                             OoxmlEngine.importPptx(ByteArrayInputStream(bytes))
