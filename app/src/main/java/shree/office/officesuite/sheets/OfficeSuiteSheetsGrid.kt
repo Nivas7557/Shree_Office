@@ -184,7 +184,9 @@ import shree.office.ui.components.renderNodeScrollLayer
 import shree.office.ui.components.springPressScale
 import shree.office.ui.theme.LocalCrystalTheme
 import shree.office.ui.theme.SrinivasSignatureWatermark
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -275,6 +277,7 @@ fun WsSheetsGrid(
     onOffscreenEditingChanged: ((Boolean) -> Unit)? = null,
     scrollToSelectedSignal: Int = 0,
     onScrollBottomChromeVisibleChanged: ((Boolean) -> Unit)? = null,
+    onScrollBottomChromeScrub: ((fraction: Float, isScrubbing: Boolean, settledVisible: Boolean?) -> Unit)? = null,
     onDragActiveChange: ((Boolean) -> Unit)? = null,
     onMutatePageSetup: (((WsPageSetup) -> WsPageSetup) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -305,32 +308,83 @@ fun WsSheetsGrid(
     val vScroll = rememberScrollState()
     val livePoints = remember { mutableStateListOf<Offset>() }
 
-    // Scroll-direction tracker with hysteresis so normal scrolling auto-hides/shows bottom tabs smoothly without jitter
+    // English: 1:1 scroll-linked relative deck collapse: scrolling down rolls the deck away progressively,
+    // reversing up immediately rolls it back in parallel with the finger, and stopping settles smoothly.
+    // Driven strictly by vScroll.value deltas so dispatchRawDelta 2D pan, fling, and auto-scroll all work identically.
     val latestOnBottomChromeChanged by rememberUpdatedState(onScrollBottomChromeVisibleChanged)
-    LaunchedEffect(vScroll, viewMode) {
+    val latestOnBottomChromeScrub by rememberUpdatedState(onScrollBottomChromeScrub)
+    LaunchedEffect(vScroll, viewMode, density) {
         if (viewMode != WsSheetViewMode.NORMAL) {
+            latestOnBottomChromeScrub?.invoke(1f, false, true)
             latestOnBottomChromeChanged?.invoke(true)
             return@LaunchedEffect
         }
+        val travelPx = with(density) { 156.dp.toPx() }.coerceAtLeast(180f)
         var lastScrollY = vScroll.value
+        var lastMaxY = vScroll.maxValue
+        var curFraction = 1f
+        var lastDir = 1 // +1 opening, -1 closing
         var lastVisible = true
-        snapshotFlow { vScroll.value }
+        var settleJob: Job? = null
+
+        snapshotFlow { vScroll.value to vScroll.maxValue }
             .distinctUntilChanged()
-            .collect { curY ->
-                val delta = curY - lastScrollY
-                // English: Wider scroll hysteresis prevents micro-wobbles from bouncing the bottom deck during drags or slow scrolls.
-                val nextVisible = when {
-                    curY <= 28 -> true
-                    delta >= 42 -> false
-                    delta <= -28 -> true
-                    else -> lastVisible
+            .collect { (curY, curMaxY) ->
+                // English: Guard against layout-resize feedback loop when bottom deck shrinks near maxValue.
+                if (curMaxY < lastMaxY) {
+                    lastScrollY = (lastScrollY + (curMaxY - lastMaxY)).coerceAtLeast(0)
                 }
-                if (nextVisible != lastVisible) {
-                    lastVisible = nextVisible
-                    latestOnBottomChromeChanged?.invoke(nextVisible)
-                }
-                if (abs(delta) >= 18 || curY <= 28) {
-                    lastScrollY = curY
+                val dy = curY - lastScrollY
+                lastScrollY = curY
+                lastMaxY = curMaxY
+
+                val scrubCb = latestOnBottomChromeScrub
+                if (scrubCb != null) {
+                    if (curY <= 16) {
+                        settleJob?.cancel()
+                        if (curFraction < 0.999f || !lastVisible) {
+                            curFraction = 1f
+                            lastVisible = true
+                            lastDir = 1
+                            scrubCb(1f, false, true)
+                        }
+                    } else if (dy != 0) {
+                        val nextFrac = (curFraction - dy / travelPx).coerceIn(0f, 1f)
+                        lastDir = if (dy > 0) -1 else 1
+                        if (abs(nextFrac - curFraction) > 0.002f) {
+                            curFraction = nextFrac
+                            lastVisible = curFraction >= 0.5f
+                            scrubCb(curFraction, true, null)
+                        }
+                        // English: Once scroll deltas pause for 180ms, gently settle any partially rolled deck with spring physics.
+                        settleJob?.cancel()
+                        val frozenFrac = curFraction
+                        val frozenDir = lastDir
+                        settleJob = launch {
+                            delay(180L)
+                            val settleOpen = when {
+                                frozenFrac <= 0.08f -> false
+                                frozenFrac >= 0.92f -> true
+                                frozenDir < 0 && frozenFrac < 0.72f -> false
+                                frozenDir > 0 && frozenFrac > 0.28f -> true
+                                else -> frozenFrac >= 0.5f
+                            }
+                            curFraction = if (settleOpen) 1f else 0f
+                            lastVisible = settleOpen
+                            latestOnBottomChromeScrub?.invoke(curFraction, false, settleOpen)
+                        }
+                    }
+                } else {
+                    val nextVisible = when {
+                        curY <= 28 -> true
+                        dy >= 42 -> false
+                        dy <= -28 -> true
+                        else -> lastVisible
+                    }
+                    if (nextVisible != lastVisible) {
+                        lastVisible = nextVisible
+                        latestOnBottomChromeChanged?.invoke(nextVisible)
+                    }
                 }
             }
     }

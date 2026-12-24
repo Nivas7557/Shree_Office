@@ -37,6 +37,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -184,6 +185,16 @@ internal class WsSheetsHostBridge(
     var scrollToSelectedSignal by mutableIntStateOf(0)
     var smartAutofillSuggestion by mutableStateOf<SmartAutofillSuggestion?>(null)
     var bottomChromeVisible by mutableStateOf(true)
+    // English: Continuous 0f..1f bottom deck visibility (1f = expanded, 0f = hidden) driven 1:1 by grid scroll.
+    var bottomChromeFraction by mutableFloatStateOf(1f)
+    var isBottomChromeScrubbing by mutableStateOf(false)
+
+    // English: Programmatically expand/collapse the bottom deck with spring settle instead of active scroll scrubbing.
+    fun setBottomChromeExpanded(expanded: Boolean) {
+        isBottomChromeScrubbing = false
+        bottomChromeVisible = expanded
+        bottomChromeFraction = if (expanded) 1f else 0f
+    }
     // True while user drags cell range, auto-fill handle, page break line, or print area border
     var isSheetDragging by mutableStateOf(false)
 
@@ -552,7 +563,7 @@ internal class WsSheetsHostBridge(
         selectAll = false
         customStatusMsg = null
         if (!isInlineEditing && !isFormulaBarFocused && viewMode == WsSheetViewMode.NORMAL) {
-            bottomChromeVisible = true
+            setBottomChromeExpanded(true)
         }
         val targetKey = wsCellKey(nextR, nextC)
         val paintStyle = sheetFormatPainterStyle
@@ -1171,7 +1182,7 @@ internal class WsSheetsHostBridge(
     }
     val onSetSheetFormatPainterStyle: (WsCellStyle?) -> Unit = { sheetFormatPainterStyle = it }
     val onSetActiveDrawTool: (WsDrawTool) -> Unit = { activeDrawTool = it }
-    val onSetViewMode: (WsSheetViewMode) -> Unit = { viewMode = it; if (it != WsSheetViewMode.NORMAL) bottomChromeVisible = true }
+    val onSetViewMode: (WsSheetViewMode) -> Unit = { viewMode = it; if (it != WsSheetViewMode.NORMAL) setBottomChromeExpanded(true) }
     val onSetZoomPercent: (Int) -> Unit = { zoomPercent = it }
     val onSetShowFormulas: (Boolean) -> Unit = { showFormulas = it }
     val onSetTracePrecedents: (Set<String>) -> Unit = { tracePrecedents = it }

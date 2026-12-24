@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
@@ -84,6 +86,7 @@ import shree.office.model.RibbonDockPosition
 import shree.office.model.SheetWorkbook
 import shree.office.model.SuiteRibbonConfig
 import shree.office.engine.PrintEngine
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -965,7 +968,14 @@ private fun WsSheetsGridSection(
             },
             onOffscreenEditingChanged = { bridge.isEditingCellOffscreen = it },
             scrollToSelectedSignal = bridge.scrollToSelectedSignal,
-            onScrollBottomChromeVisibleChanged = { visible -> bridge.bottomChromeVisible = visible },
+            onScrollBottomChromeVisibleChanged = { visible -> bridge.setBottomChromeExpanded(visible) },
+            onScrollBottomChromeScrub = { frac, scrubbing, settledVisible ->
+                bridge.isBottomChromeScrubbing = scrubbing
+                bridge.bottomChromeFraction = frac
+                if (settledVisible != null) {
+                    bridge.bottomChromeVisible = settledVisible
+                }
+            },
             onDragActiveChange = { dragging -> bridge.isSheetDragging = dragging },
             onMutatePageSetup = { transform -> bridge.mutatePageSetup(transform) },
                     modifier = Modifier.weight(1f).fillMaxWidth()
@@ -1437,26 +1447,42 @@ private val WsRollDeckSpringSpec = spring<Float>(
     visibilityThreshold = 0.001f
 )
 
-// English: Smooth height-clipped roll-down/roll-up container with zero alpha ghosting and no unmount/recompose hitch.
+// English: Smooth height-clipped roll-down/roll-up container with zero alpha ghosting,
+// supporting both 1:1 scroll-linked scrubbing (zero lag) and velocity-preserving spring settle.
 @Composable
 internal fun WsSmoothRollDownDeck(
     expanded: Boolean,
     modifier: Modifier = Modifier,
+    isScrubbing: Boolean = false,
+    scrubFraction: (() -> Float)? = null,
     content: @Composable () -> Unit
 ) {
-    val progressState = animateFloatAsState(
-        targetValue = if (expanded) 1f else 0f,
-        animationSpec = WsRollDeckSpringSpec,
-        label = "ws_smooth_rolldown_progress"
-    )
+    val anim = remember { Animatable(if (expanded) 1f else 0f) }
+    val latestScrubFraction = androidx.compose.runtime.rememberUpdatedState(scrubFraction)
+    LaunchedEffect(isScrubbing, expanded) {
+        val reader = latestScrubFraction.value
+        if (isScrubbing && reader != null) {
+            snapshotFlow { (latestScrubFraction.value?.invoke() ?: if (expanded) 1f else 0f).coerceIn(0f, 1f) }
+                .collect { target ->
+                    anim.snapTo(target)
+                }
+        } else {
+            val target = if (expanded) 1f else 0f
+            if (kotlin.math.abs(anim.value - target) > 0.001f) {
+                anim.animateTo(target, WsRollDeckSpringSpec)
+            } else {
+                anim.snapTo(target)
+            }
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clipToBounds()
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints.copy(minHeight = 0))
-                // English: Reading progressState.value solely inside layout phase avoids recomposing deck children on every frame.
-                val clamped = progressState.value.coerceIn(0f, 1f)
+                // English: Reading anim.value solely inside layout phase avoids recomposing deck children on every frame.
+                val clamped = anim.value.coerceIn(0f, 1f)
                 val visibleHeight = (placeable.height * clamped).roundToInt().coerceIn(0, placeable.height)
                 layout(placeable.width, visibleHeight) {
                     // English: Skip placement at 0 height so collapsed bars take no taps/draws while staying warm for fluid reveal.
@@ -1480,7 +1506,8 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
     val p = bridge.palette
     // English: Keep sheet tabs and the sleek pull handle ALWAYS visible; only roll down/up the deck below the sheet tabs.
     val isBottomDeckExpanded = bridge.isImeOpen || bridge.bottomChromeVisible
-    val chevronRotation by animateFloatAsState(
+    val isBottomDeckScrubbing = !bridge.isImeOpen && bridge.isBottomChromeScrubbing
+    val idleChevronRotation by animateFloatAsState(
         targetValue = if (isBottomDeckExpanded) 0f else 180f,
         animationSpec = WsRollDeckSpringSpec,
         label = "ws_bottom_handle_chevron"
@@ -1497,7 +1524,7 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
             .semantics {
                 contentDescription = if (bridge.bottomChromeVisible) "Collapse bottom deck" else "Expand bottom deck"
             }
-            .clickable { bridge.bottomChromeVisible = !bridge.bottomChromeVisible }
+            .clickable { bridge.setBottomChromeExpanded(!bridge.bottomChromeVisible) }
             .pointerInput(Unit) {
                 var accumulatedDrag = 0f
                 detectVerticalDragGestures(
@@ -1506,10 +1533,10 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
                         change.consume()
                         accumulatedDrag += dragAmount
                         if (accumulatedDrag > 12f && bridge.bottomChromeVisible) {
-                            bridge.bottomChromeVisible = false
+                            bridge.setBottomChromeExpanded(false)
                             accumulatedDrag = 0f
                         } else if (accumulatedDrag < -12f && !bridge.bottomChromeVisible) {
-                            bridge.bottomChromeVisible = true
+                            bridge.setBottomChromeExpanded(true)
                             accumulatedDrag = 0f
                         }
                     }
@@ -1537,7 +1564,14 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
                 tint = if (!bridge.bottomChromeVisible) p.themeAccent else p.textSecondary.copy(alpha = 0.72f),
                 modifier = Modifier
                     .size(13.dp)
-                    .graphicsLayer { rotationZ = chevronRotation }
+                    .graphicsLayer {
+                        // English: Reading bottomChromeFraction inside graphicsLayer avoids recomposing the entire tab strip per scroll frame.
+                        rotationZ = if (isBottomDeckScrubbing) {
+                            (1f - bridge.bottomChromeFraction.coerceIn(0f, 1f)) * 180f
+                        } else {
+                            idleChevronRotation
+                        }
+                    }
             )
         }
     }
@@ -1595,8 +1629,12 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
         }
     )
 
-    // English: Roll down/up only the status bar & Alt shortcut deck smoothly beneath the Sheet Tabs without alpha ghosting.
-    WsSmoothRollDownDeck(expanded = isBottomDeckExpanded) {
+    // English: Roll down/up only the status bar & Alt shortcut deck smoothly beneath the Sheet Tabs in 1:1 sync with scroll.
+    WsSmoothRollDownDeck(
+        expanded = isBottomDeckExpanded,
+        isScrubbing = isBottomDeckScrubbing,
+        scrubFraction = { bridge.bottomChromeFraction }
+    ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             WsSmoothRollDownDeck(expanded = bridge.stickyAlt) {
                 WsDesktopShortcutStrip(bridge = bridge)
@@ -1655,7 +1693,7 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
                 openTabsCount = bridge.openTabsCount,
                 onOpenTabsDrawer = bridge.onOpenTabsDrawer,
                 isBottomChromeHidden = !bridge.bottomChromeVisible,
-                onRevealBottomChrome = { bridge.bottomChromeVisible = true },
+                onRevealBottomChrome = { bridge.setBottomChromeExpanded(true) },
                 showKeyboardToggle = isSingleCellActive,
                 isKeyboardOpen = bridge.isImeOpen,
                 onToggleKeyboard = {

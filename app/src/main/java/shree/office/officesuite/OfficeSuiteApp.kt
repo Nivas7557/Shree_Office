@@ -629,12 +629,17 @@ fun OfficeSuiteEditorHost(
                 }
 
                 // Allow bottom chrome to roll down smoothly in all sheet views (including Page Break View)
-                // governed stably by bottomChromeVisible without micro-drag layout jitter.
+                // in exact 1:1 lockstep with grid scrolling.
                 val bottomTabsVisible = activeSuite != WsSuiteApp.SHEETS || sheetsBridge.bottomChromeVisible
+                val bottomTabsScrubbing = activeSuite == WsSuiteApp.SHEETS && !isImeOpen && sheetsBridge.isBottomChromeScrubbing
 
                 val bottomPanelConfig = LocalBottomPanelConfig.current
                 // English: Unify Quick Access Bar and Open Tabs Bar into one smooth roll-down/roll-up deck matching Sheets status deck (zero alpha ghosting).
-                WsSmoothRollDownDeck(expanded = !isImeOpen && bottomTabsVisible) {
+                WsSmoothRollDownDeck(
+                    expanded = !isImeOpen && bottomTabsVisible,
+                    isScrubbing = bottomTabsScrubbing,
+                    scrubFraction = if (activeSuite == WsSuiteApp.SHEETS) ({ sheetsBridge.bottomChromeFraction }) else null
+                ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (activeSuite != WsSuiteApp.PDF && bottomPanelConfig.showQatBar) {
                             WsQuickAccessBar(

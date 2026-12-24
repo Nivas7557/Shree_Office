@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -72,6 +73,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Margin
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -131,9 +133,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
@@ -359,7 +363,98 @@ private fun WsThumbBarChip(label: String, textColor: Color, bg: Color, onClick: 
 
 
 
-// Glossy theme-synced Sheet Tabs Strip with Color Swatches, Reorder, Rename, Duplicate, Delete & Jump List!
+// Shared compact sheet operations popup content (color dot, reorder, rename, duplicate, delete)
+@Composable
+private fun WsSheetOperationsMenuContent(
+    sheet: WsSheetData,
+    idx: Int,
+    sheetCount: Int,
+    onSetTabColor: (Long?) -> Unit,
+    onMove: (Int) -> Unit,
+    onRename: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+    headerBackLabel: String? = null,
+    onBack: (() -> Unit)? = null
+) {
+    val p = LocalWsPalette.current
+    if (headerBackLabel != null && onBack != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                contentDescription = headerBackLabel,
+                tint = p.themeAccent,
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .clickable(onClick = onBack)
+            )
+            Text(
+                text = sheet.name,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = p.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+    }
+    // Tab accent color dot row
+    Row(
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        listOf<Long?>(null, 0xFF107C41L, 0xFF2563EBL, 0xFFEA580CL, 0xFF7C3AEDL, 0xFFE11D48L).forEach { hex ->
+            val col = hex?.let { Color(it) } ?: p.textMuted
+            val sel = sheet.tabColorHex == hex
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(if (hex == null) p.inputBg else col)
+                    .border(if (sel) 2.dp else 0.8.dp, if (sel) p.textPrimary else p.strongDivider, CircleShape)
+                    .clickable { onSetTabColor(hex); onDismiss() },
+                contentAlignment = Alignment.Center
+            ) {
+                if (hex == null) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(p.textMuted))
+                }
+            }
+        }
+    }
+    HorizontalDivider(color = p.divider, thickness = 0.6.dp)
+    if (sheetCount > 1) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (idx > 0) {
+                WsThumbBarChip("◀ Move", p.textPrimary, p.inputBg) { onMove(idx - 1); onDismiss() }
+            }
+            if (idx < sheetCount - 1) {
+                WsThumbBarChip("Move ▶", p.textPrimary, p.inputBg) { onMove(idx + 1); onDismiss() }
+            }
+        }
+    }
+    WsMenuItem("Rename", { onRename(); onDismiss() })
+    WsMenuItem("Duplicate", { onDuplicate(); onDismiss() })
+    if (sheetCount > 1) {
+        WsMenuItem("Delete Sheet", { onDelete(); onDismiss() })
+    }
+}
+
+// Glossy theme-synced Sheet Tabs Strip with compact nav controls, 1/3-width capped tabs,
+// Color Swatches, Reorder, Rename, Duplicate, Delete & long-press enabled All Sheets Jump List!
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WsSheetTabStrip(
@@ -374,160 +469,280 @@ fun WsSheetTabStrip(
     onMoveSheet: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val p = LocalWsPalette.current
+    val haptics = LocalHapticFeedback.current
     val barScale = LocalBottomBarSizePreset.current.scale
     val panelConfig = LocalBottomPanelConfig.current
     val iconScale = panelConfig.effectiveIconScale(barScale)
     var showSheetList by remember { mutableStateOf(false) }
+    var listContextIdx by remember { mutableStateOf<Int?>(null) }
     var tabContextIdx by remember { mutableStateOf<Int?>(null) }
 
     HorizontalDivider(thickness = 0.7.dp, color = p.divider)
-    Row(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .height((34f * barScale).dp)
             .background(p.chromeBrush)
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box {
-            Icon(
-                Icons.AutoMirrored.Outlined.FormatListBulleted,
-                contentDescription = "All sheets",
-                tint = p.textMuted,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size((18f * iconScale).coerceIn(14f, 25f).dp)
-                    .clickable { showSheetList = true }
-                    .padding(end = 2.dp)
-            )
-            CrystalFloatingPopup(expanded = showSheetList, onDismissRequest = { showSheetList = false }) {
-                sheets.forEachIndexed { idx, s ->
-                    WsMenuItem(s.name, { onSelectSheet(idx); showSheetList = false }, selected = idx == activeIndex)
-                }
-            }
-        }
-        Spacer(Modifier.width(4.dp))
-        Icon(
-            Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-            contentDescription = "Previous sheet",
-            tint = p.textMuted,
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .size((17f * iconScale).coerceIn(14f, 24f).dp)
-                .clickable { if (activeIndex > 0) onSelectSheet(activeIndex - 1) }
-        )
-        Icon(
-            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-            contentDescription = "Next sheet",
-            tint = p.textMuted,
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .size((17f * iconScale).coerceIn(14f, 24f).dp)
-                .clickable { if (activeIndex < sheets.lastIndex) onSelectSheet(activeIndex + 1) }
-        )
-        Spacer(Modifier.width(4.dp))
+        // English: Cap each sheet tab name to ~1/3rd of the strip width so long names ellipsize and multiple tabs stay visible.
+        val maxTabNameWidth = (maxWidth * 0.33f).coerceIn(82.dp, 168.dp)
+        val navBtnW = (26f * iconScale).coerceIn(24f, 32f).dp
+        val navIconDp = (17f * iconScale).coerceIn(14f, 22f).dp
+
         Row(
-            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.Bottom
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            sheets.forEachIndexed { idx, s ->
-                val active = idx == activeIndex
-                val customTabCol = s.tabColorHex?.let { Color(it) }
-                val indicatorCol = customTabCol ?: p.themeAccent
-                Box {
-                    Column(
-                        modifier = Modifier
-                            .height((32f * barScale).dp)
-                            .background(if (active) p.surfaceBg else Color.Transparent)
-                            .combinedClickable(
-                                onClick = { onSelectSheet(idx) },
-                                onLongClick = { tabContextIdx = idx }
-                            )
-                            .padding(horizontal = 14.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (customTabCol != null) {
-                                Box(Modifier.size(6.dp).clip(CircleShape).background(customTabCol))
-                            }
-                            Text(
-                                text = s.name,
-                                fontSize = 12.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (active) indicatorCol else p.textSecondary
-                            )
+            // English: Compact navigation cluster (≡, <, >) avoids the bloated 48dp horizontal gaps between icons.
+            Box {
+                Box(
+                    modifier = Modifier
+                        .width(navBtnW)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            listContextIdx = null
+                            showSheetList = true
                         }
-                        Box(
-                            modifier = Modifier
-                                .width(42.dp)
-                                .height(2.2.dp)
-                                .background(
-                                    when {
-                                        active -> indicatorCol
-                                        customTabCol != null -> customTabCol.copy(alpha = 0.55f)
-                                        else -> Color.Transparent
-                                    }
-                                )
-                        )
+                        .testTag("sheet_tabs_all_btn"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Outlined.FormatListBulleted,
+                        contentDescription = "All sheets",
+                        tint = p.textSecondary,
+                        modifier = Modifier.size(navIconDp)
+                    )
+                }
+                CrystalFloatingPopup(
+                    expanded = showSheetList,
+                    onDismissRequest = {
+                        showSheetList = false
+                        listContextIdx = null
                     }
-                    CrystalFloatingPopup(expanded = tabContextIdx == idx, onDismissRequest = { tabContextIdx = null }) {
-                        // Tab accent color dot row
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf<Long?>(null, 0xFF107C41L, 0xFF2563EBL, 0xFFEA580CL, 0xFF7C3AEDL, 0xFFE11D48L).forEach { hex ->
-                                val col = hex?.let { Color(it) } ?: p.textMuted
-                                val sel = s.tabColorHex == hex
-                                Box(
+                ) {
+                    val opsIdx = listContextIdx?.takeIf { it in sheets.indices }
+                    if (opsIdx != null) {
+                        val target = sheets[opsIdx]
+                        Box(modifier = Modifier.widthIn(min = 190.dp, max = 270.dp)) {
+                            Column {
+                                WsSheetOperationsMenuContent(
+                                    sheet = target,
+                                    idx = opsIdx,
+                                    sheetCount = sheets.size,
+                                    onSetTabColor = { hex -> onSetSheetTabColor(opsIdx, hex) },
+                                    onMove = { toIdx -> onMoveSheet(opsIdx, toIdx) },
+                                    onRename = { onRenameSheet(opsIdx) },
+                                    onDuplicate = { onDuplicateSheet(opsIdx) },
+                                    onDelete = { onDeleteSheet(opsIdx) },
+                                    onDismiss = {
+                                        listContextIdx = null
+                                        showSheetList = false
+                                    },
+                                    headerBackLabel = "Back to all sheets",
+                                    onBack = { listContextIdx = null }
+                                )
+                            }
+                        }
+                    } else {
+                        Column(modifier = Modifier.widthIn(min = 185.dp, max = 270.dp)) {
+                            sheets.forEachIndexed { idx, s ->
+                                val isActive = idx == activeIndex
+                                val tabCol = s.tabColorHex?.let { Color(it) }
+                                val rowTint = tabCol ?: p.themeAccent
+                                // English: Tap opens the sheet; long-press (or trailing ⋮) opens sheet operations directly inside the overlay.
+                                Row(
                                     modifier = Modifier
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .background(if (hex == null) p.inputBg else col)
-                                        .border(if (sel) 2.dp else 0.8.dp, if (sel) p.textPrimary else p.strongDivider, CircleShape)
-                                        .clickable { onSetSheetTabColor(idx, hex); tabContextIdx = null },
-                                    contentAlignment = Alignment.Center
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isActive) rowTint.copy(alpha = 0.14f) else Color.Transparent)
+                                        .combinedClickable(
+                                            onClick = {
+                                                onSelectSheet(idx)
+                                                showSheetList = false
+                                                listContextIdx = null
+                                            },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                listContextIdx = idx
+                                            }
+                                        )
+                                        .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    if (hex == null) {
-                                        Box(Modifier.size(6.dp).clip(CircleShape).background(p.textMuted))
+                                    if (tabCol != null) {
+                                        Box(Modifier.size(7.dp).clip(CircleShape).background(tabCol))
+                                    } else {
+                                        Box(
+                                            Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isActive) p.themeAccent else p.divider)
+                                        )
+                                    }
+                                    Text(
+                                        text = s.name,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isActive) rowTint else p.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isActive) {
+                                        Icon(
+                                            Icons.Outlined.Check,
+                                            contentDescription = "Active sheet",
+                                            tint = rowTint,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .clickable { listContextIdx = idx },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.MoreVert,
+                                            contentDescription = "Sheet options for ${s.name}",
+                                            tint = p.textMuted,
+                                            modifier = Modifier.size(14.dp)
+                                        )
                                     }
                                 }
                             }
-                        }
-                        HorizontalDivider(color = p.divider, thickness = 0.6.dp)
-                        if (sheets.size > 1) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (idx > 0) {
-                                    WsThumbBarChip("◀ Move", p.textPrimary, p.inputBg) { onMoveSheet(idx, idx - 1); tabContextIdx = null }
-                                }
-                                if (idx < sheets.lastIndex) {
-                                    WsThumbBarChip("Move ▶", p.textPrimary, p.inputBg) { onMoveSheet(idx, idx + 1); tabContextIdx = null }
-                                }
-                            }
-                        }
-                        WsMenuItem("Rename", { onRenameSheet(idx); tabContextIdx = null })
-                        WsMenuItem("Duplicate", { onDuplicateSheet(idx); tabContextIdx = null })
-                        if (sheets.size > 1) {
-                            WsMenuItem("Delete Sheet", { onDeleteSheet(idx); tabContextIdx = null })
                         }
                     }
                 }
             }
             Box(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(30.dp)
+                    .width(navBtnW)
+                    .fillMaxHeight()
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onAddSheet),
+                    .clickable(enabled = activeIndex > 0) { onSelectSheet(activeIndex - 1) }
+                    .testTag("sheet_tabs_prev_btn"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.Add, contentDescription = "Add sheet", tint = p.textSecondary, modifier = Modifier.size(17.dp))
+                Icon(
+                    Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                    contentDescription = "Previous sheet",
+                    tint = if (activeIndex > 0) p.textSecondary else p.textMuted.copy(alpha = 0.42f),
+                    modifier = Modifier.size(navIconDp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(navBtnW)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(enabled = activeIndex < sheets.lastIndex) { onSelectSheet(activeIndex + 1) }
+                    .testTag("sheet_tabs_next_btn"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = "Next sheet",
+                    tint = if (activeIndex < sheets.lastIndex) p.textSecondary else p.textMuted.copy(alpha = 0.42f),
+                    modifier = Modifier.size(navIconDp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 3.dp)
+                    .width(0.8.dp)
+                    .height(16.dp)
+                    .background(p.divider)
+            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                sheets.forEachIndexed { idx, s ->
+                    val active = idx == activeIndex
+                    val customTabCol = s.tabColorHex?.let { Color(it) }
+                    val indicatorCol = customTabCol ?: p.themeAccent
+                    Box {
+                        Column(
+                            modifier = Modifier
+                                .width(IntrinsicSize.Max)
+                                .height((32f * barScale).dp)
+                                .background(if (active) p.surfaceBg else Color.Transparent)
+                                .combinedClickable(
+                                    onClick = { onSelectSheet(idx) },
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        tabContextIdx = idx
+                                    }
+                                )
+                                .padding(horizontal = 10.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Spacer(Modifier.height(3.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (customTabCol != null) {
+                                    Box(Modifier.size(6.dp).clip(CircleShape).background(customTabCol))
+                                }
+                                Text(
+                                    text = s.name,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) indicatorCol else p.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = maxTabNameWidth)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.2.dp)
+                                    .background(
+                                        when {
+                                            active -> indicatorCol
+                                            customTabCol != null -> customTabCol.copy(alpha = 0.55f)
+                                            else -> Color.Transparent
+                                        }
+                                    )
+                            )
+                        }
+                        CrystalFloatingPopup(expanded = tabContextIdx == idx, onDismissRequest = { tabContextIdx = null }) {
+                            WsSheetOperationsMenuContent(
+                                sheet = s,
+                                idx = idx,
+                                sheetCount = sheets.size,
+                                onSetTabColor = { hex -> onSetSheetTabColor(idx, hex) },
+                                onMove = { toIdx -> onMoveSheet(idx, toIdx) },
+                                onRename = { onRenameSheet(idx) },
+                                onDuplicate = { onDuplicateSheet(idx) },
+                                onDelete = { onDeleteSheet(idx) },
+                                onDismiss = { tabContextIdx = null }
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .width(navBtnW)
+                        .height((32f * barScale).dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onAddSheet)
+                        .testTag("sheet_tabs_add_btn"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = "Add sheet", tint = p.textSecondary, modifier = Modifier.size(navIconDp))
+                }
             }
         }
     }
