@@ -1256,7 +1256,8 @@ fun WsSheetsGrid(
                         onDragActiveChange = { active ->
                             isRangeOverlayDragging = active
                             onDragActiveChange?.invoke(active)
-                        }
+                        },
+                        onTapCell = onSelectCell
                     )
 
                     // Centered viewport-edge capsule handles for active multi-row / multi-column ranges

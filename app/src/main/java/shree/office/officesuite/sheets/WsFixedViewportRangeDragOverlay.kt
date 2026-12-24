@@ -38,6 +38,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -90,8 +92,10 @@ private fun wsFindVisRowAtDocY(docYDp: Float, rowTopOffsetsDp: FloatArray, visCo
 
 /**
  * English: Stationary viewport-anchored overlay for Excel cell range selection & smart auto-fill.
- * Because the pointerInput container never moves or resizes during scroll/selection updates,
- * drag coordinates never suffer feedback oscillation, ghosting, or handle detachment.
+ * The full-viewport Box carries NO pointerInput so 100% of cell taps, inline editing, context menus,
+ * and 2D pan gestures pass through natively. Only the two small handle hit-targets listen for drag,
+ * and each handle freezes its own layout offset while dragging (mapping local -> viewport coords via
+ * localPositionOf) so drag never oscillates, detaches, or cancels during auto-scroll.
  */
 @Composable
 internal fun WsFixedViewportRangeDragOverlay(
@@ -113,7 +117,8 @@ internal fun WsFixedViewportRangeDragOverlay(
     isContextMenuOpen: Boolean,
     onSelectCellRange: ((WsCellRange?) -> Unit)?,
     onAutoFillRange: ((srcRange: WsCellRange, targetRange: WsCellRange) -> Unit)?,
-    onDragActiveChange: ((Boolean) -> Unit)?
+    onDragActiveChange: ((Boolean) -> Unit)?,
+    onTapCell: ((row: Int, col: Int) -> Unit)? = null
 ) {
     if (isInlineEditing || hasHeaderRangeSelection || isContextMenuOpen ||
         colLeftOffsetsDp.size <= 1 || rowTopOffsetsDp.size <= 1 ||
@@ -150,11 +155,18 @@ internal fun WsFixedViewportRangeDragOverlay(
     val rangeHandleViewY = selBotDocDp - curScrollTopDp
     val selWidthDp = selRightDocDp - selLeftDocDp
     val fillHandleViewX = if (selWidthDp < 92f) {
-        (rowHdrDp + (selLeftDocDp + selRightDocDp) / 2f - curScrollLeftDp).coerceAtMost(rangeHandleViewX - 28f)
+        (rowHdrDp + (selLeftDocDp + selRightDocDp) / 2f - curScrollLeftDp).coerceAtMost(rangeHandleViewX - 36f)
     } else {
         rowHdrDp + (selLeftDocDp + selRightDocDp) / 2f - curScrollLeftDp
     }
     val fillHandleViewY = rangeHandleViewY
+
+    val rangeHitSizeDp = 36f
+    val fillHitSizeDp = 32f
+    val rangeBoxOffsetX = rangeHandleViewX - rangeHitSizeDp / 2f
+    val rangeBoxOffsetY = rangeHandleViewY - rangeHitSizeDp / 2f
+    val fillBoxOffsetX = fillHandleViewX - fillHitSizeDp / 2f
+    val fillBoxOffsetY = fillHandleViewY - fillHitSizeDp / 2f
 
     var dragMode by remember { mutableStateOf(WsFixedDragMode.NONE) }
     var fingerPosPx by remember { mutableStateOf(Offset.Zero) }
@@ -164,12 +176,15 @@ internal fun WsFixedViewportRangeDragOverlay(
     var fillSrcRange by remember { mutableStateOf(WsCellRange(rMin, cMin, rMax, cMax).normalized()) }
     var livePreviewRange by remember { mutableStateOf<WsCellRange?>(null) }
 
-    val latestRangeHandlePx by rememberUpdatedState(
-        Offset(rangeHandleViewX * density.density, rangeHandleViewY * density.density)
-    )
-    val latestFillHandlePx by rememberUpdatedState(
-        Offset(fillHandleViewX * density.density, fillHandleViewY * density.density)
-    )
+    // English: Freeze each handle's Box coordinates during active drag so layout never shifts underneath the pointer.
+    var frozenRangeBoxOffsetDp by remember { mutableStateOf(Offset.Zero) }
+    var frozenFillBoxOffsetDp by remember { mutableStateOf(Offset.Zero) }
+    var viewportCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var rangeHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var fillHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    val latestRangeBoxOffsetDp by rememberUpdatedState(Offset(rangeBoxOffsetX, rangeBoxOffsetY))
+    val latestFillBoxOffsetDp by rememberUpdatedState(Offset(fillBoxOffsetX, fillBoxOffsetY))
     val latestRMin by rememberUpdatedState(rMin)
     val latestCMin by rememberUpdatedState(cMin)
     val latestRMax by rememberUpdatedState(rMax)
@@ -181,12 +196,13 @@ internal fun WsFixedViewportRangeDragOverlay(
     val latestOnSelectRange by rememberUpdatedState(onSelectCellRange)
     val latestOnAutoFill by rememberUpdatedState(onAutoFillRange)
     val latestOnDragActive by rememberUpdatedState(onDragActiveChange)
+    val latestOnTapCell by rememberUpdatedState(onTapCell)
     val latestViewportW by rememberUpdatedState(viewportWidthDp)
     val latestViewportH by rememberUpdatedState(viewportHeightDp)
     val latestRowHdrDp by rememberUpdatedState(rowHdrDp)
 
-    // English: Single pure function mapping fixed viewport finger coordinates + current scroll offsets into target cell range.
-    fun computeRangeFromFinger(fingerPx: Offset, mode: WsFixedDragMode): WsCellRange? {
+    // English: Map immobile viewport-space pixels + live scroll offsets to the cell under the finger.
+    fun computeCellAtViewportPx(posPx: Offset): Pair<Int, Int>? {
         val cOffs = latestColOffs
         val rOffs = latestRowOffs
         val vRows = latestVisRows
@@ -196,14 +212,26 @@ internal fun WsFixedViewportRangeDragOverlay(
         val hdrDp = latestRowHdrDp
         val sxDp = hScroll.value / density.density
         val syDp = vScroll.value / density.density
-        val fingerXDp = (fingerPx.x / density.density - hdrDp).coerceIn(0f, viewW)
-        val fingerYDp = (fingerPx.y / density.density).coerceIn(0f, viewH)
+        val fingerXDp = (posPx.x / density.density - hdrDp).coerceIn(0f, viewW)
+        val fingerYDp = (posPx.y / density.density).coerceIn(0f, viewH)
         val docXDp = sxDp + fingerXDp
         val docYDp = syDp + fingerYDp
-
         val targetCol = wsFindColAtDocX(docXDp, cOffs, numCols)
         val targetVisR = wsFindVisRowAtDocY(docYDp, rOffs, vRows.size)
-        val targetRow = vRows[targetVisR]
+        return vRows[targetVisR] to targetCol
+    }
+
+    // English: Pure function mapping fixed viewport finger coordinates + current scroll offsets into target cell range.
+    fun computeRangeFromFinger(fingerPx: Offset, mode: WsFixedDragMode): WsCellRange? {
+        val cell = computeCellAtViewportPx(fingerPx) ?: return null
+        val (targetRow, targetCol) = cell
+        val cOffs = latestColOffs
+        val rOffs = latestRowOffs
+        val hdrDp = latestRowHdrDp
+        val sxDp = hScroll.value / density.density
+        val syDp = vScroll.value / density.density
+        val docXDp = sxDp + (fingerPx.x / density.density - hdrDp).coerceIn(0f, latestViewportW.coerceAtLeast(100f))
+        val docYDp = syDp + (fingerPx.y / density.density).coerceIn(0f, latestViewportH.coerceAtLeast(100f))
 
         return if (mode == WsFixedDragMode.RANGE) {
             WsCellRange(dragAnchorR, dragAnchorC, targetRow, targetCol).normalized()
@@ -221,6 +249,19 @@ internal fun WsFixedViewportRangeDragOverlay(
             } else {
                 base
             }
+        }
+    }
+
+    // English: Convert pointer position inside a handle Box into immobile viewport-space coordinates.
+    fun toViewportPx(handlePos: Offset, handleCoords: LayoutCoordinates?, fallbackBoxOffsetDp: Offset): Offset {
+        val vp = viewportCoords
+        return if (vp != null && handleCoords != null && vp.isAttached && handleCoords.isAttached) {
+            vp.localPositionOf(handleCoords, handlePos)
+        } else {
+            Offset(
+                fallbackBoxOffsetDp.x * density.density + handlePos.x,
+                fallbackBoxOffsetDp.y * density.density + handlePos.y
+            )
         }
     }
 
@@ -304,65 +345,12 @@ internal fun WsFixedViewportRangeDragOverlay(
         }
     }
 
-    // Immobile full-viewport container: pointerInput NEVER shifts or cancels during scrolling or range expansion
+    // English: Full-viewport Box has NO pointerInput so touches pass 100% natively to cells, editing, menus, and 2D pan.
     Box(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(8f)
-            .pointerInput(numCols) {
-                val rangeHitPx = with(density) { 28.dp.toPx() }
-                val fillHitPx = with(density) { 24.dp.toPx() }
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val downPos = down.position
-                    val distRange = hypot(downPos.x - latestRangeHandlePx.x, downPos.y - latestRangeHandlePx.y)
-                    val distFill = hypot(downPos.x - latestFillHandlePx.x, downPos.y - latestFillHandlePx.y)
-
-                    val chosenMode = when {
-                        latestOnSelectRange != null && distRange <= rangeHitPx && distRange <= distFill + 4f -> WsFixedDragMode.RANGE
-                        latestOnAutoFill != null && distFill <= fillHitPx -> WsFixedDragMode.AUTOFILL
-                        else -> WsFixedDragMode.NONE
-                    }
-                    if (chosenMode == WsFixedDragMode.NONE) return@awaitEachGesture
-
-                    down.consume()
-                    startFingerPosPx = downPos
-                    fingerPosPx = downPos
-                    dragAnchorR = latestRMin
-                    dragAnchorC = latestCMin
-                    fillSrcRange = WsCellRange(latestRMin, latestCMin, latestRMax, latestCMax).normalized()
-                    livePreviewRange = if (chosenMode == WsFixedDragMode.RANGE) {
-                        WsCellRange(latestRMin, latestCMin, latestRMax, latestCMax).normalized()
-                    } else {
-                        fillSrcRange
-                    }
-                    dragMode = chosenMode
-                    latestOnDragActive?.invoke(true)
-
-                    try {
-                        do {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val ptr = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                            if (ptr != null && ptr.pressed) {
-                                fingerPosPx = ptr.position
-                                ptr.consume()
-                            } else {
-                                break
-                            }
-                        } while (event.changes.any { it.pressed })
-                    } finally {
-                        val finalRange = computeRangeFromFinger(fingerPosPx, chosenMode) ?: livePreviewRange
-                        if (chosenMode == WsFixedDragMode.RANGE && finalRange != null) {
-                            latestOnSelectRange?.invoke(if (finalRange.isSingleCell) null else finalRange)
-                        } else if (chosenMode == WsFixedDragMode.AUTOFILL && finalRange != null && finalRange != fillSrcRange) {
-                            latestOnAutoFill?.invoke(fillSrcRange, finalRange)
-                        }
-                        dragMode = WsFixedDragMode.NONE
-                        livePreviewRange = null
-                        latestOnDragActive?.invoke(false)
-                    }
-                }
-            }
+            .onGloballyPositioned { viewportCoords = it }
     ) {
         val activeRange = livePreviewRange
         if (dragMode != WsFixedDragMode.NONE && activeRange != null) {
@@ -439,19 +427,79 @@ internal fun WsFixedViewportRangeDragOverlay(
                     .background(if (isFill) fillBlue else p.sheetsGreen)
                     .padding(horizontal = 8.dp, vertical = 3.5.dp)
             )
-        } else {
-            // Idle visual Green (+) Range Corner Handle
-            val showRange = onSelectCellRange != null &&
-                rangeHandleViewX >= rowHdrDp - 12f && rangeHandleViewX <= rowHdrDp + viewportWidthDp + 16f &&
+        }
+
+        // English: Independent Green (+) Range Corner Handle — stays mounted & freezes layout while dragging.
+        val isRangeDragging = dragMode == WsFixedDragMode.RANGE
+        val showRange = onSelectCellRange != null && (isRangeDragging || (
+            rangeHandleViewX >= rowHdrDp - 12f && rangeHandleViewX <= rowHdrDp + viewportWidthDp + 16f &&
                 rangeHandleViewY >= -12f && rangeHandleViewY <= viewportHeightDp + 16f
-            if (showRange) {
-                Box(
-                    modifier = Modifier
-                        .offset(x = (rangeHandleViewX - 10f).dp, y = (rangeHandleViewY - 10f).dp)
-                        .size(20.dp)
-                        .testTag("ws_cell_range_drag_handle"),
-                    contentAlignment = Alignment.Center
-                ) {
+            ))
+        if (showRange) {
+            val activeRangeOff = if (isRangeDragging) frozenRangeBoxOffsetDp else Offset(rangeBoxOffsetX, rangeBoxOffsetY)
+            Box(
+                modifier = Modifier
+                    .offset(x = activeRangeOff.x.dp, y = activeRangeOff.y.dp)
+                    .size(rangeHitSizeDp.dp)
+                    .onGloballyPositioned { rangeHandleCoords = it }
+                    .testTag("ws_cell_range_drag_handle")
+                    .pointerInput(numCols) {
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val startBoxOff = latestRangeBoxOffsetDp
+                            val startVpPx = toViewportPx(down.position, rangeHandleCoords, startBoxOff)
+                            frozenRangeBoxOffsetDp = startBoxOff
+                            startFingerPosPx = startVpPx
+                            fingerPosPx = startVpPx
+                            dragAnchorR = latestRMin
+                            dragAnchorC = latestCMin
+                            fillSrcRange = WsCellRange(latestRMin, latestCMin, latestRMax, latestCMax).normalized()
+                            livePreviewRange = fillSrcRange
+                            var movedPastSlop = false
+                            var startedDrag = false
+
+                            try {
+                                do {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    val ptr = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                    if (ptr != null && ptr.pressed) {
+                                        val curVpPx = toViewportPx(ptr.position, rangeHandleCoords, frozenRangeBoxOffsetDp)
+                                        if (!movedPastSlop && hypot(curVpPx.x - startVpPx.x, curVpPx.y - startVpPx.y) > touchSlop * 0.6f) {
+                                            movedPastSlop = true
+                                            startedDrag = true
+                                            dragMode = WsFixedDragMode.RANGE
+                                            latestOnDragActive?.invoke(true)
+                                        }
+                                        fingerPosPx = curVpPx
+                                        ptr.consume()
+                                    } else {
+                                        break
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                if (startedDrag) {
+                                    val finalRange = computeRangeFromFinger(fingerPosPx, WsFixedDragMode.RANGE) ?: livePreviewRange
+                                    if (finalRange != null) {
+                                        latestOnSelectRange?.invoke(if (finalRange.isSingleCell) null else finalRange)
+                                    }
+                                    dragMode = WsFixedDragMode.NONE
+                                    livePreviewRange = null
+                                    latestOnDragActive?.invoke(false)
+                                } else {
+                                    livePreviewRange = null
+                                    // English: Forward quick taps inside the corner hit-target to the cell underneath so no dead zone exists.
+                                    computeCellAtViewportPx(startVpPx)?.let { (r, c) ->
+                                        latestOnTapCell?.invoke(r, c)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (dragMode == WsFixedDragMode.NONE) {
                     Box(
                         modifier = Modifier
                             .size(16.dp)
@@ -470,19 +518,79 @@ internal fun WsFixedViewportRangeDragOverlay(
                     }
                 }
             }
+        }
 
-            // Idle visual Blue (•) Auto-Fill Handle
-            val showFill = onAutoFillRange != null &&
-                fillHandleViewX >= rowHdrDp - 12f && fillHandleViewX <= rowHdrDp + viewportWidthDp + 16f &&
+        // English: Independent Blue (•) Auto-Fill Handle — stays mounted & freezes layout while dragging.
+        val isFillDragging = dragMode == WsFixedDragMode.AUTOFILL
+        val showFill = onAutoFillRange != null && (isFillDragging || (
+            fillHandleViewX >= rowHdrDp - 12f && fillHandleViewX <= rowHdrDp + viewportWidthDp + 16f &&
                 fillHandleViewY >= -12f && fillHandleViewY <= viewportHeightDp + 16f
-            if (showFill) {
-                Box(
-                    modifier = Modifier
-                        .offset(x = (fillHandleViewX - 8f).dp, y = (fillHandleViewY - 8f).dp)
-                        .size(16.dp)
-                        .testTag("ws_cell_autofill_handle"),
-                    contentAlignment = Alignment.Center
-                ) {
+            ))
+        if (showFill) {
+            val activeFillOff = if (isFillDragging) frozenFillBoxOffsetDp else Offset(fillBoxOffsetX, fillBoxOffsetY)
+            Box(
+                modifier = Modifier
+                    .offset(x = activeFillOff.x.dp, y = activeFillOff.y.dp)
+                    .size(fillHitSizeDp.dp)
+                    .onGloballyPositioned { fillHandleCoords = it }
+                    .testTag("ws_cell_autofill_handle")
+                    .pointerInput(numCols) {
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val startBoxOff = latestFillBoxOffsetDp
+                            val startVpPx = toViewportPx(down.position, fillHandleCoords, startBoxOff)
+                            frozenFillBoxOffsetDp = startBoxOff
+                            startFingerPosPx = startVpPx
+                            fingerPosPx = startVpPx
+                            dragAnchorR = latestRMin
+                            dragAnchorC = latestCMin
+                            fillSrcRange = WsCellRange(latestRMin, latestCMin, latestRMax, latestCMax).normalized()
+                            livePreviewRange = fillSrcRange
+                            var movedPastSlop = false
+                            var startedDrag = false
+
+                            try {
+                                do {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    val ptr = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                    if (ptr != null && ptr.pressed) {
+                                        val curVpPx = toViewportPx(ptr.position, fillHandleCoords, frozenFillBoxOffsetDp)
+                                        if (!movedPastSlop && hypot(curVpPx.x - startVpPx.x, curVpPx.y - startVpPx.y) > touchSlop * 0.6f) {
+                                            movedPastSlop = true
+                                            startedDrag = true
+                                            dragMode = WsFixedDragMode.AUTOFILL
+                                            latestOnDragActive?.invoke(true)
+                                        }
+                                        fingerPosPx = curVpPx
+                                        ptr.consume()
+                                    } else {
+                                        break
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                if (startedDrag) {
+                                    val finalRange = computeRangeFromFinger(fingerPosPx, WsFixedDragMode.AUTOFILL) ?: livePreviewRange
+                                    if (finalRange != null && finalRange != fillSrcRange) {
+                                        latestOnAutoFill?.invoke(fillSrcRange, finalRange)
+                                    }
+                                    dragMode = WsFixedDragMode.NONE
+                                    livePreviewRange = null
+                                    latestOnDragActive?.invoke(false)
+                                } else {
+                                    livePreviewRange = null
+                                    // English: Forward quick taps inside the autofill hit-target to the cell underneath.
+                                    computeCellAtViewportPx(startVpPx)?.let { (r, c) ->
+                                        latestOnTapCell?.invoke(r, c)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (dragMode == WsFixedDragMode.NONE) {
                     Box(
                         modifier = Modifier
                             .size(10.dp)

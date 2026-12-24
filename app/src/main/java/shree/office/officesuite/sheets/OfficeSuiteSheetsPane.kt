@@ -84,9 +84,9 @@ import shree.office.model.RibbonDockPosition
 import shree.office.model.SheetWorkbook
 import shree.office.model.SuiteRibbonConfig
 import shree.office.engine.PrintEngine
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
@@ -1430,30 +1430,44 @@ private fun WsSheetsSelectionBarSection(bridge: WsSheetsHostBridge) {
     )
 }
 
-// English: Smooth height-clipped roll-down/roll-up container with zero alpha fade ghosting.
+// English: Shared critically damped spring so rolling down/up reverses velocity seamlessly without abrupt stops.
+private val WsRollDeckSpringSpec = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 340f,
+    visibilityThreshold = 0.001f
+)
+
+// English: Smooth height-clipped roll-down/roll-up container with zero alpha ghosting and no unmount/recompose hitch.
 @Composable
 internal fun WsSmoothRollDownDeck(
     expanded: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val progress by animateFloatAsState(
+    val progressState = animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        animationSpec = WsRollDeckSpringSpec,
         label = "ws_smooth_rolldown_progress"
     )
-    if (progress <= 0.001f && !expanded) return
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clipToBounds()
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints.copy(minHeight = 0))
-                val visibleHeight = (placeable.height * progress).roundToInt().coerceIn(0, placeable.height)
+                // English: Reading progressState.value solely inside layout phase avoids recomposing deck children on every frame.
+                val clamped = progressState.value.coerceIn(0f, 1f)
+                val visibleHeight = (placeable.height * clamped).roundToInt().coerceIn(0, placeable.height)
                 layout(placeable.width, visibleHeight) {
-                    // English: Slide content upward cleanly as visible height shrinks so it rolls behind the header rather than fading/ghosting.
-                    placeable.placeRelative(0, visibleHeight - placeable.height)
+                    // English: Skip placement at 0 height so collapsed bars take no taps/draws while staying warm for fluid reveal.
+                    if (visibleHeight > 0) {
+                        placeable.placeRelative(0, visibleHeight - placeable.height)
+                    }
                 }
+            }
+            .graphicsLayer {
+                // English: Keep the layer composited smoothly offscreen while animating vertically.
+                clip = true
             }
     ) {
         content()
@@ -1468,7 +1482,7 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
     val isBottomDeckExpanded = bridge.isImeOpen || bridge.bottomChromeVisible
     val chevronRotation by animateFloatAsState(
         targetValue = if (isBottomDeckExpanded) 0f else 180f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        animationSpec = WsRollDeckSpringSpec,
         label = "ws_bottom_handle_chevron"
     )
 
