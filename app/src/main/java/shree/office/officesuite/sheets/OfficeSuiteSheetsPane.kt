@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -83,7 +84,12 @@ import shree.office.model.RibbonDockPosition
 import shree.office.model.SheetWorkbook
 import shree.office.model.SuiteRibbonConfig
 import shree.office.engine.PrintEngine
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import shree.office.ui.components.MotionTokens
 import shree.office.ui.components.WsAiFloatingFab
 import shree.office.ui.components.twoFingerPinchZoom
@@ -1424,20 +1430,54 @@ private fun WsSheetsSelectionBarSection(bridge: WsSheetsHostBridge) {
     )
 }
 
+// English: Smooth height-clipped roll-down/roll-up container with zero alpha fade ghosting.
+@Composable
+internal fun WsSmoothRollDownDeck(
+    expanded: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val progress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "ws_smooth_rolldown_progress"
+    )
+    if (progress <= 0.001f && !expanded) return
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clipToBounds()
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minHeight = 0))
+                val visibleHeight = (placeable.height * progress).roundToInt().coerceIn(0, placeable.height)
+                layout(placeable.width, visibleHeight) {
+                    // English: Slide content upward cleanly as visible height shrinks so it rolls behind the header rather than fading/ghosting.
+                    placeable.placeRelative(0, visibleHeight - placeable.height)
+                }
+            }
+    ) {
+        content()
+    }
+}
+
 @Composable
 private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
     val sheets = bridge.sheets
     val p = bridge.palette
-    // Smooth, unified ribbon roll-down governed smoothly by bottomChromeVisible / IME state
-    // (Prevents jarring multi-element layout thrashing / recreation during drags)
-    val isBottomDockExpanded = bridge.isImeOpen || bridge.bottomChromeVisible
+    // English: Keep sheet tabs and the sleek pull handle ALWAYS visible; only roll down/up the deck below the sheet tabs.
+    val isBottomDeckExpanded = bridge.isImeOpen || bridge.bottomChromeVisible
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isBottomDeckExpanded) 0f else 180f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "ws_bottom_handle_chevron"
+    )
 
-    // Single sleek ribbon roll-down pull handle: tap or swipe to smoothly fold/unfold bottom deck
+    // Sleek pull handle anchored directly above the always-visible sheet tab strip
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(16.dp)
-            .background(p.inputBg.copy(alpha = 0.94f))
+            .height(18.dp)
+            .background(p.inputBg.copy(alpha = 0.96f))
             .border(width = 0.5.dp, color = p.inputBorder.copy(alpha = 0.65f))
             .testTag("bottom_dock_rolldown_handle")
             .semantics {
@@ -1451,10 +1491,10 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
                         accumulatedDrag += dragAmount
-                        if (accumulatedDrag > 14f && bridge.bottomChromeVisible) {
+                        if (accumulatedDrag > 12f && bridge.bottomChromeVisible) {
                             bridge.bottomChromeVisible = false
                             accumulatedDrag = 0f
-                        } else if (accumulatedDrag < -14f && !bridge.bottomChromeVisible) {
+                        } else if (accumulatedDrag < -12f && !bridge.bottomChromeVisible) {
                             bridge.bottomChromeVisible = true
                             accumulatedDrag = 0f
                         }
@@ -1463,83 +1503,88 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .width(42.dp)
-                .height(4.dp)
-                .clip(RoundedCornerShape(50))
-                .background(
-                    if (!bridge.bottomChromeVisible) p.themeAccent.copy(alpha = 0.85f)
-                    else p.textSecondary.copy(alpha = 0.45f)
-                )
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(3.5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (!bridge.bottomChromeVisible) p.themeAccent.copy(alpha = 0.90f)
+                        else p.textSecondary.copy(alpha = 0.42f)
+                    )
+            )
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = if (!bridge.bottomChromeVisible) p.themeAccent else p.textSecondary.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .size(13.dp)
+                    .graphicsLayer { rotationZ = chevronRotation }
+            )
+        }
     }
 
-    // Unified single animated visibility wrapper prevents layout jitter & multiple competing layout resizes
-    androidx.compose.animation.AnimatedVisibility(
-        visible = isBottomDockExpanded,
-        enter = androidx.compose.animation.expandVertically(tween(210, easing = MotionTokens.FluidDecelEasing)) + fadeIn(tween(180)),
-        exit = androidx.compose.animation.shrinkVertically(tween(190, easing = MotionTokens.FluidExitEasing)) + fadeOut(tween(140))
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            WsSheetTabStrip(
-                sheets = sheets,
-                activeIndex = bridge.activeSheetIndex,
-                onSelectSheet = bridge::selectSheetTab,
-                onAddSheet = {
-                    bridge.onCommitPendingCell()
-                    val nextNum = sheets.size + 1
-                    sheets.add(WsSheetData("s_$nextNum", "Sheet$nextNum"))
-                    bridge.onSetActiveSheetIndex(sheets.lastIndex)
-                    bridge.formulaOriginSheetIndex = sheets.lastIndex
-                    bridge.onSetSelectedRowRange(null)
-                    bridge.onSetSelectedColRange(null)
-                    bridge.onSetSelectedCellRange(null)
-                    bridge.onSetSelectAll(false)
-                    bridge.onSetFormulaText("")
-                    bridge.onPushWorkbook()
-                },
-                onRenameSheet = bridge.onOpenRenameSheetDialog,
-                onDuplicateSheet = { idx ->
-                    val src = sheets[idx]
-                    sheets.add(src.copy(id = "dup_${System.currentTimeMillis()}", name = "${src.name} Copy"))
-                    bridge.onSetActiveSheetIndex(sheets.lastIndex)
-                    bridge.formulaOriginSheetIndex = sheets.lastIndex
-                    bridge.onPushWorkbook()
-                },
-                onDeleteSheet = { idx ->
-                    if (sheets.size > 1) {
-                        sheets.removeAt(idx)
-                        val safeIdx = idx.coerceAtMost(sheets.lastIndex)
-                        bridge.onSetActiveSheetIndex(safeIdx)
-                        bridge.formulaOriginSheetIndex = safeIdx
-                        bridge.onPushWorkbook()
-                    }
-                },
-                onSetSheetTabColor = { idx, hex ->
-                    sheets[idx] = sheets[idx].copy(tabColorHex = hex)
-                    bridge.onPushWorkbook()
-                    bridge.onToast(if (hex == null) "Tab color reset" else "Tab color updated")
-                },
-                onMoveSheet = { fromIdx, toIdx ->
-                    if (fromIdx in sheets.indices && toIdx in sheets.indices && fromIdx != toIdx) {
-                        val curId = sheets[bridge.activeSheetIndex].id
-                        val moved = sheets.removeAt(fromIdx)
-                        sheets.add(toIdx, moved)
-                        val nextIdx = sheets.indexOfFirst { it.id == curId }.coerceAtLeast(0)
-                        bridge.onSetActiveSheetIndex(nextIdx)
-                        bridge.formulaOriginSheetIndex = nextIdx
-                        bridge.onPushWorkbook()
-                    }
-                }
-            )
+    // English: Sheet tabs stay ALWAYS visible right beneath the pull handle so users can switch sheets effortlessly even when scrolled down.
+    WsSheetTabStrip(
+        sheets = sheets,
+        activeIndex = bridge.activeSheetIndex,
+        onSelectSheet = bridge::selectSheetTab,
+        onAddSheet = {
+            bridge.onCommitPendingCell()
+            val nextNum = sheets.size + 1
+            sheets.add(WsSheetData("s_$nextNum", "Sheet$nextNum"))
+            bridge.onSetActiveSheetIndex(sheets.lastIndex)
+            bridge.formulaOriginSheetIndex = sheets.lastIndex
+            bridge.onSetSelectedRowRange(null)
+            bridge.onSetSelectedColRange(null)
+            bridge.onSetSelectedCellRange(null)
+            bridge.onSetSelectAll(false)
+            bridge.onSetFormulaText("")
+            bridge.onPushWorkbook()
+        },
+        onRenameSheet = bridge.onOpenRenameSheetDialog,
+        onDuplicateSheet = { idx ->
+            val src = sheets[idx]
+            sheets.add(src.copy(id = "dup_${System.currentTimeMillis()}", name = "${src.name} Copy"))
+            bridge.onSetActiveSheetIndex(sheets.lastIndex)
+            bridge.formulaOriginSheetIndex = sheets.lastIndex
+            bridge.onPushWorkbook()
+        },
+        onDeleteSheet = { idx ->
+            if (sheets.size > 1) {
+                sheets.removeAt(idx)
+                val safeIdx = idx.coerceAtMost(sheets.lastIndex)
+                bridge.onSetActiveSheetIndex(safeIdx)
+                bridge.formulaOriginSheetIndex = safeIdx
+                bridge.onPushWorkbook()
+            }
+        },
+        onSetSheetTabColor = { idx, hex ->
+            sheets[idx] = sheets[idx].copy(tabColorHex = hex)
+            bridge.onPushWorkbook()
+            bridge.onToast(if (hex == null) "Tab color reset" else "Tab color updated")
+        },
+        onMoveSheet = { fromIdx, toIdx ->
+            if (fromIdx in sheets.indices && toIdx in sheets.indices && fromIdx != toIdx) {
+                val curId = sheets[bridge.activeSheetIndex].id
+                val moved = sheets.removeAt(fromIdx)
+                sheets.add(toIdx, moved)
+                val nextIdx = sheets.indexOfFirst { it.id == curId }.coerceAtLeast(0)
+                bridge.onSetActiveSheetIndex(nextIdx)
+                bridge.formulaOriginSheetIndex = nextIdx
+                bridge.onPushWorkbook()
+            }
+        }
+    )
 
-            val showDesktopShortcutStrip = bridge.stickyAlt
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showDesktopShortcutStrip,
-                enter = androidx.compose.animation.expandVertically(tween(150)) + fadeIn(tween(120)),
-                exit = androidx.compose.animation.shrinkVertically(tween(130)) + fadeOut(tween(100))
-            ) {
+    // English: Roll down/up only the status bar & Alt shortcut deck smoothly beneath the Sheet Tabs without alpha ghosting.
+    WsSmoothRollDownDeck(expanded = isBottomDeckExpanded) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            WsSmoothRollDownDeck(expanded = bridge.stickyAlt) {
                 WsDesktopShortcutStrip(bridge = bridge)
             }
 

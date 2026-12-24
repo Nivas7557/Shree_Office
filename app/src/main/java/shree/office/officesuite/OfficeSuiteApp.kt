@@ -633,60 +633,52 @@ fun OfficeSuiteEditorHost(
                 val bottomTabsVisible = activeSuite != WsSuiteApp.SHEETS || sheetsBridge.bottomChromeVisible
 
                 val bottomPanelConfig = LocalBottomPanelConfig.current
-                // Hide AutoSave Quick Access bar when keyboard is open (Undo/Redo/Search move next to Esc/Tab)
-                // and auto-hide smoothly on downward scroll in normal view or when disabled in Settings
-                AnimatedVisibility(
-                    visible = activeSuite != WsSuiteApp.PDF && !isImeOpen && bottomTabsVisible && bottomPanelConfig.showQatBar,
-                    enter = expandVertically(tween(190, easing = MotionTokens.FluidDecelEasing)) + fadeIn(tween(160)),
-                    exit = shrinkVertically(tween(165, easing = MotionTokens.FluidExitEasing)) + fadeOut(tween(130))
-                ) {
-                    WsQuickAccessBar(
-                        autoSave = autoSave,
-                        canUndo = activeTab.undoStack.isNotEmpty(),
-                        canRedo = activeTab.redoStack.isNotEmpty(),
-                        isDark = isDark,
-                        onToggleAutoSave = { onToggleAutoSave(); toast(if (!autoSave) "AutoSave On" else "AutoSave Off") },
-                        onUndo = { onUndo(); if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.customStatusMsg = "Undone" },
-                        onRedo = { onRedo(); if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.customStatusMsg = "Redone" },
-                        onSave = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
-                        onPrint = { showPrintPreview = true },
-                        onComments = {
-                            when (activeSuite) {
-                                WsSuiteApp.SHEETS -> { commentTargetKey = sheetsBridge.selectedKey; showCommentDialog = true }
-                                WsSuiteApp.WRITER -> { writerBridge.writerDialog = "ADD_COMMENT" }
-                                WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
-                                WsSuiteApp.PDF -> Unit
-                            }
-                        },
-                        onToggleDark = onToggleDark,
-                        onShare = onShare,
-                        onShareFile = onShareFile,
-                        onOpenExportOptions = if (activeSuite == WsSuiteApp.WRITER) ({ showDocExportDialog = true }) else null,
-                        onSearch = {
-                            when (activeSuite) {
-                                WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
-                                WsSuiteApp.WRITER -> { writerBridge.writerDialog = "FIND" }
-                                WsSuiteApp.SLIDES -> showSlideSearchDialog = true
-                                WsSuiteApp.PDF -> Unit
-                            }
+                // English: Unify Quick Access Bar and Open Tabs Bar into one smooth roll-down/roll-up deck matching Sheets status deck (zero alpha ghosting).
+                WsSmoothRollDownDeck(expanded = !isImeOpen && bottomTabsVisible) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (activeSuite != WsSuiteApp.PDF && bottomPanelConfig.showQatBar) {
+                            WsQuickAccessBar(
+                                autoSave = autoSave,
+                                canUndo = activeTab.undoStack.isNotEmpty(),
+                                canRedo = activeTab.redoStack.isNotEmpty(),
+                                isDark = isDark,
+                                onToggleAutoSave = { onToggleAutoSave(); toast(if (!autoSave) "AutoSave On" else "AutoSave Off") },
+                                onUndo = { onUndo(); if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.customStatusMsg = "Undone" },
+                                onRedo = { onRedo(); if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.customStatusMsg = "Redone" },
+                                onSave = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSaveNow(); toast("Saved ${activeTab.fileEntry.title}") },
+                                onPrint = { showPrintPreview = true },
+                                onComments = {
+                                    when (activeSuite) {
+                                        WsSuiteApp.SHEETS -> { commentTargetKey = sheetsBridge.selectedKey; showCommentDialog = true }
+                                        WsSuiteApp.WRITER -> { writerBridge.writerDialog = "ADD_COMMENT" }
+                                        WsSuiteApp.SLIDES -> { showTextBoxDialog = true }
+                                        WsSuiteApp.PDF -> Unit
+                                    }
+                                },
+                                onToggleDark = onToggleDark,
+                                onShare = onShare,
+                                onShareFile = onShareFile,
+                                onOpenExportOptions = if (activeSuite == WsSuiteApp.WRITER) ({ showDocExportDialog = true }) else null,
+                                onSearch = {
+                                    when (activeSuite) {
+                                        WsSuiteApp.SHEETS -> { findStartReplace = false; showFindDialog = true }
+                                        WsSuiteApp.WRITER -> { writerBridge.writerDialog = "FIND" }
+                                        WsSuiteApp.SLIDES -> showSlideSearchDialog = true
+                                        WsSuiteApp.PDF -> Unit
+                                    }
+                                }
+                            )
                         }
-                    )
-                }
 
-                // Bottom-most Open Tabs Bar (auto-hides on downward scroll in normal view and restores on scroll up)
-                AnimatedVisibility(
-                    visible = !isImeOpen && bottomTabsVisible,
-                    enter = expandVertically(tween(190, easing = MotionTokens.FluidDecelEasing)) + fadeIn(tween(160)),
-                    exit = shrinkVertically(tween(165, easing = MotionTokens.FluidExitEasing)) + fadeOut(tween(130))
-                ) {
-                    WsOpenTabsBar(
-                        openTabs = openTabs,
-                        activeTabId = activeTab.tabId,
-                        onHomeClick = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onHomeClick() },
-                        onSelectTab = { targetId -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSelectTab(targetId) },
-                        onCloseTab = onCloseTab,
-                        onCreateNew = { type -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onCreateNew(type) }
-                    )
+                        WsOpenTabsBar(
+                            openTabs = openTabs,
+                            activeTabId = activeTab.tabId,
+                            onHomeClick = { if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onHomeClick() },
+                            onSelectTab = { targetId -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onSelectTab(targetId) },
+                            onCloseTab = onCloseTab,
+                            onCreateNew = { type -> if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell(); onCreateNew(type) }
+                        )
+                    }
                 }
             }
 

@@ -318,17 +318,18 @@ fun WsSheetsGrid(
             .distinctUntilChanged()
             .collect { curY ->
                 val delta = curY - lastScrollY
+                // English: Wider scroll hysteresis prevents micro-wobbles from bouncing the bottom deck during drags or slow scrolls.
                 val nextVisible = when {
                     curY <= 28 -> true
-                    delta >= 26 -> false
-                    delta <= -14 -> true
+                    delta >= 42 -> false
+                    delta <= -28 -> true
                     else -> lastVisible
                 }
                 if (nextVisible != lastVisible) {
                     lastVisible = nextVisible
                     latestOnBottomChromeChanged?.invoke(nextVisible)
                 }
-                if (abs(delta) >= 12 || curY <= 28) {
+                if (abs(delta) >= 18 || curY <= 28) {
                     lastScrollY = curY
                 }
             }

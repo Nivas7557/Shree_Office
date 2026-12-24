@@ -3,6 +3,7 @@ package shree.office.ui.screens
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Matrix as AndroidMatrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
@@ -13,6 +14,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -29,9 +31,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +52,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -109,7 +115,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -120,6 +128,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -134,6 +143,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -222,8 +232,13 @@ fun PdfViewerArea(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
+    // English: Split layout zoom (committed) from live GPU pinch ratio and track horizontal panX for true 2D movement.
     var zoomPercent by remember { mutableIntStateOf(100) }
+    var renderZoomPercent by remember { mutableIntStateOf(100) }
     var livePinchScale by remember { mutableFloatStateOf(1f) }
+    var panOffsetX by remember { mutableFloatStateOf(0f) }
+    var showZoomBadge by remember { mutableStateOf(false) }
+    var flingJob by remember { mutableStateOf<Job?>(null) }
     var readMode by remember { mutableStateOf(PdfReadMode.CRISP) }
     var rotationDegrees by remember { mutableIntStateOf(0) }
     var showThumbnails by remember { mutableStateOf(false) }
@@ -325,7 +340,7 @@ fun PdfViewerArea(
                                         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                                         Canvas(bmp).drawColor(AndroidColor.WHITE)
                                         page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                        bitmapCache.put("${idx}_$w", bmp)
+                                        bitmapCache.put("${idx}_${w}_0", bmp)
                                     }
                                 }
                             }
@@ -415,16 +430,11 @@ fun PdfViewerArea(
     )
 
     val effectiveZoomPct by remember {
-        derivedStateOf { (zoomPercent * livePinchScale).roundToInt().coerceIn(50, 300) }
+        derivedStateOf { (zoomPercent * livePinchScale).roundToInt().coerceIn(100, 400) }
     }
     val isZoomed by remember {
-        derivedStateOf { zoomPercent != 100 || abs(livePinchScale - 1f) > 0.03f }
+        derivedStateOf { zoomPercent > 101 || livePinchScale > 1.01f }
     }
-    val animatedDoubleTapScale by animateFloatAsState(
-        targetValue = zoomPercent / 100f,
-        animationSpec = MotionTokens.ScreenScaleSpring,
-        label = "pdf_double_tap_zoom"
-    )
     val animatedBottomPadding by animateDpAsState(
         targetValue = when {
             isSearchOpen -> 164.dp
@@ -436,6 +446,26 @@ fun PdfViewerArea(
         label = "pdf_bottom_pad"
     )
 
+    // English: Debounce high-resolution PDF bitmap re-rendering after zoom settles so pages stay razor-sharp without hammering CPU.
+    LaunchedEffect(zoomPercent) {
+        if (zoomPercent <= 102) {
+            renderZoomPercent = 100
+        } else {
+            delay(180L)
+            renderZoomPercent = (((zoomPercent + 12) / 25) * 25).coerceIn(125, 250)
+        }
+    }
+
+    LaunchedEffect(effectiveZoomPct) {
+        if (effectiveZoomPct > 101) {
+            showZoomBadge = true
+            delay(1100L)
+            showZoomBadge = false
+        } else {
+            showZoomBadge = false
+        }
+    }
+
     fun jumpToPage(oneBased: Int) {
         if (pageCount <= 0) return
         val target = (oneBased - 1).coerceIn(0, pageCount - 1)
@@ -443,8 +473,11 @@ fun PdfViewerArea(
     }
 
     fun resetZoom() {
+        flingJob?.cancel()
         zoomPercent = 100
+        renderZoomPercent = 100
         livePinchScale = 1f
+        panOffsetX = 0f
     }
 
     LaunchedEffect(file.absolutePath, pageCount) {
@@ -570,21 +603,55 @@ fun PdfViewerArea(
             }
 
             activeSession != null && pageCount > 0 -> {
-                val hScroll = rememberScrollState()
-                val pageWidthDp = contentWidthDp * animatedDoubleTapScale
+                val hPadPx = with(density) { hPad.toPx() }
+                val totalViewportWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                val committedScale = (zoomPercent / 100f).coerceIn(1f, 4f)
+                val pageWidthDp = contentWidthDp * committedScale
                 val containerWidthDp = pageWidthDp + hPad * 2
                 // Match pre-rendered bootWidthPx at 100% zoom to guarantee instant frame-1 cache hit with zero reload flicker
-                val targetPageWidthPx = if (zoomPercent == 100) {
+                val targetPageWidthPx = if (renderZoomPercent <= 105) {
                     rememberBootPageWidthPx(context)
                 } else {
-                    val maxRenderPx = if (zoomPercent <= 105) 1360 else 1920
-                    (viewportWidthPx * (zoomPercent / 100f)).toInt().coerceIn(480, maxRenderPx)
+                    (viewportWidthPx * (renderZoomPercent / 100f)).toInt().coerceIn(640, 2200)
                 }
 
-                // Full-bleed uninterrupted PDF canvas — horizontalScroll stays mounted permanently so pinch NEVER resets LazyColumn
+                // English: Compute horizontal pan limit for any display scale so zoomed pages never drift off-screen.
+                fun maxPanXForScale(scale: Float): Float {
+                    val scaledPagePx = viewportWidthPx * scale
+                    val extraPad = if (scale > 1.02f) hPadPx else 0f
+                    return ((scaledPagePx - totalViewportWidthPx) / 2f + extraPad).coerceAtLeast(0f)
+                }
+
+                // English: Commit GPU pinch ratio cleanly into layout zoom so LazyColumn height and bottom-edge reach stay accurate at any zoom.
+                fun commitLivePinchScale(anchorY: Float = 0f) {
+                    val ratio = livePinchScale
+                    if (abs(ratio - 1f) < 0.005f) {
+                        livePinchScale = 1f
+                        return
+                    }
+                    val targetScale = (committedScale * ratio).coerceIn(1f, 4f)
+                    val actualRatio = targetScale / committedScale
+                    val oldScrollOff = listState.firstVisibleItemScrollOffset
+                    zoomPercent = (targetScale * 100f).roundToInt().coerceIn(100, 400)
+                    livePinchScale = 1f
+                    val maxX = maxPanXForScale(targetScale)
+                    panOffsetX = panOffsetX.coerceIn(-maxX, maxX)
+                    if (targetScale <= 1.01f) {
+                        panOffsetX = 0f
+                    }
+                    if (actualRatio != 1f) {
+                        val adjustY = (oldScrollOff + anchorY) * (actualRatio - 1f)
+                        scope.launch {
+                            runCatching { listState.scrollBy(adjustY) }
+                        }
+                    }
+                }
+
+                // English: Full-bleed unified 2D zoom & pan surface (focal-point pinch, simultaneous X+Y drag with momentum, focal double-tap).
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .clipToBounds()
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onTap = {
@@ -594,44 +661,146 @@ fun PdfViewerArea(
                                         isChromeVisible = !isChromeVisible
                                     }
                                 },
-                                onDoubleTap = {
-                                    if (zoomPercent != 100 || abs(livePinchScale - 1f) > 0.03f) {
+                                onDoubleTap = { tapOffset ->
+                                    flingJob?.cancel()
+                                    val curScale = (zoomPercent / 100f) * livePinchScale
+                                    if (curScale > 1.06f) {
+                                        val oldScroll = listState.firstVisibleItemScrollOffset
+                                        val anchorY = tapOffset.y
+                                        val nextScroll = ((oldScroll + anchorY) / curScale - anchorY).coerceAtLeast(0f)
+                                        val delta = nextScroll - oldScroll
                                         resetZoom()
+                                        scope.launch { runCatching { listState.scrollBy(delta) } }
                                     } else {
-                                        zoomPercent = 165
+                                        val targetScale = 2.25f
+                                        val viewportCenterX = size.width / 2f
+                                        val maxX = maxPanXForScale(targetScale)
+                                        val targetPanX = ((viewportCenterX - tapOffset.x) * (targetScale - 1f)).coerceIn(-maxX, maxX)
+                                        val shiftY = (listState.firstVisibleItemScrollOffset + tapOffset.y) * (targetScale - 1f)
+                                        zoomPercent = (targetScale * 100f).roundToInt()
                                         livePinchScale = 1f
+                                        panOffsetX = targetPanX
+                                        scope.launch { runCatching { listState.scrollBy(shiftY) } }
                                     }
                                 }
                             )
                         }
-                        .pointerInput(Unit) {
+                        .pointerInput(totalViewportWidthPx, viewportWidthPx, hPadPx) {
+                            val touchSlop = viewConfiguration.touchSlop
                             awaitEachGesture {
+                                val firstDown = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                // Stop any active 2D momentum fling immediately on touch
+                                flingJob?.cancel()
+                                var didMultiTouch = false
+                                var isPanning2D = false
+                                var totalDrag = 0f
+                                var lastPos = firstDown.position
+                                var lastCentroidY = firstDown.position.y
+                                val velocityTracker = VelocityTracker()
+                                velocityTracker.addPosition(firstDown.uptimeMillis, firstDown.position)
+
                                 do {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val pressedCount = event.changes.count { it.pressed }
-                                    if (pressedCount >= 2) {
-                                        val zoom = event.calculateZoom()
-                                        if (zoom != 1f) {
-                                            livePinchScale = (livePinchScale * zoom).coerceIn(0.75f, 2.8f)
-                                            event.changes.forEach { it.consume() }
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.size >= 2) {
+                                        didMultiTouch = true
+                                        isPanning2D = false
+                                        val zoomDelta = event.calculateZoom()
+                                        val panDelta = event.calculatePan()
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        lastCentroidY = centroid.y
+                                        val prevDisplayScale = (zoomPercent / 100f) * livePinchScale
+                                        val nextDisplayScale = (prevDisplayScale * zoomDelta).coerceIn(1f, 4f)
+                                        val ratio = if (prevDisplayScale > 0.001f) nextDisplayScale / prevDisplayScale else 1f
+                                        livePinchScale = (nextDisplayScale / (zoomPercent / 100f)).coerceIn(0.25f, 4f)
+
+                                        val viewportCenterX = size.width / 2f
+                                        val nextMaxX = maxPanXForScale(nextDisplayScale)
+                                        panOffsetX = ((centroid.x - viewportCenterX) * (1f - ratio) + panOffsetX * ratio + panDelta.x)
+                                            .coerceIn(-nextMaxX, nextMaxX)
+
+                                        val rawDeltaY = (centroid.y * (ratio - 1f) - panDelta.y) / livePinchScale.coerceAtLeast(0.25f)
+                                        if (abs(rawDeltaY) > 0.1f) {
+                                            listState.dispatchRawDelta(rawDeltaY)
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    } else if (pressed.size == 1 && !didMultiTouch) {
+                                        val curScale = (zoomPercent / 100f) * livePinchScale
+                                        val change = pressed[0]
+                                        val delta = change.position - lastPos
+                                        lastPos = change.position
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                                        if (curScale > 1.01f) {
+                                            totalDrag += delta.getDistance()
+                                            if (totalDrag > touchSlop) {
+                                                isPanning2D = true
+                                            }
+                                            if (isPanning2D) {
+                                                val maxX = maxPanXForScale(curScale)
+                                                // English: Apply both X and Y pan simultaneously with zero axis locking for crisp diagonal movement.
+                                                panOffsetX = (panOffsetX + delta.x).coerceIn(-maxX, maxX)
+                                                val dy = -delta.y / livePinchScale.coerceAtLeast(0.25f)
+                                                if (abs(dy) > 0.05f) {
+                                                    listState.dispatchRawDelta(dy)
+                                                }
+                                                change.consume()
+                                            }
                                         }
                                     }
                                 } while (event.changes.any { it.pressed })
+
+                                if (didMultiTouch) {
+                                    commitLivePinchScale(anchorY = lastCentroidY)
+                                } else if (isPanning2D) {
+                                    val vel = velocityTracker.calculateVelocity()
+                                    val curScale = (zoomPercent / 100f) * livePinchScale
+                                    val maxX = maxPanXForScale(curScale)
+                                    // English: Smooth 2D momentum fling after releasing a zoomed drag.
+                                    if (abs(vel.x) > 120f || abs(vel.y) > 120f) {
+                                        flingJob = scope.launch {
+                                            var vx = vel.x.coerceIn(-4800f, 4800f)
+                                            var vy = vel.y.coerceIn(-4800f, 4800f)
+                                            var lastFrameNs = 0L
+                                            while (abs(vx) > 25f || abs(vy) > 25f) {
+                                                val dtSec = withInfiniteAnimationFrameNanos { ns ->
+                                                    val d = if (lastFrameNs == 0L) 0.016f else ((ns - lastFrameNs) / 1_000_000_000f).coerceIn(0.004f, 0.032f)
+                                                    lastFrameNs = ns
+                                                    d
+                                                }
+                                                val prevX = panOffsetX
+                                                val nextX = (prevX + vx * dtSec).coerceIn(-maxX, maxX)
+                                                panOffsetX = nextX
+                                                if (nextX == prevX && (nextX == -maxX || nextX == maxX)) vx = 0f
+
+                                                val consumedY = listState.dispatchRawDelta((-vy * dtSec) / livePinchScale.coerceAtLeast(0.25f))
+                                                if (abs(consumedY) < 0.05f && abs(vy * dtSec) > 1f) vy = 0f
+
+                                                val decay = 0.89f
+                                                vx *= decay
+                                                vy *= decay
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
-                        .horizontalScroll(hScroll, enabled = isZoomed),
+                        },
                     contentAlignment = Alignment.TopCenter
                 ) {
                     val activeHit = searchMatches.getOrNull(activeMatchIndex)
                     LazyColumn(
                         state = listState,
+                        // English: Let our unified 2D gesture detector drive X+Y simultaneously when zoomed; use native LazyColumn scroll at 100%.
+                        userScrollEnabled = !isZoomed,
                         modifier = Modifier
                             .fillMaxHeight()
-                            .width(containerWidthDp)
-                            .renderNodeZoomLayer(
-                                scaleProvider = { livePinchScale },
-                                origin = TransformOrigin(0.5f, 0f)
-                            ),
+                            .requiredWidth(containerWidthDp)
+                            .graphicsLayer {
+                                translationX = panOffsetX
+                                scaleX = livePinchScale
+                                scaleY = livePinchScale
+                                transformOrigin = TransformOrigin(0.5f, 0f)
+                            },
                         contentPadding = PaddingValues(
                             start = hPad,
                             end = hPad,
@@ -662,6 +831,33 @@ fun PdfViewerArea(
                                         pageMetricsMap[pageIndex] = m
                                     }
                                 }
+                            )
+                        }
+                    }
+
+                    // English: Sleek translucent zoom-level indicator pill shown briefly while pinching or zooming.
+                    AnimatedVisibility(
+                        visible = showZoomBadge && isZoomed,
+                        enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.9f),
+                        exit = fadeOut(tween(220)) + scaleOut(targetScale = 0.92f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 14.dp)
+                            .zIndex(25f)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = themedGlassBg,
+                            shadowElevation = 8.dp,
+                            border = BorderStroke(0.8.dp, themedBorder)
+                        ) {
+                            Text(
+                                text = "$effectiveZoomPct%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = JetBrainsMonoFamily,
+                                color = colors.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -1065,7 +1261,7 @@ fun PdfViewerArea(
                                             modifier = Modifier.size(13.dp)
                                         )
                                         Text(
-                                            text = "100%",
+                                            text = "$effectiveZoomPct%",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             fontFamily = JetBrainsMonoFamily,
@@ -1675,8 +1871,9 @@ private fun PdfPageCard(
     activeHit: PdfSearchHit?,
     onMetricsMeasured: (PdfPageMetrics) -> Unit
 ) {
-    val cacheKey = "${pageIndex}_$targetWidthPx"
-    var bitmap by remember(cacheKey) { mutableStateOf(cache.get(cacheKey)) }
+    val cacheKey = "${pageIndex}_${targetWidthPx}_${rotationDegrees}"
+    // English: Key bitmap state by pageIndex + rotationDegrees so zoom upgrades keep the previous image on screen with zero spinner flash.
+    var bitmap by remember(pageIndex, rotationDegrees) { mutableStateOf(cache.get(cacheKey)) }
     val colors = MaterialTheme.colorScheme
     val bitmapAlpha by animateFloatAsState(
         targetValue = if (bitmap != null) 1f else 0f,
@@ -1690,7 +1887,12 @@ private fun PdfPageCard(
     }
 
     LaunchedEffect(cacheKey, session) {
-        if (bitmap != null || session.isClosed) return@LaunchedEffect
+        if (session.isClosed) return@LaunchedEffect
+        val cached = cache.get(cacheKey)
+        if (cached != null) {
+            bitmap = cached
+            return@LaunchedEffect
+        }
         var measured: PdfPageMetrics? = null
         val rendered = withContext(Dispatchers.IO) {
             cache.get(cacheKey) ?: session.mutex.withLock {
@@ -1700,12 +1902,21 @@ private fun PdfPageCard(
                         measured = PdfPageMetrics(page.width, page.height)
                         val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
                         val w = targetWidthPx
-                        val h = (w * aspect).toInt().coerceIn(200, 2800)
-                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        Canvas(bmp).drawColor(AndroidColor.WHITE)
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        if (!session.isClosed) cache.put(cacheKey, bmp)
-                        bmp
+                        val h = (w * aspect).toInt().coerceIn(200, 3000)
+                        val rawBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        Canvas(rawBmp).drawColor(AndroidColor.WHITE)
+                        page.render(rawBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        // English: Rotate the rendered bitmap directly so landscape-rotated pages size cleanly without overlapping neighbors.
+                        val finalBmp = if (rotationDegrees % 360 != 0) {
+                            val matrix = AndroidMatrix().apply { postRotate(rotationDegrees.toFloat()) }
+                            val rotated = Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, matrix, true)
+                            if (rotated !== rawBmp) rawBmp.recycle()
+                            rotated
+                        } else {
+                            rawBmp
+                        }
+                        if (!session.isClosed) cache.put(cacheKey, finalBmp)
+                        finalBmp
                     }
                 } catch (ce: CancellationException) {
                     throw ce
@@ -1715,15 +1926,17 @@ private fun PdfPageCard(
             }
         }
         measured?.let(onMetricsMeasured)
-        if (!session.isClosed) {
+        if (!session.isClosed && rendered != null) {
             bitmap = rendered
         }
     }
 
-    val aspectRatio = remember(knownMetrics) {
-        if (knownMetrics != null && knownMetrics.heightPt > 0) {
+    val isQuarterTurn = (rotationDegrees % 180) != 0
+    val aspectRatio = remember(knownMetrics, isQuarterTurn) {
+        val base = if (knownMetrics != null && knownMetrics.heightPt > 0) {
             (knownMetrics.widthPt.toFloat() / knownMetrics.heightPt.toFloat()).coerceIn(0.45f, 2.2f)
         } else 0.707f
+        if (isQuarterTurn) 1f / base else base
     }
 
     Column(
@@ -1740,8 +1953,7 @@ private fun PdfPageCard(
                     ambientColor = Color.Black.copy(alpha = if (isDark) 0.50f else 0.14f)
                 )
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (bitmap != null) paperBg else placeholderBg)
-                .graphicsLayer { rotationZ = rotationDegrees.toFloat() },
+                .background(if (bitmap != null) paperBg else placeholderBg),
             contentAlignment = Alignment.Center
         ) {
             val bmp = bitmap
