@@ -1055,6 +1055,8 @@ fun WsSheetsGrid(
                         else (rowTopOffsetsDp[rowTopOffsetsDp.lastIndex] - rowTopOffsetsDp[visWindow.last + 1]).coerceAtLeast(0f).dp
                     }
 
+                    // English: Suppress static border and per-cell selection tint recomposition while WsFixedViewportRangeDragOverlay renders the 120fps Canvas preview.
+                    var isRangeOverlayDragging by remember { mutableStateOf(false) }
                     Row(modifier = Modifier.fillMaxSize().renderNodeScrollLayer().verticalScroll(vScroll, enabled = false)) {
                         if (sheet.showHeadings) {
                             WsSheetsRowHeadersColumn(
@@ -1118,7 +1120,7 @@ fun WsSheetsGrid(
                             selectedCol = selectedCol,
                             effectiveRowRange = effectiveRowRange,
                             effectiveColRange = effectiveColRange,
-                            normCellRange = normCellRange,
+                            normCellRange = if (isRangeOverlayDragging) null else normCellRange,
                             selectAll = selectAll,
                             precedents = precedents,
                             dependents = dependents,
@@ -1191,6 +1193,70 @@ fun WsSheetsGrid(
                     SrinivasSignatureWatermark(
                         alpha = 0.042f,
                         modifier = Modifier.zIndex(1.5f)
+                    )
+
+                    // English: Stationary viewport-anchored range selection & auto-fill drag overlay (zero feedback loops, zero ghosting).
+                    WsFixedViewportRangeDragOverlay(
+                        normCellRange = normCellRange,
+                        selectedRow = selectedRow,
+                        selectedCol = selectedCol,
+                        numCols = numCols,
+                        visibleRows = visibleRows,
+                        visibleRowIndexMap = visibleRowIndexMap,
+                        colLeftOffsetsDp = colLeftOffsetsDp,
+                        rowTopOffsetsDp = rowTopOffsetsDp,
+                        rowHeaderWidthDp = if (sheet.showHeadings) rowHeaderWidthDp else 0.dp,
+                        hScroll = hScroll,
+                        vScroll = vScroll,
+                        viewportWidthDp = viewportWidthDp,
+                        viewportHeightDp = viewportHeightDp,
+                        isInlineEditing = isInlineEditing,
+                        hasHeaderRangeSelection = effectiveRowRange != null || effectiveColRange != null || selectAll,
+                        isContextMenuOpen = contextCell != null || contextRow != null || contextCol != null || openFilterCol != null || openValidationKey != null,
+                        onSelectCellRange = onSelectCellRange,
+                        onAutoFillRange = { srcRange, targetRange ->
+                            val isVertical = targetRange.endRow > srcRange.endRow
+                            val batchUpdates = LinkedHashMap<String, String>()
+                            if (isVertical) {
+                                for (cc in srcRange.startCol..srcRange.endCol) {
+                                    val srcVals = (srcRange.startRow..srcRange.endRow).map { rr ->
+                                        sheet.cells[wsCellKey(rr, cc)].orEmpty()
+                                    }
+                                    if (srcVals.all { it.isEmpty() }) continue
+                                    var step = 1
+                                    for (rr in (srcRange.endRow + 1)..targetRange.endRow) {
+                                        batchUpdates[wsCellKey(rr, cc)] = computeAutoFillNextValue(srcVals, step, dRowPerStep = 1, dColPerStep = 0)
+                                        step++
+                                    }
+                                }
+                            } else if (targetRange.endCol > srcRange.endCol) {
+                                for (rr in srcRange.startRow..srcRange.endRow) {
+                                    val srcVals = (srcRange.startCol..srcRange.endCol).map { cc ->
+                                        sheet.cells[wsCellKey(rr, cc)].orEmpty()
+                                    }
+                                    if (srcVals.all { it.isEmpty() }) continue
+                                    var step = 1
+                                    for (cc in (srcRange.endCol + 1)..targetRange.endCol) {
+                                        batchUpdates[wsCellKey(rr, cc)] = computeAutoFillNextValue(srcVals, step, dRowPerStep = 0, dColPerStep = 1)
+                                        step++
+                                    }
+                                }
+                            }
+                            if (batchUpdates.isNotEmpty()) {
+                                if (onBatchSetCells != null) {
+                                    onBatchSetCells(batchUpdates)
+                                } else {
+                                    batchUpdates.forEach { (k, v) ->
+                                        wsParseCellKey(k)?.let { (rr, cc) -> onSetCellValueDirect(rr, cc, v) }
+                                    }
+                                }
+                            }
+                            onSelectCellRange?.invoke(targetRange)
+                        },
+                        onDragActiveChange = { active ->
+                            isRangeOverlayDragging = active
+                            onDragActiveChange?.invoke(active)
+                        }
                     )
 
                     // Centered viewport-edge capsule handles for active multi-row / multi-column ranges
