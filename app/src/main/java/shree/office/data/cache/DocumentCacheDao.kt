@@ -138,6 +138,12 @@ interface DocumentCacheDao {
     )
     fun observeChunksForSheet(path: String, sheetIndex: Int): Flow<List<CachedSheetCellChunkEntity>>
 
+    @Query("SELECT cachedAtMs FROM document_cache WHERE filePath = :path LIMIT 1")
+    fun observeCachedTimestamp(path: String): Flow<Long?>
+
+    @Query("SELECT COUNT(*) FROM sheet_cell_chunks WHERE filePath = :path")
+    fun observeChunkCountForFile(path: String): Flow<Int>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertChunks(chunks: List<CachedSheetCellChunkEntity>)
 

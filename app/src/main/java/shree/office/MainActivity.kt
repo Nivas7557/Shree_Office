@@ -494,6 +494,8 @@ class MainActivity : ComponentActivity() {
                                         activeTab = tab,
                                         recentFiles = state.recentFiles,
                                         autoSave = state.autoSaveEnabled,
+                                        autoSaveIntervalSec = state.autoSaveIntervalSec,
+                                        activeRoomSync = state.activeRoomSync,
                                         isDark = state.isDarkTheme,
                                         excelRibbonConfig = state.excelRibbonConfig,
                                         wordRibbonConfig = state.wordRibbonConfig,

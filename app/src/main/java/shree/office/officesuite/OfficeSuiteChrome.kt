@@ -2,7 +2,13 @@ package shree.office.officesuite
 
 import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +49,8 @@ import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.VerticalAlignBottom
 import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.material3.DropdownMenu
@@ -51,6 +59,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -61,17 +72,73 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import shree.office.model.OfficeFileType
 import shree.office.model.OpenTab
 import shree.office.ui.components.LocalBottomBarSizePreset
 import shree.office.ui.components.LocalBottomPanelConfig
 import shree.office.ui.components.springPressScale
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+@Immutable
+data class WsRoomSyncPillUiState(
+    val isActiveSession: Boolean = false,
+    val isRoomSyncing: Boolean = false,
+    val isDirty: Boolean = false,
+    val autoSaveEnabled: Boolean = true,
+    val autoSaveIntervalSec: Int = 1,
+    val lastSavedAtMs: Long? = null,
+    val roomCachedAtMs: Long? = null,
+    val roomChunkCount: Int = 0,
+    val onSaveNow: (() -> Unit)? = null
+)
+
+val LocalWorkspaceSyncStatus = compositionLocalOf { WsRoomSyncPillUiState() }
+
+internal object WsSyncTimestampFormatter {
+    fun effectiveTimestampMs(lastSavedAtMs: Long?, roomCachedAtMs: Long?): Long? =
+        maxOf(lastSavedAtMs ?: 0L, roomCachedAtMs ?: 0L).takeIf { it > 0L }
+
+    fun formatCompactTime(timestampMs: Long?, nowMs: Long = System.currentTimeMillis()): String {
+        if (timestampMs == null || timestampMs <= 0L) return "Draft"
+        val ageMs = nowMs - timestampMs
+        if (ageMs in 0L until 45_000L) return "Just now"
+        val calNow = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val calTs = Calendar.getInstance().apply { timeInMillis = timestampMs }
+        val sameDay = calNow.get(Calendar.YEAR) == calTs.get(Calendar.YEAR) &&
+            calNow.get(Calendar.DAY_OF_YEAR) == calTs.get(Calendar.DAY_OF_YEAR)
+        val pattern = if (sameDay) "h:mm a" else "MMM d"
+        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampMs))
+    }
+
+    fun formatDetailedTimestamp(timestampMs: Long?): String {
+        if (timestampMs == null || timestampMs <= 0L) return "Not saved yet"
+        return SimpleDateFormat("MMM d, h:mm:ss a", Locale.getDefault()).format(Date(timestampMs))
+    }
+
+    fun buildCompactLabel(state: WsRoomSyncPillUiState, nowMs: Long = System.currentTimeMillis()): String {
+        val effectiveTs = effectiveTimestampMs(state.lastSavedAtMs, state.roomCachedAtMs)
+        return when {
+            state.isRoomSyncing -> "Room · Syncing"
+            state.isDirty && state.autoSaveEnabled -> "Auto-saving…"
+            state.isDirty -> "Edited · ${formatCompactTime(effectiveTs, nowMs)}"
+            effectiveTs != null -> "Room · ${formatCompactTime(effectiveTs, nowMs)}"
+            else -> "Room · Ready"
+        }
+    }
+}
 
 // Row: Home button + Live Opened Document Tabs strip + Quick `+` New Tab menu (thumb-zone bottom dock!)
 @Composable
@@ -590,6 +657,10 @@ fun WsRibbonTabStrip(
                 modifier = Modifier.size(14.dp)
             )
         }
+        val syncStatus = LocalWorkspaceSyncStatus.current
+        if (syncStatus.isActiveSession) {
+            WsRoomSyncStatusPill(status = syncStatus)
+        }
         // Compact right-aligned ribbon move and pin controls (leaves full room for main tabs)
         if (onToggleDock != null || onTogglePin != null) {
             Row(
@@ -639,6 +710,198 @@ fun WsRibbonTabStrip(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+// Subtle status pill in the top action bar displaying live Room database sync state & auto-save timestamp
+@Composable
+fun WsRoomSyncStatusPill(
+    status: WsRoomSyncPillUiState,
+    modifier: Modifier = Modifier
+) {
+    val p = LocalWsPalette.current
+    var showDetails by remember { mutableStateOf(false) }
+    var clockNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    val effectiveTs = WsSyncTimestampFormatter.effectiveTimestampMs(status.lastSavedAtMs, status.roomCachedAtMs)
+    // Refresh relative "Just now" -> timestamp automatically after 45s without keeping unnecessary timers alive
+    LaunchedEffect(effectiveTs) {
+        clockNowMs = System.currentTimeMillis()
+        if (effectiveTs != null && (clockNowMs - effectiveTs) < 60_000L) {
+            delay(35_000L)
+            clockNowMs = System.currentTimeMillis()
+        }
+    }
+
+    val isActiveSpinner = status.isRoomSyncing || (status.isDirty && status.autoSaveEnabled)
+    val label = WsSyncTimestampFormatter.buildCompactLabel(status, clockNowMs)
+    val syncedEmerald = if (p.isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val pendingAmber = if (p.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+
+    val dotColor by animateColorAsState(
+        targetValue = when {
+            status.isRoomSyncing -> p.themeAccent
+            status.isDirty -> pendingAmber
+            else -> syncedEmerald
+        },
+        animationSpec = tween(220),
+        label = "ws_sync_dot_color"
+    )
+    val pillBg by animateColorAsState(
+        targetValue = when {
+            status.isRoomSyncing -> p.themeAccent.copy(alpha = if (p.isDark) 0.16f else 0.10f)
+            status.isDirty -> pendingAmber.copy(alpha = if (p.isDark) 0.14f else 0.09f)
+            else -> p.inputBg.copy(alpha = if (p.isDark) 0.72f else 0.80f)
+        },
+        animationSpec = tween(220),
+        label = "ws_sync_pill_bg"
+    )
+    val pillBorder by animateColorAsState(
+        targetValue = when {
+            status.isRoomSyncing -> p.themeAccent.copy(alpha = 0.42f)
+            status.isDirty -> pendingAmber.copy(alpha = 0.38f)
+            else -> p.inputBorder.copy(alpha = 0.55f)
+        },
+        animationSpec = tween(220),
+        label = "ws_sync_pill_border"
+    )
+
+    val spinRotation = if (isActiveSpinner) {
+        val transition = rememberInfiniteTransition(label = "ws_room_sync_spin")
+        val deg by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "ws_room_sync_deg"
+        )
+        deg
+    } else 0f
+
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(onClick = { showDetails = true })
+                .semantics {
+                    contentDescription = "Room sync and auto-save status: $label"
+                }
+                .testTag("ws_room_sync_status_pill"),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                modifier = Modifier
+                    .height(22.dp)
+                    .widthIn(max = 126.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(pillBg)
+                    .border(0.6.dp, pillBorder, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (isActiveSpinner) {
+                    Icon(
+                        imageVector = Icons.Outlined.Sync,
+                        contentDescription = null,
+                        tint = dotColor,
+                        modifier = Modifier
+                            .size(11.dp)
+                            .graphicsLayer { rotationZ = spinRotation }
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
+                Text(
+                    text = label,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (status.isRoomSyncing || status.isDirty) p.textPrimary else p.textSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = showDetails,
+            onDismissRequest = { showDetails = false },
+            containerColor = p.elevatedBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 220.dp, max = 276.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Storage,
+                        contentDescription = null,
+                        tint = dotColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Room DB Sync & Auto-Save",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.textPrimary
+                    )
+                }
+                val roomSummary = when {
+                    status.isRoomSyncing -> "Syncing chunks in local Room DB…"
+                    status.roomChunkCount > 0 -> "Synced · ${status.roomChunkCount} cell chunk(s) cached"
+                    status.roomCachedAtMs != null -> "Synced in local Room DB"
+                    else -> "Active in local workspace"
+                }
+                Text(
+                    text = roomSummary,
+                    fontSize = 11.sp,
+                    color = p.textSecondary
+                )
+                val autoSaveLabel = if (status.autoSaveEnabled) {
+                    "Auto-Save On (${status.autoSaveIntervalSec}s)"
+                } else {
+                    "Auto-Save Off"
+                }
+                val savedAtText = WsSyncTimestampFormatter.formatDetailedTimestamp(effectiveTs)
+                Text(
+                    text = "$autoSaveLabel • Last saved: $savedAtText",
+                    fontSize = 10.5.sp,
+                    color = p.textMuted
+                )
+            }
+            if (status.onSaveNow != null) {
+                HorizontalDivider(thickness = 0.5.dp, color = p.divider)
+                WsMenuItem(
+                    text = if (status.isDirty) "Save & Sync Now" else "Sync Now",
+                    onClick = {
+                        showDetails = false
+                        status.onSaveNow.invoke()
+                    },
+                    leading = {
+                        Icon(
+                            imageVector = Icons.Outlined.Save,
+                            contentDescription = null,
+                            tint = p.themeAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                )
             }
         }
     }

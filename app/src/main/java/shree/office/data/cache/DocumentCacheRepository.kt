@@ -3,8 +3,13 @@ package shree.office.data.cache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import kotlinx.serialization.encodeToString
@@ -16,14 +21,34 @@ import shree.office.model.SheetWorkbook
 import shree.office.model.Worksheet
 import java.io.File
 
+// Reactive snapshot of Room cache sync status, chunk count, and latest cached timestamp for a file
+data class RoomCacheSyncState(
+    val isWriting: Boolean = false,
+    val cachedAtMs: Long? = null,
+    val chunkCount: Int = 0
+)
+
 // Repository abstracting the local Room parse cache with lazy cell loading,
 // background chunking, and strict file size/mtime freshness validation.
 class DocumentCacheRepository(
     private val dao: DocumentCacheDao,
     private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 ) {
+    private val activeWritePaths = MutableStateFlow<Set<String>>(emptySet())
     val cachedEntriesMeta: Flow<List<CachedDocumentMeta>> = dao.observeAllMeta()
     val totalCacheBytes: Flow<Long?> = dao.observeTotalCacheBytes()
+
+    fun observeFileSyncState(filePath: String): Flow<RoomCacheSyncState> = combine(
+        activeWritePaths.map { filePath in it }.distinctUntilChanged(),
+        dao.observeCachedTimestamp(filePath),
+        dao.observeChunkCountForFile(filePath)
+    ) { isWriting, cachedAtMs, chunkCount ->
+        RoomCacheSyncState(
+            isWriting = isWriting,
+            cachedAtMs = cachedAtMs,
+            chunkCount = chunkCount
+        )
+    }.distinctUntilChanged()
 
     companion object {
         private const val TYPE_DOC = "DOC"
@@ -105,22 +130,28 @@ class DocumentCacheRepository(
 
     suspend fun putDoc(file: File, doc: DocDocument) = withContext(Dispatchers.IO) {
         if (!file.exists() || doc.hasLoadError) return@withContext
-        runCatching {
-            val encoded = json.encodeToString(doc)
-            val byteSize = utf8ByteLength(encoded)
-            if (byteSize > MAX_SINGLE_PAYLOAD_BYTES) return@runCatching
-            dao.upsert(
-                CachedDocumentEntity(
-                    filePath = file.absolutePath,
-                    fileType = TYPE_DOC,
-                    sourceSizeBytes = file.length(),
-                    sourceLastModified = file.lastModified(),
-                    payloadJson = encoded,
-                    payloadSizeBytes = byteSize,
-                    itemCount = doc.blocks.size
+        val path = file.absolutePath
+        activeWritePaths.update { it + path }
+        try {
+            runCatching {
+                val encoded = json.encodeToString(doc)
+                val byteSize = utf8ByteLength(encoded)
+                if (byteSize > MAX_SINGLE_PAYLOAD_BYTES) return@runCatching
+                dao.upsert(
+                    CachedDocumentEntity(
+                        filePath = path,
+                        fileType = TYPE_DOC,
+                        sourceSizeBytes = file.length(),
+                        sourceLastModified = file.lastModified(),
+                        payloadJson = encoded,
+                        payloadSizeBytes = byteSize,
+                        itemCount = doc.blocks.size
+                    )
                 )
-            )
-            dao.finishChunkedSheetPrune(MAX_CACHED_FILES)
+                dao.finishChunkedSheetPrune(MAX_CACHED_FILES)
+            }
+        } finally {
+            activeWritePaths.update { it - path }
         }
     }
 
@@ -141,6 +172,8 @@ class DocumentCacheRepository(
         val srcMod = file.lastModified()
         val now = System.currentTimeMillis()
         val totalCells = workbook.sheets.sumOf { it.cells.size }
+        val path = file.absolutePath
+        activeWritePaths.update { it + path }
 
         return@withContext try {
             val metaWorkbook = workbook.copy(
@@ -151,7 +184,7 @@ class DocumentCacheRepository(
             if (metaBytes > MAX_SINGLE_PAYLOAD_BYTES) return@withContext false
 
             val metaEntity = CachedDocumentEntity(
-                filePath = file.absolutePath,
+                filePath = path,
                 fileType = TYPE_SHEET_META,
                 sourceSizeBytes = srcSize,
                 sourceLastModified = srcMod,
@@ -260,6 +293,8 @@ class DocumentCacheRepository(
             throw ce
         } catch (_: Throwable) {
             false
+        } finally {
+            activeWritePaths.update { it - path }
         }
     }
 

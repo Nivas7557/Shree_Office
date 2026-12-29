@@ -146,6 +146,8 @@ fun OfficeSuiteEditorHost(
     activeTab: OpenTab,
     recentFiles: List<FileEntry> = emptyList(),
     autoSave: Boolean,
+    autoSaveIntervalSec: Int = 1,
+    activeRoomSync: shree.office.data.cache.RoomCacheSyncState = shree.office.data.cache.RoomCacheSyncState(),
     isDark: Boolean,
     excelRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO),
     wordRibbonConfig: SuiteRibbonConfig = SuiteRibbonConfig(mode = WorkspaceRibbonMode.PRO),
@@ -607,7 +609,36 @@ fun OfficeSuiteEditorHost(
         }
     }
 
-    CompositionLocalProvider(LocalWsPalette provides palette) {
+    val workspaceSyncUiState = remember(
+        activeTab.isBackgroundChunking,
+        activeTab.isDirty,
+        activeTab.lastSavedAtMs,
+        activeSuite,
+        autoSave,
+        autoSaveIntervalSec,
+        activeRoomSync
+    ) {
+        WsRoomSyncPillUiState(
+            isActiveSession = true,
+            isRoomSyncing = activeTab.isBackgroundChunking || activeRoomSync.isWriting,
+            isDirty = activeTab.isDirty && activeSuite != WsSuiteApp.PDF,
+            autoSaveEnabled = autoSave,
+            autoSaveIntervalSec = autoSaveIntervalSec,
+            lastSavedAtMs = activeTab.lastSavedAtMs,
+            roomCachedAtMs = activeRoomSync.cachedAtMs,
+            roomChunkCount = activeRoomSync.chunkCount,
+            onSaveNow = {
+                if (activeSuite == WsSuiteApp.SHEETS) sheetsBridge.commitPendingCell()
+                onSaveNow()
+                toast("Saved ${activeTab.fileEntry.title}")
+            }
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalWsPalette provides palette,
+        LocalWorkspaceSyncStatus provides workspaceSyncUiState
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier

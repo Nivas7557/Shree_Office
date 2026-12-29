@@ -8,15 +8,21 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import shree.office.data.OfficeRepository
+import shree.office.data.cache.RoomCacheSyncState
 import shree.office.model.*
 import shree.office.officesuite.WsBottomBarSizePreset
 import shree.office.officesuite.WsBottomPanelConfig
@@ -118,7 +124,8 @@ data class OfficeUiState(
     val pinnedOnly: Boolean = false,
     val sortMode: FileSortMode = FileSortMode.DATE_DESC,
     val statusBanner: String? = null,
-    val exportingLabel: String? = null
+    val exportingLabel: String? = null,
+    val activeRoomSync: RoomCacheSyncState = RoomCacheSyncState()
 ) {
     // Returns the active DIY custom theme if one is selected
     val activeDiyTheme: CustomDiyTheme?
@@ -243,6 +250,21 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             repository.ensureStarterWorkspace()
             refreshFilesSync()
+        }
+
+        // Observe live Room DB sync timestamp and chunk count for whichever document tab is currently active
+        @OptIn(ExperimentalCoroutinesApi::class)
+        viewModelScope.launch {
+            _uiState
+                .map { it.activeTab?.fileEntry?.path }
+                .distinctUntilChanged()
+                .flatMapLatest { path ->
+                    if (path.isNullOrBlank()) flowOf(RoomCacheSyncState())
+                    else repository.observeFileSyncState(path)
+                }
+                .collect { syncState ->
+                    _uiState.update { it.copy(activeRoomSync = syncState) }
+                }
         }
     }
 
@@ -1793,10 +1815,11 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                     val renamed = repository.renameEntryUnique(tab.fileEntry.path, suggested)
                     if (renamed != null) {
                         finalTitle = renamed.title
+                        val savedNow = System.currentTimeMillis()
                         _uiState.update { state ->
                             state.copy(
                                 openTabs = state.openTabs.map {
-                                    if (it.tabId == tab.tabId) it.copy(fileEntry = renamed, isDirty = false) else it
+                                    if (it.tabId == tab.tabId) it.copy(fileEntry = renamed, isDirty = false, lastSavedAtMs = savedNow) else it
                                 },
                                 statusBanner = "AI auto-named & saved: $finalTitle"
                             )
@@ -1807,9 +1830,12 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             refreshFilesSync()
+            val savedNow = System.currentTimeMillis()
             _uiState.update { state ->
                 state.copy(
-                    openTabs = state.openTabs.map { if (it.tabId == tab.tabId) it.copy(isDirty = false) else it },
+                    openTabs = state.openTabs.map {
+                        if (it.tabId == tab.tabId) it.copy(isDirty = false, lastSavedAtMs = savedNow) else it
+                    },
                     statusBanner = "Saved $finalTitle"
                 )
             }
@@ -1989,10 +2015,11 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             val movedEntry = repository.moveFileUnique(currentPath, cleanFolder)
             val finalEntry = movedEntry ?: renamedEntry ?: tab.fileEntry
             // 4. Sync active tab, File Manager folder, and Recents immediately
+            val savedNow = System.currentTimeMillis()
             _uiState.update { st ->
                 val updatedTabs = st.openTabs.map { t ->
                     if (t.tabId == tab.tabId) {
-                        t.copy(fileEntry = finalEntry, isDirty = false)
+                        t.copy(fileEntry = finalEntry, isDirty = false, lastSavedAtMs = savedNow)
                     } else t
                 }
                 st.copy(
@@ -2189,8 +2216,13 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             delay(delayMs)
             val latestTab = _uiState.value.openTabs.find { it.tabId == tab.tabId } ?: return@launch
             persistTabSync(latestTab)
+            val savedNow = System.currentTimeMillis()
             _uiState.update { state ->
-                state.copy(openTabs = state.openTabs.map { if (it.tabId == latestTab.tabId) it.copy(isDirty = false) else it })
+                state.copy(
+                    openTabs = state.openTabs.map {
+                        if (it.tabId == latestTab.tabId) it.copy(isDirty = false, lastSavedAtMs = savedNow) else it
+                    }
+                )
             }
             pendingSaveJobs.remove(tab.tabId)
         }
@@ -2208,6 +2240,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             val sheetSnap = active.sheetWorkbook
             val deckSnap = active.slideDeck
             persistTabImmediately(active, refreshAfter = false) {
+                val savedNow = System.currentTimeMillis()
                 _uiState.update { state ->
                     state.copy(
                         openTabs = state.openTabs.map { t ->
@@ -2216,7 +2249,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                                 t.sheetWorkbook === sheetSnap &&
                                 t.slideDeck === deckSnap
                             ) {
-                                t.copy(isDirty = false)
+                                t.copy(isDirty = false, lastSavedAtMs = savedNow)
                             } else t
                         }
                     )

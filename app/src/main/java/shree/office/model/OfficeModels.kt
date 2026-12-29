@@ -712,6 +712,7 @@ data class OpenTab(
     val isLoadingContent: Boolean = false,
     val isBackgroundChunking: Boolean = false,
     val lastAccessedAt: Long = System.currentTimeMillis(),
+    val lastSavedAtMs: Long? = fileEntry.lastModified.takeIf { it > 0L },
     val docDocument: DocDocument? = null,
     val sheetWorkbook: SheetWorkbook? = null,
     val slideDeck: SlideDeck? = null,

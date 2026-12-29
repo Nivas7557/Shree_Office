@@ -2,6 +2,7 @@ package shree.office.data.cache
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -18,6 +19,8 @@ import shree.office.engine.OoxmlEngine
 import shree.office.model.SheetCell
 import shree.office.model.SheetWorkbook
 import shree.office.model.Worksheet
+import shree.office.officesuite.WsRoomSyncPillUiState
+import shree.office.officesuite.WsSyncTimestampFormatter
 import java.util.zip.ZipFile
 
 class RoomChunkedSheetCacheTest {
@@ -225,6 +228,62 @@ class RoomChunkedSheetCacheTest {
         }
     }
 
+    @Test
+    fun `observeFileSyncState emits cached timestamp and chunk count reactively`() = runBlocking {
+        val file = tempFolder.newFile("sync_state.xlsx").apply {
+            writeBytes("xlsx-sync-state".toByteArray())
+            setLastModified(1_700_000_000_000L)
+        }
+        val initial = repo.observeFileSyncState(file.absolutePath).first()
+        assertFalse(initial.isWriting)
+        assertNull(initial.cachedAtMs)
+        assertEquals(0, initial.chunkCount)
+
+        assertTrue(repo.putSheetChunked(file, buildLargeMultiSheetWorkbook(), chunkCellLimit = 350))
+        val synced = repo.observeFileSyncState(file.absolutePath).first()
+        assertFalse(synced.isWriting)
+        assertNotNull(synced.cachedAtMs)
+        assertEquals(6, synced.chunkCount)
+
+        repo.invalidate(file.absolutePath)
+        val cleared = repo.observeFileSyncState(file.absolutePath).first()
+        assertNull(cleared.cachedAtMs)
+        assertEquals(0, cleared.chunkCount)
+    }
+
+    @Test
+    fun `WsSyncTimestampFormatter formats syncing, auto-saving, just now, and timestamp labels accurately`() {
+        val now = 1_735_490_000_000L
+        assertEquals(
+            "Room · Syncing",
+            WsSyncTimestampFormatter.buildCompactLabel(
+                WsRoomSyncPillUiState(isActiveSession = true, isRoomSyncing = true, lastSavedAtMs = now),
+                now
+            )
+        )
+        assertEquals(
+            "Auto-saving…",
+            WsSyncTimestampFormatter.buildCompactLabel(
+                WsRoomSyncPillUiState(isActiveSession = true, isDirty = true, autoSaveEnabled = true),
+                now
+            )
+        )
+        assertEquals(
+            "Room · Just now",
+            WsSyncTimestampFormatter.buildCompactLabel(
+                WsRoomSyncPillUiState(isActiveSession = true, lastSavedAtMs = now - 10_000L),
+                now
+            )
+        )
+        val fiveMinsAgo = now - 5 * 60_000L
+        val cleanOlderLabel = WsSyncTimestampFormatter.buildCompactLabel(
+            WsRoomSyncPillUiState(isActiveSession = true, roomCachedAtMs = fiveMinsAgo),
+            now
+        )
+        assertTrue(cleanOlderLabel.startsWith("Room · "))
+        assertFalse(cleanOlderLabel.contains("Just now"))
+    }
+
     // Faithful in-memory JVM implementation of DocumentCacheDao mirroring Room SQL queries
     private class InMemoryDocumentCacheDao : DocumentCacheDao {
         private val docs = LinkedHashMap<String, CachedDocumentEntity>()
@@ -363,6 +422,12 @@ class RoomChunkedSheetCacheTest {
                     .filter { it.filePath == path && it.sheetIndex == sheetIndex }
                     .sortedBy { it.chunkIndex }
             }
+
+        override fun observeCachedTimestamp(path: String): Flow<Long?> =
+            tickFlow.map { docs[path]?.cachedAtMs }
+
+        override fun observeChunkCountForFile(path: String): Flow<Int> =
+            tickFlow.map { chunks.values.count { it.filePath == path } }
 
         override suspend fun upsertChunks(chunks: List<CachedSheetCellChunkEntity>) {
             for (c in chunks) {

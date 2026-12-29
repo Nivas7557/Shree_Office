@@ -21,6 +21,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import shree.office.data.cache.BinarySnapshotCache
 import shree.office.data.cache.DocumentCacheRepository
+import shree.office.data.cache.RoomCacheSyncState
 import shree.office.data.cache.ShreeCacheDatabase
 import shree.office.engine.CrashLogger
 import shree.office.engine.DocxLoadChunk
@@ -1087,6 +1088,10 @@ class OfficeRepository(private val context: Context) {
             emit(SheetLoadChunk(SheetWorkbook(), isComplete = true, loadedCells = 0, isInitialChunk = true))
         }
     }.flowOn(Dispatchers.IO)
+
+    // Observes live Room cache sync status, chunk count, and cached timestamp for a file path
+    fun observeFileSyncState(filePath: String): Flow<RoomCacheSyncState> =
+        cacheRepository.observeFileSyncState(filePath)
 
     // Lazy viewport cell loader backed by Room row-indexed chunks
     suspend fun loadSheetCellWindow(
