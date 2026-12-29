@@ -17,6 +17,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,8 +46,13 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -67,6 +75,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -674,8 +683,28 @@ class MainActivity : ComponentActivity() {
                         PdfExportStatusOverlay(message = label)
                     }
 
-                    // Smooth full-bleed crystal loading veil for external Open With launches (prevents Home flash)
-                    if (showExternalLoadingVeil) {
+                    // Smooth animated Crystal Glass loading card for external Open With launches (prevents Home flash & shows live progress)
+                    AnimatedVisibility(
+                        visible = showExternalLoadingVeil,
+                        enter = fadeIn(animationSpec = tween(durationMillis = 120)),
+                        exit = fadeOut(animationSpec = tween(durationMillis = 180))
+                    ) {
+                        val crystal = LocalCrystalTheme.current
+                        val suiteTint = when (state.externalOpenFileType) {
+                            OfficeFileType.DOC -> Color(0xFF185ABD)
+                            OfficeFileType.SHEET -> Color(0xFF107C41)
+                            OfficeFileType.SLIDE -> Color(0xFFC43E1C)
+                            OfficeFileType.PDF -> Color(0xFFDC2626)
+                            null -> fabAccent
+                        }
+                        val suiteIcon = when (state.externalOpenFileType) {
+                            OfficeFileType.DOC -> Icons.Rounded.Description
+                            OfficeFileType.SHEET -> Icons.Rounded.TableChart
+                            OfficeFileType.SLIDE -> Icons.Rounded.Slideshow
+                            OfficeFileType.PDF -> Icons.Rounded.PictureAsPdf
+                            null -> Icons.AutoMirrored.Rounded.InsertDriveFile
+                        }
+                        val cardShape = RoundedCornerShape(24.dp)
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -689,19 +718,61 @@ class MainActivity : ComponentActivity() {
                             contentAlignment = Alignment.Center
                         ) {
                             Column(
+                                modifier = Modifier
+                                    .padding(horizontal = 28.dp)
+                                    .widthIn(min = 240.dp, max = 340.dp)
+                                    .fillMaxWidth()
+                                    .shadow(
+                                        elevation = 18.dp,
+                                        shape = cardShape,
+                                        ambientColor = suiteTint.copy(alpha = 0.22f),
+                                        spotColor = suiteTint.copy(alpha = 0.26f)
+                                    )
+                                    .clip(cardShape)
+                                    .background(crystal.cardElevatedBg.copy(alpha = if (crystal.isDark) 0.90f else 0.96f))
+                                    .border(1.dp, crystal.specularRim, cardShape)
+                                    .padding(horizontal = 24.dp, vertical = 22.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                CircularProgressIndicator(
-                                    color = fabAccent,
-                                    strokeWidth = 3.dp,
-                                    modifier = Modifier.size(34.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(suiteTint.copy(alpha = if (crystal.isDark) 0.24f else 0.13f))
+                                        .border(1.dp, suiteTint.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = suiteIcon,
+                                        contentDescription = state.externalOpenFileType?.displayName ?: "Document",
+                                        tint = suiteTint,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                                Text(
+                                    text = state.externalOpenFileName.ifBlank { "Opening document…" },
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Opening document...",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onBackground
+                                    text = state.externalOpenStage.ifBlank { "Preparing workspace…" },
+                                    fontSize = 12.5.sp,
+                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.70f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                LinearProgressIndicator(
+                                    color = suiteTint,
+                                    trackColor = suiteTint.copy(alpha = 0.18f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 2.dp)
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(999.dp))
                                 )
                             }
                         }

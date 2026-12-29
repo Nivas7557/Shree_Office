@@ -605,9 +605,12 @@ fun WsSheetTabStrip(
                                 }
                         }
 
-                        LaunchedEffect(showSheetList, activeIndex, sheets.size) {
+                        LaunchedEffect(showSheetList, activeIndex, filteredIndices) {
                             if (showSheetList && activeIndex in sheets.indices && sheetSearchQuery.isBlank()) {
-                                listState.scrollToItem(activeIndex.coerceAtLeast(0))
+                                val targetPos = filteredIndices.indexOf(activeIndex)
+                                if (targetPos >= 0) {
+                                    listState.scrollToItem(targetPos)
+                                }
                             }
                         }
 
@@ -752,9 +755,9 @@ fun WsSheetTabStrip(
                                     ) {
                                         items(
                                             items = filteredIndices,
-                                            key = { idx -> sheets[idx].id }
+                                            key = { idx -> "${sheets.getOrNull(idx)?.id ?: "missing"}_$idx" }
                                         ) { idx ->
-                                            val s = sheets[idx]
+                                            val s = sheets.getOrNull(idx) ?: return@items
                                             val isActive = idx == activeIndex
                                             val tabCol = s.tabColorHex?.let { Color(it) }
                                             val rowTint = tabCol ?: p.themeAccent

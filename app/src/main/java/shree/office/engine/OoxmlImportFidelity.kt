@@ -29,9 +29,10 @@ internal object OoxmlImportFidelity {
         return if (colon < 0) rawName else rawName.substring(colon + 1)
     }
 
-    // Zero-allocation A1-style cell coordinate parser writing (row, col) into out[0], out[1]
+    // Zero-allocation A1-style cell coordinate parser writing (row, col) into out[0], out[1] with overflow guards
     private fun parseCellRowCol(ref: String, out: IntArray): Boolean {
         val len = ref.length
+        if (len == 0 || len > 16) return false
         var i = 0
         var col = 0
         while (i < len) {
@@ -42,6 +43,7 @@ internal object OoxmlImportFidelity {
                 else -> break
             }
             col = col * 26 + (uc - 'A' + 1)
+            if (col > 16_384) return false
             i++
         }
         if (i == 0 || i >= len) return false
@@ -50,6 +52,7 @@ internal object OoxmlImportFidelity {
             val ch = ref[i]
             if (ch !in '0'..'9') return false
             row = row * 10 + (ch - '0')
+            if (row > 1_048_576) return false
             i++
         }
         if (row <= 0 || col <= 0) return false
@@ -522,8 +525,8 @@ internal object OoxmlImportFidelity {
                             frozenCols = p.getAttributeValue(null, "xSplit")?.toDoubleOrNull()?.toInt() ?: 0
                         }
                         "col" -> {
-                            val minC = (p.getAttributeValue(null, "min")?.toIntOrNull() ?: 1) - 1
-                            val maxColR = (p.getAttributeValue(null, "max")?.toIntOrNull() ?: (minC + 1)) - 1
+                            val minC = ((p.getAttributeValue(null, "min")?.toIntOrNull() ?: 1) - 1).coerceIn(0, 511)
+                            val maxColR = ((p.getAttributeValue(null, "max")?.toIntOrNull() ?: (minC + 1)) - 1).coerceIn(minC, 511)
                             val w = p.getAttributeValue(null, "width")?.toFloatOrNull()
                             val isHid = p.getAttributeValue(null, "hidden") == "1"
                             if (maxColR - minC > 60 && w != null && defaultColW == null) {
@@ -536,11 +539,13 @@ internal object OoxmlImportFidelity {
                             }
                         }
                         "row" -> {
-                            curRowIdx = (p.getAttributeValue(null, "r")?.toIntOrNull() ?: (curRowIdx + 2)) - 1
-                            val ht = p.getAttributeValue(null, "ht")?.toFloatOrNull()
-                            if (ht != null) rowHeights[curRowIdx] = (ht * 1.33f).coerceIn(20f, 220f)
-                            if (p.getAttributeValue(null, "hidden") == "1") hiddenRows.add(curRowIdx)
-                            if (curRowIdx + 1 > maxR) maxR = curRowIdx + 1
+                            curRowIdx = ((p.getAttributeValue(null, "r")?.toIntOrNull() ?: (curRowIdx + 2)) - 1).coerceAtLeast(0)
+                            if (curRowIdx < 20_000) {
+                                val ht = p.getAttributeValue(null, "ht")?.toFloatOrNull()
+                                if (ht != null) rowHeights[curRowIdx] = (ht * 1.33f).coerceIn(20f, 220f)
+                                if (p.getAttributeValue(null, "hidden") == "1") hiddenRows.add(curRowIdx)
+                                if (curRowIdx + 1 > maxR) maxR = curRowIdx + 1
+                            }
                         }
                         "mergeCell" -> {
                             val parts = p.getAttributeValue(null, "ref").orEmpty().split(":")
@@ -548,11 +553,15 @@ internal object OoxmlImportFidelity {
                                 val p1 = SpreadsheetUtils.parseCellKey(parts[0])
                                 val p2 = SpreadsheetUtils.parseCellKey(parts[1])
                                 if (p1 != null && p2 != null) {
-                                    val rSpan = (p2.first - p1.first + 1).coerceAtLeast(1)
-                                    val cSpan = (p2.second - p1.second + 1).coerceAtLeast(1)
-                                    merges.add(CellMerge(p1.first, p1.second, rSpan, cSpan))
-                                    if (p2.first + 1 > maxR) maxR = p2.first + 1
-                                    if (p2.second + 1 > maxC) maxC = p2.second + 1
+                                    val r1 = minOf(p1.first, p2.first).coerceIn(0, 19_999)
+                                    val r2 = maxOf(p1.first, p2.first).coerceIn(r1, 19_999)
+                                    val c1 = minOf(p1.second, p2.second).coerceIn(0, 511)
+                                    val c2 = maxOf(p1.second, p2.second).coerceIn(c1, 511)
+                                    val rSpan = (r2 - r1 + 1).coerceIn(1, 2_000)
+                                    val cSpan = (c2 - c1 + 1).coerceIn(1, 256)
+                                    merges.add(CellMerge(r1, c1, rSpan, cSpan))
+                                    if (r1 + rSpan > maxR) maxR = (r1 + rSpan).coerceAtMost(20_000)
+                                    if (c1 + cSpan > maxC) maxC = (c1 + cSpan).coerceAtMost(512)
                                 }
                             }
                         }
@@ -585,12 +594,12 @@ internal object OoxmlImportFidelity {
                         "c" -> {
                             curRef = p.getAttributeValue(null, "r").orEmpty()
                             curType = p.getAttributeValue(null, "t").orEmpty()
-                            curStyleIdx = p.getAttributeValue(null, "s")?.toIntOrNull() ?: 0
+                            curStyleIdx = (p.getAttributeValue(null, "s")?.toIntOrNull() ?: 0).coerceAtLeast(0)
                             curFormula = null; curVal = null
                             if (parseCellRowCol(curRef, coordBuf)) {
                                 curCellRow = coordBuf[0]; curCellCol = coordBuf[1]
-                                if (curCellRow + 1 > maxR) maxR = curCellRow + 1
-                                if (curCellCol + 1 > maxC) maxC = curCellCol + 1
+                                if (curCellRow < 20_000 && curCellRow + 1 > maxR) maxR = curCellRow + 1
+                                if (curCellCol < 512 && curCellCol + 1 > maxC) maxC = curCellCol + 1
                             }
                         }
                         "f" -> {

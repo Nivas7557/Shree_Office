@@ -68,9 +68,13 @@ import shree.office.engine.FormulaEngine
 import shree.office.model.RibbonDockPosition
 import shree.office.model.SheetWorkbook
 import shree.office.model.SuiteRibbonConfig
+import shree.office.engine.CrashLogger
 import shree.office.engine.PrintEngine
 import shree.office.ui.components.WsAiFloatingFab
 import shree.office.ui.components.twoFingerPinchZoom
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 
 
@@ -137,17 +141,70 @@ internal class WsSheetsHostBridge(
     var transientRibbonOpen by mutableStateOf(false)
     var sheetsTab by mutableStateOf(WsSheetsRibbonTab.HOME)
 
-    // Workbook & active sheet data state
+    // Workbook & active sheet data state (lazy per-sheet hydration keeps multi-sheet workbooks instant on open)
     var workbook by mutableStateOf(initialWorkbook)
-    var lastPushedWorkbook: SheetWorkbook? = null
+    var lastPushedWorkbook: SheetWorkbook? = initialWorkbook
+    private val hydratedSheetIds = HashSet<String>()
+    private var initialEvalPending = false
     val sheets: SnapshotStateList<WsSheetData> = mutableStateListOf<WsSheetData>().apply {
-        addAll(initialWorkbook.sheets.map { it.toWsSheetData(initialWorkbook.namedRanges) }.ifEmpty { listOf(WsSheetData("s1", "Sheet1")) })
+        val rawSheets = initialWorkbook.sheets
+        if (rawSheets.isEmpty()) {
+            val fallback = WsSheetData("s1", "Sheet1")
+            hydratedSheetIds.add(fallback.id)
+            add(fallback)
+        } else {
+            val startIdx = initialWorkbook.activeSheetIndex.coerceIn(0, rawSheets.lastIndex)
+            rawSheets.forEachIndexed { idx, ws ->
+                if (idx == startIdx) {
+                    hydratedSheetIds.add(ws.id)
+                    add(ws.toWsSheetData(initialWorkbook.namedRanges))
+                } else {
+                    add(ws.toWsSheetShell(initialWorkbook.namedRanges))
+                }
+            }
+        }
     }
     var activeSheetIndex by mutableIntStateOf(
         initialWorkbook.activeSheetIndex.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
     )
     val currentSheet: WsSheetData
-        get() = sheets.getOrElse(activeSheetIndex) { sheets.first() }
+        get() = sheets.getOrElse(activeSheetIndex) { sheets.firstOrNull() ?: WsSheetData("s1", "Sheet1") }
+
+    fun hydratedIdsSnapshot(): Set<String> = hydratedSheetIds.toSet()
+
+    // Lazily hydrates a single worksheet tab from workbook.sheets on first access (idempotent O(1) when already hydrated)
+    fun ensureSheetHydrated(idx: Int) {
+        if (idx !in sheets.indices) return
+        val shell = sheets[idx]
+        if (shell.id in hydratedSheetIds) return
+        val source = workbook.sheets.getOrNull(idx)?.takeIf { it.id == shell.id }
+            ?: workbook.sheets.firstOrNull { it.id == shell.id }
+            ?: return
+        val hydrated = source.toWsSheetData(workbook.namedRanges).let { converted ->
+            if (shell.name != source.name || shell.tabColorHex != source.tabColorHex || shell.isProtected != source.isProtected) {
+                converted.copy(name = shell.name, tabColorHex = shell.tabColorHex, isProtected = shell.isProtected)
+            } else converted
+        }
+        hydratedSheetIds.add(hydrated.id)
+        sheets[idx] = hydrated
+    }
+
+    // Hydrates all remaining worksheet shells (used only for rare cross-sheet rename ref rewrites)
+    fun ensureAllSheetsHydrated() {
+        for (i in sheets.indices) {
+            ensureSheetHydrated(i)
+        }
+    }
+
+    // Marks a newly created/duplicated worksheet ID as hydrated so edits persist directly
+    fun markSheetHydrated(id: String) {
+        hydratedSheetIds.add(id)
+    }
+
+    // Drops hydration tracking when a worksheet tab is deleted
+    fun removeSheetHydration(id: String) {
+        hydratedSheetIds.remove(id)
+    }
 
     // Active cell & range selection state
     var selectedRow by mutableIntStateOf(0)
@@ -229,8 +286,53 @@ internal class WsSheetsHostBridge(
     var altKeyTipTab by mutableStateOf<WsSheetsRibbonTab?>(null)
 
     init {
-        // Evaluate initial workbook formulas once without triggering extra passes
-        recomputeEvaluated(workbook)
+        val active = currentSheet
+        val hasAnyFormula = active.cells.values.any { it.trimStart().startsWith("=") }
+        if (hasAnyFormula) {
+            // Defer formula DAG evaluation off the UI creation frame so large workbooks paint instantly
+            initialEvalPending = true
+        } else {
+            // Formula-less sheet completes in O(1) without blocking frame 1
+            evaluatedValues = incrementalEvaluator.evaluate(
+                workbook = workbook,
+                sheetIndex = activeSheetIndex,
+                cells = active.cells,
+                namedRanges = active.namedRanges
+            )
+        }
+    }
+
+    // Executes deferred initial formula evaluation on Dispatchers.Default so frame 1 stays stutter-free
+    suspend fun runPendingInitialEvaluation() {
+        if (!initialEvalPending) return
+        initialEvalPending = false
+        val snapshotWb = workbook
+        val snapshotIdx = activeSheetIndex
+        val snapshotSheet = currentSheet
+        val snapshotCells = HashMap(snapshotSheet.cells)
+        val snapshotNamed = HashMap(snapshotSheet.namedRanges)
+        val computed = try {
+            withContext(Dispatchers.Default) {
+                WsIncrementalFormulaEvaluator().evaluate(
+                    workbook = snapshotWb,
+                    sheetIndex = snapshotIdx,
+                    cells = snapshotCells,
+                    namedRanges = snapshotNamed
+                )
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (oom: OutOfMemoryError) {
+            CrashLogger.recordThrowable(oom, isFatal = false, tag = "SheetsInitEvalOOM")
+            return
+        } catch (t: Throwable) {
+            CrashLogger.recordThrowable(t, isFatal = false, tag = "SheetsInitEval")
+            return
+        }
+        // Only publish if the user has not switched tabs or edited the workbook while computing
+        if (workbook === snapshotWb && activeSheetIndex == snapshotIdx) {
+            evaluatedValues = computed
+        }
     }
 
     // Computes live selection math summary dynamically for the bottom status bar
@@ -248,7 +350,9 @@ internal class WsSheetsHostBridge(
         )
 
     // Re-evaluates active sheet formulas only when workbook data or active sheet changes
-    fun recomputeEvaluated(sourceWb: SheetWorkbook = workbook.updateFromWsSheets(sheets.toList(), activeSheetIndex)) {
+    fun recomputeEvaluated(
+        sourceWb: SheetWorkbook = workbook.updateSheetsWithHydration(sheets.toList(), activeSheetIndex, hydratedSheetIds)
+    ) {
         val active = currentSheet
         evaluatedValues = incrementalEvaluator.evaluate(
             workbook = sourceWb,
@@ -258,26 +362,79 @@ internal class WsSheetsHostBridge(
         )
     }
 
-    // Applies external workbook updates (such as Undo/Redo) while skipping self-pushed echoes
+    // Applies external workbook updates (such as Undo/Redo) while skipping self-pushed echoes and keeping off-screen sheets lazy
     fun syncFromExternalWorkbook(nextWb: SheetWorkbook) {
+        if (nextWb === lastPushedWorkbook) {
+            workbook = nextWb
+            return
+        }
         workbook = nextWb
-        if (nextWb === lastPushedWorkbook) return
-        val mapped = nextWb.sheets.map { it.toWsSheetData(nextWb.namedRanges) }
-        if (mapped.isNotEmpty() && mapped != sheets.toList()) {
+        initialEvalPending = false
+        if (nextWb.sheets.isEmpty()) return
+        val nextActive = nextWb.activeSheetIndex.coerceIn(0, nextWb.sheets.lastIndex)
+        val sameStructure = nextWb.sheets.size == sheets.size &&
+            nextWb.sheets.indices.all { nextWb.sheets[it].id == sheets[it].id }
+        val activeSource = nextWb.sheets[nextActive]
+        val activeChanged = !sameStructure ||
+            activeSource.id !in hydratedSheetIds ||
+            activeSource.toWsSheetData(nextWb.namedRanges) != sheets.getOrNull(nextActive)
+        if (!sameStructure) {
+            hydratedSheetIds.clear()
             sheets.clear()
-            sheets.addAll(mapped)
-            activeSheetIndex = nextWb.activeSheetIndex.coerceIn(0, sheets.lastIndex)
-            formulaOriginSheetIndex = activeSheetIndex
-            formulaText = sheets[activeSheetIndex].cells[wsCellKey(selectedRow, selectedCol)].orEmpty()
+            nextWb.sheets.forEachIndexed { idx, ws ->
+                if (idx == nextActive) {
+                    hydratedSheetIds.add(ws.id)
+                    sheets.add(ws.toWsSheetData(nextWb.namedRanges))
+                } else {
+                    sheets.add(ws.toWsSheetShell(nextWb.namedRanges))
+                }
+            }
+            activeSheetIndex = nextActive
+            formulaOriginSheetIndex = nextActive
+            formulaText = sheets.getOrNull(nextActive)?.cells?.get(wsCellKey(selectedRow, selectedCol)).orEmpty()
+            isInlineEditing = false
+            selectedCellRange = null
+            recomputeEvaluated(nextWb)
+        } else if (activeChanged) {
+            val hydratedActive = activeSource.toWsSheetData(nextWb.namedRanges)
+            hydratedSheetIds.add(hydratedActive.id)
+            if (nextActive in sheets.indices) {
+                sheets[nextActive] = hydratedActive
+            }
+            nextWb.sheets.forEachIndexed { idx, ws ->
+                if (idx != nextActive && idx in sheets.indices && ws.id !in hydratedSheetIds) {
+                    val shell = sheets[idx]
+                    if (shell.name != ws.name || shell.tabColorHex != ws.tabColorHex || shell.isProtected != ws.isProtected) {
+                        sheets[idx] = ws.toWsSheetShell(nextWb.namedRanges)
+                    }
+                }
+            }
+            activeSheetIndex = nextActive
+            formulaOriginSheetIndex = nextActive
+            formulaText = sheets.getOrNull(nextActive)?.cells?.get(wsCellKey(selectedRow, selectedCol)).orEmpty()
             isInlineEditing = false
             selectedCellRange = null
             recomputeEvaluated(nextWb)
         }
     }
 
-    // Mutates workbook state, refreshes evaluated values, and notifies persistent tab storage
-    fun pushWorkbook() {
-        val nextWb = workbook.updateFromWsSheets(sheets.toList(), activeSheetIndex)
+    // Mutates workbook state (O(1 sheet) on regular edits), refreshes evaluated values, and notifies persistent tab storage
+    fun pushWorkbook() = pushWorkbook(structuralChange = false)
+
+    fun pushWorkbook(structuralChange: Boolean) {
+        initialEvalPending = false
+        if (sheets.isEmpty()) return
+        val safeActive = activeSheetIndex.coerceIn(0, sheets.lastIndex)
+        if (safeActive != activeSheetIndex) activeSheetIndex = safeActive
+        val canUseSingleSheetFastPath = !structuralChange &&
+            workbook.sheets.size == sheets.size &&
+            safeActive in workbook.sheets.indices &&
+            workbook.sheets[safeActive].id == sheets[safeActive].id
+        val nextWb = if (canUseSingleSheetFastPath) {
+            workbook.updateSingleSheetFromWs(sheets[safeActive], safeActive, safeActive)
+        } else {
+            workbook.updateSheetsWithHydration(sheets.toList(), safeActive, hydratedSheetIds)
+        }
         lastPushedWorkbook = nextWb
         workbook = nextWb
         recomputeEvaluated(nextWb)
@@ -286,6 +443,7 @@ internal class WsSheetsHostBridge(
 
     // Applies an immutable transform to the active worksheet and commits to workbook history
     fun mutateSheet(transform: (WsSheetData) -> WsSheetData) {
+        ensureSheetHydrated(activeSheetIndex)
         val next = transform(sheets[activeSheetIndex])
         sheets[activeSheetIndex] = next
         pushWorkbook()
@@ -315,12 +473,14 @@ internal class WsSheetsHostBridge(
         }
     }
 
-    // Switches active sheet tab, keeping formula editing live across sheets when editing '=' expressions
+    // Switches active sheet tab, hydrating the target lazily while keeping cross-sheet formula editing live
     fun selectSheetTab(targetIdx: Int) {
         if (targetIdx !in sheets.indices) return
         val editingCrossSheetFormula = (isInlineEditing || isFormulaBarFocused) &&
             formulaText.trimStart().startsWith("=")
+        if (!editingCrossSheetFormula && targetIdx == activeSheetIndex) return
         if (editingCrossSheetFormula) {
+            ensureSheetHydrated(targetIdx)
             activeSheetIndex = targetIdx
             selectedRowRange = null
             selectedColRange = null
@@ -331,13 +491,15 @@ internal class WsSheetsHostBridge(
             return
         }
         commitPendingCell()
+        if (targetIdx !in sheets.indices) return
+        ensureSheetHydrated(targetIdx)
         activeSheetIndex = targetIdx
         formulaOriginSheetIndex = targetIdx
         selectedRowRange = null
         selectedColRange = null
         selectedCellRange = null
         selectAll = false
-        formulaText = sheets[targetIdx].cells[selectedKey].orEmpty()
+        formulaText = sheets.getOrNull(targetIdx)?.cells?.get(selectedKey).orEmpty()
         formulaCursorPos = formulaText.length
         lastInsertedRefSpan = null
         pushWorkbook()
@@ -460,6 +622,7 @@ internal class WsSheetsHostBridge(
             formulaCursorPos = sanitizedFormula.length
         }
         val key = wsCellKey(row, col)
+        ensureSheetHydrated(safeSheetIdx)
         val latest = sheets[safeSheetIdx]
         val existing = latest.cells[key].orEmpty()
         if (sanitizedFormula != existing && latest.isProtected) {
@@ -585,6 +748,7 @@ internal class WsSheetsHostBridge(
         shiftRangeAnchor = null
         altKeyTipTab = null
         val targetIdx = if (isInlineEditing || isFormulaBarFocused) originSheetIndex else activeSheetIndex
+        ensureSheetHydrated(targetIdx)
         val originSheet = sheets[targetIdx]
         val targetKey = wsCellKey(editingTargetRow, editingTargetCol)
         val restored = originSheet.cells[targetKey].orEmpty()

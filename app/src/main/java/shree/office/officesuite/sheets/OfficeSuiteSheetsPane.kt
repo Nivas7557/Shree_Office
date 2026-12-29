@@ -361,16 +361,16 @@ private fun WsSheetsGridSection(
     val palette = bridge.palette
 
     var showQuickFormulaKeys by remember { mutableStateOf(false) }
-    val previewEngine = remember(bridge.workbook) { FormulaEngine(bridge.workbook) }
     val isEditingAny = bridge.isInlineEditing || bridge.isFormulaBarFocused
     val previewOriginSheetIdx = if (isEditingAny) bridge.originSheetIndex else bridge.activeSheetIndex
-    val livePreviewValue = remember(bridge.formulaText, previewEngine, previewOriginSheetIdx) {
+    val livePreviewValue = remember(bridge.formulaText, bridge.workbook, previewOriginSheetIdx, isEditingAny) {
+        if (!isEditingAny) return@remember null
         val t = bridge.formulaText.trim()
         val lastChar = t.lastOrNull()
         val looksIncomplete = lastChar == null || lastChar in charArrayOf('=', '(', ',', ';', '+', '-', '*', '/', '^', '&', ':')
         if (t.startsWith("=") && t.length > 2 && !looksIncomplete) {
             runCatching {
-                val res = previewEngine
+                val res = FormulaEngine(bridge.workbook)
                     .evaluateExpression(previewOriginSheetIdx, t.removePrefix("="))
                     .asPlainString()
                 if (res.isBlank() || res.startsWith("#")) null else res
@@ -1588,7 +1588,9 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
         onAddSheet = {
             bridge.onCommitPendingCell()
             val nextNum = sheets.size + 1
-            sheets.add(WsSheetData("s_$nextNum", "Sheet$nextNum"))
+            val created = WsSheetData("s_${System.currentTimeMillis()}_$nextNum", "Sheet$nextNum")
+            bridge.markSheetHydrated(created.id)
+            sheets.add(created)
             bridge.onSetActiveSheetIndex(sheets.lastIndex)
             bridge.formulaOriginSheetIndex = sheets.lastIndex
             bridge.onSetSelectedRowRange(null)
@@ -1596,39 +1598,46 @@ private fun WsSheetsBottomBarSection(bridge: WsSheetsHostBridge) {
             bridge.onSetSelectedCellRange(null)
             bridge.onSetSelectAll(false)
             bridge.onSetFormulaText("")
-            bridge.onPushWorkbook()
+            bridge.pushWorkbook(structuralChange = true)
         },
         onRenameSheet = bridge.onOpenRenameSheetDialog,
         onDuplicateSheet = { idx ->
-            val src = sheets[idx]
-            sheets.add(src.copy(id = "dup_${System.currentTimeMillis()}", name = "${src.name} Copy"))
+            if (idx !in sheets.indices) return@WsSheetTabStrip
+            bridge.ensureSheetHydrated(idx)
+            val src = sheets.getOrNull(idx) ?: return@WsSheetTabStrip
+            val copySheet = src.copy(id = "dup_${System.currentTimeMillis()}_${sheets.size}", name = "${src.name} Copy")
+            bridge.markSheetHydrated(copySheet.id)
+            sheets.add(copySheet)
             bridge.onSetActiveSheetIndex(sheets.lastIndex)
             bridge.formulaOriginSheetIndex = sheets.lastIndex
-            bridge.onPushWorkbook()
+            bridge.pushWorkbook(structuralChange = true)
         },
         onDeleteSheet = { idx ->
-            if (sheets.size > 1) {
-                sheets.removeAt(idx)
-                val safeIdx = idx.coerceAtMost(sheets.lastIndex)
+            if (idx in sheets.indices && sheets.size > 1) {
+                val removed = sheets.removeAt(idx)
+                bridge.removeSheetHydration(removed.id)
+                val safeIdx = idx.coerceIn(0, sheets.lastIndex)
+                bridge.ensureSheetHydrated(safeIdx)
                 bridge.onSetActiveSheetIndex(safeIdx)
                 bridge.formulaOriginSheetIndex = safeIdx
-                bridge.onPushWorkbook()
+                bridge.pushWorkbook(structuralChange = true)
             }
         },
         onSetSheetTabColor = { idx, hex ->
-            sheets[idx] = sheets[idx].copy(tabColorHex = hex)
-            bridge.onPushWorkbook()
+            val target = sheets.getOrNull(idx) ?: return@WsSheetTabStrip
+            sheets[idx] = target.copy(tabColorHex = hex)
+            bridge.pushWorkbook(structuralChange = true)
             bridge.onToast(if (hex == null) "Tab color reset" else "Tab color updated")
         },
         onMoveSheet = { fromIdx, toIdx ->
             if (fromIdx in sheets.indices && toIdx in sheets.indices && fromIdx != toIdx) {
-                val curId = sheets[bridge.activeSheetIndex].id
+                val curId = sheets.getOrNull(bridge.activeSheetIndex)?.id ?: return@WsSheetTabStrip
                 val moved = sheets.removeAt(fromIdx)
                 sheets.add(toIdx, moved)
                 val nextIdx = sheets.indexOfFirst { it.id == curId }.coerceAtLeast(0)
                 bridge.onSetActiveSheetIndex(nextIdx)
                 bridge.formulaOriginSheetIndex = nextIdx
-                bridge.onPushWorkbook()
+                bridge.pushWorkbook(structuralChange = true)
             }
         }
     )

@@ -58,13 +58,32 @@ private fun colorHexToLong(hex: String?): Long? {
 // Formats a 0xAARRGGBB Long into #RRGGBB hex
 private fun longToRgbHex(argb: Long): String = String.format("#%06X", 0xFFFFFFL and argb)
 
+private val DEFAULT_WS_CELL_STYLE = WsCellStyle()
+private val DEFAULT_CELL_STYLE = CellStyle()
+
+// Lightweight metadata shell for off-screen worksheet tabs so multi-sheet workbooks open instantaneously
+fun Worksheet.toWsSheetShell(workbookNamedRanges: Map<String, String> = emptyMap()): WsSheetData = WsSheetData(
+    id = id,
+    name = name,
+    showGridlines = showGridlines,
+    showHeadings = true,
+    isProtected = isProtected,
+    frozenRows = frozenRows,
+    frozenCols = frozenCols,
+    namedRanges = workbookNamedRanges,
+    pageSetup = pageSetup.toWsPageSetup(),
+    tabColorHex = tabColorHex
+)
+
 // Converts persisted Worksheet (plus workbook-level namedRanges) into live OfficeSuite UI WsSheetData
 fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap()): WsSheetData {
-    val rawCells = mutableMapOf<String, String>()
-    val wsStyles = mutableMapOf<String, WsCellStyle>()
-    val notes = mutableMapOf<String, String>()
-    val wsValidations = mutableMapOf<String, WsDataValidation>()
-    val checks = checkboxes.map { it.uppercase() }.toMutableSet()
+    val estimatedSize = cells.size.coerceAtLeast(16)
+    val rawCells = HashMap<String, String>(estimatedSize)
+    val wsStyles = HashMap<String, WsCellStyle>(estimatedSize / 2 + 8)
+    val notes = HashMap<String, String>(8)
+    val wsValidations = HashMap<String, WsDataValidation>(4)
+    val colorCache = HashMap<String, Color?>(32)
+    val checks = if (checkboxes.isEmpty()) mutableSetOf() else checkboxes.mapTo(HashSet(checkboxes.size)) { it.uppercase() }
 
     cells.forEach { (key, cell) ->
         val uk = key.uppercase()
@@ -78,6 +97,8 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
             }
         }
         val st = cell.style
+        // Fast path: skip allocating WsCellStyle when the cell has default styling
+        if (st == DEFAULT_CELL_STYLE) return@forEach
         val borderMode = when (st.borderStyle) {
             CellBorderStyle.ALL -> WsBorderMode.ALL
             CellBorderStyle.THICK_BOX -> WsBorderMode.THICK_BOX
@@ -95,7 +116,9 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
             }
         }
         val currSym = if (st.numberFormat == NumberFormatType.CURRENCY_INR) "₹" else "$"
-        wsStyles[uk] = WsCellStyle(
+        val txtColor = if (st.textColorHex.isEmpty()) null else colorCache.getOrPut(st.textColorHex) { hexToColor(st.textColorHex) }
+        val bgColor = if (st.bgColorHex.isEmpty()) null else colorCache.getOrPut(st.bgColorHex) { hexToColor(st.bgColorHex) }
+        val converted = WsCellStyle(
             fontFamily = st.fontFamily.ifBlank { "Calibri" },
             fontSize = st.fontSizeSp.toInt().coerceIn(8, 72),
             bold = st.bold,
@@ -114,8 +137,8 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
             },
             textRotationDeg = st.textRotationDeg,
             wrapText = st.wrapText,
-            textColor = hexToColor(st.textColorHex),
-            fillColor = hexToColor(st.bgColorHex),
+            textColor = txtColor,
+            fillColor = bgColor,
             borderAll = borderMode != WsBorderMode.NONE,
             borderMode = borderMode,
             numberFormat = when (st.numberFormat) {
@@ -136,6 +159,9 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
             customFormatCode = st.customFormatCode,
             shrinkToFit = st.shrinkToFit
         )
+        if (converted != DEFAULT_WS_CELL_STYLE) {
+            wsStyles[uk] = converted
+        }
     }
 
     // Restore conditional formatting rules faithfully
@@ -151,12 +177,13 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
         WsCondRule(type = type, colIndex = r.colIndex, threshold = r.threshold.toDoubleOrNull() ?: 100.0)
     }
 
-    // Restore embedded charts using current cell data for labels and numeric values
+    // Restore embedded charts using current cell data for labels and numeric values (bounded against malformed ranges)
     val wsCharts = charts.map { ch ->
-        val rows = (ch.startRow..ch.endRow).toList()
+        val safeStart = ch.startRow.coerceIn(0, 5_000)
+        val safeEnd = ch.endRow.coerceIn(safeStart, 5_000)
         val labels = mutableListOf<String>()
         val values = mutableListOf<Double>()
-        rows.forEach { r ->
+        for (r in safeStart..safeEnd) {
             val v = cells[wsCellKey(r, ch.valueCol)]?.rawValue?.toDoubleOrNull()
             if (v != null) {
                 val lbl = cells[wsCellKey(r, ch.labelCol)]?.rawValue.orEmpty().ifBlank { "Row ${r + 1}" }
@@ -444,11 +471,12 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
         "PTS:" + pts.joinToString(",") { it.toString() }
     }
 
+    val (gridRows, gridCols) = effectiveGridBounds()
     return existing.copy(
         id = id,
         name = name,
-        rowCount = effectiveRowCount(),
-        colCount = effectiveColCount(),
+        rowCount = gridRows,
+        colCount = gridCols,
         cells = mappedCells,
         colWidthsDp = colWidthsDp,
         rowHeightsDp = rowHeightsDp,
@@ -496,8 +524,10 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
 // Updates persisted SheetWorkbook and its workbook-level namedRanges from live OfficeSuite tabs
 fun SheetWorkbook.updateFromWsSheets(wsSheets: List<WsSheetData>, activeIdx: Int): SheetWorkbook {
     val byId = sheets.associateBy { it.id }
-    val updated = wsSheets.map { ws ->
-        val existing = byId[ws.id] ?: Worksheet(id = ws.id, name = ws.name)
+    val updated = wsSheets.mapIndexed { idx, ws ->
+        val existing = sheets.getOrNull(idx)?.takeIf { it.id == ws.id }
+            ?: byId[ws.id]
+            ?: Worksheet(id = ws.id, name = ws.name)
         ws.toWorksheet(existing)
     }
     val safeActive = activeIdx.coerceIn(0, (wsSheets.size - 1).coerceAtLeast(0))
@@ -506,6 +536,57 @@ fun SheetWorkbook.updateFromWsSheets(wsSheets: List<WsSheetData>, activeIdx: Int
         sheets = updated,
         activeSheetIndex = safeActive,
         namedRanges = activeNamed
+    )
+}
+
+// Updates only the hydrated/target worksheet(s), preserving unhydrated sibling Worksheet instances identically (O(1 sheet) edits)
+fun SheetWorkbook.updateSheetsWithHydration(
+    wsSheets: List<WsSheetData>,
+    activeIdx: Int,
+    hydratedIds: Set<String>
+): SheetWorkbook {
+    val byId = sheets.associateBy { it.id }
+    val updated = wsSheets.mapIndexed { idx, ws ->
+        val existing = sheets.getOrNull(idx)?.takeIf { it.id == ws.id } ?: byId[ws.id]
+        if (idx == activeIdx || ws.id in hydratedIds || existing == null) {
+            ws.toWorksheet(existing ?: Worksheet(id = ws.id, name = ws.name))
+        } else {
+            // Preserve untouched unhydrated sheet data verbatim while reflecting tab-level shell edits (name/color/protection)
+            if (existing.name == ws.name && existing.tabColorHex == ws.tabColorHex && existing.isProtected == ws.isProtected) {
+                existing
+            } else {
+                existing.copy(name = ws.name, tabColorHex = ws.tabColorHex, isProtected = ws.isProtected)
+            }
+        }
+    }
+    val safeActive = activeIdx.coerceIn(0, (wsSheets.size - 1).coerceAtLeast(0))
+    val activeNamed = wsSheets.getOrNull(safeActive)?.namedRanges ?: namedRanges
+    return copy(
+        sheets = updated,
+        activeSheetIndex = safeActive,
+        namedRanges = activeNamed
+    )
+}
+
+// Updates a single worksheet slot without re-converting any sibling worksheets
+fun SheetWorkbook.updateSingleSheetFromWs(
+    ws: WsSheetData,
+    sheetIdx: Int,
+    activeIdx: Int = sheetIdx
+): SheetWorkbook {
+    if (sheets.isEmpty()) return updateFromWsSheets(listOf(ws), 0)
+    val safeIdx = sheetIdx.coerceIn(0, sheets.lastIndex)
+    val existing = sheets[safeIdx]
+    val nextSheet = ws.toWorksheet(existing)
+    val updatedList = ArrayList<Worksheet>(sheets.size).apply {
+        addAll(sheets)
+        set(safeIdx, nextSheet)
+    }
+    val safeActive = activeIdx.coerceIn(0, updatedList.lastIndex)
+    return copy(
+        sheets = updatedList,
+        activeSheetIndex = safeActive,
+        namedRanges = ws.namedRanges
     )
 }
 

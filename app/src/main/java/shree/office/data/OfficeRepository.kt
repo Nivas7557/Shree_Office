@@ -22,14 +22,18 @@ import kotlinx.serialization.json.Json
 import shree.office.data.cache.BinarySnapshotCache
 import shree.office.data.cache.DocumentCacheRepository
 import shree.office.data.cache.ShreeCacheDatabase
+import shree.office.engine.CrashLogger
 import shree.office.engine.DocxLoadChunk
 import shree.office.engine.OoxmlEngine
 import shree.office.model.*
 import shree.office.officesuite.WsBottomBarSizePreset
 import shree.office.officesuite.WsBottomPanelConfig
 import shree.office.ui.theme.CustomDiyTheme
+import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 // Local filesystem repository powering the Shree Office File Manager, Recents, Pinning, and Export/Import
 class OfficeRepository(private val context: Context) {
@@ -61,6 +65,19 @@ class OfficeRepository(private val context: Context) {
     }
 
     private val prefs = context.getSharedPreferences("shree_office_prefs", Context.MODE_PRIVATE)
+    private val fileHashMemo = ConcurrentHashMap<String, Triple<Long, Long, String>>()
+
+    // Memoizes SHA-256 digests keyed by (sizeBytes, lastModified) so repeated Recents refreshes stay O(1)
+    private fun cachedSha256(file: File): String? {
+        val size = file.length()
+        val mod = file.lastModified()
+        val path = file.absolutePath
+        val memo = fileHashMemo[path]
+        if (memo != null && memo.first == size && memo.second == mod) return memo.third
+        val computed = runCatching { ImportDedupeHelper.sha256Hex(file) }.getOrNull() ?: return null
+        fileHashMemo[path] = Triple(size, mod, computed)
+        return computed
+    }
 
     // Root workspace directory inside app-private storage (zero broad storage permissions needed)
     val workspaceRoot: File
@@ -639,11 +656,8 @@ class OfficeRepository(private val context: Context) {
         }
         walk(workspaceRoot, "")
         val sorted = result.sortedWith(compareByDescending<FileEntry> { it.isPinned }.thenByDescending { it.lastModified })
-        val fileHashCache = mutableMapOf<String, String?>()
         return ImportDedupeHelper.deduplicateRecentEntries(sorted) { entry ->
-            fileHashCache.getOrPut(entry.path) {
-                runCatching { ImportDedupeHelper.sha256Hex(File(entry.path)) }.getOrNull()
-            }
+            cachedSha256(File(entry.path))
         }
     }
 
@@ -1010,21 +1024,30 @@ class OfficeRepository(private val context: Context) {
     fun loadSheet(file: File): SheetWorkbook {
         if (!file.exists()) return SheetWorkbook()
         if (file.extension.equals("xlsx", ignoreCase = true)) {
-            snapshotCache.getFreshSheet(file)?.let { return it }
+            snapshotCache.getFreshSheet(file)?.takeIf { it.sheets.isNotEmpty() }?.let { return it }
             return try {
                 val parsed = OoxmlEngine.importXlsx(file)
-                cacheScope.launch {
-                    snapshotCache.putSheet(file, parsed)
-                    cacheRepository.putSheet(file, parsed)
+                if (parsed.sheets.isNotEmpty()) {
+                    cacheScope.launch {
+                        snapshotCache.putSheet(file, parsed)
+                        cacheRepository.putSheet(file, parsed)
+                    }
                 }
                 parsed
-            } catch (_: Exception) {
+            } catch (oom: OutOfMemoryError) {
+                CrashLogger.recordThrowable(oom, isFatal = false, tag = "LoadSheetOOM")
+                SheetWorkbook()
+            } catch (t: Throwable) {
+                CrashLogger.recordThrowable(t, isFatal = false, tag = "LoadSheet")
                 SheetWorkbook()
             }
         }
         return try {
-            json.decodeFromString<SheetWorkbook>(file.readText())
-        } catch (_: Exception) {
+            json.decodeFromString<SheetWorkbook>(file.readText()).let {
+                if (it.sheets.isEmpty()) SheetWorkbook() else it
+            }
+        } catch (t: Throwable) {
+            CrashLogger.recordThrowable(t, isFatal = false, tag = "LoadSheetJson")
             SheetWorkbook()
         }
     }
@@ -1057,15 +1080,37 @@ class OfficeRepository(private val context: Context) {
     // IMPORT VIA ANDROID SAF (ZERO BROAD STORAGE PERMISSIONS) & EXPORT/SHARE
     // ========================================================================
 
-    // Computes lowercase SHA-256 hex digest for exact duplicate detection on file import
-    private fun sha256Hex(bytes: ByteArray): String = ImportDedupeHelper.sha256Hex(bytes)
+    // Resolves a fast display-name and file-type hint for external Open With loading UI before streaming starts
+    fun queryDisplayNameHint(uri: Uri): Pair<String, OfficeFileType?> {
+        val rawName = runCatching { queryDisplayName(uri) }.getOrNull().orEmpty()
+        val mime = runCatching { context.contentResolver.getType(uri)?.lowercase() }.getOrNull().orEmpty()
+        var ext = rawName.substringAfterLast('.', "").lowercase()
+        if (ext.isBlank() || OfficeFileType.fromExtension(ext) == null) {
+            ext = inferExtensionFromMime(mime, ext)
+        }
+        val title = rawName.substringBeforeLast('.').takeIf { it.isNotBlank() }?.let {
+            ImportDedupeHelper.stripDuplicateSuffix(sanitizeName(it))
+        }.orEmpty()
+        return title to OfficeFileType.fromExtension(ext)
+    }
+
+    private fun inferExtensionFromMime(mime: String, fallback: String): String = when {
+        mime.contains("pdf") -> "pdf"
+        mime.contains("spreadsheetml") || mime.contains("ms-excel") || mime.contains("x-excel") -> "xlsx"
+        mime.contains("csv") || mime.contains("comma-separated") -> "csv"
+        mime.contains("tab-separated") -> "tsv"
+        mime.contains("wordprocessingml") || mime.contains("msword") -> "docx"
+        mime.contains("presentationml") || mime.contains("ms-powerpoint") -> "pptx"
+        mime.contains("text/") -> "txt"
+        else -> fallback
+    }
 
     // Finds an already-imported workspace file matching the incoming content hash or identical size+SHA-256 across all folders
     private fun findMatchingFileByHash(
         preferredDir: File,
         baseTitle: String,
         ext: String,
-        bytes: ByteArray,
+        targetSize: Long,
         targetHash: String
     ): File? {
         // 1. O(1) lookup from persistent incoming-content SHA-256 index (handles re-exported/legacy/renamed files too)
@@ -1075,7 +1120,6 @@ class OfficeRepository(private val context: Context) {
         }
 
         // 2. Fallback scan of existing workspace files with matching byte size & extension (handles pre-existing files imported before hash index)
-        val targetSize = bytes.size.toLong()
         val normalizedTarget = ImportDedupeHelper.stripDuplicateSuffix(baseTitle).lowercase()
         val sameSizeCandidates = mutableListOf<File>()
         fun collect(dir: File) {
@@ -1095,7 +1139,7 @@ class OfficeRepository(private val context: Context) {
                 .thenBy { it.nameWithoutExtension.length }
         )
         val matched = ordered.firstOrNull { candidate ->
-            runCatching { ImportDedupeHelper.sha256Hex(candidate) == targetHash }.getOrDefault(false)
+            cachedSha256(candidate) == targetHash
         }
         if (matched != null) {
             recordImportedHash(targetHash, matched.absolutePath)
@@ -1113,131 +1157,165 @@ class OfficeRepository(private val context: Context) {
         return candidate
     }
 
-    private fun writeBytesAtomically(target: File, bytes: ByteArray) {
+    private fun moveTempFileAtomically(tempFile: File, target: File) {
         try {
-            target.writeBytes(bytes)
+            if (!tempFile.renameTo(target)) {
+                tempFile.inputStream().use { input ->
+                    BufferedOutputStream(target.outputStream(), 32 * 1024).use { output ->
+                        input.copyTo(output, bufferSize = 32 * 1024)
+                    }
+                }
+                tempFile.delete()
+            }
         } catch (t: Throwable) {
+            tempFile.delete()
             target.delete()
             throw t
         }
     }
 
+    // Streams an external URI to a staged temp file while hashing in a single 32KB pass (zero full-file heap allocation)
+    private fun streamUriToTempAndHash(uri: Uri): Pair<File, String>? {
+        val stream = context.contentResolver.openInputStream(uri) ?: return null
+        val stagingDir = File(context.cacheDir, "import_staging").apply { if (!exists()) mkdirs() }
+        val tempFile = File.createTempFile("incoming_", ".tmp", stagingDir)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(32 * 1024)
+        try {
+            stream.use { input ->
+                BufferedOutputStream(tempFile.outputStream(), 32 * 1024).use { output ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        digest.update(buffer, 0, read)
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            val hex = digest.digest().joinToString("") { "%02x".format(it) }
+            return tempFile to hex
+        } catch (t: Throwable) {
+            tempFile.delete()
+            throw t
+        }
+    }
+
     // Imports an external .pdf, .docx, .xlsx, .pptx, .csv, .tsv, .rtf, or .txt URI into the local Shree Office workspace
-    // Deduplicates identical content across ALL formats and writes raw OOXML bytes directly (no slow re-export on open).
+    // Streams directly to disk with single-pass SHA-256 deduplication so large files never stall GC or duplicate in Recents.
     fun importFromUri(uri: Uri, targetRelativeFolder: String = ""): FileEntry? {
         val rawName = queryDisplayName(uri) ?: "Imported_${System.currentTimeMillis() % 1000}"
         val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
         var ext = rawName.substringAfterLast('.', "").lowercase()
         if (ext.isBlank() || OfficeFileType.fromExtension(ext) == null) {
-            ext = when {
-                mime.contains("pdf") -> "pdf"
-                mime.contains("spreadsheetml") || mime.contains("ms-excel") || mime.contains("x-excel") -> "xlsx"
-                mime.contains("csv") || mime.contains("comma-separated") -> "csv"
-                mime.contains("tab-separated") -> "tsv"
-                mime.contains("wordprocessingml") || mime.contains("msword") -> "docx"
-                mime.contains("presentationml") || mime.contains("ms-powerpoint") -> "pptx"
-                mime.contains("text/") -> "txt"
-                else -> ext
-            }
+            ext = inferExtensionFromMime(mime, ext)
         }
         val cleanBase = ImportDedupeHelper.stripDuplicateSuffix(sanitizeName(rawName.substringBeforeLast('.')))
             .ifBlank { "Imported_${System.currentTimeMillis() % 1000}" }
         val dir = resolveFolder(targetRelativeFolder)
-        val stream = context.contentResolver.openInputStream(uri) ?: return null
 
-        val bytes = stream.use { it.readBytes() }
-        val incomingHash = sha256Hex(bytes)
+        val (tempFile, incomingHash) = streamUriToTempAndHash(uri) ?: return null
+        val fileSize = tempFile.length()
 
-        // Reuse existing workspace entry immediately whenever identical file content was already imported
-        findMatchingFileByHash(dir, cleanBase, ext, bytes, incomingHash)?.let { existing ->
-            val rel = relativeFolderOf(existing)
-            markRecentlyOpened(existing.absolutePath)
-            return toFileEntry(existing, rel)
-        }
-        // Also check native-extension matches for converted formats (e.g., .xls/.csv -> .xlsx, .doc -> .docx, .ppt/.txt -> .pptx/.docx)
-        getImportedHashMap()[incomingHash]?.let { cachedPath ->
-            val f = File(cachedPath)
-            if (f.exists() && f.isFile && isInsideWorkspace(f)) {
-                markRecentlyOpened(f.absolutePath)
-                return toFileEntry(f, relativeFolderOf(f))
+        try {
+            // Reuse existing workspace entry immediately whenever identical file content was already imported
+            findMatchingFileByHash(dir, cleanBase, ext, fileSize, incomingHash)?.let { existing ->
+                tempFile.delete()
+                val rel = relativeFolderOf(existing)
+                markRecentlyOpened(existing.absolutePath)
+                return toFileEntry(existing, rel)
             }
-        }
+            // Also check native-extension matches for converted formats (e.g., .xls/.csv -> .xlsx, .doc -> .docx, .ppt/.txt -> .pptx/.docx)
+            getImportedHashMap()[incomingHash]?.let { cachedPath ->
+                val f = File(cachedPath)
+                if (f.exists() && f.isFile && isInsideWorkspace(f)) {
+                    tempFile.delete()
+                    markRecentlyOpened(f.absolutePath)
+                    return toFileEntry(f, relativeFolderOf(f))
+                }
+            }
 
-        return when (ext) {
-            "pdf", "docx", "xlsx", "pptx" -> {
-                // Save original incoming bytes directly (preserves 100% fidelity and eliminates redundant re-export lag)
-                val candidate = nextUniqueImportFile(dir, cleanBase, ext)
-                writeBytesAtomically(candidate, bytes)
-                recordImportedHash(incomingHash, candidate.absolutePath)
-                markRecentlyOpened(candidate.absolutePath)
-                toFileEntry(candidate, targetRelativeFolder)
-            }
-            "doc" -> {
-                val doc = if (isOle2CompoundFile(bytes)) {
-                    shree.office.engine.LegacyOle2Reader.parseDoc(bytes, rawName)
-                } else {
-                    try {
-                        val mediaCache = File(context.cacheDir, "docx_media")
-                        OoxmlEngine.importDocx(ByteArrayInputStream(bytes), mediaCache)
-                    } catch (_: Exception) {
-                        DocDocument(blocks = listOf(DocBlock(text = "Imported file: $rawName")))
-                    }
+            return when (ext) {
+                "pdf", "docx", "xlsx", "pptx" -> {
+                    // Move staged file directly into workspace (preserves 100% fidelity and eliminates redundant re-export lag)
+                    val candidate = nextUniqueImportFile(dir, cleanBase, ext)
+                    moveTempFileAtomically(tempFile, candidate)
+                    fileHashMemo[candidate.absolutePath] = Triple(candidate.length(), candidate.lastModified(), incomingHash)
+                    recordImportedHash(incomingHash, candidate.absolutePath)
+                    markRecentlyOpened(candidate.absolutePath)
+                    toFileEntry(candidate, targetRelativeFolder)
                 }
-                val entry = createFile(cleanBase, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
-                saveDoc(File(entry.path), doc)
-                recordImportedHash(incomingHash, entry.path)
-                markRecentlyOpened(entry.path)
-                entry
-            }
-            "xls" -> {
-                val wb = if (isOle2CompoundFile(bytes)) {
-                    shree.office.engine.LegacyOle2Reader.parseXls(bytes, rawName)
-                } else {
-                    try {
-                        OoxmlEngine.importXlsx(ByteArrayInputStream(bytes))
-                    } catch (_: Exception) {
-                        SheetWorkbook()
+                "doc" -> {
+                    val bytes = tempFile.readBytes()
+                    val doc = if (isOle2CompoundFile(bytes)) {
+                        shree.office.engine.LegacyOle2Reader.parseDoc(bytes, rawName)
+                    } else {
+                        try {
+                            val mediaCache = File(context.cacheDir, "docx_media")
+                            OoxmlEngine.importDocx(ByteArrayInputStream(bytes), mediaCache)
+                        } catch (_: Exception) {
+                            DocDocument(blocks = listOf(DocBlock(text = "Imported file: $rawName")))
+                        }
                     }
+                    val entry = createFile(cleanBase, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
+                    saveDoc(File(entry.path), doc)
+                    recordImportedHash(incomingHash, entry.path)
+                    markRecentlyOpened(entry.path)
+                    entry
                 }
-                val entry = createFile(cleanBase, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
-                saveSheet(File(entry.path), wb)
-                recordImportedHash(incomingHash, entry.path)
-                markRecentlyOpened(entry.path)
-                entry
-            }
-            "csv", "tsv" -> {
-                val wb = OoxmlEngine.importCsv(ByteArrayInputStream(bytes), cleanBase)
-                val entry = createFile(cleanBase, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
-                saveSheet(File(entry.path), wb)
-                recordImportedHash(incomingHash, entry.path)
-                markRecentlyOpened(entry.path)
-                entry
-            }
-            "ppt" -> {
-                val deck = if (isOle2CompoundFile(bytes)) {
-                    shree.office.engine.LegacyOle2Reader.parsePpt(bytes, rawName, cleanBase)
-                } else {
-                    try {
-                        OoxmlEngine.importPptx(ByteArrayInputStream(bytes))
-                    } catch (_: Exception) {
-                        OfficeTemplates.createSlideDeck("ppt_blank")
+                "xls" -> {
+                    val bytes = tempFile.readBytes()
+                    val wb = if (isOle2CompoundFile(bytes)) {
+                        shree.office.engine.LegacyOle2Reader.parseXls(bytes, rawName)
+                    } else {
+                        try {
+                            OoxmlEngine.importXlsx(ByteArrayInputStream(bytes))
+                        } catch (_: Exception) {
+                            SheetWorkbook()
+                        }
                     }
+                    val entry = createFile(cleanBase, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
+                    saveSheet(File(entry.path), wb)
+                    recordImportedHash(incomingHash, entry.path)
+                    markRecentlyOpened(entry.path)
+                    entry
                 }
-                val entry = createFile(cleanBase, OfficeFileType.SLIDE, relativeFolder = targetRelativeFolder)
-                saveSlideDeck(File(entry.path), deck)
-                recordImportedHash(incomingHash, entry.path)
-                markRecentlyOpened(entry.path)
-                entry
+                "csv", "tsv" -> {
+                    val wb = tempFile.inputStream().use { OoxmlEngine.importCsv(it, cleanBase) }
+                    val entry = createFile(cleanBase, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
+                    saveSheet(File(entry.path), wb)
+                    recordImportedHash(incomingHash, entry.path)
+                    markRecentlyOpened(entry.path)
+                    entry
+                }
+                "ppt" -> {
+                    val bytes = tempFile.readBytes()
+                    val deck = if (isOle2CompoundFile(bytes)) {
+                        shree.office.engine.LegacyOle2Reader.parsePpt(bytes, rawName, cleanBase)
+                    } else {
+                        try {
+                            OoxmlEngine.importPptx(ByteArrayInputStream(bytes))
+                        } catch (_: Exception) {
+                            OfficeTemplates.createSlideDeck("ppt_blank")
+                        }
+                    }
+                    val entry = createFile(cleanBase, OfficeFileType.SLIDE, relativeFolder = targetRelativeFolder)
+                    saveSlideDeck(File(entry.path), deck)
+                    recordImportedHash(incomingHash, entry.path)
+                    markRecentlyOpened(entry.path)
+                    entry
+                }
+                else -> {
+                    val txt = tempFile.readText(Charsets.UTF_8)
+                    val doc = DocDocument(blocks = txt.lines().map { DocBlock(text = it) }.ifEmpty { listOf(DocBlock()) })
+                    val entry = createFile(cleanBase, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
+                    saveDoc(File(entry.path), doc)
+                    recordImportedHash(incomingHash, entry.path)
+                    markRecentlyOpened(entry.path)
+                    entry
+                }
             }
-            else -> {
-                val txt = String(bytes, Charsets.UTF_8)
-                val doc = DocDocument(blocks = txt.lines().map { DocBlock(text = it) }.ifEmpty { listOf(DocBlock()) })
-                val entry = createFile(cleanBase, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
-                saveDoc(File(entry.path), doc)
-                recordImportedHash(incomingHash, entry.path)
-                markRecentlyOpened(entry.path)
-                entry
-            }
+        } finally {
+            if (tempFile.exists()) tempFile.delete()
         }
     }
 

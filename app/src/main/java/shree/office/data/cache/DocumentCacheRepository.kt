@@ -91,12 +91,13 @@ class DocumentCacheRepository(
     }
 
     suspend fun putSheet(file: File, workbook: SheetWorkbook) = withContext(Dispatchers.IO) {
-        if (!file.exists()) return@withContext
+        if (!file.exists() || workbook.sheets.isEmpty()) return@withContext
+        val cellCount = workbook.sheets.sumOf { it.cells.size }
+        if (cellCount > 25_000) return@withContext
         runCatching {
             val encoded = json.encodeToString(workbook)
             val byteSize = utf8ByteLength(encoded)
             if (byteSize > MAX_SINGLE_PAYLOAD_BYTES) return@runCatching
-            val cellCount = workbook.sheets.sumOf { it.cells.size }
             dao.upsert(
                 CachedDocumentEntity(
                     filePath = file.absolutePath,

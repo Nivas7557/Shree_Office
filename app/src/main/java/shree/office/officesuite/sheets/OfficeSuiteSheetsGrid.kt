@@ -426,13 +426,24 @@ fun WsSheetsGrid(
     val top3Cutoff = remember(allNums) {
         if (allNums.isEmpty()) Double.MAX_VALUE else allNums.sortedDescending().getOrNull(2) ?: Double.MAX_VALUE
     }
-    // Precompute cell->merge lookup once per sheet.merged update instead of linear searching per rendered cell
-    val mergedAt = remember(sheet.merged) {
+    // Precompute cell->merge lookup once per sheet.merged update with strict bounds against malformed Excel merges
+    val mergedAt = remember(sheet.merged, numRows, numCols) {
         buildMap<Long, WsMergedRegion> {
-            sheet.merged.forEach { m ->
-                for (mr in m.startRow..m.endRow) {
-                    for (mc in m.startCol..m.endCol) {
+            val maxR = (numRows - 1).coerceAtLeast(0)
+            val maxC = (numCols - 1).coerceAtLeast(0)
+            var totalIndexed = 0
+            for (m in sheet.merged) {
+                val sr = minOf(m.startRow, m.endRow).coerceIn(0, maxR)
+                val er = maxOf(m.startRow, m.endRow).coerceIn(sr, maxR)
+                val sc = minOf(m.startCol, m.endCol).coerceIn(0, maxC)
+                val ec = maxOf(m.startCol, m.endCol).coerceIn(sc, maxC)
+                val rCount = (er - sr + 1).coerceAtMost(2_000)
+                val cCount = (ec - sc + 1).coerceAtMost(256)
+                for (mr in sr until (sr + rCount).coerceAtMost(maxR + 1)) {
+                    for (mc in sc until (sc + cCount).coerceAtMost(maxC + 1)) {
+                        if (totalIndexed >= 50_000) return@buildMap
                         put((mr.toLong() shl 20) or (mc.toLong() and 0xFFFFFL), m)
+                        totalIndexed++
                     }
                 }
             }

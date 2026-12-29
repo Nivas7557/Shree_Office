@@ -4,11 +4,13 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import kotlinx.serialization.Serializable
+import shree.office.engine.CrashLogger
 import shree.office.engine.EvalValue
 import shree.office.engine.FormulaDependencyGraph
 import shree.office.engine.FormulaEngine
 import shree.office.model.FileEntry
 import shree.office.model.SheetWorkbook
+import kotlin.coroutines.cancellation.CancellationException
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.pow
@@ -296,7 +298,10 @@ data class WsSheetData(
     val tabColorHex: Long? = null
 )
 
-// Zero-allocation single-pass (rowCount, colCount) computation so large imported sheets open quickly without clipping
+const val WS_MAX_GRID_ROWS = 20_000
+const val WS_MAX_GRID_COLS = 512
+
+// Zero-allocation single-pass (rowCount, colCount) computation capped against malformed Excel OOM/ANR coordinates
 fun WsSheetData.effectiveGridBounds(): Pair<Int, Int> {
     var maxR = 0
     var maxC = 0
@@ -318,15 +323,23 @@ fun WsSheetData.effectiveGridBounds(): Pair<Int, Int> {
     var mergeMaxR = 0
     var mergeMaxC = 0
     for (m in merged) {
-        if (m.endRow > mergeMaxR) mergeMaxR = m.endRow
-        if (m.endCol > mergeMaxC) mergeMaxC = m.endCol
+        val er = m.endRow.coerceIn(0, WS_MAX_GRID_ROWS - 1)
+        val ec = m.endCol.coerceIn(0, WS_MAX_GRID_COLS - 1)
+        if (er > mergeMaxR) mergeMaxR = er
+        if (ec > mergeMaxC) mergeMaxC = ec
     }
     var heightMax = 0
-    for (r in rowHeightsDp.keys) if (r > heightMax) heightMax = r
+    for (r in rowHeightsDp.keys) {
+        val cr = r.coerceIn(0, WS_MAX_GRID_ROWS - 1)
+        if (cr > heightMax) heightMax = cr
+    }
     var widthMax = 0
-    for (c in colWidthsDp.keys) if (c > widthMax) widthMax = c
-    val rowCount = maxOf(45, maxR + 5, styleMaxR + 2, mergeMaxR + 2, heightMax + 2)
-    val colCount = maxOf(16, maxC + 3, styleMaxC + 2, mergeMaxC + 2, widthMax + 2)
+    for (c in colWidthsDp.keys) {
+        val cc = c.coerceIn(0, WS_MAX_GRID_COLS - 1)
+        if (cc > widthMax) widthMax = cc
+    }
+    val rowCount = maxOf(45, maxR + 5, styleMaxR + 2, mergeMaxR + 2, heightMax + 2).coerceAtMost(WS_MAX_GRID_ROWS)
+    val colCount = maxOf(16, maxC + 3, styleMaxC + 2, mergeMaxC + 2, widthMax + 2).coerceAtMost(WS_MAX_GRID_COLS)
     return rowCount to colCount
 }
 
@@ -434,12 +447,13 @@ fun wsColLetter(col: Int): String {
 
 fun wsCellKey(row: Int, col: Int): String = "${wsColLetter(col)}${row + 1}"
 
-// Zero-allocation A1-style key parser writing (row, col) into out[0], out[1]
+// Zero-allocation A1-style key parser writing (row, col) into out[0], out[1] with overflow & Excel-limit guards
 fun wsParseCellKeyInto(key: String, out: IntArray): Boolean {
     var start = 0
     var end = key.length
     while (start < end && key[start] <= ' ') start++
     while (end > start && key[end - 1] <= ' ') end--
+    if (end - start > 16) return false
     var i = start
     var col = 0
     while (i < end) {
@@ -450,6 +464,7 @@ fun wsParseCellKeyInto(key: String, out: IntArray): Boolean {
             else -> break
         }
         col = col * 26 + (uc - 'A' + 1)
+        if (col > 16_384) return false
         i++
     }
     if (i == start || i >= end) return false
@@ -457,9 +472,12 @@ fun wsParseCellKeyInto(key: String, out: IntArray): Boolean {
     while (i < end) {
         val ch = key[i]
         if (ch !in '0'..'9') return false
+        if (row > 104_857 && (row > 104_857 || ch > '6')) return false
         row = row * 10 + (ch - '0')
+        if (row > 1_048_576) return false
         i++
     }
+    if (row <= 0 || col <= 0) return false
     out[0] = (row - 1).coerceAtLeast(0)
     out[1] = (col - 1).coerceAtLeast(0)
     return true
@@ -484,7 +502,12 @@ fun wsEvaluateSheetWithEngine(workbook: SheetWorkbook, sheetIndex: Int): Map<Str
     return try {
         val result = FormulaEngine.evaluateWorksheetFull(workbook, sheetIndex)
         result.values.mapValues { (_, v) -> wsFormatEvalValue(v) }
-    } catch (_: Exception) {
+    } catch (c: CancellationException) {
+        throw c
+    } catch (oom: OutOfMemoryError) {
+        throw oom
+    } catch (t: Throwable) {
+        CrashLogger.recordThrowable(t, isFatal = false, tag = "WsEvalEngine")
         emptyMap()
     }
 }
@@ -553,7 +576,12 @@ class WsIncrementalFormulaEvaluator {
                     nextFormatted
                 }
             }
-        } catch (_: Exception) {
+        } catch (c: CancellationException) {
+            throw c
+        } catch (oom: OutOfMemoryError) {
+            throw oom
+        } catch (t: Throwable) {
+            CrashLogger.recordThrowable(t, isFatal = false, tag = "WsIncrementalEval")
             formattedCache
         }
     }

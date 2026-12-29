@@ -30,7 +30,7 @@ class BinarySnapshotCache(
     private val json: Json = Json {
         prettyPrint = false
         ignoreUnknownKeys = true
-        encodeDefaults = true
+        encodeDefaults = false
     }
 ) {
     private val snapshotDir = File(cacheRootDir, "snapshots")
@@ -55,12 +55,14 @@ class BinarySnapshotCache(
         if (!sourceFile.exists() || !sourceFile.isFile) return null
         val payload = readFreshPayload(sourceFile, KIND_SHEET) ?: return null
         return runCatching {
-            json.decodeFromString<SheetWorkbook>(payload)
+            json.decodeFromString<SheetWorkbook>(payload).takeIf { it.sheets.isNotEmpty() }
         }.getOrNull()
     }
 
     fun putSheet(sourceFile: File, workbook: SheetWorkbook): Boolean {
-        if (!sourceFile.exists()) return false
+        if (!sourceFile.exists() || workbook.sheets.isEmpty()) return false
+        val totalCells = workbook.sheets.sumOf { it.cells.size }
+        if (totalCells > MAX_CACHED_SHEET_CELLS) return false
         return runCatching {
             val bytes = json.encodeToString(workbook).toByteArray(Charsets.UTF_8)
             writeSnapshotAtomic(sourceFile, KIND_SHEET, bytes)
@@ -159,9 +161,10 @@ class BinarySnapshotCache(
 
     companion object {
         private val MAGIC = byteArrayOf('S'.code.toByte(), 'O'.code.toByte(), 'B'.code.toByte(), 'S'.code.toByte())
-        private const val FORMAT_VERSION = 1
+        private const val FORMAT_VERSION = 2
         private const val HEADER_BYTES = 4 + 4 + 8 + 8 + 4 // 28 bytes
-        private const val MAX_SNAPSHOT_BYTES = 64L * 1024L * 1024L // 64 MB safety ceiling
+        private const val MAX_SNAPSHOT_BYTES = 16L * 1024L * 1024L // 16 MB safety ceiling to prevent 3x heap spikes
+        private const val MAX_CACHED_SHEET_CELLS = 60_000
         internal const val KIND_DOC = "doc"
         internal const val KIND_SHEET = "sheet"
     }

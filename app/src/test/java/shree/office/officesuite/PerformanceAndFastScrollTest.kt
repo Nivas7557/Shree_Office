@@ -2,8 +2,11 @@ package shree.office.officesuite
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import shree.office.model.CellStyle
 import shree.office.model.SheetCell
 import shree.office.model.SheetWorkbook
 import shree.office.model.Worksheet
@@ -115,5 +118,54 @@ class PerformanceAndFastScrollTest {
         assertTrue(shouldShowWsSheetListSearch(sheetCount = 5, query = "sum", hasOverflowed = false))
         assertTrue(shouldShowWsSheetListSearch(sheetCount = 7, query = "", hasOverflowed = true))
         assertTrue(shouldShowWsSheetListSearch(sheetCount = 12, query = "", hasOverflowed = false))
+    }
+
+    @Test
+    fun lazySheetBridge_skipsDefaultStylesBuildsLightweightShellsAndPreservesSiblings() {
+        val sheetA = Worksheet(
+            id = "sA",
+            name = "16-03-2026",
+            tabColorHex = 0xFF107C41L,
+            cells = mapOf(
+                "A1" to SheetCell(rawValue = "Plain"),
+                "B1" to SheetCell(rawValue = "Bold", style = CellStyle(bold = true, bgColorHex = "#DDEEFF"))
+            )
+        )
+        val sheetB = Worksheet(
+            id = "sB",
+            name = "17-03-2026",
+            tabColorHex = 0xFF185ABDL,
+            cells = mapOf("A1" to SheetCell(rawValue = "SiblingData"))
+        )
+        val wb = SheetWorkbook(sheets = listOf(sheetA, sheetB), activeSheetIndex = 0)
+
+        // Default-styled cell A1 should not allocate an entry in ws.styles; formatted B1 must be preserved
+        val wsA = sheetA.toWsSheetData()
+        assertFalse(wsA.styles.containsKey("A1"))
+        assertTrue(wsA.styles["B1"]?.bold == true)
+
+        // Shell carries metadata without eagerly materializing cell maps
+        val shellB = sheetB.toWsSheetShell()
+        assertEquals("sB", shellB.id)
+        assertEquals("17-03-2026", shellB.name)
+        assertEquals(0xFF185ABDL, shellB.tabColorHex)
+        assertTrue(shellB.cells.isEmpty())
+
+        // Single-sheet edit updates active sheet while leaving sibling Worksheet instance untouched (referential equality)
+        val editedWsA = wsA.copy(cells = wsA.cells + ("A1" to "Updated"))
+        val updatedSingle = wb.updateSingleSheetFromWs(editedWsA, sheetIdx = 0, activeIdx = 0)
+        assertEquals("Updated", updatedSingle.sheets[0].cells["A1"]?.rawValue)
+        assertSame(sheetB, updatedSingle.sheets[1])
+
+        // Structural update preserves unhydrated sibling cell data verbatim while applying tab color shell edits
+        val recoloredShellB = shellB.copy(tabColorHex = 0xFFDC2626L)
+        val updatedHydrated = wb.updateSheetsWithHydration(
+            wsSheets = listOf(editedWsA, recoloredShellB),
+            activeIdx = 0,
+            hydratedIds = setOf("sA")
+        )
+        assertNotSame(sheetB, updatedHydrated.sheets[1])
+        assertEquals(0xFFDC2626L, updatedHydrated.sheets[1].tabColorHex)
+        assertEquals("SiblingData", updatedHydrated.sheets[1].cells["A1"]?.rawValue)
     }
 }

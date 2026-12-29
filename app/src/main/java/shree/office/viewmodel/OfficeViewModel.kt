@@ -93,6 +93,9 @@ data class OfficeUiState(
     val hiddenRecentsCount: Int = 0,
     val storageBreakdown: StorageBreakdown = StorageBreakdown(),
     val isOpeningExternal: Boolean = false,
+    val externalOpenStage: String = "",
+    val externalOpenFileName: String = "",
+    val externalOpenFileType: OfficeFileType? = null,
     val selectedHomeTab: HomeNavTab = HomeNavTab.HOME,
     val homeSubView: HomeSubView = HomeSubView.RECENT,
     val isViewingEditor: Boolean = false,
@@ -991,7 +994,14 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     // Marks an incoming Open With transition active immediately so cold start avoids Home flash
     fun beginExternalOpen() {
-        _uiState.update { it.copy(isOpeningExternal = true) }
+        _uiState.update {
+            it.copy(
+                isOpeningExternal = true,
+                externalOpenStage = "Reading file…",
+                externalOpenFileName = "",
+                externalOpenFileType = null
+            )
+        }
     }
 
     // Imports an external file (.pdf, .docx, .xlsx, .pptx, .csv, .txt) via SAF URI or system Open With intent and opens it immediately
@@ -1001,36 +1011,83 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     // Handles an incoming ACTION_VIEW / ACTION_EDIT URI from Android Files, WhatsApp, Gmail, or Downloads cleanly without Home flicker
     fun handleIncomingIntentUri(uri: Uri) {
-        _uiState.update { it.copy(isOpeningExternal = true) }
+        _uiState.update {
+            it.copy(
+                isOpeningExternal = true,
+                externalOpenStage = "Reading file…",
+                externalOpenFileName = "",
+                externalOpenFileType = null
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
+            // Frame-1 title & suite-badge hint so the Crystal loading card feels instant and grounded
+            val (hintName, hintType) = runCatching { repository.queryDisplayNameHint(uri) }.getOrDefault("" to null)
+            if (hintName.isNotBlank() || hintType != null) {
+                _uiState.update {
+                    it.copy(
+                        externalOpenFileName = hintName,
+                        externalOpenFileType = hintType,
+                        externalOpenStage = "Importing file…"
+                    )
+                }
+            }
             val imported = try {
                 repository.importFromUri(uri, _uiState.value.currentFolder)
             } catch (ce: CancellationException) {
-                _uiState.update { it.copy(isOpeningExternal = false) }
+                _uiState.update {
+                    it.copy(
+                        isOpeningExternal = false,
+                        externalOpenStage = "",
+                        externalOpenFileName = "",
+                        externalOpenFileType = null
+                    )
+                }
                 throw ce
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isOpeningExternal = false,
+                        externalOpenStage = "",
+                        externalOpenFileName = "",
+                        externalOpenFileType = null,
                         statusBanner = "Open failed: ${e.message ?: "Unsupported file"}"
                     )
                 }
                 return@launch
             }
             if (imported != null) {
+                _uiState.update {
+                    it.copy(
+                        externalOpenFileName = imported.title,
+                        externalOpenFileType = imported.type,
+                        externalOpenStage = "Preparing workspace…"
+                    )
+                }
                 repository.unhideFromRecents(imported.path)
                 val opened = openFileEntrySync(imported)
                 _uiState.update {
                     it.copy(
+                        externalOpenStage = "Opening editor…"
+                    )
+                }
+                _uiState.update {
+                    it.copy(
                         isOpeningExternal = false,
+                        externalOpenStage = "",
+                        externalOpenFileName = "",
+                        externalOpenFileType = null,
                         statusBanner = if (opened) "Opened ${imported.title}" else "Could not open ${imported.title}"
                     )
                 }
-                refreshFilesSync()
+                // Refresh Recents/storage stats in the background so it never competes with editor first-frame boot
+                viewModelScope.launch(Dispatchers.IO) { refreshFilesSync() }
             } else {
                 _uiState.update {
                     it.copy(
                         isOpeningExternal = false,
+                        externalOpenStage = "",
+                        externalOpenFileName = "",
+                        externalOpenFileType = null,
                         statusBanner = "Could not open selected file"
                     )
                 }

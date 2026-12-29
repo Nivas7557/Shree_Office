@@ -114,6 +114,7 @@ import shree.office.model.SheetWorkbook
 import shree.office.model.SlideDeck
 import shree.office.model.SuiteRibbonConfig
 import shree.office.model.TextFormatStyle
+import shree.office.model.Worksheet
 import shree.office.model.WorkspaceRibbonMode
 import shree.office.model.newUid
 import shree.office.engine.AiChatMessage
@@ -224,10 +225,15 @@ fun OfficeSuiteEditorHost(
     var backstageSection by remember { mutableStateOf(WsBackstageSection.RECENT) }
     val visibleSheetsTabs = remember(excelRibbonConfig) { wsSheetsVisibleTabs(excelRibbonConfig) }
 
-    // Lazily bind the active tab's persistent AI Copilot chat list without wiping on tab switch
-    val sheetChatMessages = sheetChatMap.getOrPut(activeTab.tabId) { mutableStateListOf() }
-    val docsChatMessages = docsChatMap.getOrPut(activeTab.tabId) { mutableStateListOf() }
-    val slidesChatMessages = slidesChatMap.getOrPut(activeTab.tabId) { mutableStateListOf() }
+    // Bind the active tab's persistent AI Copilot chat list without mutating SnapshotStateMap inside composition
+    val sheetChatMessages = remember(activeTab.tabId) { sheetChatMap[activeTab.tabId] ?: mutableStateListOf() }
+    val docsChatMessages = remember(activeTab.tabId) { docsChatMap[activeTab.tabId] ?: mutableStateListOf() }
+    val slidesChatMessages = remember(activeTab.tabId) { slidesChatMap[activeTab.tabId] ?: mutableStateListOf() }
+    LaunchedEffect(activeTab.tabId) {
+        if (!sheetChatMap.containsKey(activeTab.tabId)) sheetChatMap[activeTab.tabId] = sheetChatMessages
+        if (!docsChatMap.containsKey(activeTab.tabId)) docsChatMap[activeTab.tabId] = docsChatMessages
+        if (!slidesChatMap.containsKey(activeTab.tabId)) slidesChatMap[activeTab.tabId] = slidesChatMessages
+    }
 
     // Track active Toast so rapid feedback replaces cleanly without stacking delays
     var activeToast by remember { mutableStateOf<Toast?>(null) }
@@ -341,7 +347,7 @@ fun OfficeSuiteEditorHost(
             initialExcelRibbonConfig = excelRibbonConfig,
             initialRibbonDockPosition = ribbonDockPosition,
             initialVisibleSheetsTabs = visibleSheetsTabs,
-            initialWorkbook = activeTab.sheetWorkbook ?: SheetWorkbook(),
+            initialWorkbook = if (activeSuite == WsSuiteApp.SHEETS) (activeTab.sheetWorkbook ?: SheetWorkbook()) else SheetWorkbook(sheets = emptyList()),
             onUpdateWorkbookAction = onUpdateWorkbook,
             onToggleRibbonDock = onToggleRibbonDock,
             onOpenBackstageRecent = {
@@ -380,7 +386,7 @@ fun OfficeSuiteEditorHost(
     val slidesBridge = remember(activeTab.tabId) {
         WsSlidesHostBridge(
             initialPalette = palette,
-            initialDeck = activeTab.slideDeck ?: SlideDeck(slides = listOf()),
+            initialDeck = if (activeSuite == WsSuiteApp.SLIDES) (activeTab.slideDeck ?: SlideDeck(slides = listOf())) else SlideDeck(slides = emptyList()),
             initialRibbonDockPosition = ribbonDockPosition,
             onUpdateSlidesAction = onUpdateSlides,
             onToggleRibbonDock = onToggleRibbonDock,
@@ -405,7 +411,7 @@ fun OfficeSuiteEditorHost(
 
     val writerBridge = remember(activeTab.tabId) {
         WsWriterHostBridge(
-            initialDoc = activeTab.docDocument ?: DocDocument(),
+            initialDoc = if (activeSuite == WsSuiteApp.WRITER) (activeTab.docDocument ?: DocDocument()) else DocDocument(),
             initialTitle = activeTab.fileEntry.title,
             initialCanUndo = activeTab.undoStack.isNotEmpty(),
             initialCanRedo = activeTab.redoStack.isNotEmpty(),
@@ -511,14 +517,25 @@ fun OfficeSuiteEditorHost(
             sheetsBridge.sheetsTab = visibleSheetsTabs.firstOrNull() ?: WsSheetsRibbonTab.HOME
         }
     }
-    LaunchedEffect(activeTab.sheetWorkbook) {
-        activeTab.sheetWorkbook?.let { sheetsBridge.syncFromExternalWorkbook(it) }
+    LaunchedEffect(activeTab.sheetWorkbook, activeSuite) {
+        if (activeSuite == WsSuiteApp.SHEETS) {
+            activeTab.sheetWorkbook?.let { sheetsBridge.syncFromExternalWorkbook(it) }
+        }
     }
-    LaunchedEffect(activeTab.slideDeck) {
-        activeTab.slideDeck?.let { slidesBridge.syncFromExternalDeck(it) }
+    LaunchedEffect(sheetsBridge, activeSuite) {
+        if (activeSuite == WsSuiteApp.SHEETS) {
+            sheetsBridge.runPendingInitialEvaluation()
+        }
     }
-    LaunchedEffect(activeTab.docDocument) {
-        activeTab.docDocument?.let { writerBridge.syncFromExternalDoc(it) }
+    LaunchedEffect(activeTab.slideDeck, activeSuite) {
+        if (activeSuite == WsSuiteApp.SLIDES) {
+            activeTab.slideDeck?.let { slidesBridge.syncFromExternalDeck(it) }
+        }
+    }
+    LaunchedEffect(activeTab.docDocument, activeSuite) {
+        if (activeSuite == WsSuiteApp.WRITER) {
+            activeTab.docDocument?.let { writerBridge.syncFromExternalDoc(it) }
+        }
     }
 
     // Zero-Permission Android Photo Picker for Pictures button across Sheets / Writer / Slides
@@ -610,29 +627,34 @@ fun OfficeSuiteEditorHost(
                         OfficeFileType.PDF -> WsSuiteApp.PDF
                         else -> WsSuiteApp.SHEETS
                     }
-                    // Preserve per-tab scroll positions across tab switches via SaveableStateProvider
-                    saveableStateHolder.SaveableStateProvider(slotTabId) {
-                        when (slotSuite) {
-                            WsSuiteApp.SHEETS -> WsSheetsWorkspacePane(
-                                bridge = sheetsBridge,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            WsSuiteApp.WRITER -> WsWriterWorkspacePane(
-                                bridge = writerBridge,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            WsSuiteApp.PDF -> WsPdfWorkspacePane(
-                                filePath = slotTab.fileEntry.path,
-                                title = slotTab.fileEntry.title,
-                                onOpenPrintPreview = { showPrintPreview = true },
-                                onShareFile = onShareFile,
-                                onSavePdfCopy = onSavePdf,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            WsSuiteApp.SLIDES -> WsSlidesWorkspacePane(
-                                bridge = slidesBridge,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                    if (slotTabId != activeTab.tabId) {
+                        // Exiting slot renders a lightweight themed backdrop instead of double-mounting the new tab's live bridge
+                        Box(modifier = Modifier.fillMaxSize().background(palette.surfaceBg))
+                    } else {
+                        // Preserve per-tab scroll positions across tab switches via SaveableStateProvider
+                        saveableStateHolder.SaveableStateProvider(slotTabId) {
+                            when (slotSuite) {
+                                WsSuiteApp.SHEETS -> WsSheetsWorkspacePane(
+                                    bridge = sheetsBridge,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                WsSuiteApp.WRITER -> WsWriterWorkspacePane(
+                                    bridge = writerBridge,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                WsSuiteApp.PDF -> WsPdfWorkspacePane(
+                                    filePath = slotTab.fileEntry.path,
+                                    title = slotTab.fileEntry.title,
+                                    onOpenPrintPreview = { showPrintPreview = true },
+                                    onShareFile = onShareFile,
+                                    onSavePdfCopy = onSavePdf,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                WsSuiteApp.SLIDES -> WsSlidesWorkspacePane(
+                                    bridge = slidesBridge,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
                 }
@@ -787,7 +809,7 @@ fun OfficeSuiteEditorHost(
                                 "Format: ${activeTab.type.displayName}\nParagraphs: ${writerSnapshotDoc.blocks.size} • Words: $words\nSize: $kbSize • Open Tabs: ${openTabs.size}"
                             }
                             WsSuiteApp.SHEETS -> {
-                                val cellCount = sheetsBridge.sheets.sumOf { it.cells.size }
+                                val cellCount = sheetsBridge.workbook.sheets.sumOf { it.cells.size }
                                 "Format: ${activeTab.type.displayName}\nWorksheets: ${sheetsBridge.sheets.size} • Populated Cells: $cellCount\nSize: $kbSize • Open Tabs: ${openTabs.size}"
                             }
                             WsSuiteApp.SLIDES -> {
@@ -1162,6 +1184,9 @@ fun OfficeSuiteEditorHost(
                     return@WsSingleTextDialog
                 }
                 val oldName = targetSheet.name
+                if (oldName != cleanName) {
+                    sheetsBridge.ensureAllSheetsHydrated()
+                }
                 for (i in sheetsBridge.sheets.indices) {
                     val s = sheetsBridge.sheets[i]
                     val rewrittenCells = if (oldName != cleanName) {
@@ -1180,7 +1205,7 @@ fun OfficeSuiteEditorHost(
                         s.copy(cells = rewrittenCells, namedRanges = rewrittenNamed)
                     }
                 }
-                sheetsBridge.pushWorkbook()
+                sheetsBridge.pushWorkbook(structuralChange = true)
                 toast("Renamed sheet to $cleanName")
             }
         }
@@ -1454,23 +1479,26 @@ fun OfficeSuiteEditorHost(
                                 sheetsBridge.selectedCol,
                                 sheetsBridge.evaluatedValues
                             )
+                            sheetsBridge.markSheetHydrated(p.id)
                             sheetsBridge.sheets.add(p)
                             sheetsBridge.activeSheetIndex = sheetsBridge.sheets.lastIndex
-                            sheetsBridge.pushWorkbook()
+                            sheetsBridge.pushWorkbook(structuralChange = true)
                             toast("Created Pivot sheet")
                         },
                         onAddStatsSheet = {
                             val st = sheetsBridge.currentSheet.buildStatsSheet("Stats_${sheetsBridge.sheets.size}", sheetsBridge.selectedCol, sheetsBridge.evaluatedValues)
+                            sheetsBridge.markSheetHydrated(st.id)
                             sheetsBridge.sheets.add(st)
                             sheetsBridge.activeSheetIndex = sheetsBridge.sheets.lastIndex
-                            sheetsBridge.pushWorkbook()
+                            sheetsBridge.pushWorkbook(structuralChange = true)
                             toast("Descriptive Statistics sheet created")
                         },
                         onAddForecastSheet = {
                             val fc = sheetsBridge.currentSheet.buildForecastSheet("Forecast_${sheetsBridge.sheets.size}", sheetsBridge.selectedCol, sheetsBridge.evaluatedValues)
+                            sheetsBridge.markSheetHydrated(fc.id)
                             sheetsBridge.sheets.add(fc)
                             sheetsBridge.activeSheetIndex = sheetsBridge.sheets.lastIndex
-                            sheetsBridge.pushWorkbook()
+                            sheetsBridge.pushWorkbook(structuralChange = true)
                             toast("Forecast sheet created")
                         },
                         onOpenDialog = { dlg ->
@@ -1514,9 +1542,13 @@ fun OfficeSuiteEditorHost(
             when (activeSuite) {
                 WsSuiteApp.SHEETS -> {
                     val tempWb = remember(sheetsBridge.sheets.toList(), sheetsBridge.activeSheetIndex) {
-                        sheetsBridge.workbook.updateFromWsSheets(sheetsBridge.sheets.toList(), sheetsBridge.activeSheetIndex)
+                        sheetsBridge.workbook.updateSheetsWithHydration(
+                            sheetsBridge.sheets.toList(),
+                            sheetsBridge.activeSheetIndex,
+                            sheetsBridge.hydratedIdsSnapshot()
+                        )
                     }
-                    val modelSheet = tempWb.sheets.getOrElse(sheetsBridge.activeSheetIndex) { tempWb.sheets.first() }
+                    val modelSheet = tempWb.sheets.getOrElse(sheetsBridge.activeSheetIndex) { tempWb.sheets.firstOrNull() ?: Worksheet() }
                     val evalTyped = remember(tempWb, sheetsBridge.activeSheetIndex) {
                         FormulaEngine.evaluateWorksheet(tempWb, sheetsBridge.activeSheetIndex)
                     }
