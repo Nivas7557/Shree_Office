@@ -93,4 +93,27 @@ class PerformanceAndFastScrollTest {
         assertEquals(2, WsFastScrollMath.computeColIndexAtOffsetDp(colOffsets, 4, 200f))
         assertEquals(3, WsFastScrollMath.computeColIndexAtOffsetDp(colOffsets, 4, 999f))
     }
+
+    @Test
+    fun sheetListSearch_filtersCaseInsensitivelyAndShowsOnlyWhenScrollable() {
+        val sheets = listOf(
+            WsSheetData(id = "s1", name = "16-03-2026"),
+            WsSheetData(id = "s2", name = "25-03-2026"),
+            WsSheetData(id = "s3", name = "30-03-2026"),
+            WsSheetData(id = "s4", name = "01-04-2026"),
+            WsSheetData(id = "s5", name = "Summary")
+        )
+
+        assertEquals(listOf(0, 1, 2, 3, 4), filterWsSheetIndices(sheets, ""))
+        assertEquals(listOf(0, 1, 2, 3, 4), filterWsSheetIndices(sheets, "   "))
+        assertEquals(listOf(0, 1, 2), filterWsSheetIndices(sheets, "03-2026"))
+        assertEquals(listOf(3), filterWsSheetIndices(sheets, "04-2026"))
+        assertEquals(listOf(4), filterWsSheetIndices(sheets, "sum"))
+        assertTrue(filterWsSheetIndices(sheets, "xyz").isEmpty())
+
+        assertFalse(shouldShowWsSheetListSearch(sheetCount = 5, query = "", hasOverflowed = false))
+        assertTrue(shouldShowWsSheetListSearch(sheetCount = 5, query = "sum", hasOverflowed = false))
+        assertTrue(shouldShowWsSheetListSearch(sheetCount = 7, query = "", hasOverflowed = true))
+        assertTrue(shouldShowWsSheetListSearch(sheetCount = 12, query = "", hasOverflowed = false))
+    }
 }

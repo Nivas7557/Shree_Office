@@ -38,6 +38,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -121,7 +124,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -139,6 +144,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -453,8 +460,27 @@ private fun WsSheetOperationsMenuContent(
     }
 }
 
+internal fun filterWsSheetIndices(
+    sheets: List<WsSheetData>,
+    query: String
+): List<Int> {
+    val q = query.trim()
+    if (q.isEmpty()) return sheets.indices.toList()
+    return buildList {
+        for (i in sheets.indices) {
+            if (sheets[i].name.contains(q, ignoreCase = true)) add(i)
+        }
+    }
+}
+
+internal fun shouldShowWsSheetListSearch(
+    sheetCount: Int,
+    query: String,
+    hasOverflowed: Boolean
+): Boolean = sheetCount > 9 || query.isNotBlank() || hasOverflowed
+
 // Glossy theme-synced Sheet Tabs Strip with compact nav controls, 1/3-width capped tabs,
-// Color Swatches, Reorder, Rename, Duplicate, Delete & long-press enabled All Sheets Jump List!
+// Color Swatches, Reorder, Rename, Duplicate, Delete & searchable scrollable All Sheets Jump List!
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WsSheetTabStrip(
@@ -476,6 +502,8 @@ fun WsSheetTabStrip(
     var showSheetList by remember { mutableStateOf(false) }
     var listContextIdx by remember { mutableStateOf<Int?>(null) }
     var tabContextIdx by remember { mutableStateOf<Int?>(null) }
+    var sheetSearchQuery by remember { mutableStateOf("") }
+    var sheetListOverflowed by remember { mutableStateOf(false) }
 
     HorizontalDivider(thickness = 0.7.dp, color = p.divider)
     BoxWithConstraints(
@@ -504,6 +532,8 @@ fun WsSheetTabStrip(
                         .clip(RoundedCornerShape(6.dp))
                         .clickable {
                             listContextIdx = null
+                            sheetSearchQuery = ""
+                            sheetListOverflowed = false
                             showSheetList = true
                         }
                         .testTag("sheet_tabs_all_btn"),
@@ -521,12 +551,18 @@ fun WsSheetTabStrip(
                     onDismissRequest = {
                         showSheetList = false
                         listContextIdx = null
+                        sheetSearchQuery = ""
+                        sheetListOverflowed = false
                     }
                 ) {
                     val opsIdx = listContextIdx?.takeIf { it in sheets.indices }
                     if (opsIdx != null) {
                         val target = sheets[opsIdx]
-                        Box(modifier = Modifier.widthIn(min = 190.dp, max = 270.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .widthIn(min = 190.dp, max = 256.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
                             Column {
                                 WsSheetOperationsMenuContent(
                                     sheet = target,
@@ -540,6 +576,8 @@ fun WsSheetTabStrip(
                                     onDismiss = {
                                         listContextIdx = null
                                         showSheetList = false
+                                        sheetSearchQuery = ""
+                                        sheetListOverflowed = false
                                     },
                                     headerBackLabel = "Back to all sheets",
                                     onBack = { listContextIdx = null }
@@ -547,72 +585,286 @@ fun WsSheetTabStrip(
                             }
                         }
                     } else {
-                        Column(modifier = Modifier.widthIn(min = 185.dp, max = 270.dp)) {
-                            sheets.forEachIndexed { idx, s ->
-                                val isActive = idx == activeIndex
-                                val tabCol = s.tabColorHex?.let { Color(it) }
-                                val rowTint = tabCol ?: p.themeAccent
-                                // English: Tap opens the sheet; long-press (or trailing ⋮) opens sheet operations directly inside the overlay.
+                        val listState = rememberLazyListState()
+                        val filteredIndices = remember(sheets, sheetSearchQuery) {
+                            filterWsSheetIndices(sheets, sheetSearchQuery)
+                        }
+                        val showSearch = shouldShowWsSheetListSearch(
+                            sheetCount = sheets.size,
+                            query = sheetSearchQuery,
+                            hasOverflowed = sheetListOverflowed
+                        )
+                        val trimmedQuery = sheetSearchQuery.trim()
+                        var isSearchFocused by remember { mutableStateOf(false) }
+
+                        LaunchedEffect(listState) {
+                            snapshotFlow { listState.canScrollForward || listState.canScrollBackward }
+                                .distinctUntilChanged()
+                                .collect { canScroll ->
+                                    if (canScroll) sheetListOverflowed = true
+                                }
+                        }
+
+                        LaunchedEffect(showSheetList, activeIndex, sheets.size) {
+                            if (showSheetList && activeIndex in sheets.indices && sheetSearchQuery.isBlank()) {
+                                listState.scrollToItem(activeIndex.coerceAtLeast(0))
+                            }
+                        }
+
+                        LaunchedEffect(trimmedQuery) {
+                            if (trimmedQuery.isNotEmpty() && filteredIndices.isNotEmpty()) {
+                                listState.scrollToItem(0)
+                            }
+                        }
+
+                        Column(modifier = Modifier.widthIn(min = 195.dp, max = 256.dp)) {
+                            if (showSearch) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isActive) rowTint.copy(alpha = 0.14f) else Color.Transparent)
-                                        .combinedClickable(
-                                            onClick = {
-                                                onSelectSheet(idx)
-                                                showSheetList = false
-                                                listContextIdx = null
-                                            },
-                                            onLongClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                listContextIdx = idx
-                                            }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(p.textPrimary.copy(alpha = if (isSearchFocused) 0.11f else 0.07f))
+                                        .border(
+                                            width = if (isSearchFocused) 1.dp else 0.6.dp,
+                                            color = if (isSearchFocused) p.themeAccent.copy(alpha = 0.85f) else p.divider.copy(alpha = 0.75f),
+                                            shape = RoundedCornerShape(10.dp)
                                         )
-                                        .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                                        .padding(start = 8.dp, end = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    if (tabCol != null) {
-                                        Box(Modifier.size(7.dp).clip(CircleShape).background(tabCol))
-                                    } else {
-                                        Box(
-                                            Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isActive) p.themeAccent else p.divider)
-                                        )
-                                    }
-                                    Text(
-                                        text = s.name,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isActive) rowTint else p.textPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                    Icon(
+                                        imageVector = Icons.Outlined.Search,
+                                        contentDescription = "Search sheets",
+                                        tint = if (isSearchFocused || trimmedQuery.isNotEmpty()) p.themeAccent else p.textMuted,
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                    if (isActive) {
-                                        Icon(
-                                            Icons.Outlined.Check,
-                                            contentDescription = "Active sheet",
-                                            tint = rowTint,
-                                            modifier = Modifier.size(14.dp)
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (sheetSearchQuery.isEmpty()) {
+                                            Text(
+                                                text = "Search sheets...",
+                                                fontSize = 11.5.sp,
+                                                color = p.textMuted.copy(alpha = 0.85f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = sheetSearchQuery,
+                                            onValueChange = { sheetSearchQuery = it },
+                                            singleLine = true,
+                                            textStyle = TextStyle(
+                                                color = p.textPrimary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            cursorBrush = SolidColor(p.themeAccent),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                            keyboardActions = KeyboardActions(
+                                                onGo = {
+                                                    val first = filteredIndices.firstOrNull()
+                                                    if (first != null) {
+                                                        onSelectSheet(first)
+                                                        showSheetList = false
+                                                        listContextIdx = null
+                                                        sheetSearchQuery = ""
+                                                        sheetListOverflowed = false
+                                                    }
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .onFocusChanged { isSearchFocused = it.isFocused }
+                                                .testTag("sheet_list_search_input")
+                                                .semantics { contentDescription = "Filter sheets by name" }
                                         )
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .clip(CircleShape)
-                                            .clickable { listContextIdx = idx },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.MoreVert,
-                                            contentDescription = "Sheet options for ${s.name}",
-                                            tint = p.textMuted,
-                                            modifier = Modifier.size(14.dp)
+                                    if (sheetSearchQuery.isNotEmpty()) {
+                                        Text(
+                                            text = "${filteredIndices.size}/${sheets.size}",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = p.textMuted
                                         )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .clickable { sheetSearchQuery = "" }
+                                                .testTag("sheet_list_search_clear_btn"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Close,
+                                                contentDescription = "Clear sheet search",
+                                                tint = p.textSecondary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "${sheets.size}",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = p.textMuted,
+                                            modifier = Modifier.padding(end = 5.dp)
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(
+                                    thickness = 0.6.dp,
+                                    color = p.divider.copy(alpha = 0.65f)
+                                )
+                            }
+
+                            if (filteredIndices.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 18.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "No sheets match \"$trimmedQuery\"",
+                                        fontSize = 11.5.sp,
+                                        color = p.textMuted,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f, fill = false)
+                                ) {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("sheet_list_scrollable")
+                                    ) {
+                                        items(
+                                            items = filteredIndices,
+                                            key = { idx -> sheets[idx].id }
+                                        ) { idx ->
+                                            val s = sheets[idx]
+                                            val isActive = idx == activeIndex
+                                            val tabCol = s.tabColorHex?.let { Color(it) }
+                                            val rowTint = tabCol ?: p.themeAccent
+                                            // English: Tap opens the sheet; long-press (or trailing ⋮) opens sheet operations directly inside the overlay.
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (isActive) rowTint.copy(alpha = 0.14f) else Color.Transparent)
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            onSelectSheet(idx)
+                                                            showSheetList = false
+                                                            listContextIdx = null
+                                                            sheetSearchQuery = ""
+                                                            sheetListOverflowed = false
+                                                        },
+                                                        onLongClick = {
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            listContextIdx = idx
+                                                        }
+                                                    )
+                                                    .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                                                    .testTag("sheet_list_item_$idx"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(
+                                                    Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            tabCol ?: if (isActive) p.themeAccent else p.divider
+                                                        )
+                                                )
+                                                Text(
+                                                    text = s.name,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (isActive) rowTint else p.textPrimary,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (isActive) {
+                                                    Icon(
+                                                        Icons.Outlined.Check,
+                                                        contentDescription = "Active sheet",
+                                                        tint = rowTint,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable { listContextIdx = idx },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        Icons.Outlined.MoreVert,
+                                                        contentDescription = "Sheet options for ${s.name}",
+                                                        tint = p.textMuted,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Slim right-edge scrollbar indicator shown only when the list overflows its fixed max height
+                                    val canScrollList by remember {
+                                        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+                                    }
+                                    if (canScrollList) {
+                                        val barTrackColor = p.textPrimary.copy(alpha = 0.08f)
+                                        val barThumbColor = p.themeAccent.copy(alpha = 0.72f)
+                                        Canvas(modifier = Modifier.matchParentSize()) {
+                                            val layoutInfo = listState.layoutInfo
+                                            val totalItems = layoutInfo.totalItemsCount
+                                            val visibleItems = layoutInfo.visibleItemsInfo.size
+                                            if (totalItems > 0 && visibleItems > 0 && totalItems > visibleItems) {
+                                                val padV = 4.dp.toPx()
+                                                val barW = 3.dp.toPx()
+                                                val barX = size.width - barW - 2.dp.toPx()
+                                                val trackH = (size.height - padV * 2f).coerceAtLeast(1f)
+                                                val thumbH = (trackH * visibleItems.toFloat() / totalItems.toFloat())
+                                                    .coerceIn(22.dp.toPx(), trackH * 0.75f)
+                                                val maxFirstIdx = (totalItems - visibleItems).coerceAtLeast(1)
+                                                val firstItemH = (layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 32).coerceAtLeast(1)
+                                                val firstItemFrac = (
+                                                    listState.firstVisibleItemIndex +
+                                                        (listState.firstVisibleItemScrollOffset / firstItemH.toFloat()).coerceIn(0f, 0.99f)
+                                                    ) / maxFirstIdx.toFloat()
+                                                val thumbTop = padV + ((trackH - thumbH) * firstItemFrac.coerceIn(0f, 1f))
+                                                val radius = CornerRadius(barW / 2f, barW / 2f)
+                                                drawRoundRect(
+                                                    color = barTrackColor,
+                                                    topLeft = Offset(barX, padV),
+                                                    size = Size(barW, trackH),
+                                                    cornerRadius = radius
+                                                )
+                                                drawRoundRect(
+                                                    color = barThumbColor,
+                                                    topLeft = Offset(barX, thumbTop),
+                                                    size = Size(barW, thumbH),
+                                                    cornerRadius = radius
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
