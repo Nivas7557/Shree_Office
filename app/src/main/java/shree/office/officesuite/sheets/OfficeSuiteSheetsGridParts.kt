@@ -92,11 +92,13 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.Layout
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.composed
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
@@ -276,7 +278,7 @@ internal fun WsSheetsRowHeadersColumn(
     }
 
     Column(modifier = Modifier.width(rowHeaderWidthDp)) {
-        if (topSpacerDp > 0.dp) key("hdr_top_spacer") { Spacer(Modifier.height(topSpacerDp)) }
+        if (topSpacerDp > 0.dp) key("hdr_top_spacer") { WsVirtualSpacer(heightDp = topSpacerDp) }
         windowRows.forEach { r ->
             key(r) {
                 WsSheetsRowHeaderCell(
@@ -314,7 +316,7 @@ internal fun WsSheetsRowHeadersColumn(
                 )
             }
         }
-        if (bottomSpacerDp > 0.dp) key("hdr_bot_spacer") { Spacer(Modifier.height(bottomSpacerDp)) }
+        if (bottomSpacerDp > 0.dp) key("hdr_bot_spacer") { WsVirtualSpacer(heightDp = bottomSpacerDp) }
     }
 }
 
@@ -671,7 +673,7 @@ internal fun WsSheetsCellsViewport(
 
     Box(modifier = Modifier.renderNodeScrollLayer().horizontalScroll(hScroll, enabled = false)) {
         Column {
-            if (topSpacerDp > 0.dp) key("cells_top_spacer") { Spacer(Modifier.height(topSpacerDp)) }
+            if (topSpacerDp > 0.dp) key("cells_top_spacer") { WsVirtualSpacer(heightDp = topSpacerDp) }
             windowRows.forEach { r ->
                 key(r) {
                     WsSheetsGridRow(
@@ -746,7 +748,7 @@ internal fun WsSheetsCellsViewport(
                     )
                 }
             }
-            if (bottomSpacerDp > 0.dp) key("cells_bot_spacer") { Spacer(Modifier.height(bottomSpacerDp)) }
+            if (bottomSpacerDp > 0.dp) key("cells_bot_spacer") { WsVirtualSpacer(heightDp = bottomSpacerDp) }
         }
 
         WsSheetsCellRangeOverlay(
@@ -829,6 +831,8 @@ internal fun WsSheetsCellsViewport(
                 dashedEffect = dottedStroke,
                 hScroll = hScroll,
                 vScroll = vScroll,
+                viewportWidthDp = viewportWidthDp,
+                viewportHeightDp = viewportHeightDp,
                 canDragRange = onInsertFormulaCellRef != null &&
                     isInFormulaRefMode(liveFormulaText, isInlineEditing || isFormulaBarFocused, formulaCursorPos),
                 onResizeRange = { resizedRange ->
@@ -1747,6 +1751,8 @@ private fun WsFormulaRefRangeOverlay(
     dashedEffect: PathEffect,
     hScroll: ScrollState? = null,
     vScroll: ScrollState? = null,
+    viewportWidthDp: Float = 0f,
+    viewportHeightDp: Float = 0f,
     canDragRange: Boolean,
     onResizeRange: (WsCellRange) -> Unit
 ) {
@@ -1775,26 +1781,21 @@ private fun WsFormulaRefRangeOverlay(
         val rightDp = colLeftOffsetsDp.getOrElse((ec + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)) { leftDp }
         val topDp = rowTopOffsetsDp.getOrElse(visStart) { 0f }
         val botDp = rowTopOffsetsDp.getOrElse((visEnd + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)) { topDp }
-        val wDp = (rightDp - leftDp).coerceAtLeast(1f)
-        val hDp = (botDp - topDp).coerceAtLeast(1f)
 
-        Box(
-            modifier = Modifier
-                .offset(x = leftDp.dp, y = topDp.dp)
-                .width(wDp.dp)
-                .height(hDp.dp)
-                .zIndex(6f)
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val inset = 1.5f
-                drawRect(
-                    color = hl.color,
-                    topLeft = Offset(inset, inset),
-                    size = Size((size.width - inset * 2f).coerceAtLeast(1f), (size.height - inset * 2f).coerceAtLeast(1f)),
-                    style = Stroke(width = 3.2f, pathEffect = dashedEffect)
-                )
-            }
-        }
+        WsViewportClippedRectBorder(
+            leftDp = leftDp,
+            topDp = topDp,
+            rightDp = rightDp,
+            botDp = botDp,
+            borderColor = hl.color,
+            strokeWidthDp = 1.4.dp,
+            dashedEffect = dashedEffect,
+            hScroll = hScroll,
+            vScroll = vScroll,
+            viewportWidthDp = viewportWidthDp,
+            viewportHeightDp = viewportHeightDp,
+            zIndex = 6f
+        )
     }
 
     // Smooth draggable corner handle on the active formula reference (expands F9 -> F9:F15 live)
@@ -1890,4 +1891,163 @@ private fun WsFormulaRefRangeOverlay(
         }
     }
 }
+
+// Safe Dp->Px conversion guarding non-finite floats and extreme sheet sizes (prevents Int overflow).
+internal fun wsSafeDpToPx(dpValue: Float, density: Float): Int {
+    if (!dpValue.isFinite() || dpValue <= 0f) return 0
+    val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+    return (dpValue * safeDensity).coerceIn(0f, 100_000_000f).roundToInt()
+}
+
+// O(log N) binary search finding the last visible row whose top offset is <= targetDp.
+internal fun wsFindRowIndexAtOffsetDp(
+    rowTopOffsetsDp: FloatArray,
+    rowCount: Int,
+    targetDp: Float
+): Int {
+    if (rowCount <= 0 || rowTopOffsetsDp.size < 2) return 0
+    val maxIdx = (rowCount - 1).coerceAtMost(rowTopOffsetsDp.size - 2)
+    if (!targetDp.isFinite() || targetDp <= rowTopOffsetsDp[0]) return 0
+    var lo = 0
+    var hi = maxIdx
+    while (lo < hi) {
+        val mid = (lo + hi + 1) ushr 1
+        if (rowTopOffsetsDp[mid] <= targetDp) {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    return lo
+}
+
+// Pure geometry result for clipping arbitrarily large sheet rectangles to a safe viewport window.
+internal data class WsClippedViewportRect(
+    val leftDp: Float,
+    val topDp: Float,
+    val widthDp: Float,
+    val heightDp: Float,
+    val drawLeft: Boolean,
+    val drawRight: Boolean,
+    val drawTop: Boolean,
+    val drawBottom: Boolean
+)
+
+internal fun wsComputeClippedViewportRect(
+    docLeftDp: Float,
+    docTopDp: Float,
+    docRightDp: Float,
+    docBotDp: Float,
+    scrollLeftDp: Float,
+    scrollTopDp: Float,
+    viewportWidthDp: Float,
+    viewportHeightDp: Float,
+    maxSafeDp: Float,
+    overscanDp: Float = 160f,
+    minWidthDp: Float = 1f,
+    minHeightDp: Float = 1f
+): WsClippedViewportRect? {
+    if (!docLeftDp.isFinite() || !docTopDp.isFinite() || !docRightDp.isFinite() || !docBotDp.isFinite()) return null
+    val safeMax = maxSafeDp.coerceAtLeast(64f)
+    val dLeft = minOf(docLeftDp, docRightDp)
+    val dRight = maxOf(docLeftDp, docRightDp).coerceAtLeast(dLeft + minWidthDp)
+    val dTop = minOf(docTopDp, docBotDp)
+    val dBot = maxOf(docTopDp, docBotDp).coerceAtLeast(dTop + minHeightDp)
+
+    val clipLeft = if (viewportWidthDp > 0f) maxOf(dLeft, scrollLeftDp - overscanDp) else dLeft
+    val clipRight = if (viewportWidthDp > 0f) {
+        minOf(dRight, scrollLeftDp + viewportWidthDp + overscanDp)
+    } else {
+        minOf(dRight, dLeft + safeMax)
+    }
+    val clipTop = if (viewportHeightDp > 0f) maxOf(dTop, scrollTopDp - overscanDp) else dTop
+    val clipBot = if (viewportHeightDp > 0f) {
+        minOf(dBot, scrollTopDp + viewportHeightDp + overscanDp)
+    } else {
+        minOf(dBot, dTop + safeMax)
+    }
+    if (clipRight <= clipLeft || clipBot <= clipTop) return null
+
+    val clampedW = (clipRight - clipLeft).coerceIn(minOf(minWidthDp, safeMax), safeMax)
+    val clampedH = (clipBot - clipTop).coerceIn(minOf(minHeightDp, safeMax), safeMax)
+    return WsClippedViewportRect(
+        leftDp = clipLeft,
+        topDp = clipTop,
+        widthDp = clampedW,
+        heightDp = clampedH,
+        drawLeft = clipLeft <= dLeft + 0.5f,
+        drawRight = clipLeft + clampedW >= dRight - 0.5f,
+        drawTop = clipTop <= dTop + 0.5f,
+        drawBottom = clipTop + clampedH >= dBot - 0.5f
+    )
+}
+
+// Reserves arbitrarily large vertical or horizontal scroll extent without constructing Compose
+// Constraints (which overflow and throw IllegalArgumentException past 65,535–262,143 px).
+@Composable
+internal fun WsVirtualSpacer(
+    widthDp: Dp = 0.dp,
+    heightDp: Dp = 0.dp,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current.density
+    val wPx = wsSafeDpToPx(widthDp.value, density)
+    val hPx = wsSafeDpToPx(heightDp.value, density)
+    if (wPx == 0 && hPx == 0) return
+    Layout(content = {}, modifier = modifier) { _, _ ->
+        layout(width = wPx, height = hPx) {}
+    }
+}
+
+// Draws a solid or dashed rectangle border clipped to the active viewport so Compose Constraints
+// never overflow even on 50,000+ row Excel sheets, omitting borders along clipped edges.
+@Composable
+internal fun WsViewportClippedRectBorder(
+    leftDp: Float,
+    topDp: Float,
+    rightDp: Float,
+    botDp: Float,
+    borderColor: Color,
+    strokeWidthDp: Dp = 2.2.dp,
+    dashedEffect: PathEffect? = null,
+    hScroll: ScrollState? = null,
+    vScroll: ScrollState? = null,
+    viewportWidthDp: Float = 0f,
+    viewportHeightDp: Float = 0f,
+    zIndex: Float = 0f
+) {
+    val density = LocalDensity.current
+    val maxSafeDp = (8192f / density.density.coerceAtLeast(1f)).coerceAtLeast(1024f)
+    val scrollLeftDp = if (hScroll != null) with(density) { hScroll.value.toDp().value } else 0f
+    val scrollTopDp = if (vScroll != null) with(density) { vScroll.value.toDp().value } else 0f
+    val rect = wsComputeClippedViewportRect(
+        docLeftDp = leftDp,
+        docTopDp = topDp,
+        docRightDp = rightDp,
+        docBotDp = botDp,
+        scrollLeftDp = scrollLeftDp,
+        scrollTopDp = scrollTopDp,
+        viewportWidthDp = if (hScroll != null) viewportWidthDp else 0f,
+        viewportHeightDp = if (vScroll != null) viewportHeightDp else 0f,
+        maxSafeDp = maxSafeDp,
+        minWidthDp = 16f,
+        minHeightDp = 12f
+    ) ?: return
+
+    Canvas(
+        modifier = Modifier
+            .offset(x = rect.leftDp.dp, y = rect.topDp.dp)
+            .width(rect.widthDp.dp)
+            .height(rect.heightDp.dp)
+            .zIndex(zIndex)
+    ) {
+        val strokePx = strokeWidthDp.toPx()
+        val half = strokePx / 2f
+        if (rect.drawTop) drawLine(borderColor, Offset(0f, half), Offset(size.width, half), strokePx, pathEffect = dashedEffect)
+        if (rect.drawBottom) drawLine(borderColor, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokePx, pathEffect = dashedEffect)
+        if (rect.drawLeft) drawLine(borderColor, Offset(half, 0f), Offset(half, size.height), strokePx, pathEffect = dashedEffect)
+        if (rect.drawRight) drawLine(borderColor, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokePx, pathEffect = dashedEffect)
+    }
+}
+
 

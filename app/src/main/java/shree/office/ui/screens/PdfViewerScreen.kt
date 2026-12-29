@@ -1479,7 +1479,7 @@ fun PdfViewerArea(
                     }
                     if (pageCount > 1) {
                         Slider(
-                            value = sliderVal,
+                            value = sliderVal.coerceIn(1f, pageCount.toFloat()),
                             onValueChange = { sliderVal = it },
                             valueRange = 1f..pageCount.toFloat(),
                             steps = (pageCount - 2).coerceAtLeast(0),
@@ -2057,14 +2057,23 @@ private fun PdfPageCard(
                             pageHits.forEach { hit ->
                                 val isActive = activeHit != null && activeHit == hit
                                 val hlColor = if (isActive) crystal.accent else Color(0xFFFACC15)
+                                val safePageW = pageW.coerceAtLeast(1.dp)
+                                val safePageH = pageH.coerceAtLeast(1.dp)
+                                val maxHitW = (safePageW * 0.94f).coerceAtLeast(1.dp)
+                                val minHitW = minOf(22.dp, maxHitW)
+                                val boxW = (safePageW * hit.normW).coerceIn(minHitW, maxHitW)
+                                val maxHitH = (safePageH * 0.12f).coerceAtLeast(1.dp)
+                                val minHitH = minOf(13.dp, maxHitH)
+                                val boxH = (safePageH * hit.normH).coerceIn(minHitH, maxHitH)
+                                val boxX = (safePageW * hit.normX.coerceIn(0.01f, 0.96f))
+                                    .coerceAtMost((safePageW - boxW).coerceAtLeast(0.dp))
+                                val boxY = (safePageH * hit.normY.coerceIn(0.01f, 0.96f))
+                                    .coerceAtMost((safePageH - boxH).coerceAtLeast(0.dp))
                                 Box(
                                     modifier = Modifier
-                                        .offset(
-                                            x = pageW * hit.normX.coerceIn(0.01f, 0.92f),
-                                            y = pageH * hit.normY.coerceIn(0.01f, 0.94f)
-                                        )
-                                        .width((pageW * hit.normW).coerceIn(22.dp, pageW * 0.94f))
-                                        .height((pageH * hit.normH).coerceIn(13.dp, pageH * 0.12f))
+                                        .offset(x = boxX, y = boxY)
+                                        .width(boxW)
+                                        .height(boxH)
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(hlColor.copy(alpha = if (isActive) 0.36f else 0.30f))
                                         .border(
@@ -2217,8 +2226,7 @@ internal object PdfTextSearchEngine {
                     if (idx < 0) break
                     val fracStart = idx.toFloat() / span.text.length.coerceAtLeast(1).toFloat()
                     val fracLen = (q.length.toFloat() / span.text.length.coerceAtLeast(1).toFloat()).coerceIn(0.08f, 1f)
-                    val hitX = (span.normX + span.normW * fracStart).coerceIn(0.02f, 0.90f)
-                    val hitW = (span.normW * fracLen).coerceIn(0.07f, 0.94f - hitX)
+                    val (hitX, hitW) = clampSearchHighlightBounds(span.normX, span.normW, fracStart, fracLen)
                     val s = (idx - 12).coerceAtLeast(0)
                     val e = (idx + q.length + 18).coerceAtMost(span.text.length)
                     matchedInSpans += PdfSearchHit(
@@ -2269,6 +2277,23 @@ internal object PdfTextSearchEngine {
             }
         }
         return hits
+    }
+
+    internal fun clampSearchHighlightBounds(
+        normX: Float,
+        normW: Float,
+        fracStart: Float,
+        fracLen: Float
+    ): Pair<Float, Float> {
+        val safeNormX = if (normX.isFinite()) normX else 0.02f
+        val safeNormW = if (normW.isFinite()) normW.coerceAtLeast(0f) else 0.1f
+        val safeFracStart = if (fracStart.isFinite()) fracStart.coerceIn(0f, 1f) else 0f
+        val safeFracLen = if (fracLen.isFinite()) fracLen.coerceIn(0.01f, 1f) else 0.08f
+        val hitX = (safeNormX + safeNormW * safeFracStart).coerceIn(0.02f, 0.90f)
+        val maxW = (0.98f - hitX).coerceAtLeast(0.02f)
+        val minW = minOf(0.07f, maxW)
+        val hitW = (safeNormW * safeFracLen).coerceIn(minW, maxW)
+        return hitX to hitW
     }
 
     private fun parsePdfObjects(bytes: ByteArray, ascii: String): Map<Int, PdfObj> {

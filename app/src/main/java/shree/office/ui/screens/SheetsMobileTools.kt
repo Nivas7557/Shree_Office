@@ -873,12 +873,14 @@ fun SheetPivotWizardDialog(
 ) {
     var step by remember { mutableIntStateOf(0) }
     var groupCol by remember { mutableIntStateOf(0) }
-    var valueCol by remember { mutableIntStateOf(1.coerceAtMost(sheet.colCount - 1)) }
+    val maxColIdx = (sheet.colCount - 1).coerceAtLeast(0)
+    var valueCol by remember { mutableIntStateOf(1.coerceAtMost(maxColIdx)) }
     var aggMode by remember { mutableStateOf(PivotAggMode.SUM) }
 
     val availableCols = remember(sheet.colCount, evaluated) {
         val maxUsed = sheet.cells.keys.mapNotNull { SpreadsheetUtils.parseCellKey(it)?.second }.maxOrNull() ?: 3
-        (0..maxUsed.coerceIn(2, sheet.colCount - 1)).map { c ->
+        val upperCol = maxUsed.coerceIn(minOf(2, maxColIdx), maxColIdx)
+        (0..upperCol).map { c ->
             val hdr = evaluated[SpreadsheetUtils.toCellKey(0, c)]?.asPlainString()?.takeIf { it.isNotBlank() }
                 ?: "Col ${SpreadsheetUtils.colIndexToName(c)}"
             c to hdr

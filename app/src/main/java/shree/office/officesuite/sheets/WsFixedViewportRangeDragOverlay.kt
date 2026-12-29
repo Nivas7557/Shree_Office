@@ -227,6 +227,7 @@ internal fun WsFixedViewportRangeDragOverlay(
         val (targetRow, targetCol) = cell
         val cOffs = latestColOffs
         val rOffs = latestRowOffs
+        if (cOffs.size < 2 || rOffs.size < 2) return null
         val hdrDp = latestRowHdrDp
         val sxDp = hScroll.value / density.density
         val syDp = vScroll.value / density.density
@@ -384,8 +385,11 @@ internal fun WsFixedViewportRangeDragOverlay(
             }
 
             // Detached glowing handle circle locked 1:1 right under the user's finger (clamped inside viewport)
-            val dotXDp = (fingerPosPx.x / density.density).coerceIn(rowHdrDp + 10f, rowHdrDp + viewportWidthDp - 10f)
-            val dotYDp = (fingerPosPx.y / density.density).coerceIn(10f, viewportHeightDp - 10f)
+            val minDotX = rowHdrDp + 10f
+            val maxDotX = (rowHdrDp + viewportWidthDp - 10f).coerceAtLeast(minDotX)
+            val maxDotY = (viewportHeightDp - 10f).coerceAtLeast(10f)
+            val dotXDp = (fingerPosPx.x / density.density).coerceIn(minDotX, maxDotX)
+            val dotYDp = (fingerPosPx.y / density.density).coerceIn(10f, maxDotY)
             Box(
                 modifier = Modifier
                     .offset(x = (dotXDp - 12f).dp, y = (dotYDp - 12f).dp)

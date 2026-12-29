@@ -1204,18 +1204,22 @@ private fun WsSheetsSlicerAndObjectsStrip(bridge: WsSheetsHostBridge) {
                 ) {
                     Text("${fc.targetCell}:", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.themeAccent)
                     when (fc.kind) {
-                        "SLIDER" -> Slider(
-                            value = curVal.coerceIn(fc.minVal, fc.maxVal),
-                            onValueChange = { nv ->
-                                if (bridge.onGuardEditable()) {
-                                    bridge.mutateSheet { s -> s.copy(cells = s.cells + (fc.targetCell to nv.roundToInt().toString())) }
-                                    if (fc.targetCell == selectedKey) bridge.onSetFormulaText(nv.roundToInt().toString())
-                                }
-                            },
-                            valueRange = fc.minVal..fc.maxVal,
-                            modifier = Modifier.width(84.dp),
-                            colors = SliderDefaults.colors(thumbColor = palette.themeAccent, activeTrackColor = palette.themeAccent)
-                        )
+                        "SLIDER" -> {
+                            val safeMin = minOf(fc.minVal, fc.maxVal)
+                            val safeMax = maxOf(fc.maxVal, safeMin + 1f)
+                            Slider(
+                                value = curVal.coerceIn(safeMin, safeMax),
+                                onValueChange = { nv ->
+                                    if (bridge.onGuardEditable()) {
+                                        bridge.mutateSheet { s -> s.copy(cells = s.cells + (fc.targetCell to nv.roundToInt().toString())) }
+                                        if (fc.targetCell == selectedKey) bridge.onSetFormulaText(nv.roundToInt().toString())
+                                    }
+                                },
+                                valueRange = safeMin..safeMax,
+                                modifier = Modifier.width(84.dp),
+                                colors = SliderDefaults.colors(thumbColor = palette.themeAccent, activeTrackColor = palette.themeAccent)
+                            )
+                        }
                         "BUTTON" -> Text(
                             "Run +1 (${curVal.roundToInt()})",
                             fontSize = 11.sp,

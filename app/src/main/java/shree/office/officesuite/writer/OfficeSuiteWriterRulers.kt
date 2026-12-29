@@ -392,7 +392,7 @@ private fun DrawScope.drawHorizontalRulerTrack(
     val leftBasePx = (mlPx + activeLeftIndentDp * pxPerCanonDp).coerceIn(0f, w)
     val firstLinePx = (leftBasePx + activeFirstLineDp.coerceAtLeast(0) * pxPerCanonDp).coerceIn(0f, w)
     val hangingPx = (leftBasePx + (-activeFirstLineDp).coerceAtLeast(0) * pxPerCanonDp).coerceIn(0f, w)
-    val rightIndPx = (rightEdgePx - activeRightIndentDp * pxPerCanonDp).coerceIn(mlPx + 4f, w)
+    val rightIndPx = (rightEdgePx - activeRightIndentDp * pxPerCanonDp).coerceIn(minOf(mlPx + 4f, w), w)
 
     val halfTri = 4.8.dp.toPx()
     val firstPath = Path().apply {
@@ -449,7 +449,8 @@ private fun DrawScope.drawHorizontalTick(
     if (isMajor && drawNumber && stepIdx > 0) {
         val inchLabel = (stepIdx / 8).toString()
         val measured = textMeasurer.measure(inchLabel, numStyle)
-        val drawX = (x - measured.size.width / 2f).coerceIn(1f, size.width - measured.size.width - 1f)
+        val maxDrawX = (size.width - measured.size.width - 1f).coerceAtLeast(1f)
+        val drawX = (x - measured.size.width / 2f).coerceIn(1f, maxDrawX)
         drawText(measured, topLeft = Offset(drawX, 1.dp.toPx()))
     }
 }
@@ -587,7 +588,8 @@ fun WsVerticalRuler(
                 drawLine(tickCol, Offset(w - len, y), Offset(w, y), strokeWidth = if (isMajor) 1.2f else 0.9f)
                 if (isMajor && idx > 0) {
                     val measured = textMeasurer.measure((idx / 4).toString(), numStyle)
-                    drawText(measured, topLeft = Offset(2.dp.toPx(), (y - measured.size.height / 2f).coerceIn(0f, h - measured.size.height)))
+                    val maxDrawY = (h - measured.size.height).coerceAtLeast(0f)
+                    drawText(measured, topLeft = Offset(2.dp.toPx(), (y - measured.size.height / 2f).coerceIn(0f, maxDrawY)))
                 }
             }
             idx++

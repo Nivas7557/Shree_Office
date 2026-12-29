@@ -1094,48 +1094,59 @@ internal fun WsSheetsCellRangeOverlay(
     val headerBorderColor = if (p.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
     val brightRangeColor = lerp(p.sheetsGreen, Color.White, if (p.isDark) 0.24f else 0.16f)
 
-    // Bright crisp all-round border for Row, Column, or Select-All ranges (tint opacity controlled by p.selectionTint on cells)
+    val scrollLeftDp = if (hScroll != null) with(density) { hScroll.value.toDp().value } else 0f
+    val scrollTopDp = if (vScroll != null) with(density) { vScroll.value.toDp().value } else 0f
+    val maxSafeDp = (8192f / density.density.coerceAtLeast(1f)).coerceAtLeast(1024f)
+
+    // Bright crisp all-round border for Row, Column, or Select-All ranges (clipped to viewport so large sheets never overflow Constraints)
     if (colLeftOffsetsDp.size > 1 && rowTopOffsetsDp.size > 1 && visibleRows.isNotEmpty() && numCols > 0) {
         if (selectAll) {
-            Box(
-                modifier = Modifier
-                    .offset(x = colLeftOffsetsDp.first().dp, y = rowTopOffsetsDp.first().dp)
-                    .width((colLeftOffsetsDp.last() - colLeftOffsetsDp.first()).coerceAtLeast(16f).dp)
-                    .height((rowTopOffsetsDp.last() - rowTopOffsetsDp.first()).coerceAtLeast(12f).dp)
-                    .border(2.2.dp, headerBorderColor)
+            WsViewportClippedRectBorder(
+                leftDp = colLeftOffsetsDp.first(),
+                topDp = rowTopOffsetsDp.first(),
+                rightDp = colLeftOffsetsDp.last(),
+                botDp = rowTopOffsetsDp.last(),
+                borderColor = headerBorderColor,
+                strokeWidthDp = 2.2.dp,
+                hScroll = hScroll,
+                vScroll = vScroll,
+                viewportWidthDp = viewportWidthDp,
+                viewportHeightDp = viewportHeightDp
             )
         } else if (effectiveRowRange != null) {
             val visStart = (visibleRowIndexMap[effectiveRowRange.first] ?: 0).coerceIn(0, visibleRows.lastIndex)
             val visEnd = (visibleRowIndexMap[effectiveRowRange.last] ?: visStart).coerceIn(visStart, visibleRows.lastIndex)
-            val topDp = rowTopOffsetsDp[visStart].dp
-            val botDp = rowTopOffsetsDp[(visEnd + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
-            val leftDp = colLeftOffsetsDp.first().dp
-            val rightDp = colLeftOffsetsDp.last().dp
-            Box(
-                modifier = Modifier
-                    .offset(x = leftDp, y = topDp)
-                    .width((rightDp - leftDp).coerceAtLeast(16.dp))
-                    .height((botDp - topDp).coerceAtLeast(12.dp))
-                    .border(2.2.dp, headerBorderColor)
+            WsViewportClippedRectBorder(
+                leftDp = colLeftOffsetsDp.first(),
+                topDp = rowTopOffsetsDp[visStart],
+                rightDp = colLeftOffsetsDp.last(),
+                botDp = rowTopOffsetsDp[(visEnd + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)],
+                borderColor = headerBorderColor,
+                strokeWidthDp = 2.2.dp,
+                hScroll = hScroll,
+                vScroll = vScroll,
+                viewportWidthDp = viewportWidthDp,
+                viewportHeightDp = viewportHeightDp
             )
         } else if (effectiveColRange != null) {
             val cStart = effectiveColRange.first.coerceIn(0, numCols - 1)
             val cEnd = effectiveColRange.last.coerceIn(cStart, numCols - 1)
-            val leftDp = colLeftOffsetsDp[cStart].dp
-            val rightDp = colLeftOffsetsDp[(cEnd + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)].dp
-            val topDp = rowTopOffsetsDp.first().dp
-            val botDp = rowTopOffsetsDp.last().dp
-            Box(
-                modifier = Modifier
-                    .offset(x = leftDp, y = topDp)
-                    .width((rightDp - leftDp).coerceAtLeast(16.dp))
-                    .height((botDp - topDp).coerceAtLeast(12.dp))
-                    .border(2.2.dp, headerBorderColor)
+            WsViewportClippedRectBorder(
+                leftDp = colLeftOffsetsDp[cStart],
+                topDp = rowTopOffsetsDp.first(),
+                rightDp = colLeftOffsetsDp[(cEnd + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)],
+                botDp = rowTopOffsetsDp.last(),
+                borderColor = headerBorderColor,
+                strokeWidthDp = 2.2.dp,
+                hScroll = hScroll,
+                vScroll = vScroll,
+                viewportWidthDp = viewportWidthDp,
+                viewportHeightDp = viewportHeightDp
             )
         }
     }
 
-    // Dedicated Rectangular Multi-Cell Selection Overlay & Draggable (⊕) Range Corner Handle
+    // Dedicated Rectangular Multi-Cell Selection Overlay (clipped to viewport for arbitrarily large ranges)
     if (!isInlineEditing && !hasHeaderRangeSelection &&
         colLeftOffsetsDp.size > 1 && rowTopOffsetsDp.size > 1 &&
         selectedCol in 0 until numCols
@@ -1148,18 +1159,18 @@ internal fun WsSheetsCellRangeOverlay(
             val cMax = (normCellRange?.endCol ?: selectedCol).coerceIn(cMin, numCols - 1)
             val visMinR = (visibleRowIndexMap[rMin] ?: selVisIdx).coerceIn(0, visibleRows.lastIndex)
             val visMaxR = (visibleRowIndexMap[rMax] ?: selVisIdx).coerceIn(visMinR, visibleRows.lastIndex)
-            val selLeftDp = colLeftOffsetsDp[cMin].dp
-            val selRightDp = colLeftOffsetsDp[(cMax + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)].dp
-            val selTopDp = rowTopOffsetsDp[visMinR].dp
-            val selBotDp = rowTopOffsetsDp[(visMaxR + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
-
             if (normCellRange != null) {
-                Box(
-                    modifier = Modifier
-                        .offset(x = selLeftDp, y = selTopDp)
-                        .width((selRightDp - selLeftDp).coerceAtLeast(16.dp))
-                        .height((selBotDp - selTopDp).coerceAtLeast(12.dp))
-                        .border(2.2.dp, brightRangeColor)
+                WsViewportClippedRectBorder(
+                    leftDp = colLeftOffsetsDp[cMin],
+                    topDp = rowTopOffsetsDp[visMinR],
+                    rightDp = colLeftOffsetsDp[(cMax + 1).coerceAtMost(colLeftOffsetsDp.lastIndex)],
+                    botDp = rowTopOffsetsDp[(visMaxR + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)],
+                    borderColor = brightRangeColor,
+                    strokeWidthDp = 2.2.dp,
+                    hScroll = hScroll,
+                    vScroll = vScroll,
+                    viewportWidthDp = viewportWidthDp,
+                    viewportHeightDp = viewportHeightDp
                 )
             }
 
@@ -1167,14 +1178,21 @@ internal fun WsSheetsCellRangeOverlay(
         }
     }
 
-    // Live Column / Row Resize Guide Line & Dimension Tooltip while dragging headers
+    // Live Column / Row Resize Guide Line & Dimension Tooltip anchored to visible viewport span
     activeResizingCol?.let { (rc, rwDp) ->
         val guideX = colLeftOffsetsDp[(rc + 1).coerceIn(1, colLeftOffsetsDp.lastIndex)].dp
+        val docH = rowTopOffsetsDp.lastOrNull() ?: 400f
+        val lineTopDp = if (vScroll != null && viewportHeightDp > 0f) scrollTopDp.coerceIn(0f, docH) else 0f
+        val lineHDp = if (vScroll != null && viewportHeightDp > 0f) {
+            (minOf(docH, scrollTopDp + viewportHeightDp + 160f) - lineTopDp).coerceIn(12f, maxSafeDp)
+        } else {
+            docH.coerceIn(12f, maxSafeDp)
+        }
         Box(
             modifier = Modifier
-                .offset(x = guideX)
+                .offset(x = guideX, y = lineTopDp.dp)
                 .width(2.dp)
-                .height(rowTopOffsetsDp.lastOrNull()?.dp ?: 400.dp)
+                .height(lineHDp.dp)
                 .background(Color(0xFF2563EB).copy(alpha = 0.78f))
                 .zIndex(6f)
         )
@@ -1184,7 +1202,7 @@ internal fun WsSheetsCellRangeOverlay(
             fontWeight = FontWeight.Bold,
             color = Color.White,
             modifier = Modifier
-                .offset(x = (guideX - 42.dp).coerceAtLeast(6.dp), y = 8.dp)
+                .offset(x = (guideX - 42.dp).coerceAtLeast(6.dp), y = (lineTopDp + 8f).dp)
                 .zIndex(7f)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Color(0xFF2563EB))
@@ -1194,10 +1212,17 @@ internal fun WsSheetsCellRangeOverlay(
     activeResizingRow?.let { (rr, rhDp) ->
         val visIdx = visibleRowIndexMap[rr] ?: 0
         val guideY = rowTopOffsetsDp[(visIdx + 1).coerceIn(1, rowTopOffsetsDp.lastIndex)].dp
+        val docW = colLeftOffsetsDp.lastOrNull() ?: 400f
+        val lineLeftDp = if (hScroll != null && viewportWidthDp > 0f) scrollLeftDp.coerceIn(0f, docW) else 0f
+        val lineWDp = if (hScroll != null && viewportWidthDp > 0f) {
+            (minOf(docW, scrollLeftDp + viewportWidthDp + 160f) - lineLeftDp).coerceIn(16f, maxSafeDp)
+        } else {
+            docW.coerceIn(16f, maxSafeDp)
+        }
         Box(
             modifier = Modifier
-                .offset(y = guideY)
-                .width(colLeftOffsetsDp.lastOrNull()?.dp ?: 400.dp)
+                .offset(x = lineLeftDp.dp, y = guideY)
+                .width(lineWDp.dp)
                 .height(2.dp)
                 .background(Color(0xFF2563EB).copy(alpha = 0.78f))
                 .zIndex(6f)
@@ -1208,7 +1233,7 @@ internal fun WsSheetsCellRangeOverlay(
             fontWeight = FontWeight.Bold,
             color = Color.White,
             modifier = Modifier
-                .offset(x = 8.dp, y = (guideY - 26.dp).coerceAtLeast(4.dp))
+                .offset(x = (lineLeftDp + 8f).dp, y = (guideY - 26.dp).coerceAtLeast(4.dp))
                 .zIndex(7f)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Color(0xFF2563EB))
@@ -1359,21 +1384,50 @@ internal fun WsSheetsPageBreakOverlay(
         }
     )
 
-    // 1) Page Chunk Watermarks ("Page 1", "Page 2", ...)
+    val pbMaxSafeDp = (8192f / density.density.coerceAtLeast(1f)).coerceAtLeast(1024f)
+    val clippedPrintRect = wsComputeClippedViewportRect(
+        docLeftDp = boxLeftDp.value,
+        docTopDp = boxTopDp.value,
+        docRightDp = boxRightDp.value,
+        docBotDp = boxBottomDp.value,
+        scrollLeftDp = viewLeftDp,
+        scrollTopDp = viewTopDp,
+        viewportWidthDp = if (hScroll != null) viewportWidthDp else 0f,
+        viewportHeightDp = if (vScroll != null) viewportHeightDp else 0f,
+        maxSafeDp = pbMaxSafeDp,
+        minWidthDp = 48f,
+        minHeightDp = 36f
+    )
+
+    // 1) Page Chunk Watermarks ("Page 1", "Page 2", ...) — clipped & culled to viewport for large sheets
     breakPlan.rowChunks.forEachIndexed { rIdx, rChunk ->
         val cTopIdx = visibleRowIndexMap[rChunk.first] ?: return@forEachIndexed
         val cBotIdx = visibleRowIndexMap[rChunk.last] ?: return@forEachIndexed
-        val chunkTop = rowTopOffsetsDp[cTopIdx].dp
-        val chunkBot = rowTopOffsetsDp[(cBotIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)].dp
+        val chunkTop = rowTopOffsetsDp[cTopIdx]
+        val chunkBot = rowTopOffsetsDp[(cBotIdx + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)]
         breakPlan.colChunks.forEachIndexed { cIdx, cChunk ->
-            val cLeft = colLeftOffsetsDp[cChunk.first.coerceIn(0, numCols - 1)].dp
-            val cRight = colLeftOffsetsDp[(cChunk.last + 1).coerceIn(1, numCols)].dp
+            val cLeft = colLeftOffsetsDp[cChunk.first.coerceIn(0, numCols - 1)]
+            val cRight = colLeftOffsetsDp[(cChunk.last + 1).coerceIn(1, numCols)]
+            val clippedChunk = wsComputeClippedViewportRect(
+                docLeftDp = cLeft,
+                docTopDp = chunkTop,
+                docRightDp = cRight,
+                docBotDp = chunkBot,
+                scrollLeftDp = viewLeftDp,
+                scrollTopDp = viewTopDp,
+                viewportWidthDp = if (hScroll != null) viewportWidthDp else 0f,
+                viewportHeightDp = if (vScroll != null) viewportHeightDp else 0f,
+                maxSafeDp = pbMaxSafeDp,
+                overscanDp = 48f,
+                minWidthDp = 40f,
+                minHeightDp = 24f
+            ) ?: return@forEachIndexed
             val pgNum = rIdx * breakPlan.colChunks.size + cIdx + 1
             Box(
                 modifier = Modifier
-                    .offset(x = cLeft, y = chunkTop)
-                    .width((cRight - cLeft).coerceAtLeast(40.dp))
-                    .height((chunkBot - chunkTop).coerceAtLeast(24.dp)),
+                    .offset(x = clippedChunk.leftDp.dp, y = clippedChunk.topDp.dp)
+                    .width(clippedChunk.widthDp.dp)
+                    .height(clippedChunk.heightDp.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -1387,41 +1441,52 @@ internal fun WsSheetsPageBreakOverlay(
         }
     }
 
-    // 2) Thick Solid Blue Outer Print Area Boundary + Dotted Internal Page Break Lines
-    Canvas(
-        modifier = Modifier
-            .offset(x = boxLeftDp, y = boxTopDp)
-            .width(boxWidthDp)
-            .height(boxHeightDp)
-    ) {
-        val outerStrokePx = 3.2.dp.toPx()
-        val innerDashFx = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-        // Outer print area: bold solid blue border
-        drawRect(color = pbBlue, style = Stroke(width = outerStrokePx))
-        if (dragAxis == null) {
-            breakPlan.colChunks.dropLast(1).forEach { cChunk ->
-                val breakX = (colLeftOffsetsDp[(cChunk.last + 1).coerceIn(1, numCols)] - colLeftOffsetsDp[minC]).dp.toPx()
-                val isManual = cChunk.last in breakPlan.manualColBreakAfter
-                // Keep internal breaks dotted/dashed so users distinguish pages vs print area at a glance
-                drawLine(
-                    color = pbBlue,
-                    start = Offset(breakX, 0f),
-                    end = Offset(breakX, size.height),
-                    strokeWidth = if (isManual) 2.2.dp.toPx() else 1.8.dp.toPx(),
-                    pathEffect = innerDashFx
-                )
-            }
-            breakPlan.rowChunks.dropLast(1).forEach { rChunk ->
-                val visEnd = (visibleRowIndexMap[rChunk.last] ?: baseMaxVisR) + 1
-                val breakY = (rowTopOffsetsDp[visEnd.coerceAtMost(rowTopOffsetsDp.lastIndex)] - rowTopOffsetsDp[minVisR]).dp.toPx()
-                val isManual = rChunk.last in breakPlan.manualRowBreakAfter || rChunk.last in pageSetup.pageBreaks
-                drawLine(
-                    color = pbBlue,
-                    start = Offset(0f, breakY),
-                    end = Offset(size.width, breakY),
-                    strokeWidth = if (isManual) 2.2.dp.toPx() else 1.8.dp.toPx(),
-                    pathEffect = innerDashFx
-                )
+    // 2) Thick Solid Blue Outer Print Area Boundary + Dotted Internal Page Break Lines (viewport-clipped Canvas)
+    if (clippedPrintRect != null) {
+        Canvas(
+            modifier = Modifier
+                .offset(x = clippedPrintRect.leftDp.dp, y = clippedPrintRect.topDp.dp)
+                .width(clippedPrintRect.widthDp.dp)
+                .height(clippedPrintRect.heightDp.dp)
+        ) {
+            val outerStrokePx = 3.2.dp.toPx()
+            val half = outerStrokePx / 2f
+            val innerDashFx = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+            // Outer print area: bold solid blue border on unclipped edges
+            if (clippedPrintRect.drawTop) drawLine(pbBlue, Offset(0f, half), Offset(size.width, half), strokeWidth = outerStrokePx)
+            if (clippedPrintRect.drawBottom) drawLine(pbBlue, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokeWidth = outerStrokePx)
+            if (clippedPrintRect.drawLeft) drawLine(pbBlue, Offset(half, 0f), Offset(half, size.height), strokeWidth = outerStrokePx)
+            if (clippedPrintRect.drawRight) drawLine(pbBlue, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth = outerStrokePx)
+            if (dragAxis == null) {
+                val clipRightDp = clippedPrintRect.leftDp + clippedPrintRect.widthDp
+                val clipBotDp = clippedPrintRect.topDp + clippedPrintRect.heightDp
+                breakPlan.colChunks.dropLast(1).forEach { cChunk ->
+                    val breakAbsX = colLeftOffsetsDp[(cChunk.last + 1).coerceIn(1, numCols)]
+                    if (breakAbsX < clippedPrintRect.leftDp - 1f || breakAbsX > clipRightDp + 1f) return@forEach
+                    val breakX = (breakAbsX - clippedPrintRect.leftDp).dp.toPx()
+                    val isManual = cChunk.last in breakPlan.manualColBreakAfter
+                    drawLine(
+                        color = pbBlue,
+                        start = Offset(breakX, 0f),
+                        end = Offset(breakX, size.height),
+                        strokeWidth = if (isManual) 2.2.dp.toPx() else 1.8.dp.toPx(),
+                        pathEffect = innerDashFx
+                    )
+                }
+                breakPlan.rowChunks.dropLast(1).forEach { rChunk ->
+                    val visEnd = (visibleRowIndexMap[rChunk.last] ?: baseMaxVisR) + 1
+                    val breakAbsY = rowTopOffsetsDp[visEnd.coerceAtMost(rowTopOffsetsDp.lastIndex)]
+                    if (breakAbsY < clippedPrintRect.topDp - 1f || breakAbsY > clipBotDp + 1f) return@forEach
+                    val breakY = (breakAbsY - clippedPrintRect.topDp).dp.toPx()
+                    val isManual = rChunk.last in breakPlan.manualRowBreakAfter || rChunk.last in pageSetup.pageBreaks
+                    drawLine(
+                        color = pbBlue,
+                        start = Offset(0f, breakY),
+                        end = Offset(size.width, breakY),
+                        strokeWidth = if (isManual) 2.2.dp.toPx() else 1.8.dp.toPx(),
+                        pathEffect = innerDashFx
+                    )
+                }
             }
         }
     }
@@ -1482,12 +1547,14 @@ internal fun WsSheetsPageBreakOverlay(
 
             // Crisp live snapped dotted guide line while dragging
             if (isDraggingColBreak) {
+                val guideTop = clippedPrintRect?.topDp ?: boxTopDp.value
+                val guideH = clippedPrintRect?.heightDp ?: boxHeightDp.value.coerceAtMost(pbMaxSafeDp)
                 Canvas(
                     modifier = Modifier
                         .zIndex(7f)
-                        .offset(x = snappedColXDp - 1.5.dp, y = boxTopDp)
+                        .offset(x = snappedColXDp - 1.5.dp, y = guideTop.dp)
                         .width(3.dp)
-                        .height(boxHeightDp)
+                        .height(guideH.dp)
                 ) {
                     drawLine(
                         color = pbBlue,
@@ -1650,11 +1717,13 @@ internal fun WsSheetsPageBreakOverlay(
             )
 
             if (isDraggingRowBreak) {
+                val guideLeft = clippedPrintRect?.leftDp ?: boxLeftDp.value
+                val guideW = clippedPrintRect?.widthDp ?: boxWidthDp.value.coerceAtMost(pbMaxSafeDp)
                 Canvas(
                     modifier = Modifier
                         .zIndex(7f)
-                        .offset(x = boxLeftDp, y = snappedRowYDp - 1.5.dp)
-                        .width(boxWidthDp)
+                        .offset(x = guideLeft.dp, y = snappedRowYDp - 1.5.dp)
+                        .width(guideW.dp)
                         .height(3.dp)
                 ) {
                     drawLine(

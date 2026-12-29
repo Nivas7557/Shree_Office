@@ -485,10 +485,11 @@ private fun WsRichMergedTableBlock(
                 for (c in entry.gridCol until (entry.gridCol + entry.colSpan).coerceAtMost(colCount)) {
                     spanW += colW[c]
                 }
+                val safeSpanW = spanW.coerceIn(0, 65_535)
                 cellMeasurables[idx].measure(
                     Constraints(
-                        minWidth = spanW,
-                        maxWidth = spanW,
+                        minWidth = safeSpanW,
+                        maxWidth = safeSpanW,
                         minHeight = 0,
                         maxHeight = Constraints.Infinity
                     )

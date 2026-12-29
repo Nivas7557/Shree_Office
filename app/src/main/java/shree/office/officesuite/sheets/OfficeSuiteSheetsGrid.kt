@@ -1072,14 +1072,8 @@ fun WsSheetsGrid(
                             else {
                                 val scrollTopDp = with(density) { vScroll.value.toDp().value }
                                 val scrollBotDp = scrollTopDp + viewportHeightDp
-                                var startIdx = 0
-                                while (startIdx < visibleRows.lastIndex && rowTopOffsetsDp[startIdx + 1] < scrollTopDp) {
-                                    startIdx++
-                                }
-                                var endIdx = startIdx
-                                while (endIdx < visibleRows.lastIndex && rowTopOffsetsDp[endIdx] < scrollBotDp) {
-                                    endIdx++
-                                }
+                                val startIdx = wsFindRowIndexAtOffsetDp(rowTopOffsetsDp, visibleRows.size, scrollTopDp)
+                                val endIdx = wsFindRowIndexAtOffsetDp(rowTopOffsetsDp, visibleRows.size, scrollBotDp)
                                 val rawS = (startIdx - 14).coerceAtLeast(0)
                                 var s = (rawS / 8) * 8
                                 val rawE = (endIdx + 14).coerceAtMost(visibleRows.lastIndex)
@@ -1102,11 +1096,11 @@ fun WsSheetsGrid(
                         if (visWindow.isEmpty()) emptyList() else visibleRows.subList(visWindow.first, visWindow.last + 1)
                     }
                     val topSpacerDp = remember(rowTopOffsetsDp, visWindow) {
-                        if (visWindow.isEmpty()) 0f.dp else rowTopOffsetsDp[visWindow.first].dp
+                        if (visWindow.isEmpty()) 0f.dp else rowTopOffsetsDp[visWindow.first.coerceIn(0, rowTopOffsetsDp.lastIndex)].dp
                     }
                     val bottomSpacerDp = remember(rowTopOffsetsDp, visWindow) {
                         if (visWindow.isEmpty()) 0f.dp
-                        else (rowTopOffsetsDp[rowTopOffsetsDp.lastIndex] - rowTopOffsetsDp[visWindow.last + 1]).coerceAtLeast(0f).dp
+                        else (rowTopOffsetsDp[rowTopOffsetsDp.lastIndex] - rowTopOffsetsDp[(visWindow.last + 1).coerceAtMost(rowTopOffsetsDp.lastIndex)]).coerceAtLeast(0f).dp
                     }
 
                     // English: Suppress static border and per-cell selection tint recomposition while WsFixedViewportRangeDragOverlay renders the 120fps Canvas preview.
@@ -1442,7 +1436,7 @@ fun WsSheetsGrid(
                                     .background(p.gridBg)
                             ) {
                                 Column {
-                                    if (topSpacerDp > 0.dp) Spacer(Modifier.height(topSpacerDp))
+                                    if (topSpacerDp > 0.dp) WsVirtualSpacer(heightDp = topSpacerDp)
                                     windowRows.forEach { wr ->
                                         val rhDp = ((sheet.rowHeightsDp[wr] ?: defaultRowH) * scale).dp
                                         Row {
@@ -1465,7 +1459,7 @@ fun WsSheetsGrid(
                                             }
                                         }
                                     }
-                                    if (bottomSpacerDp > 0.dp) Spacer(Modifier.height(bottomSpacerDp))
+                                    if (bottomSpacerDp > 0.dp) WsVirtualSpacer(heightDp = bottomSpacerDp)
                                 }
                             }
                             // Vertical freeze pane divider bar
@@ -1513,7 +1507,7 @@ fun WsSheetsGrid(
                             Box(
                                 modifier = Modifier
                                     .height(2.dp)
-                                    .width((colLeftOffsetsDp.getOrElse(frozenColCount) { 0f } + 2f).dp)
+                                    .width((colLeftOffsetsDp.getOrElse(frozenColCount) { 0f } + 2f).coerceAtMost(4096f).dp)
                                     .background(p.themeAccent.copy(alpha = 0.78f))
                             )
                         }
