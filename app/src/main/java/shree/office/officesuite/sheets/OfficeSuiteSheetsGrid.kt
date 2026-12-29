@@ -312,78 +312,65 @@ fun WsSheetsGrid(
     // Driven strictly by vScroll.value deltas so dispatchRawDelta 2D pan, fling, and auto-scroll all work identically.
     val latestOnBottomChromeChanged by rememberUpdatedState(onScrollBottomChromeVisibleChanged)
     val latestOnBottomChromeScrub by rememberUpdatedState(onScrollBottomChromeScrub)
+    // English: Smooth hysteresis-driven bottom deck collapse/expand (zero per-pixel grid relayout or rubber-band jitter).
     LaunchedEffect(vScroll, viewMode, density) {
         if (viewMode != WsSheetViewMode.NORMAL) {
             latestOnBottomChromeScrub?.invoke(1f, false, true)
             latestOnBottomChromeChanged?.invoke(true)
             return@LaunchedEffect
         }
-        val travelPx = with(density) { 156.dp.toPx() }.coerceAtLeast(180f)
+        val collapseThresholdPx = with(density) { 52.dp.toPx() }.coerceAtLeast(80f)
+        val expandThresholdPx = with(density) { 30.dp.toPx() }.coerceAtLeast(48f)
         var lastScrollY = vScroll.value
         var lastMaxY = vScroll.maxValue
-        var curFraction = 1f
-        var lastDir = 1 // +1 opening, -1 closing
         var lastVisible = true
-        var settleJob: Job? = null
+        var accumDy = 0f
+        var cooldownUntilMs = 0L
 
         snapshotFlow { vScroll.value to vScroll.maxValue }
             .distinctUntilChanged()
             .collect { (curY, curMaxY) ->
-                // English: Guard against layout-resize feedback loop when bottom deck shrinks near maxValue.
-                if (curMaxY < lastMaxY) {
-                    lastScrollY = (lastScrollY + (curMaxY - lastMaxY)).coerceAtLeast(0)
+                val maxDelta = curMaxY - lastMaxY
+                lastMaxY = curMaxY
+                // Ignore pure layout-height feedback when the bottom panel expands/collapses near bottom
+                if (maxDelta != 0 && kotlin.math.abs(curY - lastScrollY) <= kotlin.math.abs(maxDelta) + 4) {
+                    lastScrollY = curY
+                    return@collect
                 }
                 val dy = curY - lastScrollY
                 lastScrollY = curY
-                lastMaxY = curMaxY
 
-                val scrubCb = latestOnBottomChromeScrub
-                if (scrubCb != null) {
-                    if (curY <= 16) {
-                        settleJob?.cancel()
-                        if (curFraction < 0.999f || !lastVisible) {
-                            curFraction = 1f
-                            lastVisible = true
-                            lastDir = 1
-                            scrubCb(1f, false, true)
-                        }
-                    } else if (dy != 0) {
-                        val nextFrac = (curFraction - dy / travelPx).coerceIn(0f, 1f)
-                        lastDir = if (dy > 0) -1 else 1
-                        if (abs(nextFrac - curFraction) > 0.002f) {
-                            curFraction = nextFrac
-                            lastVisible = curFraction >= 0.5f
-                            scrubCb(curFraction, true, null)
-                        }
-                        // English: Once scroll deltas pause for 180ms, gently settle any partially rolled deck with spring physics.
-                        settleJob?.cancel()
-                        val frozenFrac = curFraction
-                        val frozenDir = lastDir
-                        settleJob = launch {
-                            delay(180L)
-                            val settleOpen = when {
-                                frozenFrac <= 0.08f -> false
-                                frozenFrac >= 0.92f -> true
-                                frozenDir < 0 && frozenFrac < 0.72f -> false
-                                frozenDir > 0 && frozenFrac > 0.28f -> true
-                                else -> frozenFrac >= 0.5f
-                            }
-                            curFraction = if (settleOpen) 1f else 0f
-                            lastVisible = settleOpen
-                            latestOnBottomChromeScrub?.invoke(curFraction, false, settleOpen)
-                        }
+                if (curY <= 24) {
+                    accumDy = 0f
+                    if (!lastVisible) {
+                        lastVisible = true
+                        cooldownUntilMs = System.currentTimeMillis() + 240L
+                        latestOnBottomChromeChanged?.invoke(true)
                     }
-                } else {
-                    val nextVisible = when {
-                        curY <= 28 -> true
-                        dy >= 42 -> false
-                        dy <= -28 -> true
-                        else -> lastVisible
-                    }
-                    if (nextVisible != lastVisible) {
-                        lastVisible = nextVisible
-                        latestOnBottomChromeChanged?.invoke(nextVisible)
-                    }
+                    return@collect
+                }
+
+                val now = System.currentTimeMillis()
+                if (now < cooldownUntilMs) {
+                    accumDy = 0f
+                    return@collect
+                }
+
+                if ((dy > 0 && accumDy < 0f) || (dy < 0 && accumDy > 0f)) {
+                    accumDy = 0f
+                }
+                accumDy += dy
+
+                if (lastVisible && accumDy >= collapseThresholdPx) {
+                    lastVisible = false
+                    accumDy = 0f
+                    cooldownUntilMs = now + 240L
+                    latestOnBottomChromeChanged?.invoke(false)
+                } else if (!lastVisible && accumDy <= -expandThresholdPx) {
+                    lastVisible = true
+                    accumDy = 0f
+                    cooldownUntilMs = now + 240L
+                    latestOnBottomChromeChanged?.invoke(true)
                 }
             }
     }

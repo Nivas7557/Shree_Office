@@ -25,6 +25,7 @@ import shree.office.data.cache.ShreeCacheDatabase
 import shree.office.engine.CrashLogger
 import shree.office.engine.DocxLoadChunk
 import shree.office.engine.OoxmlEngine
+import shree.office.engine.SheetLoadChunk
 import shree.office.model.*
 import shree.office.officesuite.WsBottomBarSizePreset
 import shree.office.officesuite.WsBottomPanelConfig
@@ -1014,13 +1015,88 @@ class OfficeRepository(private val context: Context) {
         if (file.extension.equals("xlsx", ignoreCase = true)) {
             OoxmlEngine.exportXlsx(workbook, file)
             snapshotCache.putSheet(file, workbook)
-            cacheScope.launch { cacheRepository.putSheet(file, workbook) }
+            cacheScope.launch { cacheRepository.putSheetChunked(file, workbook) }
         } else {
             file.writeText(json.encodeToString(workbook))
+            cacheScope.launch { cacheRepository.putSheetChunked(file, workbook) }
         }
     }
 
-    // Loads a .xlsx workbook from mmap snapshot cache or OOXML parser without blocking calling thread via runBlocking.
+    // Progressive lazy loader for spreadsheets:
+    // 1) Room chunked cache hit emits top ~350 cells of active sheet in ~3ms, then streams remaining chunks in background
+    // 2) Fallback mmap cache or OOXML progressive parser emits initial chunk immediately, then chunks to Room in background
+    fun loadSheetProgressive(
+        file: File,
+        initialCellBatch: Int = 350,
+        chunkCellBatch: Int = 600
+    ): Flow<SheetLoadChunk> = flow {
+        if (!file.exists()) {
+            emit(SheetLoadChunk(SheetWorkbook(), isComplete = true, loadedCells = 0, isInitialChunk = true))
+            return@flow
+        }
+
+        // Step 1: Room chunked cache (fast initial row slice + background chunk streaming)
+        val roomInitial = runCatching { cacheRepository.loadSheetInitialChunk(file) }.getOrNull()
+        if (roomInitial != null && roomInitial.workbook.sheets.isNotEmpty()) {
+            emit(roomInitial)
+            if (!roomInitial.isComplete) {
+                cacheRepository.streamRemainingSheetChunks(file, roomInitial).collect { nextChunk ->
+                    emit(nextChunk)
+                }
+            }
+            return@flow
+        }
+
+        // Step 2: Native non-OOXML JSON workbook fallback
+        if (!file.extension.equals("xlsx", ignoreCase = true)) {
+            val loaded = loadSheet(file)
+            val totalCells = loaded.sheets.sumOf { it.cells.size }
+            emit(SheetLoadChunk(loaded, isComplete = true, loadedCells = totalCells, isInitialChunk = true))
+            if (loaded.sheets.isNotEmpty() && totalCells > 0) {
+                cacheScope.launch { cacheRepository.putSheetChunked(file, loaded) }
+            }
+            return@flow
+        }
+
+        // Step 3: Warm mmap snapshot fallback -> emit fast then backfill Room chunks in background
+        snapshotCache.getFreshSheet(file)?.takeIf { it.sheets.isNotEmpty() }?.let { snap ->
+            val totalCells = snap.sheets.sumOf { it.cells.size }
+            emit(SheetLoadChunk(snap, isComplete = true, loadedCells = totalCells, isInitialChunk = true))
+            cacheScope.launch { cacheRepository.putSheetChunked(file, snap) }
+            return@flow
+        }
+
+        // Step 4: Cold .xlsx open -> progressive OOXML chunk stream + background Room chunk indexing
+        try {
+            OoxmlEngine.importXlsxProgressive(file, initialCellBatch, chunkCellBatch).collect { chunk ->
+                if (chunk.isComplete && chunk.workbook.sheets.isNotEmpty()) {
+                    cacheScope.launch {
+                        cacheRepository.putSheetChunked(file, chunk.workbook)
+                        snapshotCache.putSheet(file, chunk.workbook)
+                    }
+                }
+                emit(chunk)
+            }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (oom: OutOfMemoryError) {
+            CrashLogger.recordThrowable(oom, isFatal = false, tag = "LoadSheetProgressiveOOM")
+            emit(SheetLoadChunk(SheetWorkbook(), isComplete = true, loadedCells = 0, isInitialChunk = true))
+        } catch (t: Throwable) {
+            CrashLogger.recordThrowable(t, isFatal = false, tag = "LoadSheetProgressive")
+            emit(SheetLoadChunk(SheetWorkbook(), isComplete = true, loadedCells = 0, isInitialChunk = true))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    // Lazy viewport cell loader backed by Room row-indexed chunks
+    suspend fun loadSheetCellWindow(
+        file: File,
+        sheetIndex: Int,
+        startRow: Int,
+        endRow: Int
+    ): Map<String, SheetCell> = cacheRepository.loadSheetCellWindow(file, sheetIndex, startRow, endRow)
+
+    // Synchronous full-workbook loader (for export/share/non-streaming callers); checks mmap cache, then Room/OOXML.
     fun loadSheet(file: File): SheetWorkbook {
         if (!file.exists()) return SheetWorkbook()
         if (file.extension.equals("xlsx", ignoreCase = true)) {
@@ -1030,7 +1106,7 @@ class OfficeRepository(private val context: Context) {
                 if (parsed.sheets.isNotEmpty()) {
                     cacheScope.launch {
                         snapshotCache.putSheet(file, parsed)
-                        cacheRepository.putSheet(file, parsed)
+                        cacheRepository.putSheetChunked(file, parsed)
                     }
                 }
                 parsed

@@ -1235,6 +1235,12 @@ object OoxmlEngine {
 
     fun importXlsx(input: InputStream): SheetWorkbook = OoxmlImportFidelity.importXlsx(input)
 
+    fun importXlsxProgressive(
+        file: File,
+        initialCellBatch: Int = 350,
+        chunkCellBatch: Int = 600
+    ) = OoxmlImportFidelity.importXlsxProgressive(file, initialCellBatch, chunkCellBatch)
+
     // ========================================================================
     // 3. REAL .PPTX EXPORT & IMPORT
     // ========================================================================

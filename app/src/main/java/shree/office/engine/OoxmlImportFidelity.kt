@@ -1,5 +1,10 @@
 package shree.office.engine
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.yield
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import shree.office.model.*
@@ -9,6 +14,14 @@ import java.io.InputStream
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import kotlin.math.roundToInt
+
+// Progressive chunk emitted during lazy spreadsheet load / Room chunked background streaming
+data class SheetLoadChunk(
+    val workbook: SheetWorkbook,
+    val isComplete: Boolean,
+    val loadedCells: Int,
+    val isInitialChunk: Boolean = false
+)
 
 // High-fidelity offline OOXML importer for .docx and .xlsx archives.
 // Preserves exact run-level formatting (InlineSpan), paragraph spacing/indents/tabs/alignment,
@@ -205,7 +218,164 @@ internal object OoxmlImportFidelity {
         return parseXlsxFromEntries(entries)
     }
 
+    fun importXlsxProgressive(
+        file: File,
+        initialCellBatch: Int = 350,
+        chunkCellBatch: Int = 600
+    ): Flow<SheetLoadChunk> = flow {
+        val entries = mutableMapOf<String, ByteArray>()
+        var zipOk = false
+        try {
+            ZipFile(file).use { zip ->
+                val enumEntries = zip.entries()
+                while (enumEntries.hasMoreElements()) {
+                    val ze = enumEntries.nextElement()
+                    if (ze.isDirectory) continue
+                    val nm = ze.name.replace('\\', '/')
+                    if (nm.endsWith(".xml", ignoreCase = true) || nm.endsWith(".rels", ignoreCase = true)) {
+                        zip.getInputStream(ze).use { ins -> entries[nm] = ins.readBytes() }
+                    }
+                }
+            }
+            zipOk = true
+        } catch (_: Exception) {
+            zipOk = false
+        }
+        if (!zipOk) {
+            file.inputStream().use { input ->
+                ZipInputStream(input).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        val nm = entry.name.replace('\\', '/')
+                        if (nm.endsWith(".xml", ignoreCase = true) || nm.endsWith(".rels", ignoreCase = true)) {
+                            entries[nm] = zis.readBytes()
+                        }
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+        }
+
+        val prep = prepareXlsxSharedState(entries)
+        if (prep.orderedSheets.isEmpty()) {
+            emit(SheetLoadChunk(SheetWorkbook(sheets = listOf(Worksheet())), isComplete = true, loadedCells = 0, isInitialChunk = true))
+            return@flow
+        }
+
+        // Parse sheet 0 first so the active view opens immediately with its first rows + merges + widths
+        val (firstName, firstPath) = prep.orderedSheets[0]
+        val firstWs = entries[firstPath]?.let { parseSingleWorksheet(firstName, it, prep.sharedStrings, prep.parsedStyles) }
+            ?: Worksheet(name = firstName)
+
+        val siblingSkeletons = prep.orderedSheets.drop(1).map { (nm, _) -> Worksheet(name = nm) }
+        val totalExpectedCellsQuick = firstWs.cells.size
+
+        if (prep.orderedSheets.size == 1 && firstWs.cells.size <= initialCellBatch) {
+            val wb = SheetWorkbook(sheets = listOf(firstWs))
+            emit(SheetLoadChunk(wb, isComplete = true, loadedCells = firstWs.cells.size, isInitialChunk = true))
+            return@flow
+        }
+
+        val sortedFirstEntries = firstWs.cells.entries
+            .map { (k, v) ->
+                val out = IntArray(2)
+                val sortKey = if (parseCellRowCol(k, out)) ((out[0].toLong() shl 20) or (out[1].toLong() and 0xFFFFFL)) else Long.MAX_VALUE
+                Triple(sortKey, k, v)
+            }
+            .sortedBy { it.first }
+
+        val workingFirstCells = LinkedHashMap<String, SheetCell>(initialCellBatch.coerceAtMost(sortedFirstEntries.size.coerceAtLeast(16)))
+        val firstLimit = minOf(initialCellBatch, sortedFirstEntries.size)
+        for (i in 0 until firstLimit) {
+            val (_, k, v) = sortedFirstEntries[i]
+            workingFirstCells[k] = v
+        }
+
+        val hasMoreWork = firstLimit < sortedFirstEntries.size || siblingSkeletons.isNotEmpty()
+        val initialSheetsList = ArrayList<Worksheet>(1 + siblingSkeletons.size).apply {
+            add(firstWs.copy(cells = HashMap(workingFirstCells)))
+            addAll(siblingSkeletons)
+        }
+        var currentWb = SheetWorkbook(sheets = initialSheetsList, activeSheetIndex = 0)
+        emit(
+            SheetLoadChunk(
+                workbook = currentWb,
+                isComplete = !hasMoreWork,
+                loadedCells = workingFirstCells.size,
+                isInitialChunk = true
+            )
+        )
+        if (!hasMoreWork) return@flow
+        yield()
+
+        // Background chunking of remaining cells in sheet 0
+        var cursor = firstLimit
+        var loadedCount = workingFirstCells.size
+        while (cursor < sortedFirstEntries.size) {
+            val end = minOf(cursor + chunkCellBatch, sortedFirstEntries.size)
+            for (i in cursor until end) {
+                val (_, k, v) = sortedFirstEntries[i]
+                workingFirstCells[k] = v
+            }
+            loadedCount += (end - cursor)
+            cursor = end
+            val moreChunksOrSheets = cursor < sortedFirstEntries.size || siblingSkeletons.isNotEmpty()
+            val updatedList = currentWb.sheets.toMutableList().apply {
+                set(0, firstWs.copy(cells = HashMap(workingFirstCells)))
+            }
+            currentWb = currentWb.copy(sheets = updatedList)
+            emit(
+                SheetLoadChunk(
+                    workbook = currentWb,
+                    isComplete = !moreChunksOrSheets,
+                    loadedCells = loadedCount,
+                    isInitialChunk = false
+                )
+            )
+            if (moreChunksOrSheets) yield()
+        }
+
+        // Background parsing of sibling worksheets (only after visible active sheet is complete)
+        for (idx in 1 until prep.orderedSheets.size) {
+            val (sName, sPath) = prep.orderedSheets[idx]
+            val parsedSibling = entries[sPath]?.let { parseSingleWorksheet(sName, it, prep.sharedStrings, prep.parsedStyles) }
+                ?: Worksheet(name = sName)
+            loadedCount += parsedSibling.cells.size
+            val updatedList = currentWb.sheets.toMutableList().apply {
+                val stableSibling = parsedSibling.copy(id = currentWb.sheets[idx].id)
+                set(idx, stableSibling)
+            }
+            val isLast = idx == prep.orderedSheets.lastIndex
+            currentWb = currentWb.copy(sheets = updatedList)
+            emit(
+                SheetLoadChunk(
+                    workbook = currentWb,
+                    isComplete = isLast,
+                    loadedCells = loadedCount,
+                    isInitialChunk = false
+                )
+            )
+            if (!isLast) yield()
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private class PreparedXlsxState(
+        val orderedSheets: List<Pair<String, String>>,
+        val sharedStrings: List<String>,
+        val parsedStyles: List<CellStyle>
+    )
+
     private fun parseXlsxFromEntries(entries: Map<String, ByteArray>): SheetWorkbook {
+        val prep = prepareXlsxSharedState(entries)
+        val worksheets = mutableListOf<Worksheet>()
+        prep.orderedSheets.forEach { (sheetName, zipPath) ->
+            val bytes = entries[zipPath] ?: return@forEach
+            worksheets.add(parseSingleWorksheet(sheetName, bytes, prep.sharedStrings, prep.parsedStyles))
+        }
+        return SheetWorkbook(sheets = if (worksheets.isEmpty()) listOf(Worksheet()) else worksheets)
+    }
+
+    private fun prepareXlsxSharedState(entries: Map<String, ByteArray>): PreparedXlsxState {
 
         // 1) Parse theme1.xml palette
         val themePalette = parseXlsxTheme(entries["xl/theme/theme1.xml"]).ifEmpty { EXCEL_DEFAULT_THEME }
@@ -484,26 +654,36 @@ internal object OoxmlImportFidelity {
             }
         }
 
-        // 5) Parse worksheets in TRUE tab order with exact names, merges, shared formulas, breaks & page setup
-        val worksheets = mutableListOf<Worksheet>()
-        orderedSheets.forEach { (sheetName, zipPath) ->
-            val bytes = entries[zipPath] ?: return@forEach
-            val cells = HashMap<String, SheetCell>((bytes.size / 64).coerceIn(64, 65_536))
-            val colWidths = mutableMapOf<Int, Float>()
-            val rowHeights = mutableMapOf<Int, Float>()
-            val hiddenRows = mutableSetOf<Int>()
-            val hiddenCols = mutableSetOf<Int>()
-            val merges = mutableListOf<CellMerge>()
-            val manualRowBreaks = mutableSetOf<Int>()
-            val manualColBreaks = mutableSetOf<Int>()
-            val sharedMasters = mutableMapOf<Int, Triple<Int, Int, String>>()
-            val coordBuf = IntArray(2)
-            var frozenRows = 0; var frozenCols = 0; var showGridlines = true
-            var maxR = 25; var maxC = 12
-            var defaultColW: Float? = null; var defaultRowH: Float? = null
-            var inRowBreaks = false; var inColBreaks = false
-            var psLandscape = false; var psPaper = "A4"; var psFitOne = false
-            var psTopPt = 36f; var psBottomPt = 36f; var psLeftPt = 32f; var psRightPt = 32f
+        return PreparedXlsxState(
+            orderedSheets = orderedSheets,
+            sharedStrings = sharedStrings,
+            parsedStyles = parsedStyles
+        )
+    }
+
+    // 5) Parse a single worksheet in TRUE tab order with exact names, merges, shared formulas, breaks & page setup
+    private fun parseSingleWorksheet(
+        sheetName: String,
+        bytes: ByteArray,
+        sharedStrings: List<String>,
+        parsedStyles: List<CellStyle>
+    ): Worksheet {
+        val cells = HashMap<String, SheetCell>((bytes.size / 64).coerceIn(64, 65_536))
+        val colWidths = mutableMapOf<Int, Float>()
+        val rowHeights = mutableMapOf<Int, Float>()
+        val hiddenRows = mutableSetOf<Int>()
+        val hiddenCols = mutableSetOf<Int>()
+        val merges = mutableListOf<CellMerge>()
+        val manualRowBreaks = mutableSetOf<Int>()
+        val manualColBreaks = mutableSetOf<Int>()
+        val sharedMasters = mutableMapOf<Int, Triple<Int, Int, String>>()
+        val coordBuf = IntArray(2)
+        var frozenRows = 0; var frozenCols = 0; var showGridlines = true
+        var maxR = 25; var maxC = 12
+        var defaultColW: Float? = null; var defaultRowH: Float? = null
+        var inRowBreaks = false; var inColBreaks = false
+        var psLandscape = false; var psPaper = "A4"; var psFitOne = false
+        var psTopPt = 36f; var psBottomPt = 36f; var psLeftPt = 32f; var psRightPt = 32f
 
             val p = newParser(bytes)
             var ev = p.eventType
@@ -667,35 +847,31 @@ internal object OoxmlImportFidelity {
                 for (r in 0 until maxR.coerceAtMost(120)) if (r !in rowHeights) rowHeights[r] = defaultRowH!!
             }
 
-            worksheets.add(
-                Worksheet(
-                    name = sheetName,
-                    rowCount = maxR.coerceIn(40, 500),
-                    colCount = maxC.coerceIn(16, 60),
-                    cells = cells,
-                    colWidthsDp = colWidths,
-                    rowHeightsDp = rowHeights,
-                    frozenRows = frozenRows,
-                    frozenCols = frozenCols,
-                    showGridlines = showGridlines,
-                    hiddenRows = hiddenRows,
-                    hiddenCols = hiddenCols,
-                    merges = merges,
-                    pageSetup = SheetPageSetup(
-                        isLandscape = psLandscape,
-                        paperSize = psPaper,
-                        marginTopPt = psTopPt,
-                        marginBottomPt = psBottomPt,
-                        marginLeftPt = psLeftPt,
-                        marginRightPt = psRightPt,
-                        fitToOnePage = psFitOne,
-                        manualRowBreaks = manualRowBreaks,
-                        manualColBreaks = manualColBreaks
-                    )
-                )
+        return Worksheet(
+            name = sheetName,
+            rowCount = maxR.coerceIn(40, 500),
+            colCount = maxC.coerceIn(16, 60),
+            cells = cells,
+            colWidthsDp = colWidths,
+            rowHeightsDp = rowHeights,
+            frozenRows = frozenRows,
+            frozenCols = frozenCols,
+            showGridlines = showGridlines,
+            hiddenRows = hiddenRows,
+            hiddenCols = hiddenCols,
+            merges = merges,
+            pageSetup = SheetPageSetup(
+                isLandscape = psLandscape,
+                paperSize = psPaper,
+                marginTopPt = psTopPt,
+                marginBottomPt = psBottomPt,
+                marginLeftPt = psLeftPt,
+                marginRightPt = psRightPt,
+                fitToOnePage = psFitOne,
+                manualRowBreaks = manualRowBreaks,
+                manualColBreaks = manualColBreaks
             )
-        }
-        return SheetWorkbook(sheets = if (worksheets.isEmpty()) listOf(Worksheet()) else worksheets)
+        )
     }
 
     private fun parseXlsxTheme(bytes: ByteArray?): List<String> {

@@ -1444,15 +1444,14 @@ private fun WsSheetsSelectionBarSection(bridge: WsSheetsHostBridge) {
     )
 }
 
-// English: Shared critically damped spring so rolling down/up reverses velocity seamlessly without abrupt stops.
+// English: Crisp critically damped spring so rolling down/up feels instant and fluid with zero sluggish bounce.
 private val WsRollDeckSpringSpec = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = 340f,
-    visibilityThreshold = 0.001f
+    stiffness = 780f,
+    visibilityThreshold = 0.002f
 )
 
-// English: Smooth height-clipped roll-down/roll-up container with zero alpha ghosting,
-// supporting both 1:1 scroll-linked scrubbing (zero lag) and velocity-preserving spring settle.
+// English: Smooth height-clipped roll-down/roll-up container with zero alpha ghosting and minimal layout churn.
 @Composable
 internal fun WsSmoothRollDownDeck(
     expanded: Boolean,
@@ -1472,7 +1471,7 @@ internal fun WsSmoothRollDownDeck(
                 }
         } else {
             val target = if (expanded) 1f else 0f
-            if (kotlin.math.abs(anim.value - target) > 0.001f) {
+            if (kotlin.math.abs(anim.value - target) > 0.002f) {
                 anim.animateTo(target, WsRollDeckSpringSpec)
             } else {
                 anim.snapTo(target)
@@ -1494,10 +1493,6 @@ internal fun WsSmoothRollDownDeck(
                         placeable.placeRelative(0, visibleHeight - placeable.height)
                     }
                 }
-            }
-            .graphicsLayer {
-                // English: Keep the layer composited smoothly offscreen while animating vertically.
-                clip = true
             }
     ) {
         content()

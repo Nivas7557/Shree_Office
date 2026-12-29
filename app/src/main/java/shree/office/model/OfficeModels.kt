@@ -709,6 +709,8 @@ data class OpenTab(
     val type: OfficeFileType,
     val isDirty: Boolean = false,
     val isSleeping: Boolean = false,
+    val isLoadingContent: Boolean = false,
+    val isBackgroundChunking: Boolean = false,
     val lastAccessedAt: Long = System.currentTimeMillis(),
     val docDocument: DocDocument? = null,
     val sheetWorkbook: SheetWorkbook? = null,

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1284,10 +1285,151 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         if (entry.type == null) return
+        val fileType = entry.type
+        if (fileType == OfficeFileType.PDF) {
+            val pdfTab = OpenTab(fileEntry = entry, type = fileType, isLoadingContent = false, lastAccessedAt = System.currentTimeMillis())
+            _uiState.update { state ->
+                val dedup = state.openTabs.find { samePath(it.fileEntry.path, entry.path) }
+                if (dedup != null) {
+                    state.copy(
+                        openTabs = state.openTabs.map {
+                            if (it.tabId == dedup.tabId) it.copy(isSleeping = false, lastAccessedAt = System.currentTimeMillis()) else it
+                        },
+                        activeTabId = dedup.tabId,
+                        isViewingEditor = true
+                    )
+                } else {
+                    state.copy(
+                        openTabs = state.openTabs + pdfTab,
+                        activeTabId = pdfTab.tabId,
+                        isViewingEditor = true
+                    )
+                }
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.unhideFromRecents(entry.path)
+                repository.markRecentlyOpened(entry.path)
+                enforceSleepPolicyAsync()
+            }
+            return
+        }
+
+        // Immediately open the tab in a lightweight loading state so Home never freezes on tap (mirrors PDF UX)
+        val placeholderTab = OpenTab(
+            fileEntry = entry,
+            type = fileType,
+            isLoadingContent = true,
+            lastAccessedAt = System.currentTimeMillis()
+        )
+        var targetTabId = placeholderTab.tabId
+        val evictedVictims = mutableListOf<OpenTab>()
+        _uiState.update { state ->
+            evictedVictims.clear()
+            val dedup = state.openTabs.find { samePath(it.fileEntry.path, entry.path) }
+            if (dedup != null) {
+                targetTabId = dedup.tabId
+                state.copy(
+                    openTabs = state.openTabs.map {
+                        if (it.tabId == dedup.tabId) it.copy(isSleeping = false, lastAccessedAt = System.currentTimeMillis()) else it
+                    },
+                    activeTabId = dedup.tabId,
+                    isViewingEditor = true
+                )
+            } else {
+                var nextTabs = state.openTabs + placeholderTab
+                var notice: String? = null
+                while (nextTabs.size > state.maxOpenTabs) {
+                    val victim = nextTabs.filter { it.tabId != placeholderTab.tabId }.minByOrNull { it.lastAccessedAt } ?: break
+                    evictedVictims.add(victim)
+                    nextTabs = nextTabs.filterNot { it.tabId == victim.tabId }
+                    notice = "Max tabs (${state.maxOpenTabs}) reached — saved & closed ${victim.fileEntry.title}"
+                }
+                state.copy(
+                    openTabs = nextTabs,
+                    activeTabId = placeholderTab.tabId,
+                    isViewingEditor = true,
+                    statusBanner = notice ?: state.statusBanner
+                )
+            }
+        }
+        evictedVictims.forEach { victim ->
+            pendingSaveJobs.remove(victim.tabId)?.cancel()
+            if (!victim.isLoadingContent) {
+                viewModelScope.launch(Dispatchers.IO) { runCatching { persistTabSync(victim) } }
+            }
+        }
+
+        val loadTabId = targetTabId
         viewModelScope.launch(Dispatchers.IO) {
             repository.unhideFromRecents(entry.path)
             repository.markRecentlyOpened(entry.path)
-            openFileEntrySync(entry)
+            val existingTab = _uiState.value.openTabs.find { it.tabId == loadTabId } ?: return@launch
+            if (!existingTab.isLoadingContent) {
+                // Already hydrated tab was focused — nothing to re-parse
+                enforceSleepPolicyAsync()
+                return@launch
+            }
+            val f = File(entry.path)
+            if (fileType == OfficeFileType.DOC && f.extension.equals("docx", ignoreCase = true)) {
+                repository.loadDocProgressive(f).collect { chunk ->
+                    _uiState.update { state ->
+                        val cur = state.openTabs.find { it.tabId == loadTabId } ?: return@update state
+                        if (cur.isDirty) return@update state
+                        state.copy(
+                            openTabs = state.openTabs.map { t ->
+                                if (t.tabId == loadTabId) {
+                                    t.copy(docDocument = chunk.document, isLoadingContent = false)
+                                } else t
+                            }
+                        )
+                    }
+                    if (chunk.isComplete) enforceSleepPolicyAsync()
+                }
+                return@launch
+            }
+            if (fileType == OfficeFileType.SHEET) {
+                repository.loadSheetProgressive(f).collect { chunk ->
+                    _uiState.update { state ->
+                        val cur = state.openTabs.find { it.tabId == loadTabId } ?: return@update state
+                        if (cur.isDirty) return@update state
+                        state.copy(
+                            openTabs = state.openTabs.map { t ->
+                                if (t.tabId == loadTabId) {
+                                    t.copy(
+                                        sheetWorkbook = chunk.workbook,
+                                        isLoadingContent = false,
+                                        isSleeping = false,
+                                        isBackgroundChunking = !chunk.isComplete
+                                    )
+                                } else t
+                            }
+                        )
+                    }
+                    if (chunk.isComplete) enforceSleepPolicyAsync()
+                }
+                return@launch
+            }
+            val loadedDoc = if (fileType == OfficeFileType.DOC) repository.loadDoc(f) else null
+            val loadedSheet = if (fileType == OfficeFileType.SHEET) repository.loadSheet(f) else null
+            val loadedDeck = if (fileType == OfficeFileType.SLIDE) repository.loadSlideDeck(f) else null
+            _uiState.update { state ->
+                val cur = state.openTabs.find { it.tabId == loadTabId } ?: return@update state
+                if (cur.isDirty) return@update state
+                state.copy(
+                    openTabs = state.openTabs.map { t ->
+                        if (t.tabId == loadTabId) {
+                            t.copy(
+                                isLoadingContent = false,
+                                isSleeping = false,
+                                docDocument = loadedDoc ?: t.docDocument,
+                                sheetWorkbook = loadedSheet ?: t.sheetWorkbook,
+                                slideDeck = loadedDeck ?: t.slideDeck
+                            )
+                        } else t
+                    }
+                )
+            }
+            enforceSleepPolicyAsync()
         }
     }
 
@@ -1354,6 +1496,82 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             }
             return true
         }
+        if (type == OfficeFileType.SHEET) {
+            val firstChunkReady = CompletableDeferred<Boolean>()
+            viewModelScope.launch(Dispatchers.IO) {
+                var openedTabId: String? = null
+                try {
+                    repository.loadSheetProgressive(f).collect { chunk ->
+                        if (openedTabId == null) {
+                            val newTab = OpenTab(
+                                fileEntry = entry,
+                                type = type,
+                                sheetWorkbook = chunk.workbook,
+                                isBackgroundChunking = !chunk.isComplete
+                            )
+                            openedTabId = newTab.tabId
+                            _uiState.update { state ->
+                                val dedup = state.openTabs.find { samePath(it.fileEntry.path, entry.path) }
+                                if (dedup != null) {
+                                    openedTabId = dedup.tabId
+                                    state.copy(
+                                        openTabs = state.openTabs.map {
+                                            if (it.tabId == dedup.tabId) it.copy(isSleeping = false, lastAccessedAt = System.currentTimeMillis()) else it
+                                        },
+                                        activeTabId = dedup.tabId,
+                                        isViewingEditor = true
+                                    )
+                                } else {
+                                    val now = System.currentTimeMillis()
+                                    var nextTabs = state.openTabs + newTab.copy(lastAccessedAt = now)
+                                    var notice: String? = null
+                                    while (nextTabs.size > state.maxOpenTabs) {
+                                        val victim = nextTabs.filter { it.tabId != newTab.tabId }.minByOrNull { it.lastAccessedAt } ?: break
+                                        pendingSaveJobs.remove(victim.tabId)?.cancel()
+                                        persistTabSync(victim)
+                                        nextTabs = nextTabs.filterNot { it.tabId == victim.tabId }
+                                        notice = "Max tabs (${state.maxOpenTabs}) reached — saved & closed ${victim.fileEntry.title}"
+                                    }
+                                    state.copy(
+                                        openTabs = nextTabs,
+                                        activeTabId = newTab.tabId,
+                                        isViewingEditor = true,
+                                        statusBanner = notice ?: state.statusBanner
+                                    )
+                                }
+                            }
+                            if (!firstChunkReady.isCompleted) firstChunkReady.complete(true)
+                            if (chunk.isComplete) enforceSleepPolicyAsync()
+                        } else {
+                            val targetId = openedTabId
+                            _uiState.update { state ->
+                                val existingTab = state.openTabs.find { it.tabId == targetId } ?: return@update state
+                                // Never clobber edits the user already started while background chunks streamed in
+                                if (existingTab.isDirty) return@update state
+                                state.copy(
+                                    openTabs = state.openTabs.map { t ->
+                                        if (t.tabId == targetId) {
+                                            t.copy(
+                                                sheetWorkbook = chunk.workbook,
+                                                isBackgroundChunking = !chunk.isComplete
+                                            )
+                                        } else t
+                                    }
+                                )
+                            }
+                            if (chunk.isComplete) enforceSleepPolicyAsync()
+                        }
+                    }
+                    if (!firstChunkReady.isCompleted) firstChunkReady.complete(false)
+                } catch (ce: CancellationException) {
+                    if (!firstChunkReady.isCompleted) firstChunkReady.complete(false)
+                    throw ce
+                } catch (_: Throwable) {
+                    if (!firstChunkReady.isCompleted) firstChunkReady.complete(false)
+                }
+            }
+            return firstChunkReady.await()
+        }
         val newTab = when (type) {
             OfficeFileType.DOC -> OpenTab(fileEntry = entry, type = type, docDocument = repository.loadDoc(f))
             OfficeFileType.SHEET -> OpenTab(fileEntry = entry, type = type, sheetWorkbook = repository.loadSheet(f))
@@ -1406,25 +1624,63 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             OfficeFileType.PDF -> false
         }
         if (needsDiskWake) {
+            _uiState.update { state ->
+                state.copy(
+                    openTabs = state.openTabs.map { t ->
+                        if (t.tabId == tabId) {
+                            t.copy(
+                                isSleeping = false,
+                                isLoadingContent = true,
+                                lastAccessedAt = System.currentTimeMillis()
+                            )
+                        } else t
+                    },
+                    activeTabId = tabId,
+                    isViewingEditor = true
+                )
+            }
             viewModelScope.launch(Dispatchers.IO) {
                 val f = File(target.fileEntry.path)
+                if (target.type == OfficeFileType.SHEET) {
+                    repository.loadSheetProgressive(f).collect { chunk ->
+                        _uiState.update { state ->
+                            val cur = state.openTabs.find { it.tabId == tabId } ?: return@update state
+                            if (cur.isDirty) return@update state
+                            state.copy(
+                                openTabs = state.openTabs.map { t ->
+                                    if (t.tabId != tabId) t
+                                    else t.copy(
+                                        isSleeping = false,
+                                        isLoadingContent = false,
+                                        isBackgroundChunking = !chunk.isComplete,
+                                        lastAccessedAt = System.currentTimeMillis(),
+                                        sheetWorkbook = chunk.workbook
+                                    )
+                                }
+                            )
+                        }
+                        if (chunk.isComplete) enforceSleepPolicyAsync()
+                    }
+                    return@launch
+                }
                 val wokenDoc = if (target.type == OfficeFileType.DOC) repository.loadDoc(f) else null
                 val wokenSheet = if (target.type == OfficeFileType.SHEET) repository.loadSheet(f) else null
                 val wokenDeck = if (target.type == OfficeFileType.SLIDE) repository.loadSlideDeck(f) else null
                 _uiState.update { state ->
+                    val cur = state.openTabs.find { it.tabId == tabId } ?: return@update state
+                    if (cur.isDirty) return@update state
                     state.copy(
                         openTabs = state.openTabs.map { t ->
                             if (t.tabId != tabId) t
                             else t.copy(
                                 isSleeping = false,
+                                isLoadingContent = false,
                                 lastAccessedAt = System.currentTimeMillis(),
                                 docDocument = wokenDoc ?: t.docDocument,
                                 sheetWorkbook = wokenSheet ?: t.sheetWorkbook,
                                 slideDeck = wokenDeck ?: t.slideDeck
                             )
-                        },
-                        activeTabId = tabId,
-                        isViewingEditor = true
+                        }
                     )
                 }
                 enforceSleepPolicyAsync()
@@ -1812,6 +2068,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                         tab.copy(
                             sheetWorkbook = nextWb,
                             isDirty = true,
+                            isBackgroundChunking = false,
                             undoStack = nextUndo,
                             redoStack = if (recordUndo) emptyList() else tab.redoStack
                         ).also { updatedTab = it }
@@ -1868,7 +2125,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                         OfficeFileType.SHEET -> {
                             val cur = tab.sheetWorkbook ?: return@map tab
                             val prevWb = previous as? SheetWorkbook ?: return@map tab
-                            tab.copy(sheetWorkbook = prevWb, isDirty = true, undoStack = newUndo, redoStack = (tab.redoStack + cur).takeLast(MAX_HISTORY)).also { restoredTab = it }
+                            tab.copy(sheetWorkbook = prevWb, isDirty = true, isBackgroundChunking = false, undoStack = newUndo, redoStack = (tab.redoStack + cur).takeLast(MAX_HISTORY)).also { restoredTab = it }
                         }
                         OfficeFileType.SLIDE -> {
                             val cur = tab.slideDeck ?: return@map tab
@@ -1903,7 +2160,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                         OfficeFileType.SHEET -> {
                             val cur = tab.sheetWorkbook ?: return@map tab
                             val nextWb = nextItem as? SheetWorkbook ?: return@map tab
-                            tab.copy(sheetWorkbook = nextWb, isDirty = true, undoStack = (tab.undoStack + cur).takeLast(MAX_HISTORY), redoStack = newRedo).also { restoredTab = it }
+                            tab.copy(sheetWorkbook = nextWb, isDirty = true, isBackgroundChunking = false, undoStack = (tab.undoStack + cur).takeLast(MAX_HISTORY), redoStack = newRedo).also { restoredTab = it }
                         }
                         OfficeFileType.SLIDE -> {
                             val cur = tab.slideDeck ?: return@map tab
@@ -1942,6 +2199,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     // Immediately flushes any pending debounced write for the active tab and clears isDirty only after disk write completes.
     private fun flushActiveTabSave() {
         val active = _uiState.value.activeTab ?: return
+        if (active.isLoadingContent) return
         val pending = pendingSaveJobs.remove(active.tabId)
         if (pending != null || active.isDirty) {
             pending?.cancel()
@@ -1987,6 +2245,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     // Synchronously flushes an OpenTab to disk while skipping unparsed DOCX recovery tabs.
     private fun persistTabSync(tab: OpenTab) {
+        if (tab.isLoadingContent) return
         val file = File(tab.fileEntry.path)
         if (!tab.isDirty && file.exists()) return
         when (tab.type) {

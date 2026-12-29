@@ -48,6 +48,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -337,7 +338,7 @@ fun OfficeSuiteEditorHost(
     // Deferred photo picker callback populated after launcher registration below
     var photoPickerLaunch: () -> Unit = {}
 
-    val sheetsBridge = remember(activeTab.tabId) {
+    val sheetsBridge = remember(activeTab.tabId, activeTab.isLoadingContent) {
         WsSheetsHostBridge(
             context = context,
             clipboardManager = clipboardManager,
@@ -347,7 +348,7 @@ fun OfficeSuiteEditorHost(
             initialExcelRibbonConfig = excelRibbonConfig,
             initialRibbonDockPosition = ribbonDockPosition,
             initialVisibleSheetsTabs = visibleSheetsTabs,
-            initialWorkbook = if (activeSuite == WsSuiteApp.SHEETS) (activeTab.sheetWorkbook ?: SheetWorkbook()) else SheetWorkbook(sheets = emptyList()),
+            initialWorkbook = if (activeSuite == WsSuiteApp.SHEETS && !activeTab.isLoadingContent) (activeTab.sheetWorkbook ?: SheetWorkbook()) else SheetWorkbook(sheets = emptyList()),
             onUpdateWorkbookAction = onUpdateWorkbook,
             onToggleRibbonDock = onToggleRibbonDock,
             onOpenBackstageRecent = {
@@ -383,10 +384,10 @@ fun OfficeSuiteEditorHost(
     }
     sheetsBridgeRef = sheetsBridge
 
-    val slidesBridge = remember(activeTab.tabId) {
+    val slidesBridge = remember(activeTab.tabId, activeTab.isLoadingContent) {
         WsSlidesHostBridge(
             initialPalette = palette,
-            initialDeck = if (activeSuite == WsSuiteApp.SLIDES) (activeTab.slideDeck ?: SlideDeck(slides = listOf())) else SlideDeck(slides = emptyList()),
+            initialDeck = if (activeSuite == WsSuiteApp.SLIDES && !activeTab.isLoadingContent) (activeTab.slideDeck ?: SlideDeck(slides = listOf())) else SlideDeck(slides = emptyList()),
             initialRibbonDockPosition = ribbonDockPosition,
             onUpdateSlidesAction = onUpdateSlides,
             onToggleRibbonDock = onToggleRibbonDock,
@@ -409,9 +410,9 @@ fun OfficeSuiteEditorHost(
     }
     slidesBridgeRef = slidesBridge
 
-    val writerBridge = remember(activeTab.tabId) {
+    val writerBridge = remember(activeTab.tabId, activeTab.isLoadingContent) {
         WsWriterHostBridge(
-            initialDoc = if (activeSuite == WsSuiteApp.WRITER) (activeTab.docDocument ?: DocDocument()) else DocDocument(),
+            initialDoc = if (activeSuite == WsSuiteApp.WRITER && !activeTab.isLoadingContent) (activeTab.docDocument ?: DocDocument()) else DocDocument(),
             initialTitle = activeTab.fileEntry.title,
             initialCanUndo = activeTab.undoStack.isNotEmpty(),
             initialCanRedo = activeTab.redoStack.isNotEmpty(),
@@ -517,23 +518,30 @@ fun OfficeSuiteEditorHost(
             sheetsBridge.sheetsTab = visibleSheetsTabs.firstOrNull() ?: WsSheetsRibbonTab.HOME
         }
     }
-    LaunchedEffect(activeTab.sheetWorkbook, activeSuite) {
-        if (activeSuite == WsSuiteApp.SHEETS) {
-            activeTab.sheetWorkbook?.let { sheetsBridge.syncFromExternalWorkbook(it) }
+    var wasBackgroundChunking by remember(activeTab.tabId) { mutableStateOf(false) }
+    LaunchedEffect(activeTab.sheetWorkbook, activeSuite, activeTab.isLoadingContent) {
+        if (activeSuite == WsSuiteApp.SHEETS && !activeTab.isLoadingContent) {
+            activeTab.sheetWorkbook?.let {
+                sheetsBridge.syncFromExternalWorkbook(
+                    it,
+                    preserveUserNavigation = activeTab.isBackgroundChunking || wasBackgroundChunking
+                )
+                wasBackgroundChunking = activeTab.isBackgroundChunking
+            }
         }
     }
-    LaunchedEffect(sheetsBridge, activeSuite) {
-        if (activeSuite == WsSuiteApp.SHEETS) {
+    LaunchedEffect(sheetsBridge, activeSuite, activeTab.isLoadingContent) {
+        if (activeSuite == WsSuiteApp.SHEETS && !activeTab.isLoadingContent) {
             sheetsBridge.runPendingInitialEvaluation()
         }
     }
-    LaunchedEffect(activeTab.slideDeck, activeSuite) {
-        if (activeSuite == WsSuiteApp.SLIDES) {
+    LaunchedEffect(activeTab.slideDeck, activeSuite, activeTab.isLoadingContent) {
+        if (activeSuite == WsSuiteApp.SLIDES && !activeTab.isLoadingContent) {
             activeTab.slideDeck?.let { slidesBridge.syncFromExternalDeck(it) }
         }
     }
-    LaunchedEffect(activeTab.docDocument, activeSuite) {
-        if (activeSuite == WsSuiteApp.WRITER) {
+    LaunchedEffect(activeTab.docDocument, activeSuite, activeTab.isLoadingContent) {
+        if (activeSuite == WsSuiteApp.WRITER && !activeTab.isLoadingContent) {
             activeTab.docDocument?.let { writerBridge.syncFromExternalDoc(it) }
         }
     }
@@ -630,6 +638,47 @@ fun OfficeSuiteEditorHost(
                     if (slotTabId != activeTab.tabId) {
                         // Exiting slot renders a lightweight themed backdrop instead of double-mounting the new tab's live bridge
                         Box(modifier = Modifier.fillMaxSize().background(palette.surfaceBg))
+                    } else if (slotTab.isLoadingContent && slotSuite != WsSuiteApp.PDF) {
+                        val accentColor = when (slotSuite) {
+                            WsSuiteApp.SHEETS -> palette.sheetsGreen
+                            WsSuiteApp.WRITER -> palette.writerBlue
+                            WsSuiteApp.SLIDES -> palette.slidesOrange
+                            WsSuiteApp.PDF -> palette.themeAccent
+                        }
+                        val statusLabel = when (slotSuite) {
+                            WsSuiteApp.SHEETS -> "Opening Excel workbook…"
+                            WsSuiteApp.WRITER -> "Opening document…"
+                            WsSuiteApp.SLIDES -> "Opening presentation…"
+                            WsSuiteApp.PDF -> "Opening PDF…"
+                        }
+                        Box(
+                            modifier = Modifier.fillMaxSize().background(palette.surfaceBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(horizontal = 32.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = accentColor,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Text(
+                                    text = statusLabel,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = slotTab.fileEntry.title,
+                                    fontSize = 12.sp,
+                                    color = palette.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     } else {
                         // Preserve per-tab scroll positions across tab switches via SaveableStateProvider
                         saveableStateHolder.SaveableStateProvider(slotTabId) {

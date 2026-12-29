@@ -362,8 +362,8 @@ internal class WsSheetsHostBridge(
         )
     }
 
-    // Applies external workbook updates (such as Undo/Redo) while skipping self-pushed echoes and keeping off-screen sheets lazy
-    fun syncFromExternalWorkbook(nextWb: SheetWorkbook) {
+    // Applies external workbook updates (Undo/Redo or background Room/OOXML chunks) while skipping self-pushed echoes and keeping off-screen sheets lazy
+    fun syncFromExternalWorkbook(nextWb: SheetWorkbook, preserveUserNavigation: Boolean = false) {
         if (nextWb === lastPushedWorkbook) {
             workbook = nextWb
             return
@@ -371,7 +371,11 @@ internal class WsSheetsHostBridge(
         workbook = nextWb
         initialEvalPending = false
         if (nextWb.sheets.isEmpty()) return
-        val nextActive = nextWb.activeSheetIndex.coerceIn(0, nextWb.sheets.lastIndex)
+        val nextActive = if (preserveUserNavigation && sheets.isNotEmpty() && activeSheetIndex in nextWb.sheets.indices) {
+            activeSheetIndex
+        } else {
+            nextWb.activeSheetIndex.coerceIn(0, nextWb.sheets.lastIndex)
+        }
         val sameStructure = nextWb.sheets.size == sheets.size &&
             nextWb.sheets.indices.all { nextWb.sheets[it].id == sheets[it].id }
         val activeSource = nextWb.sheets[nextActive]
@@ -391,9 +395,13 @@ internal class WsSheetsHostBridge(
             }
             activeSheetIndex = nextActive
             formulaOriginSheetIndex = nextActive
-            formulaText = sheets.getOrNull(nextActive)?.cells?.get(wsCellKey(selectedRow, selectedCol)).orEmpty()
-            isInlineEditing = false
-            selectedCellRange = null
+            if (!isInlineEditing && !isFormulaBarFocused) {
+                formulaText = sheets.getOrNull(nextActive)?.cells?.get(wsCellKey(selectedRow, selectedCol)).orEmpty()
+            }
+            if (!preserveUserNavigation) {
+                isInlineEditing = false
+                selectedCellRange = null
+            }
             recomputeEvaluated(nextWb)
         } else if (activeChanged) {
             val hydratedActive = activeSource.toWsSheetData(nextWb.namedRanges)
@@ -402,19 +410,45 @@ internal class WsSheetsHostBridge(
                 sheets[nextActive] = hydratedActive
             }
             nextWb.sheets.forEachIndexed { idx, ws ->
-                if (idx != nextActive && idx in sheets.indices && ws.id !in hydratedSheetIds) {
-                    val shell = sheets[idx]
-                    if (shell.name != ws.name || shell.tabColorHex != ws.tabColorHex || shell.isProtected != ws.isProtected) {
-                        sheets[idx] = ws.toWsSheetShell(nextWb.namedRanges)
+                if (idx != nextActive && idx in sheets.indices) {
+                    if (ws.id in hydratedSheetIds && preserveUserNavigation) {
+                        val existing = sheets[idx]
+                        if (ws.cells.size > existing.cells.size) {
+                            sheets[idx] = ws.toWsSheetData(nextWb.namedRanges)
+                        }
+                    } else if (ws.id !in hydratedSheetIds) {
+                        val shell = sheets[idx]
+                        if (shell.name != ws.name || shell.tabColorHex != ws.tabColorHex || shell.isProtected != ws.isProtected) {
+                            sheets[idx] = ws.toWsSheetShell(nextWb.namedRanges)
+                        }
                     }
                 }
             }
             activeSheetIndex = nextActive
             formulaOriginSheetIndex = nextActive
-            formulaText = sheets.getOrNull(nextActive)?.cells?.get(wsCellKey(selectedRow, selectedCol)).orEmpty()
-            isInlineEditing = false
-            selectedCellRange = null
+            if (!isInlineEditing && !isFormulaBarFocused) {
+                formulaText = sheets.getOrNull(nextActive)?.cells?.get(wsCellKey(selectedRow, selectedCol)).orEmpty()
+            }
+            if (!preserveUserNavigation) {
+                isInlineEditing = false
+                selectedCellRange = null
+            }
             recomputeEvaluated(nextWb)
+        } else if (preserveUserNavigation) {
+            // Sibling sheet chunks may have finished hydrating even if the active sheet was already complete
+            var updatedAnySibling = false
+            nextWb.sheets.forEachIndexed { idx, ws ->
+                if (idx != nextActive && idx in sheets.indices && ws.id in hydratedSheetIds) {
+                    val existing = sheets[idx]
+                    if (ws.cells.size > existing.cells.size) {
+                        sheets[idx] = ws.toWsSheetData(nextWb.namedRanges)
+                        updatedAnySibling = true
+                    }
+                }
+            }
+            if (updatedAnySibling) {
+                recomputeEvaluated(nextWb)
+            }
         }
     }
 
