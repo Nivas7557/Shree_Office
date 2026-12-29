@@ -364,20 +364,21 @@ internal class WsSheetsHostBridge(
         if (!trimmed.startsWith("=")) return formula
         var openCount = 0
         var inQuotes = false
-        var escape = false
-        for (i in 0 until trimmed.length) {
+        var i = 0
+        while (i < trimmed.length) {
             val ch = trimmed[i]
-            if (ch == '\\' && !escape) {
-                escape = true
-                continue
-            }
-            if (ch == '"' && !escape) {
+            if (ch == '"') {
+                if (inQuotes && i + 1 < trimmed.length && trimmed[i + 1] == '"') {
+                    // Excel escaped quote literal inside a string ("")
+                    i += 2
+                    continue
+                }
                 inQuotes = !inQuotes
             } else if (!inQuotes) {
                 if (ch == '(') openCount++
                 else if (ch == ')') openCount = (openCount - 1).coerceAtLeast(0)
             }
-            escape = false
+            i++
         }
         return if (openCount > 0) trimmed + ")".repeat(openCount) else trimmed
     }

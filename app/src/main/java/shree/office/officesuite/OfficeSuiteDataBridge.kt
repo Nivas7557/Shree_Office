@@ -82,7 +82,17 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
             CellBorderStyle.ALL -> WsBorderMode.ALL
             CellBorderStyle.THICK_BOX -> WsBorderMode.THICK_BOX
             CellBorderStyle.BOTTOM_DOUBLE -> WsBorderMode.BOTTOM
-            else -> WsBorderMode.NONE
+            else -> when {
+                st.borderTop.isNotBlank() && st.borderBottom.isNotBlank() && st.borderLeft.isNotBlank() && st.borderRight.isNotBlank() -> WsBorderMode.ALL
+                st.borderTop.isNotBlank() && st.borderBottom.startsWith("double") -> WsBorderMode.TOP_DOUBLE_BOTTOM
+                st.borderTop.isNotBlank() && st.borderBottom.isNotBlank() -> WsBorderMode.TOP_BOTTOM
+                st.borderBottom.startsWith("double") -> WsBorderMode.DOUBLE_BOTTOM
+                st.borderBottom.isNotBlank() -> WsBorderMode.BOTTOM
+                st.borderTop.isNotBlank() -> WsBorderMode.TOP
+                st.borderLeft.isNotBlank() -> WsBorderMode.LEFT
+                st.borderRight.isNotBlank() -> WsBorderMode.RIGHT
+                else -> WsBorderMode.NONE
+            }
         }
         val currSym = if (st.numberFormat == NumberFormatType.CURRENCY_INR) "₹" else "$"
         wsStyles[uk] = WsCellStyle(
@@ -112,11 +122,19 @@ fun Worksheet.toWsSheetData(workbookNamedRanges: Map<String, String> = emptyMap(
                 NumberFormatType.CURRENCY_USD, NumberFormatType.CURRENCY_INR -> "Currency"
                 NumberFormatType.PERCENT -> "Percent"
                 NumberFormatType.NUMBER -> "Number"
+                NumberFormatType.DATE -> "Date"
+                NumberFormatType.SCIENTIFIC -> "Scientific"
                 else -> "General"
             },
             currencySymbol = currSym,
             decimals = st.decimals,
-            indent = st.indent
+            indent = st.indent,
+            borderTop = st.borderTop,
+            borderRight = st.borderRight,
+            borderBottom = st.borderBottom,
+            borderLeft = st.borderLeft,
+            customFormatCode = st.customFormatCode,
+            shrinkToFit = st.shrinkToFit
         )
     }
 
@@ -308,14 +326,37 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
         }
         val borderStyle = when (st.borderMode) {
             WsBorderMode.THICK_BOX -> CellBorderStyle.THICK_BOX
-            WsBorderMode.BOTTOM, WsBorderMode.DOUBLE_BOTTOM -> CellBorderStyle.BOTTOM_DOUBLE
-            WsBorderMode.ALL, WsBorderMode.OUTSIDE, WsBorderMode.TOP, WsBorderMode.LEFT, WsBorderMode.RIGHT, WsBorderMode.TOP_BOTTOM, WsBorderMode.TOP_DOUBLE_BOTTOM -> CellBorderStyle.ALL
+            WsBorderMode.DOUBLE_BOTTOM -> CellBorderStyle.BOTTOM_DOUBLE
+            WsBorderMode.ALL, WsBorderMode.OUTSIDE -> CellBorderStyle.ALL
+            WsBorderMode.TOP, WsBorderMode.LEFT, WsBorderMode.RIGHT, WsBorderMode.BOTTOM,
+            WsBorderMode.TOP_BOTTOM, WsBorderMode.TOP_DOUBLE_BOTTOM -> CellBorderStyle.DEFAULT
             WsBorderMode.NONE -> if (st.borderAll) CellBorderStyle.ALL else CellBorderStyle.DEFAULT
+        }
+        val bTop = st.borderTop.ifBlank {
+            when (st.borderMode) {
+                WsBorderMode.TOP, WsBorderMode.TOP_BOTTOM, WsBorderMode.TOP_DOUBLE_BOTTOM -> "thin"
+                else -> ""
+            }
+        }
+        val bBottom = st.borderBottom.ifBlank {
+            when (st.borderMode) {
+                WsBorderMode.BOTTOM, WsBorderMode.TOP_BOTTOM -> "thin"
+                WsBorderMode.DOUBLE_BOTTOM, WsBorderMode.TOP_DOUBLE_BOTTOM -> "double"
+                else -> ""
+            }
+        }
+        val bLeft = st.borderLeft.ifBlank {
+            if (st.borderMode == WsBorderMode.LEFT) "thin" else ""
+        }
+        val bRight = st.borderRight.ifBlank {
+            if (st.borderMode == WsBorderMode.RIGHT) "thin" else ""
         }
         val numFmt = when (st.numberFormat) {
             "Currency", "Accounting" -> if (st.currencySymbol == "₹") NumberFormatType.CURRENCY_INR else NumberFormatType.CURRENCY_USD
             "Percent" -> NumberFormatType.PERCENT
             "Number", "Comma" -> NumberFormatType.NUMBER
+            "Date", "Short Date", "Long Date" -> NumberFormatType.DATE
+            "Scientific" -> NumberFormatType.SCIENTIFIC
             else -> NumberFormatType.GENERAL
         }
         val cellStyle = CellStyle(
@@ -339,9 +380,15 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
             },
             textRotationDeg = st.textRotationDeg,
             wrapText = st.wrapText,
+            shrinkToFit = st.shrinkToFit,
             indent = st.indent,
             borderStyle = borderStyle,
+            borderTop = bTop,
+            borderRight = bRight,
+            borderBottom = bBottom,
+            borderLeft = bLeft,
             numberFormat = numFmt,
+            customFormatCode = st.customFormatCode,
             decimals = st.decimals
         )
         if (raw.isNotEmpty() || cellStyle != CellStyle() || note.isNotEmpty() || valRule != null) {
@@ -448,8 +495,9 @@ fun WsSheetData.toWorksheet(existing: Worksheet): Worksheet {
 
 // Updates persisted SheetWorkbook and its workbook-level namedRanges from live OfficeSuite tabs
 fun SheetWorkbook.updateFromWsSheets(wsSheets: List<WsSheetData>, activeIdx: Int): SheetWorkbook {
-    val updated = wsSheets.mapIndexed { idx, ws ->
-        val existing = sheets.getOrNull(idx) ?: Worksheet(id = ws.id, name = ws.name)
+    val byId = sheets.associateBy { it.id }
+    val updated = wsSheets.map { ws ->
+        val existing = byId[ws.id] ?: Worksheet(id = ws.id, name = ws.name)
         ws.toWorksheet(existing)
     }
     val safeActive = activeIdx.coerceIn(0, (wsSheets.size - 1).coerceAtLeast(0))
@@ -512,15 +560,17 @@ fun SlideDeck.toWsSlides(): List<WsSlideItem> {
             transition = wsTrans,
             speakerNotes = page.speakerNotes,
             isHidden = page.isHidden,
-            showSlideNumber = page.showSlideNumber
+            showSlideNumber = page.showSlideNumber,
+            id = page.id
         )
     }
 }
 
 // Updates persisted SlideDeck pages while preserving existing element geometry, fonts, colors, images, shapes, and transitions
 fun SlideDeck.withUpdatedWsSlides(items: List<WsSlideItem>, activeIdx: Int): SlideDeck {
+    val prevById = slides.associateBy { it.id }
     val updated = items.mapIndexed { idx, item ->
-        val prev = slides.getOrNull(idx) ?: SlidePage()
+        val prev = (if (item.id.isNotBlank()) prevById[item.id] else null) ?: SlidePage(id = item.id.ifBlank { shree.office.model.newUid("sld") })
         val prevTexts = prev.elements.filter { it.kind == SlideElementKind.TEXT }
         val prevTitle = prevTexts.getOrNull(0)
         val prevSub = prevTexts.getOrNull(1)
@@ -548,10 +598,17 @@ fun SlideDeck.withUpdatedWsSlides(items: List<WsSlideItem>, activeIdx: Int): Sli
             )
         }
 
-        // Synchronize shapes, picture, and table elements without duplicating or erasing charts
+        // Synchronize shapes, picture, and table elements without duplicating, overwriting colors, or erasing charts
         val existingShapes = prev.elements.filter { it.kind == SlideElementKind.SHAPE }
+        val prevAccentHex = existingShapes.firstOrNull { it.fillColorHex.isNotBlank() }?.fillColorHex
+        val accentChanged = prevAccentHex != null && !prevAccentHex.equals(accentHexStr, ignoreCase = true)
         item.shapes.forEachIndexed { sIdx, label ->
             val matched = existingShapes.getOrNull(sIdx)
+            val resolvedFill = when {
+                matched == null -> accentHexStr
+                accentChanged || matched.fillColorHex.isBlank() -> accentHexStr
+                else -> matched.fillColorHex
+            }
             els.add(
                 (matched ?: SlideElement(
                     kind = SlideElementKind.SHAPE,
@@ -560,7 +617,7 @@ fun SlideDeck.withUpdatedWsSlides(items: List<WsSlideItem>, activeIdx: Int): Sli
                     y = 0.68f,
                     width = 0.20f,
                     height = 0.16f
-                )).copy(text = label, fillColorHex = accentHexStr)
+                )).copy(text = label, fillColorHex = resolvedFill)
             )
         }
         item.pictureUri?.let { uri ->

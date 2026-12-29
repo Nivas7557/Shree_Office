@@ -197,7 +197,7 @@ class FormulaEngine(
     }
 
     // Lexical token types for the recursive-descent Excel formula parser
-    private enum class TokType { NUMBER, STRING, IDENT, REF, OP, LPAREN, RPAREN, COMMA, COLON, HASH, EOF }
+    private enum class TokType { NUMBER, STRING, IDENT, REF, ERROR, OP, LPAREN, RPAREN, COMMA, COLON, HASH, EOF }
     private data class Token(val type: TokType, val text: String)
 
     // Tokenizes an Excel formula expression including quoted strings, sheet prefixes, and operators
@@ -288,7 +288,17 @@ class FormulaEngine(
                 c == ')' -> { out.add(Token(TokType.RPAREN, ")")); i++ }
                 c == ',' || c == ';' -> { out.add(Token(TokType.COMMA, ",")); i++ }
                 c == ':' -> { out.add(Token(TokType.COLON, ":")); i++ }
-                c == '#' -> { out.add(Token(TokType.HASH, "#")); i++ }
+                c == '#' -> {
+                    val knownErr = listOf("#DIV/0!", "#VALUE!", "#NAME?", "#REF!", "#NUM!", "#SPILL!", "#NULL!", "#CALC!", "#N/A")
+                        .firstOrNull { expr.startsWith(it, startIndex = i, ignoreCase = true) }
+                    if (knownErr != null) {
+                        out.add(Token(TokType.ERROR, knownErr.uppercase(Locale.US)))
+                        i += knownErr.length
+                    } else {
+                        out.add(Token(TokType.HASH, "#"))
+                        i++
+                    }
+                }
                 c == '<' || c == '>' || c == '=' -> {
                     if (i + 1 < n && (expr.substring(i, i + 2) in listOf("<=", ">=", "<>"))) {
                         out.add(Token(TokType.OP, expr.substring(i, i + 2)))
@@ -455,18 +465,23 @@ class FormulaEngine(
                         else -> resolveNamedScalar(word)
                     }
                 }
+                TokType.ERROR -> {
+                    val errTok = consume()
+                    EvalValue.Err(errTok.text)
+                }
                 else -> EvalValue.Empty
             }
         }
 
-        // Resolves a local LET variable or workbook Named Range (e.g., TAXRATE -> B2) as a scalar value
+        // Resolves a local LET variable or workbook Named Range (e.g., TAXRATE -> B2 or Scores -> B2:B10)
         private fun resolveNamedScalar(name: String): EvalValue {
             localVars.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.let { return it.value }
             val target = workbook.namedRanges.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
                 ?: return EvalValue.Err("#NAME?")
             return if (target.contains(":")) {
                 val parts = target.split(":")
-                resolveRange(parts[0].trim(), parts[1].trim()).flatten().firstOrNull() ?: EvalValue.Empty
+                val m = resolveRange(parts[0].trim(), parts[1].trim()).matrix
+                if (m.size == 1 && m[0].size == 1) m[0][0] else EvalValue.Matrix(m)
             } else {
                 resolveSingleRef(target.trim())
             }

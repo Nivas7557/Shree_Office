@@ -146,36 +146,50 @@ internal class WsWriterHostBridge(
     }
     private val cbUpdateBlockText: (Int, String) -> Unit = { idx, txt ->
         if (txt.contains('\n')) {
-            val parts = txt.split('\n', limit = 2)
-            val splitOffset = parts[0].length
-            mutateDoc(summary = "New paragraph") { d ->
+            val parts = txt.split('\n')
+            val firstLen = parts.first().length
+            val lastPart = parts.last()
+            val lastStartInTxt = txt.length - lastPart.length
+            val insertedCount = parts.size - 1
+            if (mutateDoc(summary = if (insertedCount == 1) "New paragraph" else "Pasted ${parts.size} paragraphs") { d ->
                 val list = d.blocks.toMutableList()
                 if (idx in list.indices) {
                     val cur = list[idx]
-                    // Preserve inline formatting spans on both halves when splitting a paragraph with Enter
+                    // Preserve inline formatting spans on the first and last segments when splitting across newlines
                     val firstHalfSpans = cur.inlineSpans.mapNotNull { sp ->
-                        val s = sp.start.coerceIn(0, splitOffset)
-                        val e = sp.end.coerceIn(0, splitOffset)
+                        val s = sp.start.coerceIn(0, firstLen)
+                        val e = sp.end.coerceIn(0, firstLen)
                         if (e > s) sp.copy(start = s, end = e) else null
                     }
-                    val secondLen = parts[1].length
-                    val secondShift = splitOffset + 1
-                    val secondHalfSpans = cur.inlineSpans.mapNotNull { sp ->
-                        val s = (sp.start - secondShift).coerceIn(0, secondLen)
-                        val e = (sp.end - secondShift).coerceIn(0, secondLen)
+                    val lastHalfSpans = cur.inlineSpans.mapNotNull { sp ->
+                        val s = (sp.start - lastStartInTxt).coerceIn(0, lastPart.length)
+                        val e = (sp.end - lastStartInTxt).coerceIn(0, lastPart.length)
                         if (e > s) sp.copy(start = s, end = e) else null
                     }
-                    list[idx] = cur.copy(text = parts[0], inlineSpans = firstHalfSpans)
+                    list[idx] = cur.copy(text = parts.first(), inlineSpans = firstHalfSpans)
                     val nextType = when (cur.type) {
                         DocBlockType.BULLET, DocBlockType.NUMBERED, DocBlockType.CHECKLIST -> cur.type
                         else -> DocBlockType.PARAGRAPH
                     }
-                    list.add(idx + 1, DocBlock(type = nextType, text = parts[1], style = cur.style, inlineSpans = secondHalfSpans))
+                    val extraBlocks = ArrayList<DocBlock>(insertedCount)
+                    for (pIdx in 1 until parts.size) {
+                        val isLast = pIdx == parts.lastIndex
+                        extraBlocks.add(
+                            DocBlock(
+                                type = nextType,
+                                text = parts[pIdx],
+                                style = cur.style,
+                                inlineSpans = if (isLast) lastHalfSpans else emptyList()
+                            )
+                        )
+                    }
+                    list.addAll(idx + 1, extraBlocks)
                 }
                 d.copy(blocks = list)
+            }) {
+                writerSelection = TextRange.Zero
+                activeBlockIndex = (idx + insertedCount).coerceAtMost((doc.blocks.size - 1).coerceAtLeast(0))
             }
-            writerSelection = TextRange.Zero
-            activeBlockIndex = idx + 1
         } else {
             val maxLen = txt.length
             writerSelection = TextRange(
@@ -248,6 +262,7 @@ internal class WsWriterHostBridge(
                 "DELETE_ROW" -> {
                     if (numRows <= 1) {
                         list.removeAt(blkIdx)
+                        if (list.isEmpty()) list.add(DocBlock())
                     } else {
                         val rDel = targetRow.coerceIn(0, numRows - 1)
                         val nextPlain = blk.tableRows.filterIndexed { i, _ -> i != rDel }
@@ -258,6 +273,7 @@ internal class WsWriterHostBridge(
                 "DELETE_COL" -> {
                     if (numCols <= 1) {
                         list.removeAt(blkIdx)
+                        if (list.isEmpty()) list.add(DocBlock())
                     } else {
                         val cDel = targetCol.coerceIn(0, numCols - 1)
                         val nextPlain = blk.tableRows.map { r -> r.filterIndexed { i, _ -> i != cDel } }
@@ -271,6 +287,7 @@ internal class WsWriterHostBridge(
                 }
                 "DELETE_TABLE" -> {
                     list.removeAt(blkIdx)
+                    if (list.isEmpty()) list.add(DocBlock())
                 }
                 "TOGGLE_HEADER" -> {
                     list[blkIdx] = blk.copy(tableHeaderStyled = !blk.tableHeaderStyled)
@@ -281,6 +298,7 @@ internal class WsWriterHostBridge(
             }
             d.copy(blocks = list)
         }
+        activeBlockIndex = activeBlockIndex.coerceIn(0, (doc.blocks.size - 1).coerceAtLeast(0))
     }
     private val cbToggleChecklist: (Int) -> Unit = { idx ->
         mutateDoc { d ->
@@ -449,7 +467,7 @@ internal class WsWriterHostBridge(
             }
             "PASTE", "PASTE_PLAIN" -> {
                 val clipText = clipboardManager.getText()?.text.orEmpty()
-                val storedBlock = writerClipboardBlock
+                val storedBlock = writerClipboardBlock?.takeIf { clipText.isEmpty() || clipText == it.text }
                 if (hasSelection || (storedBlock == null && clipText.isNotEmpty())) {
                     // Paste inline at the active cursor or replace the selected substring
                     val insertStr = if (op == "PASTE_PLAIN") clipText else (storedBlock?.text ?: clipText)
@@ -514,8 +532,33 @@ internal class WsWriterHostBridge(
     }
     private val cbSortParagraphs: (Boolean) -> Unit = { asc ->
         if (mutateDoc(if (asc) "Sorted A–Z" else "Sorted Z–A") { d ->
-            val sorted = if (asc) d.blocks.sortedBy { it.text.lowercase() } else d.blocks.sortedByDescending { it.text.lowercase() }
-            d.copy(blocks = sorted)
+            val structuralTypes = setOf(
+                DocBlockType.TABLE,
+                DocBlockType.IMAGE,
+                DocBlockType.PAGE_BREAK,
+                DocBlockType.DIVIDER,
+                DocBlockType.TOC
+            )
+            val result = d.blocks.toMutableList()
+            var runStart = 0
+            while (runStart < result.size) {
+                while (runStart < result.size && result[runStart].type in structuralTypes) runStart++
+                var runEnd = runStart
+                while (runEnd < result.size && result[runEnd].type !in structuralTypes) runEnd++
+                if (runEnd - runStart > 1) {
+                    val segment = result.subList(runStart, runEnd)
+                    val sortedSeg = if (asc) {
+                        segment.sortedBy { it.text.lowercase() }
+                    } else {
+                        segment.sortedByDescending { it.text.lowercase() }
+                    }
+                    for (i in sortedSeg.indices) {
+                        result[runStart + i] = sortedSeg[i]
+                    }
+                }
+                runStart = runEnd
+            }
+            d.copy(blocks = result)
         }) {
             onToast(if (asc) "Sorted A → Z" else "Sorted Z → A")
         }
@@ -540,7 +583,7 @@ internal class WsWriterHostBridge(
         val sel = writerSelection
         val value = doc.applyQuickField(fKey, documentTitle)
         // Insert quick field at active cursor/selection instead of always appending at the end
-        mutateDoc("Inserted field") { d ->
+        if (mutateDoc("Inserted field") { d ->
             val list = d.blocks.toMutableList()
             if (list.isEmpty()) {
                 list.add(DocBlock(text = value))
@@ -554,8 +597,9 @@ internal class WsWriterHostBridge(
                 list[idx] = cur.copy(text = nextText, inlineSpans = updatedSpans)
             }
             d.copy(blocks = list)
+        }) {
+            writerSelection = TextRange((sel.min + value.length).coerceAtLeast(0))
         }
-        writerSelection = TextRange((sel.min + value.length).coerceAtLeast(0))
     }
     private val cbInsertShapeBadge: (String) -> Unit = { sh ->
         val idx = safeBlockIndex
@@ -609,32 +653,35 @@ internal class WsWriterHostBridge(
         val idx = safeBlockIndex
         val target = (idx + delta).coerceIn(0, (doc.blocks.size - 1).coerceAtLeast(0))
         if (target != idx) {
-            mutateDoc("Reordered paragraph") { d ->
+            if (mutateDoc("Reordered paragraph") { d ->
                 val list = d.blocks.toMutableList()
                 val item = list.removeAt(idx)
                 list.add(target, item)
                 d.copy(blocks = list)
+            }) {
+                activeBlockIndex = target
             }
-            activeBlockIndex = target
         }
     }
     private val cbDuplicateActiveBlock: () -> Unit = {
         val idx = safeBlockIndex
-        mutateDoc("Duplicated paragraph") { d ->
+        if (mutateDoc("Duplicated paragraph") { d ->
             val list = d.blocks.toMutableList()
             if (list.isNotEmpty()) list.add(idx + 1, list[idx].copy(id = newUid("blk")))
             d.copy(blocks = list)
+        }) {
+            activeBlockIndex = (idx + 1).coerceAtMost((doc.blocks.size - 1).coerceAtLeast(0))
         }
-        activeBlockIndex = idx + 1
     }
     private val cbDeleteActiveBlock: () -> Unit = {
         val idx = safeBlockIndex
-        mutateDoc("Deleted paragraph") { d ->
+        if (mutateDoc("Deleted paragraph") { d ->
             val list = d.blocks.toMutableList()
             if (list.size > 1) list.removeAt(idx) else list[0] = DocBlock()
             d.copy(blocks = list)
+        }) {
+            activeBlockIndex = (idx - 1).coerceAtLeast(0)
         }
-        activeBlockIndex = (idx - 1).coerceAtLeast(0)
     }
     private val cbToggleTrackChanges: () -> Unit = {
         val nextOn = !doc.trackChangesEnabled

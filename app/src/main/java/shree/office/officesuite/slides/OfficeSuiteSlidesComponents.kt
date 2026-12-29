@@ -132,7 +132,8 @@ fun WsSlidesRibbon(
     onSetAspectRatio: (SlideAspectRatio) -> Unit = {},
     onToggleHideSlide: () -> Unit = {},
     onToggleSlideNumber: () -> Unit = {},
-    onCommandExecuted: () -> Unit = {}
+    onCommandExecuted: () -> Unit = {},
+    onStartSlideshowFromCurrent: () -> Unit = onStartSlideshow
 ) {
     var openMenu by remember { mutableStateOf<String?>(null) }
     val p = LocalWsPalette.current
@@ -213,6 +214,7 @@ fun WsSlidesRibbon(
             }
             WsSlidesRibbonTab.SLIDE_SHOW -> WsCollapsibleRibbonGroup("Play", expansion.isExpanded("PLAY"), { expansion.toggle("PLAY") }, Icons.Outlined.PlayArrow, p.themeAccent, false) {
                 WsRibbonLargeBtn("From\nBeginning", icon = Icons.Outlined.PlayArrow, onClick = { onStartSlideshow(); onCommandExecuted() })
+                WsRibbonLargeBtn("From\nCurrent", icon = Icons.Outlined.Slideshow, onClick = { onStartSlideshowFromCurrent(); onCommandExecuted() })
             }
             WsSlidesRibbonTab.FILE -> Unit
         }
@@ -238,6 +240,9 @@ fun WsSlidesCanvas(
     aspectRatio: SlideAspectRatio = SlideAspectRatio.WIDE_16_9,
     footerText: String = "",
     onUpdateSpeakerNotes: (String) -> Unit = {},
+    onRemoveShape: ((Int) -> Unit)? = null,
+    onRemoveExtraNote: ((Int) -> Unit)? = null,
+    onClearTable: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val p = LocalWsPalette.current
@@ -362,26 +367,85 @@ fun WsSlidesCanvas(
                             if (current.extraNotes.isNotEmpty() || current.shapes.isNotEmpty() || current.tableSummary != null) {
                                 Spacer(Modifier.height(8.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                    current.shapes.forEach { sh ->
-                                        Text(
-                                            sh,
-                                            fontSize = 10.sp,
-                                            color = Color.White,
-                                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(accentCol).padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
+                                    current.shapes.forEachIndexed { shapeIdx, sh ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(accentCol)
+                                                .then(
+                                                    if (onRemoveShape != null) Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .clickable { onRemoveShape(shapeIdx) }
+                                                    else Modifier
+                                                )
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(sh, fontSize = 10.sp, color = Color.White)
+                                            if (onRemoveShape != null) {
+                                                Icon(
+                                                    Icons.Outlined.Close,
+                                                    contentDescription = "Remove shape $sh",
+                                                    tint = Color.White.copy(alpha = 0.85f),
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                    current.extraNotes.forEach { note ->
-                                        Text(
-                                            note,
-                                            fontSize = 10.sp,
-                                            color = slideText,
-                                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).border(0.8.dp, accentCol.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
+                                    current.extraNotes.forEachIndexed { noteIdx, note ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .border(0.8.dp, accentCol.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                                                .then(
+                                                    if (onRemoveExtraNote != null) Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .clickable { onRemoveExtraNote(noteIdx) }
+                                                    else Modifier
+                                                )
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(note, fontSize = 10.sp, color = slideText)
+                                            if (onRemoveExtraNote != null) {
+                                                Icon(
+                                                    Icons.Outlined.Close,
+                                                    contentDescription = "Remove text box $note",
+                                                    tint = slideText.copy(alpha = 0.7f),
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 current.tableSummary?.let { tbl ->
                                     Spacer(Modifier.height(4.dp))
-                                    Text(tbl, fontSize = 10.sp, color = slideText.copy(alpha = 0.85f), fontFamily = FontFamily.Monospace)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .border(0.6.dp, slideText.copy(alpha = 0.25f), RoundedCornerShape(6.dp))
+                                            .then(
+                                                if (onClearTable != null) Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable { onClearTable() }
+                                                else Modifier
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(tbl, fontSize = 10.sp, color = slideText.copy(alpha = 0.85f), fontFamily = FontFamily.Monospace)
+                                        if (onClearTable != null) {
+                                            Icon(
+                                                Icons.Outlined.Close,
+                                                contentDescription = "Remove table",
+                                                tint = slideText.copy(alpha = 0.7f),
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -433,7 +497,11 @@ fun WsSlidesCanvas(
                             val st = strokes[sIdx]
                             if (st.pageIndex == idx) draw(st.points, st.color, st.widthPx)
                         }
-                        if (livePoints.size > 1) draw(livePoints, Color(0xFFD24726), 5f)
+                        if (livePoints.size > 1) {
+                            val liveColor = if (drawTool == WsDrawTool.HIGHLIGHTER) Color(0x66FACC15) else Color(0xFFD24726)
+                            val liveWidth = if (drawTool == WsDrawTool.HIGHLIGHTER) 24f else 5f
+                            draw(livePoints, liveColor, liveWidth)
+                        }
                     }
                     // Desktop-style blue dashed safe-print margin & page-break boundary lines
                     if (isPageBreakMode) {
@@ -646,9 +714,23 @@ fun WsSlidesCanvas(
 fun WsSlideshowPlayer(
     slides: List<WsSlideItem>,
     transition: WsSlideTransition,
+    startIndex: Int = 0,
+    aspectRatio: SlideAspectRatio = SlideAspectRatio.WIDE_16_9,
+    footerText: String = "",
     onExit: () -> Unit
 ) {
-    var idx by remember { mutableIntStateOf(0) }
+    val visibleSlides = remember(slides) {
+        slides.filterNot { it.isHidden }.ifEmpty { slides }
+    }
+    val mappedStart = remember(slides, visibleSlides, startIndex) {
+        if (visibleSlides.isEmpty()) 0
+        else {
+            val target = slides.getOrNull(startIndex)
+            val found = if (target != null) visibleSlides.indexOfFirst { it === target || (target.id.isNotEmpty() && it.id == target.id) } else -1
+            if (found >= 0) found else startIndex.coerceIn(0, visibleSlides.lastIndex)
+        }
+    }
+    var idx by remember(mappedStart) { mutableIntStateOf(mappedStart) }
     var penActive by remember { mutableStateOf(false) }
     val slideInk = remember { mutableStateListOf<List<Offset>>() }
     val currentStroke = remember { mutableStateListOf<Offset>() }
@@ -657,52 +739,108 @@ fun WsSlideshowPlayer(
 
     val crystal = shree.office.ui.theme.LocalCrystalTheme.current
     Dialog(onDismissRequest = onExit, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(modifier = Modifier.fillMaxSize().background(crystal.scrimColor(0.94f))) {
-            AnimatedContent(
-                targetState = idx,
-                transitionSpec = {
-                    when (transition) {
-                        WsSlideTransition.SLIDE -> slideInHorizontally { it } togetherWith slideOutHorizontally { -it }
-                        else -> fadeIn() togetherWith fadeOut()
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(enabled = !penActive) {
-                        if (idx < slides.lastIndex) {
-                            idx++
-                            slideInk.clear()
-                        } else onExit()
+        Box(modifier = Modifier.fillMaxSize().background(crystal.scrimColor(0.96f)), contentAlignment = Alignment.Center) {
+            if (visibleSlides.isEmpty()) {
+                Text("No slides to present", color = Color.White, fontSize = 16.sp)
+            } else {
+                val activeTransition = visibleSlides.getOrNull(idx)?.transition ?: transition
+                AnimatedContent(
+                    targetState = idx,
+                    transitionSpec = {
+                        when (activeTransition) {
+                            WsSlideTransition.SLIDE -> slideInHorizontally { it } togetherWith slideOutHorizontally { -it }
+                            else -> fadeIn() togetherWith fadeOut()
+                        }
                     },
-                label = "ws_slideshow_play"
-            ) { curIdx ->
-                val s = slides.getOrElse(curIdx) { WsSlideItem() }
-                val bg = Color(s.bgHex)
-                val fg = s.textHex?.let { Color(it) } ?: if (bg.red + bg.green + bg.blue < 1.2f) Color.White else Color(0xFF1F2937)
-                Column(
-                    modifier = Modifier.fillMaxSize().background(bg).padding(36.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(s.title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = fg, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(14.dp))
-                    Text(s.subtitle, fontSize = 18.sp, color = fg.copy(alpha = 0.8f), textAlign = TextAlign.Center)
-                    if (!s.pictureUri.isNullOrBlank()) {
-                        Spacer(Modifier.height(18.dp))
-                        AsyncImage(
-                            model = s.pictureUri,
-                            contentDescription = "Slide image",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth(0.65f)
-                                .aspectRatio(16f / 9f)
-                                .clip(RoundedCornerShape(8.dp))
-                        )
-                    }
-                    if (s.extraNotes.isNotEmpty()) {
-                        Spacer(Modifier.height(16.dp))
-                        s.extraNotes.forEach { n ->
-                            Text("• $n", fontSize = 15.sp, color = fg.copy(alpha = 0.88f))
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(aspectRatio.ratio)
+                        .clickable(enabled = !penActive) {
+                            if (idx < visibleSlides.lastIndex) {
+                                idx++
+                                slideInk.clear()
+                            } else onExit()
+                        },
+                    label = "ws_slideshow_play"
+                ) { curIdx ->
+                    val s = visibleSlides.getOrElse(curIdx) { WsSlideItem() }
+                    val bg = Color(s.bgHex)
+                    val fg = s.textHex?.let { Color(it) } ?: if (bg.red + bg.green + bg.blue < 1.2f) Color.White else Color(0xFF1F2937)
+                    val accentCol = Color(s.accentHex)
+                    Box(modifier = Modifier.fillMaxSize().background(bg)) {
+                        Box(Modifier.fillMaxWidth().height(6.dp).background(accentCol).align(Alignment.TopCenter))
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 28.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(s.title, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = fg, textAlign = TextAlign.Center)
+                            Spacer(Modifier.height(12.dp))
+                            Text(s.subtitle, fontSize = 16.sp, color = fg.copy(alpha = 0.82f), textAlign = TextAlign.Center)
+                            if (!s.pictureUri.isNullOrBlank()) {
+                                Spacer(Modifier.height(14.dp))
+                                AsyncImage(
+                                    model = s.pictureUri,
+                                    contentDescription = "Slide image",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.55f)
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                            }
+                            if (s.shapes.isNotEmpty()) {
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                                ) {
+                                    s.shapes.forEach { sh ->
+                                        Text(
+                                            text = sh,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(accentCol)
+                                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (s.extraNotes.isNotEmpty()) {
+                                Spacer(Modifier.height(12.dp))
+                                s.extraNotes.forEach { n ->
+                                    Text("• $n", fontSize = 14.sp, color = fg.copy(alpha = 0.88f), textAlign = TextAlign.Center)
+                                }
+                            }
+                            s.tableSummary?.let { tbl ->
+                                Spacer(Modifier.height(12.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .border(0.8.dp, fg.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(tbl, fontSize = 12.sp, color = fg.copy(alpha = 0.9f), fontFamily = FontFamily.Monospace)
+                                }
+                            }
+                        }
+                        if (footerText.isNotBlank() || s.showSlideNumber) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(footerText, fontSize = 11.sp, color = fg.copy(alpha = 0.65f), maxLines = 1)
+                                if (s.showSlideNumber) {
+                                    Text("${curIdx + 1}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg.copy(alpha = 0.75f))
+                                }
+                            }
                         }
                     }
                 }
@@ -752,8 +890,9 @@ fun WsSlideshowPlayer(
                 Box(Modifier.size(48.dp).clip(CircleShape).clickable { if (idx > 0) { idx--; slideInk.clear() } }, contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Previous", tint = Color.White)
                 }
-                Text("${idx + 1} / ${slides.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Box(Modifier.size(48.dp).clip(CircleShape).clickable { if (idx < slides.lastIndex) { idx++; slideInk.clear() } else onExit() }, contentAlignment = Alignment.Center) {
+                val displayTotal = visibleSlides.size.coerceAtLeast(1)
+                Text("${(idx + 1).coerceAtMost(displayTotal)} / $displayTotal", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable { if (idx < visibleSlides.lastIndex) { idx++; slideInk.clear() } else onExit() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next", tint = Color.White)
                 }
                 Text(

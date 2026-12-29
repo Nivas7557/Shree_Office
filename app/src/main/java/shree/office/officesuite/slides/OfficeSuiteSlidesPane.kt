@@ -49,7 +49,8 @@ internal class WsSlidesHostBridge(
     val onPickPicture: () -> Unit,
     val onStartSlideshow: () -> Unit,
     val onOpenAiCopilot: () -> Unit,
-    val onToast: (String) -> Unit
+    val onToast: (String) -> Unit,
+    val onStartSlideshowFromCurrent: () -> Unit = onStartSlideshow
 ) {
     // Host-synchronized display properties
     var palette by mutableStateOf(initialPalette)
@@ -199,11 +200,13 @@ internal fun WsSlidesWorkspacePane(
                         }
                     },
                     onUpdateTitle = {
-                        bridge.slideItems[bridge.activeSlideIndex] = bridge.slideItems[bridge.activeSlideIndex].copy(title = it)
+                        val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesCanvas
+                        bridge.slideItems[bridge.activeSlideIndex] = cur.copy(title = it)
                         bridge.onSyncSlidesToDeck()
                     },
                     onUpdateSubtitle = {
-                        bridge.slideItems[bridge.activeSlideIndex] = bridge.slideItems[bridge.activeSlideIndex].copy(subtitle = it)
+                        val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesCanvas
+                        bridge.slideItems[bridge.activeSlideIndex] = cur.copy(subtitle = it)
                         bridge.onSyncSlidesToDeck()
                     },
                     aspectRatio = bridge.slideDeck.aspectRatio,
@@ -211,6 +214,27 @@ internal fun WsSlidesWorkspacePane(
                     onUpdateSpeakerNotes = { notes ->
                         val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesCanvas
                         bridge.slideItems[bridge.activeSlideIndex] = cur.copy(speakerNotes = notes)
+                        bridge.onSyncSlidesToDeck()
+                    },
+                    onRemoveShape = { shapeIdx ->
+                        val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesCanvas
+                        if (shapeIdx in cur.shapes.indices) {
+                            val nextShapes = cur.shapes.toMutableList().apply { removeAt(shapeIdx) }
+                            bridge.slideItems[bridge.activeSlideIndex] = cur.copy(shapes = nextShapes)
+                            bridge.onSyncSlidesToDeck()
+                        }
+                    },
+                    onRemoveExtraNote = { noteIdx ->
+                        val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesCanvas
+                        if (noteIdx in cur.extraNotes.indices) {
+                            val nextNotes = cur.extraNotes.toMutableList().apply { removeAt(noteIdx) }
+                            bridge.slideItems[bridge.activeSlideIndex] = cur.copy(extraNotes = nextNotes)
+                            bridge.onSyncSlidesToDeck()
+                        }
+                    },
+                    onClearTable = {
+                        val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesCanvas
+                        bridge.slideItems[bridge.activeSlideIndex] = cur.copy(tableSummary = null)
                         bridge.onSyncSlidesToDeck()
                     },
                     modifier = Modifier.fillMaxSize()
@@ -322,14 +346,23 @@ private fun WsSlidesRibbonSection(bridge: WsSlidesHostBridge) {
         transition = bridge.slideTransition,
         canDeleteSlide = bridge.slideItems.size > 1,
         onAddSlide = {
-            bridge.slideItems.add(WsSlideItem("Slide ${bridge.slideItems.size + 1}", "Add content"))
+            bridge.slideItems.add(
+                WsSlideItem(
+                    title = "Slide ${bridge.slideItems.size + 1}",
+                    subtitle = "Add content",
+                    id = shree.office.model.newUid("sld")
+                )
+            )
             bridge.onSetActiveSlideIndex(bridge.slideItems.lastIndex)
             bridge.onSyncSlidesToDeck()
         },
         onDuplicateSlide = {
             val activeIdx = bridge.activeSlideIndex
-            val cur = bridge.slideItems[activeIdx]
-            bridge.slideItems.add(activeIdx + 1, cur.copy(title = "${cur.title} (Copy)"))
+            val cur = bridge.slideItems.getOrNull(activeIdx) ?: return@WsSlidesRibbon
+            bridge.slideItems.add(
+                activeIdx + 1,
+                cur.copy(title = "${cur.title} (Copy)", id = shree.office.model.newUid("sld"))
+            )
             val remapped = remapWsStrokesOnDuplicate(bridge.slideStrokes, activeIdx)
             bridge.slideStrokes.clear()
             bridge.slideStrokes.addAll(remapped)
@@ -339,6 +372,7 @@ private fun WsSlidesRibbonSection(bridge: WsSlidesHostBridge) {
         onDeleteSlide = {
             if (bridge.slideItems.size > 1) {
                 val activeIdx = bridge.activeSlideIndex
+                if (activeIdx !in bridge.slideItems.indices) return@WsSlidesRibbon
                 bridge.slideItems.removeAt(activeIdx)
                 val remapped = remapWsStrokesOnDelete(bridge.slideStrokes, activeIdx)
                 bridge.slideStrokes.clear()
@@ -348,17 +382,17 @@ private fun WsSlidesRibbonSection(bridge: WsSlidesHostBridge) {
             }
         },
         onAddTextBox = {
-            val cur = bridge.slideItems[bridge.activeSlideIndex]
+            val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesRibbon
             bridge.slideItems[bridge.activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + "Key point ${cur.extraNotes.size + 1}")
             bridge.onSyncSlidesToDeck()
         },
         onAddShape = { sh ->
-            val cur = bridge.slideItems[bridge.activeSlideIndex]
+            val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesRibbon
             bridge.slideItems[bridge.activeSlideIndex] = cur.copy(shapes = cur.shapes + sh)
             bridge.onSyncSlidesToDeck()
         },
         onAddTable = {
-            val cur = bridge.slideItems[bridge.activeSlideIndex]
+            val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesRibbon
             bridge.slideItems[bridge.activeSlideIndex] = cur.copy(tableSummary = "Item | Q1 | Q2\nSales | 40 | 65")
             bridge.onSyncSlidesToDeck()
         },
@@ -371,11 +405,13 @@ private fun WsSlidesRibbonSection(bridge: WsSlidesHostBridge) {
             bridge.onSyncSlidesToDeck()
         },
         onSetTransition = { tr ->
-            bridge.slideItems[bridge.activeSlideIndex] = bridge.slideItems[bridge.activeSlideIndex].copy(transition = tr)
+            val cur = bridge.slideItems.getOrNull(bridge.activeSlideIndex) ?: return@WsSlidesRibbon
+            bridge.slideItems[bridge.activeSlideIndex] = cur.copy(transition = tr)
             bridge.onSyncSlidesToDeck()
             bridge.onToast("Transition: ${tr.label}")
         },
         onStartSlideshow = bridge.onStartSlideshow,
+        onStartSlideshowFromCurrent = bridge.onStartSlideshowFromCurrent,
         aspectRatio = bridge.slideDeck.aspectRatio,
         isCurrentHidden = bridge.slideItems.getOrNull(bridge.activeSlideIndex)?.isHidden == true,
         showSlideNumber = bridge.slideItems.getOrNull(bridge.activeSlideIndex)?.showSlideNumber ?: true,

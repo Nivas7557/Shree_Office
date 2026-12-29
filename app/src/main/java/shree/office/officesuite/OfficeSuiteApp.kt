@@ -262,6 +262,7 @@ fun OfficeSuiteEditorHost(
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var showWatermarkDialog by remember { mutableStateOf(false) }
     var showSlideshow by remember { mutableStateOf(false) }
+    var slideshowStartIndex by remember { mutableIntStateOf(0) }
     var showMasterCommands by remember { mutableStateOf(false) }
     var showGoToDialog by remember { mutableStateOf(false) }
     var showSlideSearchDialog by remember { mutableStateOf(false) }
@@ -388,7 +389,14 @@ fun OfficeSuiteEditorHost(
                 showBackstage = true
             },
             onPickPicture = { photoPickerLaunch() },
-            onStartSlideshow = { showSlideshow = true },
+            onStartSlideshow = {
+                slideshowStartIndex = 0
+                showSlideshow = true
+            },
+            onStartSlideshowFromCurrent = {
+                slideshowStartIndex = slidesBridgeRef.activeSlideIndex
+                showSlideshow = true
+            },
             onOpenAiCopilot = { showAiCopilot = true },
             onToast = ::toast
         )
@@ -538,6 +546,7 @@ fun OfficeSuiteEditorHost(
                     }
                 }
                 WsSuiteApp.SLIDES -> {
+                    if (slidesBridge.slideItems.isEmpty()) return@rememberLauncherForActivityResult
                     val idx = slidesBridge.activeSlideIndex.coerceIn(0, slidesBridge.slideItems.lastIndex)
                     slidesBridge.slideItems[idx] = slidesBridge.slideItems[idx].copy(pictureUri = uri.toString(), shapes = slidesBridge.slideItems[idx].shapes + "📷 Photo")
                     slidesBridge.syncSlidesToDeck()
@@ -782,18 +791,18 @@ fun OfficeSuiteEditorHost(
                                 "Format: ${activeTab.type.displayName}\nWorksheets: ${sheetsBridge.sheets.size} • Populated Cells: $cellCount\nSize: $kbSize • Open Tabs: ${openTabs.size}"
                             }
                             WsSuiteApp.SLIDES -> {
-                                "Format: ${activeTab.type.displayName}\nSlides: ${slidesBridge.slideItems.size} • Ratio: 16:9 Widescreen\nSize: $kbSize • Open Tabs: ${openTabs.size}"
+                                "Format: ${activeTab.type.displayName}\nSlides: ${slidesBridge.slideItems.size} • Ratio: ${slidesBridge.slideDeck.aspectRatio.label}\nSize: $kbSize • Open Tabs: ${openTabs.size}"
                             }
                             WsSuiteApp.PDF -> {
                                 "Format: PDF Document (.pdf)\nViewer: PDF Studio (Read, Warm/Night, Rotate)\nSize: $kbSize • Open Tabs: ${openTabs.size}"
                             }
                         }
                     }
-                    val backstagePageSummary = remember(activeSuite, writerSnapshotDoc.pageSetup, backstageSheetSnapshot.pageSetup, backstageSheetSnapshot.showGridlines, slidesBridge.slideItems.size) {
+                    val backstagePageSummary = remember(activeSuite, writerSnapshotDoc.pageSetup, backstageSheetSnapshot.pageSetup, backstageSheetSnapshot.showGridlines, slidesBridge.slideItems.size, slidesBridge.slideDeck.aspectRatio) {
                         when (activeSuite) {
                             WsSuiteApp.WRITER -> "Paper: ${writerSnapshotDoc.pageSetup.paperSize} (${if (writerSnapshotDoc.pageSetup.isLandscape) "Landscape" else "Portrait"})\nMargins: ${writerSnapshotDoc.pageSetup.margin.label} • Columns: ${writerSnapshotDoc.pageSetup.columnCount}"
                             WsSuiteApp.SHEETS -> "Paper: ${backstageSheetSnapshot.pageSetup.paperSize} (${backstageSheetSnapshot.pageSetup.orientation})\nMargins: ${backstageSheetSnapshot.pageSetup.marginPreset} • Gridlines: ${if (backstageSheetSnapshot.showGridlines) "Shown" else "Hidden"}"
-                            WsSuiteApp.SLIDES -> "Output: 16:9 Landscape Slide Deck\nTotal Slides: ${slidesBridge.slideItems.size} • Fit to Page Enabled"
+                            WsSuiteApp.SLIDES -> "Output: ${slidesBridge.slideDeck.aspectRatio.label} Slide Deck\nTotal Slides: ${slidesBridge.slideItems.size} • Fit to Page Enabled"
                             WsSuiteApp.PDF -> "Output: Standard PDF Document\nScale: 100% Vector Fit • High Definition Rendering"
                         }
                     }
@@ -934,6 +943,7 @@ fun OfficeSuiteEditorHost(
                 onDismiss = { showFindDialog = false },
                 onJumpToMatch = { r, c -> sheetsBridge.selectCell(r, c) },
                 onReplaceOne = { key, find, repl ->
+                    if (find.isEmpty()) return@WsFindReplaceDialog
                     if (sheetsBridge.guardEditable()) {
                         sheetsBridge.mutateSheet { s ->
                             val replaced = s.cells[key].orEmpty().replace(find, repl, ignoreCase = true)
@@ -944,6 +954,7 @@ fun OfficeSuiteEditorHost(
                     }
                 },
                 onReplaceAll = { find, repl ->
+                    if (find.isEmpty()) return@WsFindReplaceDialog
                     if (sheetsBridge.guardEditable()) {
                         var count = 0
                         sheetsBridge.mutateSheet { s ->
@@ -1121,7 +1132,7 @@ fun OfficeSuiteEditorHost(
                             writerBridge.activeBlockIndex = idx + 1
                         }
                     } else {
-                        val cur = slidesBridge.slideItems[slidesBridge.activeSlideIndex]
+                        val cur = slidesBridge.slideItems.getOrNull(slidesBridge.activeSlideIndex) ?: return@WsSingleTextDialog
                         slidesBridge.slideItems[slidesBridge.activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + txt)
                         slidesBridge.syncSlidesToDeck()
                     }
@@ -1131,10 +1142,46 @@ fun OfficeSuiteEditorHost(
         if (showRenameSheetDialog) {
             val curName = sheetsBridge.sheets.getOrNull(renameSheetIdx)?.name.orEmpty()
             WsSingleTextDialog("Rename Sheet", "Sheet name", curName, { showRenameSheetDialog = false }) { newName ->
-                if (newName.isNotBlank() && !(renameSheetIdx == sheetsBridge.activeSheetIndex && !sheetsBridge.guardEditable())) {
-                    sheetsBridge.sheets[renameSheetIdx] = sheetsBridge.sheets[renameSheetIdx].copy(name = newName)
-                    sheetsBridge.pushWorkbook()
+                if (renameSheetIdx !in sheetsBridge.sheets.indices) return@WsSingleTextDialog
+                val invalidChars = charArrayOf('\\', '/', '?', '*', '[', ']', ':')
+                val cleanName = newName.trim().filterNot { it in invalidChars }.take(31).trim()
+                if (cleanName.isEmpty()) {
+                    toast("Enter a valid sheet name (no \\ / ? * [ ] :)")
+                    return@WsSingleTextDialog
                 }
+                val isDuplicate = sheetsBridge.sheets.withIndex().any { (i, s) ->
+                    i != renameSheetIdx && s.name.equals(cleanName, ignoreCase = true)
+                }
+                if (isDuplicate) {
+                    toast("Sheet \"$cleanName\" already exists")
+                    return@WsSingleTextDialog
+                }
+                val targetSheet = sheetsBridge.sheets[renameSheetIdx]
+                if (targetSheet.isProtected) {
+                    toast("Sheet is protected")
+                    return@WsSingleTextDialog
+                }
+                val oldName = targetSheet.name
+                for (i in sheetsBridge.sheets.indices) {
+                    val s = sheetsBridge.sheets[i]
+                    val rewrittenCells = if (oldName != cleanName) {
+                        s.cells.mapValues { (_, v) ->
+                            if (v.startsWith("=")) wsRewriteCrossSheetRefs(v, oldName, cleanName) else v
+                        }
+                    } else s.cells
+                    val rewrittenNamed = if (oldName != cleanName) {
+                        s.namedRanges.mapValues { (_, ref) ->
+                            if (ref.contains("!")) wsRewriteCrossSheetRefs("=$ref", oldName, cleanName).removePrefix("=") else ref
+                        }
+                    } else s.namedRanges
+                    sheetsBridge.sheets[i] = if (i == renameSheetIdx) {
+                        s.copy(name = cleanName, cells = rewrittenCells, namedRanges = rewrittenNamed)
+                    } else {
+                        s.copy(cells = rewrittenCells, namedRanges = rewrittenNamed)
+                    }
+                }
+                sheetsBridge.pushWorkbook()
+                toast("Renamed sheet to $cleanName")
             }
         }
         if (showSaveAsDialog) {
@@ -1181,6 +1228,7 @@ fun OfficeSuiteEditorHost(
                     val found = slidesBridge.slideItems.indexOfFirst { s ->
                         s.title.contains(q, ignoreCase = true) ||
                             s.subtitle.contains(q, ignoreCase = true) ||
+                            s.speakerNotes.contains(q, ignoreCase = true) ||
                             s.extraNotes.any { it.contains(q, ignoreCase = true) }
                     }
                     if (found >= 0) {
@@ -1206,15 +1254,20 @@ fun OfficeSuiteEditorHost(
                 onJumpToBlock = { writerBridge.activeBlockIndex = it },
                 onJumpToPage = { writerBridge.writerJumpPage = it },
                 onReplaceAll = { find, repl ->
+                    if (find.isEmpty()) return@WsWriterFindReplaceDialog
                     var count = 0
-                    writerBridge.mutateDoc("Replaced '$find'") { d ->
+                    if (writerBridge.mutateDoc("Replaced '$find'") { d ->
                         d.copy(blocks = d.blocks.map { b ->
                             if (b.text.contains(find, ignoreCase = true)) {
-                                count++; b.copy(text = b.text.replace(find, repl, ignoreCase = true))
+                                count++
+                                val nextText = b.text.replace(find, repl, ignoreCase = true)
+                                val nextSpans = adjustInlineSpansOnTextEdit(b.inlineSpans, b.text, nextText)
+                                b.copy(text = nextText, inlineSpans = nextSpans)
                             } else b
                         })
+                    }) {
+                        toast("Replaced in $count paragraph(s)")
                     }
-                    toast("Replaced in $count paragraph(s)")
                 }
             )
             "PARAGRAPH_OPTIONS" -> WsWriterParagraphDialog(activeWriterBlk.style, { writerBridge.writerDialog = null }) { nextSt ->
@@ -1243,12 +1296,13 @@ fun OfficeSuiteEditorHost(
             }
             "INSERT_TABLE" -> WsWriterInsertTableDialog({ writerBridge.writerDialog = null }) { r, c ->
                 val rows = List(r) { ri -> List(c) { ci -> if (ri == 0) "Col ${ci + 1}" else "" } }
-                writerBridge.mutateDoc("Inserted $r×$c table") { d ->
+                if (writerBridge.mutateDoc("Inserted $r×$c table") { d ->
                     val list = d.blocks.toMutableList()
                     list.add((activeWriterIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.TABLE, tableRows = rows))
                     d.copy(blocks = list)
+                }) {
+                    writerBridge.activeBlockIndex = activeWriterIdx + 1
                 }
-                writerBridge.activeBlockIndex = activeWriterIdx + 1
             }
             "EQUATION" -> WsWriterEquationDialog({ writerBridge.writerDialog = null }) { eq ->
                 writerBridge.mutateDoc("Inserted equation") { d ->
@@ -1258,10 +1312,22 @@ fun OfficeSuiteEditorHost(
                 }
             }
             "SYMBOL" -> WsWriterSymbolDialog({ writerBridge.writerDialog = null }) { sym ->
-                writerBridge.mutateDoc { d ->
+                val sel = writerBridge.writerSelection
+                var cursorAfter = sel.min + sym.length
+                if (writerBridge.mutateDoc("Inserted symbol") { d ->
                     val list = d.blocks.toMutableList()
-                    if (list.isNotEmpty()) list[activeWriterIdx] = list[activeWriterIdx].copy(text = list[activeWriterIdx].text + sym)
+                    if (list.isNotEmpty()) {
+                        val cur = list[activeWriterIdx]
+                        val s = sel.min.coerceIn(0, cur.text.length)
+                        val e = sel.max.coerceIn(s, cur.text.length)
+                        val nextText = cur.text.substring(0, s) + sym + cur.text.substring(e)
+                        cursorAfter = s + sym.length
+                        val nextSpans = adjustInlineSpansOnTextEdit(cur.inlineSpans, cur.text, nextText)
+                        list[activeWriterIdx] = cur.copy(text = nextText, inlineSpans = nextSpans)
+                    }
                     d.copy(blocks = list)
+                }) {
+                    writerBridge.writerSelection = androidx.compose.ui.text.TextRange(cursorAfter)
                 }
             }
             "EDITOR" -> WsWriterEditorReportDialog(activeWriterDoc.analyzeDocument(), { writerBridge.writerDialog = null }) { idx ->
@@ -1337,7 +1403,14 @@ fun OfficeSuiteEditorHost(
             )
         }
         if (showSlideshow) {
-            WsSlideshowPlayer(slidesBridge.slideItems, slidesBridge.slideTransition) { showSlideshow = false }
+            WsSlideshowPlayer(
+                slides = slidesBridge.slideItems,
+                transition = slidesBridge.slideTransition,
+                startIndex = slideshowStartIndex,
+                aspectRatio = slidesBridge.slideDeck.aspectRatio,
+                footerText = slidesBridge.slideDeck.footerText,
+                onExit = { showSlideshow = false }
+            )
         }
         if (showMasterCommands) {
             val isDocMode = activeSuite == WsSuiteApp.WRITER
@@ -1560,20 +1633,21 @@ fun OfficeSuiteEditorHost(
                         onInsertText = { generated ->
                             val currentIdx = writerBridge.safeBlockIndex
                             val parsedBlocks = parseAiGeneratedTextToBlocks(generated)
-                            writerBridge.mutateDoc("Inserted AI content") { d ->
+                            if (writerBridge.mutateDoc("Inserted AI content") { d ->
                                 val list = d.blocks.toMutableList()
                                 val insertAt = (currentIdx + 1).coerceIn(0, list.size)
                                 list.addAll(insertAt, parsedBlocks)
                                 d.copy(blocks = list)
+                            }) {
+                                writerBridge.activeBlockIndex = (currentIdx + parsedBlocks.size).coerceAtLeast(0)
+                                showAiCopilot = false
+                                toast("Inserted ${parsedBlocks.size} paragraphs ⚡")
                             }
-                            writerBridge.activeBlockIndex = (currentIdx + parsedBlocks.size).coerceAtLeast(0)
-                            showAiCopilot = false
-                            toast("Inserted ${parsedBlocks.size} paragraphs ⚡")
                         },
                         onReplaceBlock = { generated ->
                             val currentIdx = writerBridge.safeBlockIndex
                             val parsedBlocks = parseAiGeneratedTextToBlocks(generated)
-                            writerBridge.mutateDoc("Replaced block with AI text") { d ->
+                            if (writerBridge.mutateDoc("Replaced block with AI text") { d ->
                                 val list = d.blocks.toMutableList()
                                 if (list.isNotEmpty() && currentIdx in list.indices) {
                                     list.removeAt(currentIdx)
@@ -1582,10 +1656,11 @@ fun OfficeSuiteEditorHost(
                                     list.addAll(parsedBlocks)
                                 }
                                 d.copy(blocks = list)
+                            }) {
+                                writerBridge.activeBlockIndex = currentIdx
+                                showAiCopilot = false
+                                toast("Updated paragraph ⚡")
                             }
-                            writerBridge.activeBlockIndex = currentIdx
-                            showAiCopilot = false
-                            toast("Updated paragraph ⚡")
                         },
                         onGenerateSlidesDeck = {
                             val deck = AiCopilotEngine.convertDocBlocksToSlideDeck(activeTab.fileEntry.title, copilotDoc.blocks)
@@ -1597,33 +1672,36 @@ fun OfficeSuiteEditorHost(
                             val currentIdx = writerBridge.safeBlockIndex
                             when (docAction) {
                                 is AiDocAction.InsertTable -> {
-                                    writerBridge.mutateDoc("Inserted ${docAction.rows}×${docAction.cols} table") { d ->
+                                    if (writerBridge.mutateDoc("Inserted ${docAction.rows}×${docAction.cols} table") { d ->
                                         val list = d.blocks.toMutableList()
                                         val emptyTable = List(docAction.rows) { List(docAction.cols) { "" } }
                                         list.add((currentIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.TABLE, tableRows = emptyTable))
                                         d.copy(blocks = list)
+                                    }) {
+                                        writerBridge.activeBlockIndex = currentIdx + 1
+                                        showAiCopilot = false
+                                        toast("Inserted ${docAction.rows}×${docAction.cols} Table ⚡")
                                     }
-                                    writerBridge.activeBlockIndex = currentIdx + 1
-                                    showAiCopilot = false
-                                    toast("Inserted ${docAction.rows}×${docAction.cols} Table ⚡")
                                 }
                                 is AiDocAction.InsertPageBreak -> {
-                                    writerBridge.mutateDoc("Inserted page break") { d ->
+                                    if (writerBridge.mutateDoc("Inserted page break") { d ->
                                         val list = d.blocks.toMutableList()
                                         list.add((currentIdx + 1).coerceIn(0, list.size), DocBlock(type = DocBlockType.PAGE_BREAK))
                                         d.copy(blocks = list)
+                                    }) {
+                                        writerBridge.activeBlockIndex = currentIdx + 1
+                                        showAiCopilot = false
+                                        toast("Inserted Page Break ⚡")
                                     }
-                                    writerBridge.activeBlockIndex = currentIdx + 1
-                                    showAiCopilot = false
-                                    toast("Inserted Page Break ⚡")
                                 }
                                 is AiDocAction.ClearFormatting -> {
-                                    writerBridge.mutateDoc("Cleared formatting") { d ->
+                                    if (writerBridge.mutateDoc("Cleared formatting") { d ->
                                         val list = d.blocks.map { it.copy(style = TextFormatStyle(), inlineSpans = emptyList()) }
                                         d.copy(blocks = list)
+                                    }) {
+                                        showAiCopilot = false
+                                        toast("Cleared formatting ⚡")
                                     }
-                                    showAiCopilot = false
-                                    toast("Cleared formatting ⚡")
                                 }
                             }
                         },
@@ -1651,13 +1729,14 @@ fun OfficeSuiteEditorHost(
                             toast("Added AI slide")
                         },
                         onSaveSpeakerNotes = { notes ->
-                            val cur = slidesBridge.slideItems[slidesBridge.activeSlideIndex]
-                            slidesBridge.slideItems[slidesBridge.activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + notes)
+                            val cur = slidesBridge.slideItems.getOrNull(slidesBridge.activeSlideIndex) ?: return@SlidesAiCopilotDialog
+                            val mergedNotes = if (cur.speakerNotes.isBlank()) notes else "${cur.speakerNotes}\n$notes"
+                            slidesBridge.slideItems[slidesBridge.activeSlideIndex] = cur.copy(speakerNotes = mergedNotes)
                             slidesBridge.syncSlidesToDeck()
                             toast("Saved speaker notes")
                         },
                         onAddTextToSlide = { txt ->
-                            val cur = slidesBridge.slideItems[slidesBridge.activeSlideIndex]
+                            val cur = slidesBridge.slideItems.getOrNull(slidesBridge.activeSlideIndex) ?: return@SlidesAiCopilotDialog
                             slidesBridge.slideItems[slidesBridge.activeSlideIndex] = cur.copy(extraNotes = cur.extraNotes + txt)
                             slidesBridge.syncSlidesToDeck()
                             toast("Added text to slide")

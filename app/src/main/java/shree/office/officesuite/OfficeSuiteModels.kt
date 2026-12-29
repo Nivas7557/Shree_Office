@@ -179,7 +179,13 @@ data class WsCellStyle(
     val numberFormat: String = "General",
     val currencySymbol: String = "$",
     val decimals: Int = 2,
-    val indent: Int = 0
+    val indent: Int = 0,
+    val borderTop: String = "",
+    val borderRight: String = "",
+    val borderBottom: String = "",
+    val borderLeft: String = "",
+    val customFormatCode: String = "",
+    val shrinkToFit: Boolean = false
 )
 
 // Tracks freehand ink stroke coordinates and zero-based page/slide index
@@ -389,7 +395,8 @@ data class WsSlideItem(
     val transition: WsSlideTransition = WsSlideTransition.FADE,
     val speakerNotes: String = "",
     val isHidden: Boolean = false,
-    val showSlideNumber: Boolean = true
+    val showSlideNumber: Boolean = true,
+    val id: String = ""
 )
 
 // Helper for column index -> spreadsheet letter (0 -> A, 25 -> Z, 26 -> AA)
@@ -717,10 +724,16 @@ fun wsGenerateUniqueSheetName(existingNames: Collection<String>, basePrefix: Str
 // Rewrites cross-sheet references when a worksheet tab is renamed (e.g., Sheet1!A1 -> Revenue!A1)
 fun wsRewriteCrossSheetRefs(formula: String, oldName: String, newName: String): String {
     if (!formula.startsWith("=") || oldName == newName || oldName.isBlank()) return formula
-    val escapedOld = Regex.escape(oldName)
+    val escapedOldQuoted = Regex.escape(oldName.replace("'", "''"))
+    val escapedOldBare = Regex.escape(oldName)
     val safeNew = if (newName.any { !it.isLetterOrDigit() && it != '_' }) "'${newName.replace("'", "''")}'" else newName
-    val pattern = Regex("(?:'$escapedOld'|\\b$escapedOld)(?=!)")
-    return pattern.replace(formula) { safeNew }
+    val pattern = Regex(
+        """("(?:[^"]|"")*")|(?:'$escapedOldQuoted'|\b$escapedOldBare)(?=!)""",
+        RegexOption.IGNORE_CASE
+    )
+    return pattern.replace(formula) { match ->
+        if (match.groups[1] != null) match.value else safeNew
+    }
 }
 
 // Shifts same-sheet cell and range references inside a formula after a row/column insert (delta=+1) or delete (delta=-1)
@@ -932,6 +945,7 @@ fun WsSheetData.deleteRowAt(targetRow: Int): WsSheetData {
     val nextHeights = rowHeightsDp.entries.filter { it.key != targetRow }.associate { (r, h) ->
         (if (r > targetRow) r - 1 else r) to h
     }
+    val deletedFilterHeader = hasFilter && targetRow == filterHeaderRow
     val nextFilterRow = if (filterHeaderRow > targetRow) filterHeaderRow - 1 else filterHeaderRow
     val nextPageSetup = pageSetup.copy(
         printArea = shiftPrintAreaRef(pageSetup.printArea, isRow = true, atIndex = targetRow, delta = -1),
@@ -941,7 +955,12 @@ fun WsSheetData.deleteRowAt(targetRow: Int): WsSheetData {
         cells = nextCells, styles = nextStyles, comments = nextComments, links = nextLinks,
         checkboxes = nextChecks, validations = nextValidations, sparklines = nextSparklines,
         merged = nextMerged, hiddenRows = nextHiddenRows, groupedRows = nextGroupedRows,
-        formControls = nextFormControls, rowHeightsDp = nextHeights, filterHeaderRow = nextFilterRow,
+        formControls = nextFormControls, rowHeightsDp = nextHeights,
+        hasFilter = if (deletedFilterHeader) false else hasFilter,
+        filterHeaderRow = if (deletedFilterHeader) 0 else nextFilterRow,
+        filterColumn = if (deletedFilterHeader) null else filterColumn,
+        filterQuery = if (deletedFilterHeader) null else filterQuery,
+        filterSelectedValues = if (deletedFilterHeader) null else filterSelectedValues,
         pageSetup = nextPageSetup
     )
 }
@@ -1142,11 +1161,20 @@ fun WsSheetData.deleteColRange(range: IntRange): WsSheetData {
 fun WsSheetData.sortByColumn(targetCol: Int, ascending: Boolean): WsSheetData {
     val populatedRows = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.distinct().sorted()
     if (populatedRows.size <= 1) return this
-    // Keep row 0 fixed as header if it looks like text while rows below are numeric
-    val hasHeader = populatedRows.first() == 0 &&
-        cells[wsCellKey(0, targetCol)]?.toDoubleOrNull() == null &&
-        populatedRows.drop(1).any { cells[wsCellKey(it, targetCol)]?.toDoubleOrNull() != null }
-    val sortableRows = if (hasHeader) populatedRows.drop(1) else populatedRows
+    // Keep header rows fixed when AutoFilter is active, row 0 has bold/fill header styling, or row 0 is text above numeric data
+    val firstRow = populatedRows.first()
+    val firstRowStyledHeader = firstRow == 0 && (
+        styles.entries.any { (k, st) -> wsParseCellKey(k)?.first == 0 && (st.bold || st.fillColor != null) }
+    )
+    val hasNumericBelow = populatedRows.drop(1).any { cells[wsCellKey(it, targetCol)]?.toDoubleOrNull() != null }
+    val hasHeader = (hasFilter && populatedRows.any { it <= filterHeaderRow }) ||
+        firstRowStyledHeader ||
+        (firstRow == 0 && cells[wsCellKey(0, targetCol)]?.toDoubleOrNull() == null && hasNumericBelow)
+    val sortableRows = when {
+        hasFilter -> populatedRows.filter { it > filterHeaderRow }
+        hasHeader -> populatedRows.drop(1)
+        else -> populatedRows
+    }
     if (sortableRows.size <= 1) return this
     val rowValues = sortableRows.map { r -> r to cells[wsCellKey(r, targetCol)].orEmpty() }
     val sortedPairs = rowValues.sortedWith { a, b ->
@@ -1296,8 +1324,10 @@ fun WsSheetData.removeDuplicateRows(): Pair<WsSheetData, Int> {
     val duplicateRows = mutableListOf<Int>()
     val cols = cells.keys.mapNotNull { wsParseCellKey(it)?.second }.distinct().sorted()
     rows.forEach { r ->
-        val sig = cols.joinToString("\u0001") { c -> cells[wsCellKey(r, c)].orEmpty().trim().lowercase() }
-        if (sig.isNotBlank() && !seen.add(sig)) {
+        val vals = cols.map { c -> cells[wsCellKey(r, c)].orEmpty().trim().lowercase() }
+        if (vals.none { it.isNotEmpty() }) return@forEach
+        val sig = vals.joinToString("\u0001")
+        if (!seen.add(sig)) {
             duplicateRows.add(r)
         }
     }
@@ -1312,6 +1342,7 @@ fun WsSheetData.removeDuplicateRows(): Pair<WsSheetData, Int> {
 
 // Splits a delimited column into adjacent columns without clipping past column P
 fun WsSheetData.textToColumns(targetCol: Int, delimiter: String): Pair<WsSheetData, Int> {
+    if (delimiter.isEmpty()) return this to 0
     val nextCells = cells.toMutableMap()
     var count = 0
     val maxTargetCol = 100
@@ -1564,10 +1595,14 @@ fun WsSheetData.solveGoalSeek(formulaKey: String, inputKey: String, target: Doub
         }
     }
     var x = cells[normInputKey]?.toDoubleOrNull() ?: 1.0
+    var converged = false
     repeat(40) {
         val fx = evalAt(x) ?: return null
         val err = fx - target
-        if (abs(err) < 1e-4) return (x * 10000.0).roundToInt() / 10000.0
+        if (abs(err) < 1e-4) {
+            converged = true
+            return (x * 10000.0).roundToInt() / 10000.0
+        }
         val h = maxOf(abs(x) * 1e-4, 1e-4)
         val fxh = evalAt(x + h) ?: return null
         val slope = (fxh - fx) / h
@@ -1576,6 +1611,9 @@ fun WsSheetData.solveGoalSeek(formulaKey: String, inputKey: String, target: Doub
         if (nextX.isNaN() || nextX.isInfinite()) return null
         x = nextX
     }
+    val finalFx = evalAt(x) ?: return null
+    val tol = maxOf(1e-2, abs(target) * 1e-3)
+    if (!converged && abs(finalFx - target) > tol) return null
     return (x * 10000.0).roundToInt() / 10000.0
 }
 
