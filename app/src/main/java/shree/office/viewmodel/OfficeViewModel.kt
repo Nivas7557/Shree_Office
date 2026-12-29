@@ -85,6 +85,7 @@ data class OfficeUiState(
     val excelDoubleTapToEditEnabled: Boolean = true,
     val excelDoubleTapWindowMs: Int = 500,
     val excelDelayedTapMs: Int = 2000,
+    val excelScrollSliderTimeoutMs: Int = 5000,
     val selectionTintOpacityPct: Int = 7,
     val bottomBarSizePreset: WsBottomBarSizePreset = WsBottomBarSizePreset.NORMAL,
     val bottomPanelConfig: WsBottomPanelConfig = WsBottomPanelConfig(),
@@ -193,6 +194,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val savedDelayedTapMs = repository.getExcelDelayedTapMs().let { d ->
             if (savedDoubleTapEdit && d < savedDoubleTapWindow) savedDoubleTapWindow.coerceIn(500, 5000) else d
         }
+        val savedScrollSliderTimeoutMs = repository.getExcelScrollSliderTimeoutMs()
         val savedSelectionTintPct = repository.getSelectionTintOpacityPct()
         val savedBottomBarSize = repository.getBottomBarSizePreset()
         val savedBottomPanelCfg = repository.getBottomPanelConfig()
@@ -225,6 +227,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 excelDoubleTapToEditEnabled = savedDoubleTapEdit,
                 excelDoubleTapWindowMs = savedDoubleTapWindow,
                 excelDelayedTapMs = savedDelayedTapMs,
+                excelScrollSliderTimeoutMs = savedScrollSliderTimeoutMs,
                 selectionTintOpacityPct = savedSelectionTintPct,
                 bottomBarSizePreset = savedBottomBarSize,
                 bottomPanelConfig = savedBottomPanelCfg,
@@ -671,6 +674,13 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val safe = ms.coerceIn(minBound, 5000)
         repository.setExcelDelayedTapMs(safe)
         _uiState.update { it.copy(excelDelayedTapMs = safe) }
+    }
+
+    // Sets Excel/Sheets floating fast-scroll slider auto-hide timeout (0 = Off, 1000..10000ms, default 5000ms)
+    fun setExcelScrollSliderTimeoutMs(ms: Int) {
+        val safe = if (ms <= 0) 0 else ms.coerceIn(1000, 10000)
+        repository.setExcelScrollSliderTimeoutMs(safe)
+        _uiState.update { it.copy(excelScrollSliderTimeoutMs = safe) }
     }
 
     // Sets Sheets row/column/range selection tint opacity percentage (1%..30%, default 7%)
@@ -1209,13 +1219,17 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         flushActiveTabSave()
         val existing = _uiState.value.openTabs.find { samePath(it.fileEntry.path, entry.path) }
         if (existing != null) {
-            viewModelScope.launch(Dispatchers.IO) { repository.unhideFromRecents(entry.path) }
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.unhideFromRecents(entry.path)
+                repository.markRecentlyOpened(entry.path)
+            }
             selectTab(existing.tabId)
             return
         }
         if (entry.type == null) return
         viewModelScope.launch(Dispatchers.IO) {
             repository.unhideFromRecents(entry.path)
+            repository.markRecentlyOpened(entry.path)
             openFileEntrySync(entry)
         }
     }

@@ -178,6 +178,7 @@ import shree.office.ui.components.CrystalFloatingPopup
 import shree.office.ui.components.LocalExcelDelayedTapMs
 import shree.office.ui.components.LocalExcelDoubleTapEnabled
 import shree.office.ui.components.LocalExcelDoubleTapWindowMs
+import shree.office.ui.components.LocalExcelScrollSliderTimeoutMs
 import shree.office.ui.components.LocalGlassPopupsEnabled
 import shree.office.ui.components.LocalTapAgainContextEnabled
 import shree.office.ui.components.renderNodeScrollLayer
@@ -288,6 +289,7 @@ fun WsSheetsGrid(
     val doubleTapEnabled = LocalExcelDoubleTapEnabled.current
     val doubleTapWindowMs = LocalExcelDoubleTapWindowMs.current
     val delayedTapMs = LocalExcelDelayedTapMs.current
+    val scrollSliderTimeoutMs = LocalExcelScrollSliderTimeoutMs.current
     val effectiveRowRange = selectedRowRange ?: selectedFullRow?.let { it..it }
     val effectiveColRange = selectedColRange ?: selectedFullCol?.let { it..it }
     val normCellRange = remember(selectedCellRange) { selectedCellRange?.normalized()?.takeUnless { it.isSingleCell } }
@@ -296,12 +298,9 @@ fun WsSheetsGrid(
     val defaultColW = 74f
     val rowHeaderWidthDp = (38f * scale).dp
     val colHeaderHeightDp = (26f * scale).dp
-    // Dynamically compute grid bounds so imported/large workbooks render all populated rows and columns
-    val numRows = remember(sheet.cells, sheet.styles, sheet.merged, sheet.rowHeightsDp) {
-        sheet.effectiveRowCount()
-    }
-    val numCols = remember(sheet.cells, sheet.styles, sheet.merged, sheet.colWidthsDp) {
-        sheet.effectiveColCount()
+    // Single-pass grid bounds so imported/large workbooks avoid scanning cell keys twice
+    val (numRows, numCols) = remember(sheet.cells, sheet.styles, sheet.merged, sheet.rowHeightsDp, sheet.colWidthsDp) {
+        sheet.effectiveGridBounds()
     }
 
     val hScroll = rememberScrollState()
@@ -1339,8 +1338,12 @@ fun WsSheetsGrid(
                         if (frozenRowCount <= 0) emptyList() else visibleRows.filter { it < frozenRowCount }
                     }
                     val rowHdrPadDp = if (sheet.showHeadings) rowHeaderWidthDp else 0.dp
-                    val showFrozenRowsOverlay = frozenTopRowsList.isNotEmpty() && vScroll.value > 0
-                    val showFrozenColsOverlay = frozenColCount > 0 && hScroll.value > 0
+                    val showFrozenRowsOverlay by remember(frozenTopRowsList, vScroll) {
+                        derivedStateOf { frozenTopRowsList.isNotEmpty() && vScroll.value > 0 }
+                    }
+                    val showFrozenColsOverlay by remember(frozenColCount, hScroll) {
+                        derivedStateOf { frozenColCount > 0 && hScroll.value > 0 }
+                    }
 
                     if (showFrozenRowsOverlay) {
                         // Sticky top rows strip: vertically locked, horizontally synced with hScroll
@@ -1512,6 +1515,31 @@ fun WsSheetsGrid(
                             )
                         }
                     }
+
+                    // Floating edge fast-scroll sliders (right vertical + bottom horizontal) when no range selection is active
+                    val hasRangeSelection = normCellRange != null || effectiveRowRange != null || effectiveColRange != null || selectAll
+                    WsFastScrollSlidersOverlay(
+                        vScroll = vScroll,
+                        hScroll = hScroll,
+                        viewportWidthDp = viewportWidthDp,
+                        viewportHeightDp = viewportHeightDp,
+                        rowHeaderWidthDp = rowHdrPadDp,
+                        visibleRows = visibleRows,
+                        rowTopOffsetsDp = rowTopOffsetsDp,
+                        colLeftOffsetsDp = colLeftOffsetsDp,
+                        numCols = numCols,
+                        timeoutMs = scrollSliderTimeoutMs,
+                        suppressed = hasRangeSelection ||
+                            isRangeOverlayDragging ||
+                            isInlineEditing ||
+                            isFormulaBarFocused ||
+                            contextCell != null ||
+                            contextRow != null ||
+                            contextCol != null ||
+                            openFilterCol != null ||
+                            openValidationKey != null ||
+                            activeDrawTool != WsDrawTool.SELECT
+                    )
                 } // End BoxWithConstraints viewport windowing
             }
 

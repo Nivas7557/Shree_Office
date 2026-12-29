@@ -90,6 +90,7 @@ import shree.office.ui.components.LocalSpringMotionEnabled
 import shree.office.ui.components.LocalExcelDelayedTapMs
 import shree.office.ui.components.LocalExcelDoubleTapEnabled
 import shree.office.ui.components.LocalExcelDoubleTapWindowMs
+import shree.office.ui.components.LocalExcelScrollSliderTimeoutMs
 import shree.office.ui.components.LocalBottomBarSizePreset
 import shree.office.ui.components.LocalBottomPanelConfig
 import shree.office.ui.components.LocalSelectionTintOpacityPct
@@ -184,8 +185,10 @@ class MainActivity : ComponentActivity() {
             }
 
             val rawPendingUri = pendingOpenUri.value
+            var awaitingExternalEditorRoute by remember { mutableStateOf(false) }
             LaunchedEffect(rawPendingUri) {
                 val incoming = rawPendingUri ?: return@LaunchedEffect
+                awaitingExternalEditorRoute = true
                 vm.beginExternalOpen()
                 pendingOpenUri.value = null
                 vm.importExternalFile(incoming)
@@ -240,6 +243,7 @@ class MainActivity : ComponentActivity() {
                 LocalExcelDoubleTapEnabled provides state.excelDoubleTapToEditEnabled,
                 LocalExcelDoubleTapWindowMs provides state.excelDoubleTapWindowMs,
                 LocalExcelDelayedTapMs provides state.excelDelayedTapMs,
+                LocalExcelScrollSliderTimeoutMs provides state.excelScrollSliderTimeoutMs,
                 LocalBottomBarSizePreset provides state.bottomBarSizePreset,
                 LocalBottomPanelConfig provides state.bottomPanelConfig
             ) {
@@ -332,7 +336,14 @@ class MainActivity : ComponentActivity() {
                 val fabSecondaryStop = state.activeDiyTheme?.stopHexes?.lastOrNull()?.let(::parseThemeHexColorOrNull)
                     ?: state.themePalette.swatchStops.lastOrNull()
                     ?: fabAccent
-                val showExternalLoadingVeil = (rawPendingUri != null || state.isOpeningExternal) && !isEditorRoute && !state.isViewingEditor
+                LaunchedEffect(isEditorRoute, state.isOpeningExternal, rawPendingUri, state.isViewingEditor) {
+                    if (isEditorRoute) {
+                        awaitingExternalEditorRoute = false
+                    } else if (awaitingExternalEditorRoute && rawPendingUri == null && !state.isOpeningExternal && !state.isViewingEditor) {
+                        awaitingExternalEditorRoute = false
+                    }
+                }
+                val showExternalLoadingVeil = (rawPendingUri != null || state.isOpeningExternal || awaitingExternalEditorRoute) && !isEditorRoute
                 val showHomeChrome = !isEditorRoute && !state.isViewingEditor && !showExternalLoadingVeil
 
                 // Full-bleed edge-to-edge host: bottom dock floats above content via GPU AnimatedVisibility so opening/closing Editor never triggers a 70dp layout jump
@@ -441,6 +452,7 @@ class MainActivity : ComponentActivity() {
                                     onSetExcelDoubleTapEdit = { vm.setExcelDoubleTapToEditEnabled(it) },
                                     onSetExcelDoubleTapWindowMs = { vm.setExcelDoubleTapWindowMs(it) },
                                     onSetExcelDelayedTapMs = { vm.setExcelDelayedTapMs(it) },
+                                    onSetExcelScrollSliderTimeoutMs = { vm.setExcelScrollSliderTimeoutMs(it) },
                                     onSetSelectionTintOpacityPct = { vm.setSelectionTintOpacityPct(it) },
                                     onSelectBottomBarSizePreset = { vm.setBottomBarSizePreset(it) },
                                     onUpdateBottomPanelConfig = { vm.updateBottomPanelConfig(it) },

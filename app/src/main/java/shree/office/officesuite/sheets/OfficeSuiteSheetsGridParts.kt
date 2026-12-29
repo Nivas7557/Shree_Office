@@ -54,6 +54,7 @@ import shree.office.ui.components.LocalSelectionTintOpacityPct
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -671,6 +672,41 @@ internal fun WsSheetsCellsViewport(
         }
     }
 
+    val density = LocalDensity.current
+    val horizontalWindow by remember(hScroll, viewportWidthDp, colLeftOffsetsDp, numCols, density, sheet.merged) {
+        derivedStateOf {
+            if (numCols <= 16 || viewportWidthDp <= 0f || colLeftOffsetsDp.size < numCols + 1) {
+                Triple(0 until numCols, 0f, 0f)
+            } else {
+                val viewLeftDp = hScroll.value / density.density.coerceAtLeast(0.5f)
+                val viewRightDp = viewLeftDp + viewportWidthDp
+                val rawStart = WsFastScrollMath.computeColIndexAtOffsetDp(colLeftOffsetsDp, numCols, viewLeftDp)
+                val rawEnd = WsFastScrollMath.computeColIndexAtOffsetDp(colLeftOffsetsDp, numCols, viewRightDp)
+                val overscanCols = 6
+                val chunkCols = 4
+                var startCol = (((rawStart - overscanCols).coerceAtLeast(0)) / chunkCols) * chunkCols
+                var endCol = ((((rawEnd + overscanCols).coerceAtMost(numCols - 1)) / chunkCols) + 1) * chunkCols - 1
+                endCol = endCol.coerceAtMost(numCols - 1)
+                // Keep any merged region that spans across the left/right window boundary intact
+                var expanded = true
+                while (expanded && sheet.merged.isNotEmpty()) {
+                    expanded = false
+                    sheet.merged.forEach { m ->
+                        if (m.startCol <= endCol && m.endCol >= startCol) {
+                            val nextStart = m.startCol.coerceAtLeast(0)
+                            val nextEnd = m.endCol.coerceAtMost(numCols - 1)
+                            if (nextStart < startCol) { startCol = nextStart; expanded = true }
+                            if (nextEnd > endCol) { endCol = nextEnd; expanded = true }
+                        }
+                    }
+                }
+                val leftSpacer = colLeftOffsetsDp[startCol].coerceAtLeast(0f)
+                val rightSpacer = (colLeftOffsetsDp[numCols] - colLeftOffsetsDp[endCol + 1]).coerceAtLeast(0f)
+                Triple(startCol..endCol, leftSpacer, rightSpacer)
+            }
+        }
+    }
+
     Box(modifier = Modifier.renderNodeScrollLayer().horizontalScroll(hScroll, enabled = false)) {
         Column {
             if (topSpacerDp > 0.dp) key("cells_top_spacer") { WsVirtualSpacer(heightDp = topSpacerDp) }
@@ -684,6 +720,9 @@ internal fun WsSheetsCellsViewport(
                         mergedAt = mergedAt,
                         liveFormulaRefs = liveFormulaRefs,
                         numCols = numCols,
+                        colRange = horizontalWindow.first,
+                        leftColSpacerDp = horizontalWindow.second.dp,
+                        rightColSpacerDp = horizontalWindow.third.dp,
                         defaultColW = defaultColW,
                         defaultRowH = defaultRowH,
                         scale = scale,
@@ -891,6 +930,9 @@ private fun WsSheetsGridRow(
     mergedAt: Map<Long, WsMergedRegion>,
     liveFormulaRefs: List<FormulaRefHighlight>,
     numCols: Int,
+    colRange: IntRange = 0 until numCols,
+    leftColSpacerDp: Dp = 0.dp,
+    rightColSpacerDp: Dp = 0.dp,
     defaultColW: Float,
     defaultRowH: Float,
     scale: Float,
@@ -959,7 +1001,8 @@ private fun WsSheetsGridRow(
         colIdx in sheet.hiddenCols || (sheet.colGroupCollapsed && colIdx in sheet.groupedCols)
 
     Row {
-        for (c in 0 until numCols) {
+        if (leftColSpacerDp > 0.dp) WsVirtualSpacer(widthDp = leftColSpacerDp)
+        for (c in colRange) {
             if (isColHidden(c)) continue
             val merge = mergedAt[(r.toLong() shl 20) or (c.toLong() and 0xFFFFFL)]
             if (merge != null && !merge.isOrigin(r, c)) {
@@ -1057,6 +1100,7 @@ private fun WsSheetsGridRow(
                 onTabKey = onTabKey
             )
         }
+        if (rightColSpacerDp > 0.dp) WsVirtualSpacer(widthDp = rightColSpacerDp)
     }
 }
 
@@ -1155,29 +1199,34 @@ private fun WsSheetsGridCellItem(
     val isEditingThisCell = isEditingAny && isEditingOnOriginSheet && r == editingTargetRow && c == editingTargetCol
     val effectiveRaw = if (isEditingThisCell) liveFormulaText else raw
     val evalVal = if (isEditingThisCell) null else evaluatedValues[key]
-    val display = remember(effectiveRaw, style, showFormulas, sheet.cells, isEditingThisCell, evalVal, sheet.namedRanges) {
+    val fallbackCells = if (effectiveRaw.startsWith("=") && evalVal == null) sheet.cells else emptyMap()
+    val display = remember(effectiveRaw, style, showFormulas, fallbackCells, isEditingThisCell, evalVal, sheet.namedRanges) {
         if (isEditingThisCell) effectiveRaw
-        else wsFormatDisplayValue(effectiveRaw, style, showFormulas, sheet.cells, evalVal, sheet.namedRanges)
+        else wsFormatDisplayValue(effectiveRaw, style, showFormulas, fallbackCells, evalVal, sheet.namedRanges)
     }
 
-    val numVal = (evalVal ?: effectiveRaw).toDoubleOrNull()
+    val numVal = remember(effectiveRaw, evalVal) { (evalVal ?: effectiveRaw).toDoubleOrNull() }
+    val rawIsNumeric = remember(effectiveRaw, numVal) {
+        if (evalVal == null) numVal != null else effectiveRaw.toDoubleOrNull() != null
+    }
     var condBg: Color? = null
     var dataBarRatio = 0f
-    sheet.condRules.forEach { rule ->
-        if (rule.colIndex != -1 && rule.colIndex != c) return@forEach
-        if (numVal == null) return@forEach
-        when (rule.type) {
-            WsCondRuleType.HIGHLIGHT_GT -> if (numVal > rule.threshold) condBg = Color(0xFFC6EFCE)
-            WsCondRuleType.HIGHLIGHT_LT -> if (numVal < rule.threshold) condBg = Color(0xFFFFC7CE)
-            WsCondRuleType.TOP_3 -> if (numVal >= top3Cutoff) condBg = Color(0xFFFFEB9C)
-            WsCondRuleType.DATA_BARS -> {
-                val span = (maxAll - minAll.coerceAtMost(0.0)).takeIf { it > 0.0 } ?: 1.0
-                dataBarRatio = ((numVal - minAll.coerceAtMost(0.0)) / span).toFloat().coerceIn(0.05f, 1f)
-            }
-            WsCondRuleType.COLOR_SCALE -> {
-                val span = (maxAll - minAll).takeIf { it > 0.0 } ?: 1.0
-                val t = ((numVal - minAll) / span).toFloat().coerceIn(0f, 1f)
-                condBg = lerp(Color(0xFFFCA5A5), Color(0xFF86EFAC), t)
+    if (sheet.condRules.isNotEmpty() && numVal != null) {
+        sheet.condRules.forEach { rule ->
+            if (rule.colIndex != -1 && rule.colIndex != c) return@forEach
+            when (rule.type) {
+                WsCondRuleType.HIGHLIGHT_GT -> if (numVal > rule.threshold) condBg = Color(0xFFC6EFCE)
+                WsCondRuleType.HIGHLIGHT_LT -> if (numVal < rule.threshold) condBg = Color(0xFFFFC7CE)
+                WsCondRuleType.TOP_3 -> if (numVal >= top3Cutoff) condBg = Color(0xFFFFEB9C)
+                WsCondRuleType.DATA_BARS -> {
+                    val span = (maxAll - minAll.coerceAtMost(0.0)).takeIf { it > 0.0 } ?: 1.0
+                    dataBarRatio = ((numVal - minAll.coerceAtMost(0.0)) / span).toFloat().coerceIn(0.05f, 1f)
+                }
+                WsCondRuleType.COLOR_SCALE -> {
+                    val span = (maxAll - minAll).takeIf { it > 0.0 } ?: 1.0
+                    val t = ((numVal - minAll) / span).toFloat().coerceIn(0f, 1f)
+                    condBg = lerp(Color(0xFFFCA5A5), Color(0xFF86EFAC), t)
+                }
             }
         }
     }
@@ -1194,7 +1243,7 @@ private fun WsSheetsGridCellItem(
     val hAlign = when (style?.hAlign) {
         WsHAlign.CENTER -> TextAlign.Center
         WsHAlign.RIGHT -> TextAlign.End
-        else -> if (effectiveRaw.toDoubleOrNull() != null) TextAlign.End else TextAlign.Start
+        else -> if (rawIsNumeric) TextAlign.End else TextAlign.Start
     }
     val contentAlign = when {
         style?.vAlign == WsVAlign.TOP && style.hAlign == WsHAlign.CENTER -> Alignment.TopCenter
@@ -1205,7 +1254,7 @@ private fun WsSheetsGridCellItem(
         style?.vAlign == WsVAlign.BOTTOM -> Alignment.BottomStart
         style?.hAlign == WsHAlign.CENTER -> Alignment.Center
         style?.hAlign == WsHAlign.RIGHT -> Alignment.CenterEnd
-        effectiveRaw.toDoubleOrNull() != null -> Alignment.CenterEnd
+        rawIsNumeric -> Alignment.CenterEnd
         else -> Alignment.CenterStart
     }
 

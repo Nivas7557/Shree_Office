@@ -795,6 +795,19 @@ jobs:
               echo "::error::Duplicate release blocked: ${TAG_NAME} already exists."
               exit 1
             fi
+            # Block duplicate release updates when the exact same commit SHA was already published on this channel
+            WANT_PRE="false"
+            [ "$CHANNEL" = "beta" ] && WANT_PRE="true"
+            DUP_TAG="$(printf '%s' "$ALL_RELEASES_JSON" | jq -r --arg sha "${GITHUB_SHA}" --argjson pre "$WANT_PRE" 'first(.[] | select((.prerelease == $pre) and (.target_commitish == $sha)) | .tag_name) // empty' 2>/dev/null || true)"
+            if [ -z "$DUP_TAG" ] && [ -s ".apk-storage/.last_release_commit_sha_${CHANNEL}" ]; then
+              if [ "$(tr -d '[:space:]' < ".apk-storage/.last_release_commit_sha_${CHANNEL}")" = "${GITHUB_SHA}" ]; then
+                DUP_TAG="previous ${CHANNEL} release"
+              fi
+            fi
+            if [ -n "$DUP_TAG" ]; then
+              echo "::error::Duplicate update blocked: commit ${GITHUB_SHA} was already released as ${DUP_TAG} on channel '${CHANNEL}'. Push genuine changes before releasing again."
+              exit 1
+            fi
           fi
           echo "Assigned channel=${CHANNEL}, versionName=${VERSION_NAME}, strictly monotonic versionCode=${EFFECTIVE_VC} (prev max=${LAST_VC})"
 
@@ -873,7 +886,7 @@ jobs:
           fi
           printf '%s' "$SHA256_FP" > "$SHA256_FILE"
 
-          # Cross-check active keystore SHA-256 against baselines BEFORE Gradle builds
+          # Strict Certificate Consistency Guard: NEVER ship a release APK signed with a conflicting key!
           SIG_STATUS="baseline"
           if [ "${#BASELINE_SHAS[@]}" -gt 0 ]; then
             MISMATCH_FOUND="false"
@@ -881,26 +894,15 @@ jobs:
               b_sha="${BASELINE_SHAS[$idx]}"
               b_src="${BASELINE_SRCS[$idx]}"
               if [ "$b_sha" != "$SHA256_FP" ]; then
-                if [[ "$b_src" == *"GitHub Release"* ]]; then
-                  MISMATCH_FOUND="true"
-                  {
-                    echo "### 🛑 Release Blocked — Conflict with Published Release"
-                    echo "- **Selected Keystore SHA-256:** \`${SHA256_FP}\`"
-                    echo "- **Published Release (${b_src}):** \`${b_sha}\`"
-                    echo "- **Action Needed:** Users who downloaded this release cannot update if signed with a different key. Please select the matching keystore."
-                  } >> "$GITHUB_STEP_SUMMARY"
-                  echo "::error::Release blocked: Selected keystore (${SHA256_FP}) does not match published release (${b_src}=${b_sha})."
-                elif [[ "$b_src" == *".fingerprint.txt"* ]] || [[ "$b_src" == *".sha256"* && "$b_src" != *".last_official_sha256"* && "$b_src" != *".last_cert_sha256"* ]]; then
-                  MISMATCH_FOUND="true"
-                  {
-                    echo "### 🛑 Release Blocked — Keystore & Fingerprint File Mismatch"
-                    echo "- **Selected Keystore SHA-256:** \`${SHA256_FP}\`"
-                    echo "- **Expected from File (${b_src}):** \`${b_sha}\`"
-                  } >> "$GITHUB_STEP_SUMMARY"
-                  echo "::error::Keystore mismatch with paired fingerprint file! Active=${SHA256_FP} != ${b_src}=${b_sha}."
-                else
-                  echo "::warning::Previous build/tracker had SHA-256 ${b_sha} (${b_src}). Using configured official key (${SHA256_FP})."
-                fi
+                MISMATCH_FOUND="true"
+                {
+                  echo "### 🛑 Release Blocked — Package Conflict Prevented"
+                  echo "- **Selected Keystore SHA-256:** \`${SHA256_FP}\`"
+                  echo "- **Existing Build / Release (${b_src}):** \`${b_sha}\`"
+                  echo "- **Reason:** Publishing an APK signed with a different key causes Android's 'App not installed as package conflicts with an existing package' error for users updating."
+                  echo "- **Action Needed:** Select the exact matching official \`.jks\` keystore and re-run."
+                } >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::Release blocked to prevent 'package conflicts' error! Active keystore (${SHA256_FP}) does not match ${b_src} (${b_sha})."
               fi
             done
             if [ "$MISMATCH_FOUND" = "true" ]; then
@@ -1236,6 +1238,7 @@ jobs:
             printf '%s' "$EFFECTIVE_VC" > "${META_DIR}/.last_version_code"
             printf '%s' "$STABLE_NUM" > "${META_DIR}/.last_stable_num"
             printf '%s' "$BETA_NUM" > "${META_DIR}/.last_beta_num"
+            printf '%s' "${GITHUB_SHA}" > "${META_DIR}/.last_release_commit_sha_${CHANNEL}"
             commit_and_push_orphan storage_repo_push "Release ${TAG_NAME} -> ${TARGET_ARCHIVE_DIR}"
           fi
 
@@ -1295,6 +1298,7 @@ jobs:
             printf '%s' "$EFFECTIVE_VC" > own_repo_push/.apk-storage/.last_version_code
             printf '%s' "$STABLE_NUM" > own_repo_push/.apk-storage/.last_stable_num
             printf '%s' "$BETA_NUM" > own_repo_push/.apk-storage/.last_beta_num
+            printf '%s' "${GITHUB_SHA}" > own_repo_push/.apk-storage/.last_release_commit_sha_${CHANNEL}
 
             cd own_repo_push
             git config user.name "github-actions[bot]"

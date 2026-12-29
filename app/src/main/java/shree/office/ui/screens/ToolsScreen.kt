@@ -135,6 +135,7 @@ fun ToolsScreen(
     onSetExcelDoubleTapEdit: (Boolean) -> Unit = {},
     onSetExcelDoubleTapWindowMs: (Int) -> Unit = {},
     onSetExcelDelayedTapMs: (Int) -> Unit = {},
+    onSetExcelScrollSliderTimeoutMs: (Int) -> Unit = {},
     onSetSelectionTintOpacityPct: (Int) -> Unit = {},
     onSelectBottomBarSizePreset: (WsBottomBarSizePreset) -> Unit = {},
     onUpdateBottomPanelConfig: ((WsBottomPanelConfig) -> WsBottomPanelConfig) -> Unit = {},
@@ -659,11 +660,13 @@ fun ToolsScreen(
                                         doubleTapWindowMs = state.excelDoubleTapWindowMs,
                                         delayedTapEnabled = state.tapAgainContextMenuEnabled,
                                         delayedTapMs = state.excelDelayedTapMs,
+                                        scrollSliderTimeoutMs = state.excelScrollSliderTimeoutMs,
                                         selectionTintOpacityPct = state.selectionTintOpacityPct,
                                         onToggleDoubleTap = { onSetExcelDoubleTapEdit(!state.excelDoubleTapToEditEnabled) },
                                         onChangeDoubleTapMs = onSetExcelDoubleTapWindowMs,
                                         onToggleDelayedTap = { onSetTapAgainContext(!state.tapAgainContextMenuEnabled) },
                                         onChangeDelayedTapMs = onSetExcelDelayedTapMs,
+                                        onChangeScrollSliderTimeoutMs = onSetExcelScrollSliderTimeoutMs,
                                         onChangeSelectionTintPct = onSetSelectionTintOpacityPct
                                     )
                                 }
@@ -1542,11 +1545,13 @@ private fun ToolsExcelGesturesSection(
     doubleTapWindowMs: Int,
     delayedTapEnabled: Boolean,
     delayedTapMs: Int,
+    scrollSliderTimeoutMs: Int,
     selectionTintOpacityPct: Int,
     onToggleDoubleTap: () -> Unit,
     onChangeDoubleTapMs: (Int) -> Unit,
     onToggleDelayedTap: () -> Unit,
     onChangeDelayedTapMs: (Int) -> Unit,
+    onChangeScrollSliderTimeoutMs: (Int) -> Unit,
     onChangeSelectionTintPct: (Int) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1809,6 +1814,85 @@ private fun ToolsExcelGesturesSection(
                         .clickable { onChangeSelectionTintPct(presetPct) }
                         .padding(horizontal = 4.dp, vertical = 5.dp)
                         .testTag("settings_selection_tint_preset_$presetPct"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) colors.primary else colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 0.5.dp, color = crystal.hairlineBorder.copy(alpha = 0.6f))
+
+        // Floating Fast-Scroll Slider Auto-Hide Timeout (Off or 1s..10s, default 5s)
+        val clampedSliderTimeoutMs = if (scrollSliderTimeoutMs <= 0) 0 else scrollSliderTimeoutMs.coerceIn(1000, 10_000)
+        val sliderTimeoutLabel = if (clampedSliderTimeoutMs == 0) {
+            "Off"
+        } else {
+            val secText = String.format(Locale.US, "%.1fs", clampedSliderTimeoutMs / 1000f)
+            if (clampedSliderTimeoutMs == 5000) "$secText • Default" else secText
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text("Fast-Scroll Slider Auto-Hide", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                Text(
+                    "Floating bottom & right scroll thumbs when no range is selected",
+                    fontSize = 11.sp,
+                    color = colors.onSurfaceVariant
+                )
+            }
+            Text(
+                text = sliderTimeoutLabel,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = JetBrainsMonoFamily,
+                color = colors.primary
+            )
+        }
+
+        Slider(
+            value = clampedSliderTimeoutMs.toFloat(),
+            onValueChange = { raw ->
+                val snapped = ((raw / 500f).roundToInt() * 500).coerceIn(0, 10_000)
+                val normalized = if (snapped < 1000) 0 else snapped
+                onChangeScrollSliderTimeoutMs(normalized)
+            },
+            valueRange = 0f..10_000f,
+            steps = 19,
+            colors = SliderDefaults.colors(
+                thumbColor = colors.primary,
+                activeTrackColor = colors.primary,
+                inactiveTrackColor = crystal.hairlineBorder
+            ),
+            modifier = Modifier.fillMaxWidth().testTag("settings_excel_scroll_slider_timeout_slider")
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(0 to "Off", 3000 to "3s", 5000 to "5s", 8000 to "8s", 10_000 to "10s").forEach { (presetMs, label) ->
+                val active = clampedSliderTimeoutMs == presetMs
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(if (active) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
+                        .border(0.65.dp, if (active) colors.primary else crystal.hairlineBorder, CircleShape)
+                        .clickable { onChangeScrollSliderTimeoutMs(presetMs) }
+                        .padding(horizontal = 4.dp, vertical = 5.dp)
+                        .testTag("settings_excel_scroll_slider_preset_$presetMs"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(

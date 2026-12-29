@@ -16,10 +16,47 @@ import kotlin.math.roundToInt
 // theme/tint colors, borders, alignments, and rich sharedStrings.
 internal object OoxmlImportFidelity {
 
+    private val parserFactory = ThreadLocal.withInitial { XmlPullParserFactory.newInstance() }
+
     private fun newParser(bytes: ByteArray): XmlPullParser =
-        XmlPullParserFactory.newInstance().newPullParser().apply {
+        (parserFactory.get() ?: XmlPullParserFactory.newInstance()).newPullParser().apply {
             setInput(ByteArrayInputStream(bytes), "UTF-8")
         }
+
+    // Zero-allocation local XML tag name (avoids substringAfter allocation when no namespace prefix is present)
+    private fun localName(rawName: String): String {
+        val colon = rawName.indexOf(':')
+        return if (colon < 0) rawName else rawName.substring(colon + 1)
+    }
+
+    // Zero-allocation A1-style cell coordinate parser writing (row, col) into out[0], out[1]
+    private fun parseCellRowCol(ref: String, out: IntArray): Boolean {
+        val len = ref.length
+        var i = 0
+        var col = 0
+        while (i < len) {
+            val ch = ref[i]
+            val uc = when {
+                ch in 'A'..'Z' -> ch
+                ch in 'a'..'z' -> ch - 32
+                else -> break
+            }
+            col = col * 26 + (uc - 'A' + 1)
+            i++
+        }
+        if (i == 0 || i >= len) return false
+        var row = 0
+        while (i < len) {
+            val ch = ref[i]
+            if (ch !in '0'..'9') return false
+            row = row * 10 + (ch - '0')
+            i++
+        }
+        if (row <= 0 || col <= 0) return false
+        out[0] = row - 1
+        out[1] = col - 1
+        return true
+    }
 
     private fun attr(p: XmlPullParser, name: String): String? =
         p.getAttributeValue(null, "w:$name")
@@ -215,12 +252,12 @@ internal object OoxmlImportFidelity {
             var inSi = false; var inPhonetic = false
             while (ev != XmlPullParser.END_DOCUMENT) {
                 when (ev) {
-                    XmlPullParser.START_TAG -> when (p.name.substringAfter(':')) {
-                        "si" -> { inSi = true; sb.clear() }
+                    XmlPullParser.START_TAG -> when (localName(p.name)) {
+                        "si" -> { inSi = true; sb.setLength(0) }
                         "rPh" -> inPhonetic = true
                         "t" -> if (inSi && !inPhonetic) sb.append(p.nextText())
                     }
-                    XmlPullParser.END_TAG -> when (p.name.substringAfter(':')) {
+                    XmlPullParser.END_TAG -> when (localName(p.name)) {
                         "rPh" -> inPhonetic = false
                         "si" -> if (inSi) { sharedStrings.add(sb.toString()); inSi = false }
                     }
@@ -448,7 +485,7 @@ internal object OoxmlImportFidelity {
         val worksheets = mutableListOf<Worksheet>()
         orderedSheets.forEach { (sheetName, zipPath) ->
             val bytes = entries[zipPath] ?: return@forEach
-            val cells = mutableMapOf<String, SheetCell>()
+            val cells = HashMap<String, SheetCell>((bytes.size / 64).coerceIn(64, 65_536))
             val colWidths = mutableMapOf<Int, Float>()
             val rowHeights = mutableMapOf<Int, Float>()
             val hiddenRows = mutableSetOf<Int>()
@@ -457,6 +494,7 @@ internal object OoxmlImportFidelity {
             val manualRowBreaks = mutableSetOf<Int>()
             val manualColBreaks = mutableSetOf<Int>()
             val sharedMasters = mutableMapOf<Int, Triple<Int, Int, String>>()
+            val coordBuf = IntArray(2)
             var frozenRows = 0; var frozenCols = 0; var showGridlines = true
             var maxR = 25; var maxC = 12
             var defaultColW: Float? = null; var defaultRowH: Float? = null
@@ -473,7 +511,7 @@ internal object OoxmlImportFidelity {
 
             while (ev != XmlPullParser.END_DOCUMENT) {
                 when (ev) {
-                    XmlPullParser.START_TAG -> when (p.name.substringAfter(':')) {
+                    XmlPullParser.START_TAG -> when (localName(p.name)) {
                         "sheetView" -> showGridlines = p.getAttributeValue(null, "showGridLines") != "0"
                         "sheetFormatPr" -> {
                             p.getAttributeValue(null, "defaultColWidth")?.toFloatOrNull()?.let { defaultColW = (it * 7.6f + 8f).coerceIn(52f, 340f) }
@@ -549,10 +587,10 @@ internal object OoxmlImportFidelity {
                             curType = p.getAttributeValue(null, "t").orEmpty()
                             curStyleIdx = p.getAttributeValue(null, "s")?.toIntOrNull() ?: 0
                             curFormula = null; curVal = null
-                            SpreadsheetUtils.parseCellKey(curRef)?.let { (r, c) ->
-                                curCellRow = r; curCellCol = c
-                                if (r + 1 > maxR) maxR = r + 1
-                                if (c + 1 > maxC) maxC = c + 1
+                            if (parseCellRowCol(curRef, coordBuf)) {
+                                curCellRow = coordBuf[0]; curCellCol = coordBuf[1]
+                                if (curCellRow + 1 > maxR) maxR = curCellRow + 1
+                                if (curCellCol + 1 > maxC) maxC = curCellCol + 1
                             }
                         }
                         "f" -> {
@@ -579,7 +617,7 @@ internal object OoxmlImportFidelity {
                             curVal = if (curVal == null) txt else curVal + txt
                         }
                     }
-                    XmlPullParser.END_TAG -> when (p.name.substringAfter(':')) {
+                    XmlPullParser.END_TAG -> when (localName(p.name)) {
                         "rowBreaks" -> inRowBreaks = false
                         "colBreaks" -> inColBreaks = false
                         "c" -> if (curRef.isNotEmpty()) {

@@ -48,6 +48,7 @@ val LocalTapAgainContextEnabled = compositionLocalOf { true }
 val LocalExcelDoubleTapEnabled = compositionLocalOf { true }
 val LocalExcelDoubleTapWindowMs = compositionLocalOf { 480 }
 val LocalExcelDelayedTapMs = compositionLocalOf { 420 }
+val LocalExcelScrollSliderTimeoutMs = compositionLocalOf { 5000 }
 val LocalOverlayTransparencyPct = compositionLocalOf { 22 }
 val LocalSelectionTintOpacityPct = compositionLocalOf { 7 }
 val LocalHighContrastOverlayText = compositionLocalOf { true }

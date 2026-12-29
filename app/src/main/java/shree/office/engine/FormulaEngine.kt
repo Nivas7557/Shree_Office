@@ -1796,16 +1796,21 @@ class FormulaEngine(
             val sheet = workbook.sheets.getOrNull(sheetIndex) ?: return WorksheetEvalResult()
             val prefix = "$sheetIndex!"
 
-            // Pass 1: Evaluate all authored cells in numeric (row, col) order so C9 always registers spills before C10+
-            val orderedKeys = sheet.cells.keys.sortedWith(
-                compareBy(
-                    { SpreadsheetUtils.parseCellKey(it)?.first ?: Int.MAX_VALUE },
-                    { SpreadsheetUtils.parseCellKey(it)?.second ?: Int.MAX_VALUE },
-                    { it }
-                )
-            )
-            for (key in orderedKeys) {
-                engine.evaluateCellRaw(sheetIndex, key)
+            // Fast path: when a sheet contains zero formulas, evaluate literals in a single O(N) pass with no sort overhead
+            val hasFormulas = sheet.cells.values.any { it.rawValue.trimStart().startsWith("=") }
+            if (!hasFormulas) {
+                for (key in sheet.cells.keys) {
+                    engine.evaluateCellRaw(sheetIndex, key)
+                }
+            } else {
+                // Pass 1: Evaluate all authored cells in numeric (row, col) order so C9 always registers spills before C10+
+                val orderedKeys = sheet.cells.keys.map { key ->
+                    val p = SpreadsheetUtils.parseCellKey(key)
+                    Triple(p?.first ?: Int.MAX_VALUE, p?.second ?: Int.MAX_VALUE, key)
+                }.sortedWith(compareBy({ it.first }, { it.second }, { it.third }))
+                for (entry in orderedKeys) {
+                    engine.evaluateCellRaw(sheetIndex, entry.third)
+                }
             }
 
             // Pass 2: If any spill occurred, clear formula cells referencing spill ranges/children & refresh once

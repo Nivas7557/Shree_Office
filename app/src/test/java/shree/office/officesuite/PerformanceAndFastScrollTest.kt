@@ -1,0 +1,96 @@
+package shree.office.officesuite
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import shree.office.model.SheetCell
+import shree.office.model.SheetWorkbook
+import shree.office.model.Worksheet
+
+class PerformanceAndFastScrollTest {
+
+    @Test
+    fun effectiveGridBounds_matchesPopulatedCellsStylesMergesAndSizes() {
+        val sheet = WsSheetData(
+            id = "p1",
+            name = "Pensioners",
+            cells = mapOf(
+                "A1" to "Name",
+                "Z6643" to "End"
+            ),
+            styles = mapOf("AB10" to WsCellStyle(bold = true)),
+            merged = listOf(WsMergedRegion(startRow = 0, startCol = 0, endRow = 5, endCol = 29)),
+            rowHeightsDp = mapOf(12 to 32f),
+            colWidthsDp = mapOf(30 to 120f)
+        )
+
+        val (rows, cols) = sheet.effectiveGridBounds()
+        assertEquals(sheet.effectiveRowCount(), rows)
+        assertEquals(sheet.effectiveColCount(), cols)
+        assertTrue(rows >= 6643)
+        assertTrue(cols >= 31)
+    }
+
+    @Test
+    fun incrementalFormulaEvaluator_fastPathsFormulaLessSheetsAndEvaluatesFormulas() {
+        val evaluator = WsIncrementalFormulaEvaluator()
+        fun wbFor(cells: Map<String, String>): SheetWorkbook = SheetWorkbook(
+            sheets = listOf(
+                Worksheet(
+                    id = "s1",
+                    name = "Data",
+                    cells = cells.mapValues { (_, v) -> SheetCell(rawValue = v) }
+                )
+            )
+        )
+
+        val step1 = mapOf("A1" to "10", "A2" to "20")
+        assertTrue(evaluator.evaluate(wbFor(step1), 0, step1, emptyMap()).isEmpty())
+
+        val step2 = mapOf("A1" to "15", "A2" to "20")
+        assertTrue(evaluator.evaluate(wbFor(step2), 0, step2, emptyMap()).isEmpty())
+
+        val step3 = mapOf("A1" to "15", "A2" to "20", "A3" to "=SUM(A1:A2)")
+        assertEquals("35", evaluator.evaluate(wbFor(step3), 0, step3, emptyMap())["A3"])
+
+        val step4 = mapOf("A1" to "25", "A2" to "20", "A3" to "=SUM(A1:A2)")
+        assertEquals("45", evaluator.evaluate(wbFor(step4), 0, step4, emptyMap())["A3"])
+    }
+
+    @Test
+    fun fastScrollMath_clampsTimeoutsComputesThumbsAndBinarySearchesCols() {
+        assertEquals(0, WsFastScrollMath.clampSliderTimeoutMs(-100))
+        assertEquals(0, WsFastScrollMath.clampSliderTimeoutMs(0))
+        assertEquals(1000, WsFastScrollMath.clampSliderTimeoutMs(250))
+        assertEquals(5000, WsFastScrollMath.clampSliderTimeoutMs(5000))
+        assertEquals(10_000, WsFastScrollMath.clampSliderTimeoutMs(25_000))
+
+        assertEquals(0f, WsFastScrollMath.computeThumbFraction(50, 0), 0.0001f)
+        assertEquals(0.5f, WsFastScrollMath.computeThumbFraction(500, 1000), 0.0001f)
+        assertEquals(1f, WsFastScrollMath.computeThumbFraction(1500, 1000), 0.0001f)
+
+        assertEquals(250, WsFastScrollMath.computeTargetScrollPx(0.25f, 1000))
+        assertEquals(0, WsFastScrollMath.computeTargetScrollPx(-0.5f, 1000))
+        assertEquals(1000, WsFastScrollMath.computeTargetScrollPx(2.0f, 1000))
+
+        val thumbLen = WsFastScrollMath.computeThumbLengthPx(
+            trackLengthPx = 600f,
+            viewportPx = 600f,
+            maxScrollPx = 12_000,
+            minThumbPx = 42f
+        )
+        assertTrue(thumbLen in 42f..390f)
+
+        assertFalse(WsFastScrollMath.shouldShowVerticalSlider(100, 800f))
+        assertTrue(WsFastScrollMath.shouldShowVerticalSlider(1500, 800f))
+        assertFalse(WsFastScrollMath.shouldShowHorizontalSlider(50, 400f))
+        assertTrue(WsFastScrollMath.shouldShowHorizontalSlider(600, 400f))
+
+        val colOffsets = floatArrayOf(0f, 74f, 148f, 222f, 296f)
+        assertEquals(0, WsFastScrollMath.computeColIndexAtOffsetDp(colOffsets, 4, 0f))
+        assertEquals(1, WsFastScrollMath.computeColIndexAtOffsetDp(colOffsets, 4, 74f))
+        assertEquals(2, WsFastScrollMath.computeColIndexAtOffsetDp(colOffsets, 4, 200f))
+        assertEquals(3, WsFastScrollMath.computeColIndexAtOffsetDp(colOffsets, 4, 999f))
+    }
+}

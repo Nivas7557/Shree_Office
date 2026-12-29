@@ -7,6 +7,10 @@ name: Testing
 on:
   push:
     branches: [ main, master ]
+    paths-ignore:
+      - '**.md'
+      - '.apk-storage/**'
+      - 'LICENSE'
   workflow_dispatch:
     inputs:
       build_all_abis:
@@ -635,13 +639,43 @@ jobs:
             fi
           fi
 
-          # 3. Cross-check ALL recent GitHub Releases (both beta & stable)
-          RELEASES_JSON="$(gh api "repos/${REPO_FULL}/releases?per_page=15" 2>/dev/null || echo '[]')"
+          # 3. Cross-check ALL recent GitHub Releases (both beta & stable) for signing SHA-256 & versionCode
+          RELEASES_JSON="$(gh api "repos/${REPO_FULL}/releases?per_page=50" 2>/dev/null || echo '[]')"
           while IFS=$'\t' read -r rtag rbody; do
             [ -z "$rtag" ] && continue
             EXTRACTED_SHA="$(printf '%s' "$rbody" | sed -nE 's/.*Signing SHA-256[^A-F0-9a-f]*([A-Fa-f0-9]{64}).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
             [ -n "$EXTRACTED_SHA" ] && add_baseline "$EXTRACTED_SHA" "GitHub Release ${rtag}"
+            TAG_VC="$(printf '%s' "$rtag" | sed -nE 's/^v[0-9]+\.(0|(beta|b)[0-9]+)\.([0-9]{6,})$/\3/p' | head -n 1 || true)"
+            [ -n "$TAG_VC" ] && bump_last_vc "$TAG_VC"
           done < <(printf '%s' "$RELEASES_JSON" | jq -r '.[] | [.tag_name, (.body // "" | gsub("[\\r\\n]+"; " "))] | @tsv' 2>/dev/null || true)
+
+          # 4. Detect duplicate commit build (same git SHA already built as testing APK)
+          LAST_BUILT_SHA=""
+          if [ -s ".apk-storage/.last_built_commit_sha" ]; then
+            LAST_BUILT_SHA="$(tr -d '[:space:]' < ".apk-storage/.last_built_commit_sha")"
+          elif [ "$APK_STORAGE_MODE" = "other_repo" ] && [ "$APK_META_AVAILABLE" = "true" ] && [ -s "${APK_META_DIR}/${BASE_ARCHIVE_DIR}/.metadata/.last_built_commit_sha" ]; then
+            LAST_BUILT_SHA="$(tr -d '[:space:]' < "${APK_META_DIR}/${BASE_ARCHIVE_DIR}/.metadata/.last_built_commit_sha")"
+          elif [ "$KEY_STORAGE_AVAILABLE" = "true" ] && [ -s "storage_repo_ks/${BASE_ARCHIVE_DIR}/.metadata/.last_built_commit_sha" ]; then
+            LAST_BUILT_SHA="$(tr -d '[:space:]' < "storage_repo_ks/${BASE_ARCHIVE_DIR}/.metadata/.last_built_commit_sha")"
+          fi
+          DUPLICATE_COMMIT="false"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ -n "$LAST_BUILT_SHA" ] && [ "$LAST_BUILT_SHA" = "${GITHUB_SHA}" ]; then
+            DUPLICATE_COMMIT="true"
+            echo "Skipping duplicate test APK build: commit ${GITHUB_SHA} was already built."
+            {
+              echo "### ⏭️ Skipped Duplicate Test Build"
+              echo "- **Commit:** \`${GITHUB_SHA}\` already has a verified official APK build."
+              echo "- No new versionCode or duplicate update was emitted."
+            } >> "$GITHUB_STEP_SUMMARY"
+            rm -rf storage_repo_ks storage_repo_meta
+            {
+              echo "duplicate_commit=true"
+              echo "save_key_to_repo=false"
+              echo "upload_key_artifact=false"
+              echo "final_target_dir=${TARGET_ARCHIVE_DIR}"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           # Priority: 1. GitHub Secrets -> 2. Private Storage Repo -> 3. Auto-generate ONLY if NO baseline & NO key
           if [ -n "${SECRET_KS_B64:-}" ]; then
@@ -718,7 +752,7 @@ jobs:
           fi
           printf '%s' "$SHA256_FP" > "$SHA256_FILE"
 
-          # Cross-check active keystore SHA-256 against baselines BEFORE Gradle builds
+          # Strict Certificate Consistency Guard: NEVER ship an APK signed with a conflicting key!
           SIG_STATUS="baseline"
           if [ "${#BASELINE_SHAS[@]}" -gt 0 ]; then
             MISMATCH_FOUND="false"
@@ -726,18 +760,15 @@ jobs:
               b_sha="${BASELINE_SHAS[$idx]}"
               b_src="${BASELINE_SRCS[$idx]}"
               if [ "$b_sha" != "$SHA256_FP" ]; then
-                if [[ "$b_src" == *".fingerprint.txt"* ]] || [[ "$b_src" == *".sha256"* && "$b_src" != *".last_official_sha256"* && "$b_src" != *".last_cert_sha256"* ]]; then
-                  MISMATCH_FOUND="true"
-                  {
-                    echo "### 🛑 Build Blocked — Keystore & Fingerprint File Mismatch"
-                    echo "- **Selected Keystore SHA-256:** \`${SHA256_FP}\`"
-                    echo "- **Expected from File (${b_src}):** \`${b_sha}\`"
-                    echo "- **Action Needed:** Check the \`.pass\` file or ensure \`.fingerprint.txt\` matches this \`.jks\` keystore."
-                  } >> "$GITHUB_STEP_SUMMARY"
-                  echo "::error::Keystore mismatch with paired fingerprint file! Active=${SHA256_FP} != ${b_src}=${b_sha}."
-                else
-                  echo "::warning::Previous build/tracker had SHA-256 ${b_sha} (${b_src}). Switching to your configured official key (${SHA256_FP}). Note: If an older test APK was installed on your device from before linking your key, uninstall it once."
-                fi
+                MISMATCH_FOUND="true"
+                {
+                  echo "### 🛑 Build Blocked — Package Conflict Prevented"
+                  echo "- **Selected Keystore SHA-256:** \`${SHA256_FP}\`"
+                  echo "- **Existing Build / Release (${b_src}):** \`${b_sha}\`"
+                  echo "- **Reason:** Installing an APK signed with a different key causes Android's 'App not installed as package conflicts with an existing package' error."
+                  echo "- **Action Needed:** Configure the exact matching official \`.jks\` keystore in GitHub Secrets or your private storage repo and re-run."
+                } >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::Build blocked to prevent 'package conflicts' error! Active keystore (${SHA256_FP}) does not match ${b_src} (${b_sha})."
               fi
             done
             if [ "$MISMATCH_FOUND" = "true" ]; then
@@ -766,6 +797,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
           {
+            echo "duplicate_commit=${DUPLICATE_COMMIT}"
             echo "save_key_to_repo=${SAVE_KEY_TO_REPO}"
             echo "upload_key_artifact=${UPLOAD_KEY_ARTIFACT}"
             echo "key_source=${KEY_SOURCE}"
@@ -777,6 +809,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up Gradle (with Build Cache)
+        if: steps.keystore.outputs.duplicate_commit != 'true'
         uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.10.2'
@@ -784,6 +817,7 @@ jobs:
 
       - name: Get IST Time, Date & Shared Monotonic App Version
         id: meta
+        if: steps.keystore.outputs.duplicate_commit != 'true'
         env:
           LAST_VC: ${{ steps.keystore.outputs.last_version_code }}
         run: |
@@ -807,6 +841,7 @@ jobs:
           echo "Assigned versionName=${VERSION}, strictly monotonic versionCode=${VERSION_CODE} (prev max=${PREV_VC})"
 
       - name: Build Official Test APK(s)
+        if: steps.keystore.outputs.duplicate_commit != 'true'
         env:
           BUILD_ALL_ABIS: ${{ steps.cfg.outputs.build_all_abis }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -860,6 +895,7 @@ jobs:
 
       - name: Stage & Verify Official Test APK(s)
         id: apks
+        if: steps.keystore.outputs.duplicate_commit != 'true'
         env:
           BUILD_ALL_ABIS: ${{ steps.cfg.outputs.build_all_abis }}
           EXPECTED_SHA256: ${{ steps.keystore.outputs.sha256 }}
@@ -936,7 +972,7 @@ jobs:
           echo "Staged ${COUNT} verified official APK(s): ${APK_LIST}"
 
       - name: Save Key (if newly generated) & APK(s) to Other Repo
-        if: (steps.cfg.outputs.apk_storage_mode == 'other_repo') || (steps.keystore.outputs.save_key_to_repo == 'true' && steps.cfg.outputs.key_storage_repo != '')
+        if: steps.keystore.outputs.duplicate_commit != 'true' && ((steps.cfg.outputs.apk_storage_mode == 'other_repo') || (steps.keystore.outputs.save_key_to_repo == 'true' && steps.cfg.outputs.key_storage_repo != ''))
         env:
           GH_TOKEN: ${{ github.token }}
           PAT_TOKEN: ${{ secrets.STORAGE_REPO_TOKEN }}
@@ -1049,6 +1085,7 @@ jobs:
             printf '%s' "$TARGET_ARCHIVE_DIR" > "${meta_dir}/.last_selected_folder_testing"
             printf '%s' "$SHA256_FP" > "${meta_dir}/.last_official_sha256"
             printf '%s' "$APP_VC" > "${meta_dir}/.last_version_code"
+            printf '%s' "${GITHUB_SHA}" > "${meta_dir}/.last_built_commit_sha"
           }
 
           commit_and_push_orphan() {
@@ -1080,7 +1117,7 @@ jobs:
           fi
 
       - name: Save APK(s) to Own Repo Folder
-        if: steps.cfg.outputs.apk_storage_mode == 'own_repo'
+        if: steps.keystore.outputs.duplicate_commit != 'true' && steps.cfg.outputs.apk_storage_mode == 'own_repo'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO_FULL: ${{ github.repository }}
@@ -1135,6 +1172,7 @@ jobs:
             printf '%s' "$SHA256_FP" > own_repo_push/.apk-storage/.last_cert_sha256
             printf '%s' "$SHA256_FP" > own_repo_push/.apk-storage/.last_official_sha256
             printf '%s' "$APP_VC" > own_repo_push/.apk-storage/.last_version_code
+            printf '%s' "${GITHUB_SHA}" > own_repo_push/.apk-storage/.last_built_commit_sha
 
             cd own_repo_push
             git config user.name "github-actions[bot]"
@@ -1160,6 +1198,7 @@ jobs:
           done
 
       - name: Write Build Summary
+        if: steps.keystore.outputs.duplicate_commit != 'true'
         env:
           KEY_SOURCE: ${{ steps.keystore.outputs.key_source }}
           SIG_STATUS: ${{ steps.keystore.outputs.sig_status }}
@@ -1193,7 +1232,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK Artifact(s)
-        if: steps.cfg.outputs.want_artifact == 'true'
+        if: steps.keystore.outputs.duplicate_commit != 'true' && steps.cfg.outputs.want_artifact == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: official-${{ steps.meta.outputs.version }}-apks

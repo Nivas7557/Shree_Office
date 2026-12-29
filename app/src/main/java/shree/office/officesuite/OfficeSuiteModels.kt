@@ -296,23 +296,45 @@ data class WsSheetData(
     val tabColorHex: Long? = null
 )
 
-// Computes dynamic visible row count so large imported sheets are never clipped at 45 rows
-fun WsSheetData.effectiveRowCount(): Int {
-    val cellMax = cells.keys.mapNotNull { wsParseCellKey(it)?.first }.maxOrNull() ?: 0
-    val styleMax = styles.keys.mapNotNull { wsParseCellKey(it)?.first }.maxOrNull() ?: 0
-    val mergeMax = merged.maxOfOrNull { it.endRow } ?: 0
-    val heightMax = rowHeightsDp.keys.maxOrNull() ?: 0
-    return maxOf(45, cellMax + 5, styleMax + 2, mergeMax + 2, heightMax + 2)
+// Zero-allocation single-pass (rowCount, colCount) computation so large imported sheets open quickly without clipping
+fun WsSheetData.effectiveGridBounds(): Pair<Int, Int> {
+    var maxR = 0
+    var maxC = 0
+    val buf = IntArray(2)
+    for (k in cells.keys) {
+        if (wsParseCellKeyInto(k, buf)) {
+            if (buf[0] > maxR) maxR = buf[0]
+            if (buf[1] > maxC) maxC = buf[1]
+        }
+    }
+    var styleMaxR = 0
+    var styleMaxC = 0
+    for (k in styles.keys) {
+        if (wsParseCellKeyInto(k, buf)) {
+            if (buf[0] > styleMaxR) styleMaxR = buf[0]
+            if (buf[1] > styleMaxC) styleMaxC = buf[1]
+        }
+    }
+    var mergeMaxR = 0
+    var mergeMaxC = 0
+    for (m in merged) {
+        if (m.endRow > mergeMaxR) mergeMaxR = m.endRow
+        if (m.endCol > mergeMaxC) mergeMaxC = m.endCol
+    }
+    var heightMax = 0
+    for (r in rowHeightsDp.keys) if (r > heightMax) heightMax = r
+    var widthMax = 0
+    for (c in colWidthsDp.keys) if (c > widthMax) widthMax = c
+    val rowCount = maxOf(45, maxR + 5, styleMaxR + 2, mergeMaxR + 2, heightMax + 2)
+    val colCount = maxOf(16, maxC + 3, styleMaxC + 2, mergeMaxC + 2, widthMax + 2)
+    return rowCount to colCount
 }
 
+// Computes dynamic visible row count so large imported sheets are never clipped at 45 rows
+fun WsSheetData.effectiveRowCount(): Int = effectiveGridBounds().first
+
 // Computes dynamic visible column count so wide imported sheets are never clipped at 16 columns
-fun WsSheetData.effectiveColCount(): Int {
-    val cellMax = cells.keys.mapNotNull { wsParseCellKey(it)?.second }.maxOrNull() ?: 0
-    val styleMax = styles.keys.mapNotNull { wsParseCellKey(it)?.second }.maxOrNull() ?: 0
-    val mergeMax = merged.maxOfOrNull { it.endCol } ?: 0
-    val widthMax = colWidthsDp.keys.maxOrNull() ?: 0
-    return maxOf(16, cellMax + 3, styleMax + 2, mergeMax + 2, widthMax + 2)
-}
+fun WsSheetData.effectiveColCount(): Int = effectiveGridBounds().second
 
 data class WsPageSetup(
     val marginPreset: String = "Normal",
@@ -412,18 +434,40 @@ fun wsColLetter(col: Int): String {
 
 fun wsCellKey(row: Int, col: Int): String = "${wsColLetter(col)}${row + 1}"
 
-fun wsParseCellKey(key: String): Pair<Int, Int>? {
-    val clean = key.trim().uppercase()
-    var i = 0
-    while (i < clean.length && clean[i] in 'A'..'Z') i++
-    if (i == 0 || i >= clean.length) return null
-    val letters = clean.substring(0, i)
-    val rowNum = clean.substring(i).toIntOrNull() ?: return null
+// Zero-allocation A1-style key parser writing (row, col) into out[0], out[1]
+fun wsParseCellKeyInto(key: String, out: IntArray): Boolean {
+    var start = 0
+    var end = key.length
+    while (start < end && key[start] <= ' ') start++
+    while (end > start && key[end - 1] <= ' ') end--
+    var i = start
     var col = 0
-    for (ch in letters) {
-        col = col * 26 + (ch - 'A' + 1)
+    while (i < end) {
+        val ch = key[i]
+        val uc = when {
+            ch in 'A'..'Z' -> ch
+            ch in 'a'..'z' -> ch - 32
+            else -> break
+        }
+        col = col * 26 + (uc - 'A' + 1)
+        i++
     }
-    return (rowNum - 1).coerceAtLeast(0) to (col - 1).coerceAtLeast(0)
+    if (i == start || i >= end) return false
+    var row = 0
+    while (i < end) {
+        val ch = key[i]
+        if (ch !in '0'..'9') return false
+        row = row * 10 + (ch - '0')
+        i++
+    }
+    out[0] = (row - 1).coerceAtLeast(0)
+    out[1] = (col - 1).coerceAtLeast(0)
+    return true
+}
+
+fun wsParseCellKey(key: String): Pair<Int, Int>? {
+    val out = IntArray(2)
+    return if (wsParseCellKeyInto(key, out)) out[0] to out[1] else null
 }
 
 private fun wsFormatEvalValue(v: EvalValue): String = when (v) {
@@ -449,6 +493,8 @@ fun wsEvaluateSheetWithEngine(workbook: SheetWorkbook, sheetIndex: Int): Map<Str
 // during live typing/editing, falling back to full rebuild on sheet switch or bulk paste (>25 cells).
 class WsIncrementalFormulaEvaluator {
     private val graph = FormulaDependencyGraph()
+    private var hasInitialized: Boolean = false
+    private var hasFormulas: Boolean = false
     private var lastSheetId: String? = null
     private var lastSheetCount: Int = -1
     private var lastNamedRanges: Map<String, String> = emptyMap()
@@ -464,10 +510,10 @@ class WsIncrementalFormulaEvaluator {
     ): Map<String, String> {
         val sheet = workbook.sheets.getOrNull(sheetIndex) ?: return emptyMap()
         val sheetId = sheet.id
-        val needsFullRebuild = lastSheetId != sheetId ||
+        val needsFullRebuild = !hasInitialized ||
+            lastSheetId != sheetId ||
             lastSheetCount != workbook.sheets.size ||
-            lastNamedRanges != namedRanges ||
-            rawEvalCache.isEmpty()
+            lastNamedRanges != namedRanges
 
         return try {
             if (needsFullRebuild) {
@@ -476,6 +522,14 @@ class WsIncrementalFormulaEvaluator {
                 val changedKeys = diffChangedKeys(lastCellsSnapshot, cells)
                 if (changedKeys.isEmpty()) {
                     formattedCache
+                } else if (!hasFormulas) {
+                    val introducedFormula = changedKeys.any { cells[it]?.trimStart()?.startsWith("=") == true }
+                    if (introducedFormula) {
+                        runFullRebuild(workbook, sheetIndex, sheetId, cells, namedRanges)
+                    } else {
+                        lastCellsSnapshot = HashMap(cells)
+                        emptyMap()
+                    }
                 } else if (changedKeys.size > BULK_REBUILD_THRESHOLD) {
                     runFullRebuild(workbook, sheetIndex, sheetId, cells, namedRanges)
                 } else {
@@ -512,13 +566,23 @@ class WsIncrementalFormulaEvaluator {
         namedRanges: Map<String, String>
     ): Map<String, String> {
         val sheet = workbook.sheets[sheetIndex]
-        graph.rebuild(sheet)
-        val result = FormulaEngine.evaluateWorksheetFull(workbook, sheetIndex)
-        val nextFormatted = result.values.mapValues { (_, v) -> wsFormatEvalValue(v) }
+        val hasAnyFormula = cells.values.any { it.trimStart().startsWith("=") }
         lastSheetId = sheetId
         lastSheetCount = workbook.sheets.size
         lastNamedRanges = HashMap(namedRanges)
         lastCellsSnapshot = HashMap(cells)
+        hasInitialized = true
+        hasFormulas = hasAnyFormula
+        if (!hasAnyFormula) {
+            // Fast path: literal-only worksheets (e.g. large directories/pensioner lists) need zero formula evaluation
+            graph.clear()
+            rawEvalCache = emptyMap()
+            formattedCache = emptyMap()
+            return emptyMap()
+        }
+        graph.rebuild(sheet)
+        val result = FormulaEngine.evaluateWorksheetFull(workbook, sheetIndex)
+        val nextFormatted = result.values.mapValues { (_, v) -> wsFormatEvalValue(v) }
         rawEvalCache = result.values
         formattedCache = nextFormatted
         return nextFormatted

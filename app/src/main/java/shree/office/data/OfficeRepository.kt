@@ -249,6 +249,14 @@ class OfficeRepository(private val context: Context) {
         prefs.edit().putInt("excel_delayed_tap_ms", ms.coerceIn(500, 5000)).apply()
     }
 
+    // Persists floating fast-scroll slider auto-hide timeout (0 = Off, 1000..10000ms, default 5000ms)
+    fun getExcelScrollSliderTimeoutMs(): Int =
+        prefs.getInt("excel_scroll_slider_timeout_ms", 5000).let { if (it <= 0) 0 else it.coerceIn(1000, 10000) }
+    fun setExcelScrollSliderTimeoutMs(ms: Int) {
+        val safe = if (ms <= 0) 0 else ms.coerceIn(1000, 10000)
+        prefs.edit().putInt("excel_scroll_slider_timeout_ms", safe).apply()
+    }
+
     // Persists overlay/popup background transparency (10%..90%) and high-contrast overlay text visuals
     fun getOverlayTransparencyPct(): Int = prefs.getInt("overlay_transparency_pct", 22).coerceIn(10, 90)
     fun setOverlayTransparencyPct(pct: Int) {
@@ -421,6 +429,7 @@ class OfficeRepository(private val context: Context) {
     private fun updatePinnedPathsOnMoveOrRename(oldFile: File, newFile: File) {
         updatePathPrefSetOnMoveOrRename("pinned_paths", oldFile, newFile)
         updatePathPrefSetOnMoveOrRename("hidden_recent_paths", oldFile, newFile)
+        updatePathMappingsOnMoveOrRename(oldFile, newFile)
     }
 
     private fun updatePathPrefSetOnMoveOrRename(key: String, oldFile: File, newFile: File) {
@@ -443,6 +452,7 @@ class OfficeRepository(private val context: Context) {
     private fun removePinnedPaths(targetFile: File) {
         removePathFromPrefSet("pinned_paths", targetFile)
         removePathFromPrefSet("hidden_recent_paths", targetFile)
+        removePathMappings(targetFile)
     }
 
     private fun removePathFromPrefSet(key: String, targetFile: File) {
@@ -453,6 +463,87 @@ class OfficeRepository(private val context: Context) {
         val updated = current.filterNotTo(LinkedHashSet()) { it == targetPath || it.startsWith(prefix) }
         if (updated.size != current.size) {
             prefs.edit().putStringSet(key, updated).apply()
+        }
+    }
+
+    // Tracks last-opened epoch ms per file path so reopening bumps Recents without altering disk lastModified / invalidating mmap cache
+    private fun getRecentOpenedAtMap(): MutableMap<String, Long> {
+        val raw = prefs.getString(PREF_RECENT_OPENED_AT, null) ?: return mutableMapOf()
+        return runCatching { json.decodeFromString<MutableMap<String, Long>>(raw) }.getOrElse { mutableMapOf() }
+    }
+
+    fun markRecentlyOpened(path: String, timestampMs: Long = System.currentTimeMillis()) {
+        val map = getRecentOpenedAtMap()
+        map[path] = timestampMs
+        if (map.size > 200) {
+            val trimmed = map.entries.sortedByDescending { it.value }.take(150).associate { it.key to it.value }
+            prefs.edit().putString(PREF_RECENT_OPENED_AT, json.encodeToString(trimmed)).apply()
+        } else {
+            prefs.edit().putString(PREF_RECENT_OPENED_AT, json.encodeToString(map)).apply()
+        }
+    }
+
+    // Maps original incoming content SHA-256 -> imported workspace absolute path (prevents (2) copies on reopen)
+    private fun getImportedHashMap(): MutableMap<String, String> {
+        val raw = prefs.getString(PREF_IMPORTED_HASHES, null) ?: return mutableMapOf()
+        return runCatching { json.decodeFromString<MutableMap<String, String>>(raw) }.getOrElse { mutableMapOf() }
+    }
+
+    private fun recordImportedHash(hash: String, path: String) {
+        val map = getImportedHashMap()
+        map[hash] = path
+        if (map.size > 300) {
+            val existingOnly = map.filterValues { File(it).exists() }
+            prefs.edit().putString(PREF_IMPORTED_HASHES, json.encodeToString(existingOnly)).apply()
+        } else {
+            prefs.edit().putString(PREF_IMPORTED_HASHES, json.encodeToString(map)).apply()
+        }
+    }
+
+    private fun updatePathMappingsOnMoveOrRename(oldFile: File, newFile: File) {
+        val oldPath = oldFile.absolutePath
+        val newPath = newFile.absolutePath
+        val oldPrefix = oldPath + File.separator
+        val opened = getRecentOpenedAtMap()
+        var openedChanged = false
+        val nextOpened = mutableMapOf<String, Long>()
+        opened.forEach { (k, v) ->
+            when {
+                k == oldPath -> { nextOpened[newPath] = v; openedChanged = true }
+                k.startsWith(oldPrefix) -> { nextOpened[newPath + File.separator + k.removePrefix(oldPrefix)] = v; openedChanged = true }
+                else -> nextOpened[k] = v
+            }
+        }
+        val hashes = getImportedHashMap()
+        var hashChanged = false
+        val nextHashes = mutableMapOf<String, String>()
+        hashes.forEach { (h, p) ->
+            when {
+                p == oldPath -> { nextHashes[h] = newPath; hashChanged = true }
+                p.startsWith(oldPrefix) -> { nextHashes[h] = newPath + File.separator + p.removePrefix(oldPrefix); hashChanged = true }
+                else -> nextHashes[h] = p
+            }
+        }
+        if (openedChanged || hashChanged) {
+            prefs.edit().apply {
+                if (openedChanged) putString(PREF_RECENT_OPENED_AT, json.encodeToString(nextOpened))
+                if (hashChanged) putString(PREF_IMPORTED_HASHES, json.encodeToString(nextHashes))
+            }.apply()
+        }
+    }
+
+    private fun removePathMappings(targetFile: File) {
+        val targetPath = targetFile.absolutePath
+        val prefix = targetPath + File.separator
+        val opened = getRecentOpenedAtMap()
+        val nextOpened = opened.filterKeys { it != targetPath && !it.startsWith(prefix) }
+        val hashes = getImportedHashMap()
+        val nextHashes = hashes.filterValues { it != targetPath && !it.startsWith(prefix) }
+        if (nextOpened.size != opened.size || nextHashes.size != hashes.size) {
+            prefs.edit().apply {
+                if (nextOpened.size != opened.size) putString(PREF_RECENT_OPENED_AT, json.encodeToString(nextOpened))
+                if (nextHashes.size != hashes.size) putString(PREF_IMPORTED_HASHES, json.encodeToString(nextHashes))
+            }.apply()
         }
     }
 
@@ -517,9 +608,10 @@ class OfficeRepository(private val context: Context) {
         return (before - after).coerceAtLeast(0L)
     }
 
-    // Lists all office files recursively across all folders sorted by most recently modified
+    // Lists all office files recursively across all folders sorted by most recently opened/modified, deduplicating identical duplicate copies in Recents
     fun listAllRecentFiles(): List<FileEntry> {
         val pinned = getPinnedPaths()
+        val openedAt = getRecentOpenedAtMap()
         val result = mutableListOf<FileEntry>()
         fun walk(dir: File, rel: String) {
             dir.listFiles()?.forEach { f ->
@@ -528,6 +620,7 @@ class OfficeRepository(private val context: Context) {
                     walk(f, sub)
                 } else {
                     val type = OfficeFileType.fromExtension(f.extension) ?: return@forEach
+                    val effectiveTs = maxOf(f.lastModified(), openedAt[f.absolutePath] ?: 0L)
                     result.add(
                         FileEntry(
                             path = f.absolutePath,
@@ -537,7 +630,7 @@ class OfficeRepository(private val context: Context) {
                             isFolder = false,
                             type = type,
                             sizeBytes = f.length(),
-                            lastModified = f.lastModified(),
+                            lastModified = effectiveTs,
                             isPinned = f.absolutePath in pinned
                         )
                     )
@@ -545,7 +638,13 @@ class OfficeRepository(private val context: Context) {
             }
         }
         walk(workspaceRoot, "")
-        return result.sortedWith(compareByDescending<FileEntry> { it.isPinned }.thenByDescending { it.lastModified })
+        val sorted = result.sortedWith(compareByDescending<FileEntry> { it.isPinned }.thenByDescending { it.lastModified })
+        val fileHashCache = mutableMapOf<String, String?>()
+        return ImportDedupeHelper.deduplicateRecentEntries(sorted) { entry ->
+            fileHashCache.getOrPut(entry.path) {
+                runCatching { ImportDedupeHelper.sha256Hex(File(entry.path)) }.getOrNull()
+            }
+        }
     }
 
     // Lists folders and files directly inside a specific relative folder path in the File Manager
@@ -779,7 +878,12 @@ class OfficeRepository(private val context: Context) {
             val removed = if (child.isDirectory) child.deleteRecursively() else child.delete()
             if (removed) count += filesHere.coerceAtLeast(1)
         }
-        prefs.edit().remove("pinned_paths").remove("hidden_recent_paths").apply()
+        prefs.edit()
+            .remove("pinned_paths")
+            .remove("hidden_recent_paths")
+            .remove(PREF_RECENT_OPENED_AT)
+            .remove(PREF_IMPORTED_HASHES)
+            .apply()
         return count
     }
 
@@ -954,27 +1058,72 @@ class OfficeRepository(private val context: Context) {
     // ========================================================================
 
     // Computes lowercase SHA-256 hex digest for exact duplicate detection on file import
-    private fun sha256Hex(bytes: ByteArray): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
-        return digest.joinToString("") { "%02x".format(it) }
+    private fun sha256Hex(bytes: ByteArray): String = ImportDedupeHelper.sha256Hex(bytes)
+
+    // Finds an already-imported workspace file matching the incoming content hash or identical size+SHA-256 across all folders
+    private fun findMatchingFileByHash(
+        preferredDir: File,
+        baseTitle: String,
+        ext: String,
+        bytes: ByteArray,
+        targetHash: String
+    ): File? {
+        // 1. O(1) lookup from persistent incoming-content SHA-256 index (handles re-exported/legacy/renamed files too)
+        getImportedHashMap()[targetHash]?.let { cachedPath ->
+            val f = File(cachedPath)
+            if (f.exists() && f.isFile && isInsideWorkspace(f)) return f
+        }
+
+        // 2. Fallback scan of existing workspace files with matching byte size & extension (handles pre-existing files imported before hash index)
+        val targetSize = bytes.size.toLong()
+        val normalizedTarget = ImportDedupeHelper.stripDuplicateSuffix(baseTitle).lowercase()
+        val sameSizeCandidates = mutableListOf<File>()
+        fun collect(dir: File) {
+            dir.listFiles()?.forEach { f ->
+                if (f.isDirectory) {
+                    collect(f)
+                } else if (f.isFile && f.extension.equals(ext, ignoreCase = true) && f.length() == targetSize) {
+                    sameSizeCandidates.add(f)
+                }
+            }
+        }
+        collect(workspaceRoot)
+        // Prioritize files in preferredDir and files sharing the normalized base title (e.g. "List" vs "List (2)")
+        val ordered = sameSizeCandidates.sortedWith(
+            compareByDescending<File> { it.parentFile?.absolutePath == preferredDir.absolutePath }
+                .thenByDescending { ImportDedupeHelper.stripDuplicateSuffix(it.nameWithoutExtension).lowercase() == normalizedTarget }
+                .thenBy { it.nameWithoutExtension.length }
+        )
+        val matched = ordered.firstOrNull { candidate ->
+            runCatching { ImportDedupeHelper.sha256Hex(candidate) == targetHash }.getOrDefault(false)
+        }
+        if (matched != null) {
+            recordImportedHash(targetHash, matched.absolutePath)
+        }
+        return matched
     }
 
-    // Checks if dir already contains baseTitle.ext or baseTitle_N.ext with identical byte size and SHA-256 digest
-    private fun findMatchingFileByHash(dir: File, baseTitle: String, ext: String, bytes: ByteArray): File? {
-        val targetSize = bytes.size.toLong()
-        val targetHash by lazy { sha256Hex(bytes) }
-        val candidates = dir.listFiles()?.filter { f ->
-            f.isFile &&
-                f.extension.equals(ext, ignoreCase = true) &&
-                (f.nameWithoutExtension == baseTitle || f.nameWithoutExtension.startsWith("${baseTitle}_")) &&
-                f.length() == targetSize
-        }.orEmpty()
-        return candidates.firstOrNull { candidate ->
-            runCatching { sha256Hex(candidate.readBytes()) == targetHash }.getOrDefault(false)
+    private fun nextUniqueImportFile(dir: File, baseTitle: String, ext: String): File {
+        var candidate = File(dir, "$baseTitle.$ext")
+        var suffix = 2
+        while (candidate.exists()) {
+            candidate = File(dir, "$baseTitle ($suffix).$ext")
+            suffix++
+        }
+        return candidate
+    }
+
+    private fun writeBytesAtomically(target: File, bytes: ByteArray) {
+        try {
+            target.writeBytes(bytes)
+        } catch (t: Throwable) {
+            target.delete()
+            throw t
         }
     }
 
     // Imports an external .pdf, .docx, .xlsx, .pptx, .csv, .tsv, .rtf, or .txt URI into the local Shree Office workspace
+    // Deduplicates identical content across ALL formats and writes raw OOXML bytes directly (no slow re-export on open).
     fun importFromUri(uri: Uri, targetRelativeFolder: String = ""): FileEntry? {
         val rawName = queryDisplayName(uri) ?: "Imported_${System.currentTimeMillis() % 1000}"
         val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
@@ -991,95 +1140,103 @@ class OfficeRepository(private val context: Context) {
                 else -> ext
             }
         }
-        val baseTitle = sanitizeName(rawName.substringBeforeLast('.')).ifBlank { "Imported_${System.currentTimeMillis() % 1000}" }
+        val cleanBase = ImportDedupeHelper.stripDuplicateSuffix(sanitizeName(rawName.substringBeforeLast('.')))
+            .ifBlank { "Imported_${System.currentTimeMillis() % 1000}" }
+        val dir = resolveFolder(targetRelativeFolder)
         val stream = context.contentResolver.openInputStream(uri) ?: return null
 
-        stream.use { input ->
-            return when (ext) {
-                "pdf", "docx" -> {
-                    val bytes = input.readBytes()
-                    val dir = resolveFolder(targetRelativeFolder)
-                    val existing = findMatchingFileByHash(dir, baseTitle, ext, bytes)
-                    if (existing != null) {
-                        return toFileEntry(existing, targetRelativeFolder)
-                    }
-                    var candidate = File(dir, "$baseTitle.$ext")
-                    var suffix = 1
-                    while (candidate.exists()) {
-                        candidate = File(dir, "${baseTitle}_$suffix.$ext")
-                        suffix++
-                    }
+        val bytes = stream.use { it.readBytes() }
+        val incomingHash = sha256Hex(bytes)
+
+        // Reuse existing workspace entry immediately whenever identical file content was already imported
+        findMatchingFileByHash(dir, cleanBase, ext, bytes, incomingHash)?.let { existing ->
+            val rel = relativeFolderOf(existing)
+            markRecentlyOpened(existing.absolutePath)
+            return toFileEntry(existing, rel)
+        }
+        // Also check native-extension matches for converted formats (e.g., .xls/.csv -> .xlsx, .doc -> .docx, .ppt/.txt -> .pptx/.docx)
+        getImportedHashMap()[incomingHash]?.let { cachedPath ->
+            val f = File(cachedPath)
+            if (f.exists() && f.isFile && isInsideWorkspace(f)) {
+                markRecentlyOpened(f.absolutePath)
+                return toFileEntry(f, relativeFolderOf(f))
+            }
+        }
+
+        return when (ext) {
+            "pdf", "docx", "xlsx", "pptx" -> {
+                // Save original incoming bytes directly (preserves 100% fidelity and eliminates redundant re-export lag)
+                val candidate = nextUniqueImportFile(dir, cleanBase, ext)
+                writeBytesAtomically(candidate, bytes)
+                recordImportedHash(incomingHash, candidate.absolutePath)
+                markRecentlyOpened(candidate.absolutePath)
+                toFileEntry(candidate, targetRelativeFolder)
+            }
+            "doc" -> {
+                val doc = if (isOle2CompoundFile(bytes)) {
+                    shree.office.engine.LegacyOle2Reader.parseDoc(bytes, rawName)
+                } else {
                     try {
-                        candidate.writeBytes(bytes)
-                    } catch (t: Throwable) {
-                        candidate.delete()
-                        throw t
+                        val mediaCache = File(context.cacheDir, "docx_media")
+                        OoxmlEngine.importDocx(ByteArrayInputStream(bytes), mediaCache)
+                    } catch (_: Exception) {
+                        DocDocument(blocks = listOf(DocBlock(text = "Imported file: $rawName")))
                     }
-                    toFileEntry(candidate, targetRelativeFolder)
                 }
-                "doc" -> {
-                    // Check file signature: OOXML ZIP starts with 'PK', while legacy binary .doc starts with OLE2 D0 CF 11 E0.
-                    val bytes = input.readBytes()
-                    val doc = if (isOle2CompoundFile(bytes)) {
-                        shree.office.engine.LegacyOle2Reader.parseDoc(bytes, rawName)
-                    } else {
-                        try {
-                            val mediaCache = File(context.cacheDir, "docx_media")
-                            OoxmlEngine.importDocx(ByteArrayInputStream(bytes), mediaCache)
-                        } catch (_: Exception) {
-                            DocDocument(blocks = listOf(DocBlock(text = "Imported file: $rawName")))
-                        }
+                val entry = createFile(cleanBase, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
+                saveDoc(File(entry.path), doc)
+                recordImportedHash(incomingHash, entry.path)
+                markRecentlyOpened(entry.path)
+                entry
+            }
+            "xls" -> {
+                val wb = if (isOle2CompoundFile(bytes)) {
+                    shree.office.engine.LegacyOle2Reader.parseXls(bytes, rawName)
+                } else {
+                    try {
+                        OoxmlEngine.importXlsx(ByteArrayInputStream(bytes))
+                    } catch (_: Exception) {
+                        SheetWorkbook()
                     }
-                    val entry = createFile(baseTitle, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
-                    saveDoc(File(entry.path), doc)
-                    entry
                 }
-                "xlsx", "xls" -> {
-                    // Route legacy binary OLE2 .xls workbooks through pure-Kotlin BIFF8 parser.
-                    val bytes = input.readBytes()
-                    val wb = if (isOle2CompoundFile(bytes)) {
-                        shree.office.engine.LegacyOle2Reader.parseXls(bytes, rawName)
-                    } else {
-                        try {
-                            OoxmlEngine.importXlsx(ByteArrayInputStream(bytes))
-                        } catch (_: Exception) {
-                            SheetWorkbook()
-                        }
+                val entry = createFile(cleanBase, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
+                saveSheet(File(entry.path), wb)
+                recordImportedHash(incomingHash, entry.path)
+                markRecentlyOpened(entry.path)
+                entry
+            }
+            "csv", "tsv" -> {
+                val wb = OoxmlEngine.importCsv(ByteArrayInputStream(bytes), cleanBase)
+                val entry = createFile(cleanBase, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
+                saveSheet(File(entry.path), wb)
+                recordImportedHash(incomingHash, entry.path)
+                markRecentlyOpened(entry.path)
+                entry
+            }
+            "ppt" -> {
+                val deck = if (isOle2CompoundFile(bytes)) {
+                    shree.office.engine.LegacyOle2Reader.parsePpt(bytes, rawName, cleanBase)
+                } else {
+                    try {
+                        OoxmlEngine.importPptx(ByteArrayInputStream(bytes))
+                    } catch (_: Exception) {
+                        OfficeTemplates.createSlideDeck("ppt_blank")
                     }
-                    val entry = createFile(baseTitle, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
-                    saveSheet(File(entry.path), wb)
-                    entry
                 }
-                "csv", "tsv" -> {
-                    val wb = OoxmlEngine.importCsv(input, baseTitle)
-                    val entry = createFile(baseTitle, OfficeFileType.SHEET, relativeFolder = targetRelativeFolder)
-                    saveSheet(File(entry.path), wb)
-                    entry
-                }
-                "pptx", "ppt" -> {
-                    // Route legacy binary OLE2 .ppt decks through pure-Kotlin PowerPoint binary parser.
-                    val bytes = input.readBytes()
-                    val deck = if (isOle2CompoundFile(bytes)) {
-                        shree.office.engine.LegacyOle2Reader.parsePpt(bytes, rawName, baseTitle)
-                    } else {
-                        try {
-                            OoxmlEngine.importPptx(ByteArrayInputStream(bytes))
-                        } catch (_: Exception) {
-                            OfficeTemplates.createSlideDeck("ppt_blank")
-                        }
-                    }
-                    val entry = createFile(baseTitle, OfficeFileType.SLIDE, relativeFolder = targetRelativeFolder)
-                    saveSlideDeck(File(entry.path), deck)
-                    entry
-                }
-                else -> {
-                    // Fallback: import plain text / markdown / rtf as a Shree Doc
-                    val txt = input.bufferedReader().readText()
-                    val doc = DocDocument(blocks = txt.lines().map { DocBlock(text = it) }.ifEmpty { listOf(DocBlock()) })
-                    val entry = createFile(baseTitle, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
-                    saveDoc(File(entry.path), doc)
-                    entry
-                }
+                val entry = createFile(cleanBase, OfficeFileType.SLIDE, relativeFolder = targetRelativeFolder)
+                saveSlideDeck(File(entry.path), deck)
+                recordImportedHash(incomingHash, entry.path)
+                markRecentlyOpened(entry.path)
+                entry
+            }
+            else -> {
+                val txt = String(bytes, Charsets.UTF_8)
+                val doc = DocDocument(blocks = txt.lines().map { DocBlock(text = it) }.ifEmpty { listOf(DocBlock()) })
+                val entry = createFile(cleanBase, OfficeFileType.DOC, relativeFolder = targetRelativeFolder)
+                saveDoc(File(entry.path), doc)
+                recordImportedHash(incomingHash, entry.path)
+                markRecentlyOpened(entry.path)
+                entry
             }
         }
     }
@@ -1411,9 +1568,86 @@ class OfficeRepository(private val context: Context) {
         isFolder = file.isDirectory,
         type = if (file.isDirectory) null else OfficeFileType.fromExtension(file.extension),
         sizeBytes = file.length(),
-        lastModified = file.lastModified(),
+        lastModified = maxOf(file.lastModified(), getRecentOpenedAtMap()[file.absolutePath] ?: 0L),
         isPinned = file.absolutePath in getPinnedPaths()
     )
+
+    companion object {
+        private const val PREF_RECENT_OPENED_AT = "recent_opened_at_json"
+        private const val PREF_IMPORTED_HASHES = "imported_content_hashes_json"
+    }
+}
+
+// Pure JVM-testable helper for import filename normalization, streaming SHA-256 hashing, and Recents deduplication
+internal object ImportDedupeHelper {
+    private val DUPLICATE_SUFFIX_REGEX = Regex("""(?:\s*\(\d+\)|\s*-\s*Copy(?:\s*\d+)?|\s+Copy(?:\s*\d+)?|_\d+)$""", RegexOption.IGNORE_CASE)
+
+    fun stripDuplicateSuffix(rawName: String): String {
+        var current = rawName.trim()
+        repeat(3) {
+            val next = current.replace(DUPLICATE_SUFFIX_REGEX, "").trim()
+            if (next.isEmpty() || next == current) return current
+            current = next
+        }
+        return current
+    }
+
+    fun sha256Hex(bytes: ByteArray): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        val hex = CharArray(digest.size * 2)
+        val digits = "0123456789abcdef"
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            hex[i * 2] = digits[v ushr 4]
+            hex[i * 2 + 1] = digits[v and 0x0F]
+        }
+        return String(hex)
+    }
+
+    fun sha256Hex(file: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(16 * 1024)
+        file.inputStream().use { ins ->
+            while (true) {
+                val read = ins.read(buf)
+                if (read <= 0) break
+                md.update(buf, 0, read)
+            }
+        }
+        val digest = md.digest()
+        val hex = CharArray(digest.size * 2)
+        val digits = "0123456789abcdef"
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            hex[i * 2] = digits[v ushr 4]
+            hex[i * 2 + 1] = digits[v and 0x0F]
+        }
+        return String(hex)
+    }
+
+    // Collapses duplicate Recent entries that share the same type, normalized title, byte size, and SHA-256 content hash
+    fun deduplicateRecentEntries(
+        sortedEntries: List<FileEntry>,
+        hashProvider: (FileEntry) -> String?
+    ): List<FileEntry> {
+        if (sortedEntries.size <= 1) return sortedEntries
+        val sizeBuckets = sortedEntries.groupBy {
+            Triple(it.type, it.sizeBytes, stripDuplicateSuffix(it.title).lowercase())
+        }
+        val duplicatePaths = HashSet<String>()
+        for ((_, group) in sizeBuckets) {
+            if (group.size <= 1) continue
+            val seenHashes = HashSet<String>()
+            // sortedEntries is already ordered pinned-first then newest-first, so keep the first occurrence
+            for (entry in group) {
+                val h = hashProvider(entry) ?: continue
+                if (!seenHashes.add(h)) {
+                    duplicatePaths.add(entry.path)
+                }
+            }
+        }
+        return if (duplicatePaths.isEmpty()) sortedEntries else sortedEntries.filterNot { it.path in duplicatePaths }
+    }
 }
 
 // Snapshot of device internal storage usage for the File Manager capacity gauge
