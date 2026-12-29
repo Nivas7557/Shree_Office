@@ -982,7 +982,52 @@ jobs:
           BUILD_ALL_ABIS: ${{ steps.cfg.outputs.build_all_abis }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           REPORT_WEBHOOK_URL: ${{ secrets.REPORT_WEBHOOK_URL || '' }}
-        run: gradle assembleRelease --build-cache --parallel --no-daemon --stacktrace
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_KEYSTORE_PATH:-}" ] || [ ! -s "${RELEASE_KEYSTORE_PATH}" ]; then
+            echo "::error::Official release keystore file not found at '${RELEASE_KEYSTORE_PATH:-<empty>}'. Aborting (refusing debug fallback)."
+            exit 1
+          fi
+          INIT_SCRIPT="${RUNNER_TEMP:-/tmp}/official-signing.init.gradle"
+          trap 'rm -f "$INIT_SCRIPT"' EXIT
+          cat > "$INIT_SCRIPT" << 'EOF'
+          gradle.beforeProject { p ->
+              p.plugins.withId('com.android.application') {
+                  def ksPath = System.getenv('RELEASE_KEYSTORE_PATH')
+                  def ksPass = System.getenv('RELEASE_KEYSTORE_PASSWORD')
+                  def keyAlias = System.getenv('RELEASE_KEY_ALIAS')
+                  def keyPass = System.getenv('RELEASE_KEY_PASSWORD')
+                  if (!ksPath || !ksPass || !keyAlias || !keyPass) {
+                      throw new GradleException('[OfficialSigning] Missing official release keystore env vars')
+                  }
+                  def ksFile = new File(ksPath)
+                  if (!ksFile.exists()) {
+                      throw new GradleException("[OfficialSigning] Official keystore not found: ${ksPath}")
+                  }
+                  def androidComponents = p.extensions.findByName('androidComponents')
+                  if (androidComponents == null) {
+                      throw new GradleException('[OfficialSigning] Android Gradle Plugin androidComponents extension not found')
+                  }
+                  androidComponents.finalizeDsl { dsl ->
+                      def officialCfg = dsl.signingConfigs.maybeCreate('officialRelease')
+                      officialCfg.storeFile = ksFile
+                      officialCfg.storePassword = ksPass
+                      officialCfg.keyAlias = keyAlias
+                      officialCfg.keyPassword = keyPass
+                      def rel = dsl.buildTypes.findByName('release')
+                      if (rel != null) {
+                          rel.signingConfig = officialCfg
+                      }
+                      println("[OfficialSigning] Release signing switched to official keystore (alias=${keyAlias})")
+                  }
+              }
+          }
+          EOF
+          gradle assembleRelease \
+            --init-script "$INIT_SCRIPT" \
+            -PappVersionCode="${APP_VERSION_CODE}" \
+            -PappVersionName="${APP_VERSION_NAME}" \
+            --build-cache --parallel --no-daemon --stacktrace
 
       - name: Stage, Sign & Verify All Official APKs
         id: apk
